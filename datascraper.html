@@ -8839,7 +8839,7 @@ function sqUI(){let el=document.getElementById('sqSheet');const on=!!(S&&S.sqm&&
     `<span class="nm">${sqTitle(q)}</span><span class="rk" title="${SQ_RANK[q.rank]}">${'▲'.repeat(q.rank)}</span><span class="xp" title="Experience to the next rank"><i style="width:${Math.round(nx*100)}%"></i></span><span class="ct">${n}/${q.size}</span>`+
     (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the Rig’s heal ring to reinforce'}">+◆${cost}</button>`:'')+`</div>`).join('')}
 // A squad stays together. Its members' places are set as one tight cluster (SQ_SLOTS, about 16 apart): round the
-// Rig or whatever they guard, when following the Rig, and at the end of a move order (the squad's ordered spots are
+// Rig or whatever they guard, when following the Rig, and at the end of a plain move order (the squad's ordered spots are
 // pulled in round their middle; Paladins holding a shield wall stand in a row across it instead). Units manning a
 // wall keep their places on it.
 const SQ_SEP=48;
@@ -8864,15 +8864,17 @@ function sqCohere(){S.sqs.forEach(q=>{const m=sqMembers(q);if(m.length<2)return;
   fresh.forEach(({q,ms,cx,cy})=>{const sl=SQ_SLOTS[Math.min(4,ms.length)],row=q.kind==='brawler'&&ms[0].wall&&ms[0].wallAng!=null,wa=row?ms[0].wallAng:0;
     ms.forEach((t,i)=>{let ox,oy;if(row){const k=(i-(ms.length-1)/2)*15;ox=-Math.sin(wa)*k;oy=Math.cos(wa)*k}else{const o=sl[i%sl.length];ox=o[0];oy=o[1]}
       let x=cx+ox,y=cy+oy;if(terrainAt(x,y)===2){x=cx;y=cy}if(terrainAt(x,y)!==2){t.dest.x=x;t.dest.y=y}t.dest._sq=true})})}
-// one selection ring round the whole squad (members far apart, as on a wall, get their own small rings)
-function sqRings(){ctx.save();ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;
-  S.sqs.forEach(q=>{const m=sqMembers(q).filter(t=>!t.hidden);if(!m.length||!m.some(t=>S.sel.troops.has(t.id)))return;let x=0,y=0;m.forEach(t=>{x+=t.x;y+=t.y});x/=m.length;y/=m.length;
-    let r=0;m.forEach(t=>{r=Math.max(r,Math.hypot(t.x-x,t.y-y)+t.r)});
-    if(r>64){m.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()});return}
-    ctx.beginPath();ctx.arc(x,y,Math.max(14,r+7),0,Math.PI*2);ctx.stroke()});
-  ctx.restore()}
+// A dragged formation is obeyed as drawn, but its places are dealt out so each squad stands together: within each
+// unit type the places are taken in order along the line, squad by squad (the squads in the order they already
+// stand along it, so they cross over as little as possible).
+function sqFormSlots(slots,face){const ax=-Math.sin(face),ay=Math.cos(face),pr=o=>o.x*ax+o.y*ay,kinds=new Map();
+  slots.forEach(sl=>{const k=sl.t.kind||'troop';if(!kinds.has(k))kinds.set(k,[]);kinds.get(k).push(sl)});
+  kinds.forEach(list=>{if(list.length<2)return;const spots=list.map(sl=>({x:sl.x,y:sl.y})).sort((a,b)=>pr(a)-pr(b)||(a.x*ay-a.y*ax)-(b.x*ay-b.y*ax));
+    const bySq=new Map();list.forEach(sl=>{const id=sl.t.sq!=null?sl.t.sq:'u'+sl.t.id;if(!bySq.has(id))bySq.set(id,[]);bySq.get(id).push(sl.t)});
+    const groups=[...bySq.values()].map(us=>({us:us.sort((a,b)=>pr(a)-pr(b)),c:us.reduce((a,t)=>a+pr(t),0)/us.length})).sort((a,b)=>a.c-b.c);
+    let i=0;groups.forEach(g=>g.us.forEach(t=>{const sp=spots[i],sl=list[i];i++;sl.t=t;sl.x=sp.x;sl.y=sp.y}))})}
 // each squad's callsign and rank over it on the map: bright when selected, faint otherwise
-function drawSqTags(){if(!S.sqm||!S.sqs)return;sqRings();if(cam.z<0.55)return;const z=1/cam.z;ctx.save();ctx.font=`700 ${9*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=2.5*z;ctx.strokeStyle='rgba(0,0,0,0.7)';
+function drawSqTags(){if(!S.sqm||!S.sqs||cam.z<0.55)return;const z=1/cam.z;ctx.save();ctx.font=`700 ${9*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=2.5*z;ctx.strokeStyle='rgba(0,0,0,0.7)';
   S.sqs.forEach(q=>{const m=sqMembers(q).filter(t=>!t.hidden);if(!m.length)return;let x=0,y=1e9;m.forEach(t=>{x+=t.x;y=Math.min(y,t.y)});x/=m.length;
     const sel=m.some(t=>S.sel.troops.has(t.id)),s=q.name.toUpperCase()+(q.rank?' '+'▲'.repeat(q.rank):'');ctx.globalAlpha=sel?0.95:0.45;ctx.fillStyle=q.rank?'#ffd27a':'#cfe9ff';ctx.strokeText(s,x,y-16*z);ctx.fillText(s,x,y-16*z)});
   ctx.restore()}
@@ -9630,10 +9632,12 @@ function orderFormation(f,manLine){
   const units=formationUnits();if(!units.length)return;
   const qU=f.queue?units.filter(movingOrder):[],qSave=qU.map(t=>[t,LEG_KEYS.map(k=>t[k])]);
   const {face,slots}=qU.length?fromQueueEnds(qU,()=>formationSlots(f,units)):formationSlots(f,units);
+  if(S.sqm)sqFormSlots(slots,face); // Squads: each squad's members side by side in the formation
   slots.forEach(({t,x,y})=>{
     let d={x,y};t.queue=null;if(terrainAt(d.x,d.y)===2)d=nearestPlain(d.x,d.y);if(S.glassB&&glassHit(d.x,d.y,10)){const q={x:d.x,y:d.y};glassPush(q,12);d=q}
     t.following=false;t.guard=null;t.target=null;t.wallHome=null;t.state='move';t.dest={x:Math.max(10,Math.min(W-10,d.x)),y:Math.max(10,Math.min(H-10,d.y))};
     t.formAng=face;t.wall=t.kind==='brawler';t.wallAng=face;t.manning=manLine||null;
+    if(S.sqm)t.dest._sq=true; // (a drawn formation is kept as drawn: sqCohere leaves these places alone)
   });
   // the whole formation keeps to its slowest unit, so it arrives together
   const sp=units.map(troopBaseSpeed),lo=Math.min(...sp);if(units.length>1&&lo<Math.max(...sp))units.forEach(t=>{t.pace=lo});
@@ -14542,7 +14546,7 @@ function draw(){
    ctx.stroke();ctx.restore()}
   (S.shoves||[]).forEach(f=>{const k=f.t/0.3;ctx.save();ctx.globalAlpha=0.5*(1-k);ctx.fillStyle=BRAWL_COLOR;ctx.beginPath();ctx.moveTo(f.x,f.y);ctx.arc(f.x,f.y,BRAWL_KB_R*(0.5+0.5*k),f.a-BRAWL_KB_ARC/2,f.a+BRAWL_KB_ARC/2);ctx.closePath();ctx.fill();ctx.restore()});
   // troops
-  S.troops.forEach(t=>{if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel&&!(S.sqm&&t.sq!=null)){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()} // (Squads: one ring round the squad, sqRings)
+  S.troops.forEach(t=>{if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
     drawUnitBody(t);
     if(t.hp<t.maxHp)hpbar(t.x,t.y-14,16,t.hp/t.maxHp);
     if(sel&&t.grp!=null){ctx.fillStyle='#bfe6ff';ctx.font='bold 9px monospace';ctx.textAlign='center';ctx.fillText(t.grp,t.x,t.y-20);ctx.textAlign='start'}
