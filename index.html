@@ -3410,7 +3410,8 @@ function reset(landing){
   // v2: hive vein sites, cleared and connected like the rest
   S.hiveSites=tutorialMap?[]:pickHiveSites(startPicks);
   S.rigSite=tutorialMap?null:pickRigSite(startPicks);
-  const allSites=[...S.sites,S.contractSite,...S.hiveSites,...(S.breachSite?[S.breachSite]:[]),...(S.rigSite?[S.rigSite]:[])];
+  S.subSites=!tutorialMap&&S.breachSite&&subStop()?pickSubSites():[]; // v4: the Substations stop
+  const allSites=[...S.sites,S.contractSite,...S.hiveSites,...(S.breachSite?[S.breachSite]:[]),...(S.rigSite?[S.rigSite]:[]),...S.subSites];
   allSites.forEach(v=>clearDisk(v.x,v.y,ZONE_R+40));
   if(S.megaSite)megaArena();
   ensureConnectivity([{x:S.base.x,y:S.base.y},...allSites.map(v=>({x:v.x,y:v.y})),...S.clusters.map(([x,y])=>({x,y})),...riftPockets]);
@@ -3419,7 +3420,7 @@ function reset(landing){
   if(S.megaSite)paintDisk(S.megaSite.x,S.megaSite.y,MEGA_ROCK,2); // the mountain itself is solid
   // v4: the barrier goes down last, then each side of it is knitted together on its own
   if(S.breachSite){paintBarrier(S.breachSite);const bx=S.barrier.centre;
-    const pts=[...S.sites,...S.hiveSites,S.contractSite].map(v=>({x:v.x,y:v.y}));
+    const pts=[...S.sites,...S.hiveSites,S.contractSite,...S.subSites].map(v=>({x:v.x,y:v.y}));
     knitBarrierSides(S.breachSite,pts.filter(q=>frameAB(q.x,q.y).a<bx-BARRIER_HALF),pts.filter(q=>frameAB(q.x,q.y).a>bx+BARRIER_HALF))}
   // the ground texture rolls from its own fixed stream so it doesn't change with the landing spot
   {const landingRand=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=landingRand}
@@ -3435,7 +3436,8 @@ function reset(landing){
   if(!STOP_BAND||stopInfo().final)emergeVein(S.contractSite,{contract:true});
   startPicks.forEach(p=>emergeVein(p.site,{ripeT:p.ripeT,haze:p.haze}));
   S.hiveSites.forEach(st=>{const v=emergeVein(st,{hive:true,ripeT:ripeStart(2)});raiseMounds(v,HIVE_MOUNDS,'mound')});
-  S.breachVein=S.breachSite?emergeVein(S.breachSite,{breach:true,ripeT:ripeStart(2)}):null;
+  S.breachVein=S.breachSite&&!S.subSites.length?emergeVein(S.breachSite,{breach:true,ripeT:ripeStart(2)}):null;
+  if(S.subSites.length)raiseSubs();
   if(S.megaSite&&!tutorialMap)raiseMega();
   if(S.rigSite)makeRig(S.rigSite);
   makeStrand();
@@ -3660,9 +3662,79 @@ function buildStop(carry){
   if(curNode()&&curNode().type==='hive')setTimeout(()=>msg('A Hive stop: two Hive veins here instead of one. Break their brood mounds and drain them for Blooded cards.'),120);
   const st=stopInfo();
   if(RUN.stop===0&&pressureNote())setTimeout(()=>msg(pressureNote().trim()),50);
-  msg(megaStop()?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — the Mega Nest. No veins here and no wall: just the hive, a mountain of it in the middle of the map, with nests dug into its slopes. Destroy every nest on it to crack it open, then bring the Mega Nest down. When it falls the way ${EDGE_WORD[EXIT_DIR]} is open.`:st.final?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — the heart of the Core. The contract vein is here and already stirring: take bearings from stray energy to triangulate it, then drain it.`:
+  msg(S.subs&&S.subs.length?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — Substations. There is no breach vein here: ${S.subs.length} dead substations stand on this side of the barrier, marked on the ground. Link each one to the Rig with a Relay (or park the Rig beside it) and keep units next to it while it charges. Power them all and the way ${EDGE_WORD[EXIT_DIR]} opens.`:megaStop()?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — the Mega Nest. No veins here and no wall: just the hive, a mountain of it in the middle of the map, with nests dug into its slopes. Destroy every nest on it to crack it open, then bring the Mega Nest down. When it falls the way ${EDGE_WORD[EXIT_DIR]} is open.`:st.final?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — the heart of the Core. The contract vein is here and already stirring: take bearings from stray energy to triangulate it, then drain it.`:
     `Stop ${RUN.stop+1} of ${RUN_STOPS.length} — ${stopTitle(st)}. You've landed on the ${EDGE_WORD[ENTRY_EDGE]} edge. A ${S.barrier&&S.barrier.type===RIFT?'band of rift':'wall of crystal'} cuts the way ${EDGE_WORD[EXIT_DIR]}: find the breach vein in front of it and drain it to break through.`);
 }
+// ---------- v4: the Substations stop ----------
+// A stop type on the sector map (type 'sub'). The map is a normal one with its barrier, but there is no breach
+// vein: SUB_N dead substations stand on your side of the barrier (one of them, the gate, where the breach vein
+// would be) and are marked from the start. A substation charges while it is LINKED (a live Relay within
+// SUB_LINK_R, or the Rig within SUB_RIG_R) and HELD (a unit of yours within SUB_HOLD_R); the charge keeps
+// what it has when either lapses. Charging draws enemies to it (groups of Echoes from the fog, and on a
+// Relay link a pack of saboteurs for that Relay at the halfway mark). A powered substation lights the ground
+// round it for good and pays Dat; the last one opens the barrier and pays a card pick.
+const SUB_N=3, SUB_T=26, SUB_LINK_R=170, SUB_RIG_R=230, SUB_HOLD_R=150, SUB_WAVE_T=9, SUB_FIRST_WAVE=4, SUB_SPAWN_D=520, SUB_SIGHT=430, SUB_DAT=60;
+function subStop(){const n=curNode();return !!(n&&n.type==='sub'&&STOP_BAND&&!stopInfo().final&&!megaStop())}
+function pickSubSites(){const bs=S.breachSite,bx=W*BARRIER_X,out=[{x:bs.x,y:bs.y,gate:true}],cand=[],far=Math.max(1500,dist(bs,S.base)); // (none further from the landing than the gate is, or 1500)
+  for(let i=0;i<260;i++){const q=frameXY(rnd(W*0.14,bx-BARRIER_HALF-260),rnd(H*0.1,H*0.9));
+    if(q.x<120||q.y<120||q.x>W-120||q.y>H-120||terrainAt(q.x,q.y)===RIFT||dist(q,S.base)<650||dist(q,S.base)>far)continue;
+    if(S.sites.some(t=>dist(t,q)<420)||(S.contractSite&&dist(S.contractSite,q)<420))continue;cand.push(q)}
+  // the ones furthest from everything picked so far (and from the Rig), so they pull your forces apart
+  while(out.length<SUB_N&&cand.length){let bi=0,bd=-1;cand.forEach((q,i)=>{const d=Math.min(dist(q,S.base)*0.8,...out.map(o=>dist(o,q)));if(d>bd){bd=d;bi=i}});out.push({x:cand[bi].x,y:cand[bi].y,gate:false});cand.splice(bi,1)}
+  return out}
+function raiseSubs(){S.subs=S.subSites.map((q,i)=>{const p=nearestPlain(q.x,q.y);return {x:p.x,y:p.y,gate:!!q.gate,id:i,p:0,done:false,linked:false,held:false,waveT:SUB_FIRST_WAVE,sab:false,started:false,seed:Math.floor(rnd(0,1e4))}})}
+const subsLeft=()=>S.subs?S.subs.filter(s=>!s.done).length:0;
+function subLinkRelay(s){let best=null,bd=SUB_LINK_R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false)return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
+function subWave(s){const n=Math.round((5+2*(RUN?RUN.stop:0))*(STOP_BAND==='rim'?1:1.3)),a0=rnd(0,Math.PI*2);
+  for(let i=0;i<n;i++){const a=a0+rnd(-0.35,0.35),d=SUB_SPAWN_D+rnd(-40,60),p=nearestPlain(Math.max(30,Math.min(W-30,s.x+Math.cos(a)*d)),Math.max(30,Math.min(H-30,s.y+Math.sin(a)*d)));spawnEnemy(p.x,p.y,'wave')}}
+function subPowered(s){s.done=true;s.p=1;S.dat+=SUB_DAT;
+  S.pings.push({x:s.x,y:s.y,r:SUB_SIGHT,t:1e9,probe:true,sub:true});
+  burst(s.x,s.y,'#8fe3ff',40,240,0.9);burst(s.x,s.y,'#e8fbff',20,160,0.7);shakeScreen(5,0.4);tone(392,0.15,'triangle',0.06);tone(587,0.15,'triangle',0.06,0.12);tone(784,0.4,'triangle',0.06,0.24);
+  const left=subsLeft();
+  if(left){banner(`Substation powered: +${SUB_DAT} Dat, and it lights the ground round it. ${left} to go.`,'success');return}
+  openBreach(null,`All substations are powered: the barrier is down and the way ${EDGE_WORD[EXIT_DIR]} is open. Walk the Rig off the ${EDGE_WORD[EXIT_DIR]} edge to move on.`);
+  banner('All substations powered. The way on is open.','success');
+  const band=STOP_SPLIT?'rim':STOP_BAND,tier=(STOP_SPLIT?SPLIT_LADDER:TIER_LADDER[band])[2]||'Rare';
+  setTimeout(()=>{if(S.over)return;showRewardChoice(rewardTierFor(tier,band),band)},700)}
+function updateSubs(dt){if(!S.subs||!S.subs.length)return;
+  S.subs.forEach(s=>{if(s.done)return;
+    const relay=subLinkRelay(s);s.linked=!!relay||dist(S.base,s)<SUB_RIG_R;
+    s.held=S.troops.some(t=>t.hp>0&&dist(t,s)<SUB_HOLD_R);
+    s.on=s.linked&&s.held;if(!s.on)return;
+    if(!s.started){s.started=true;banner('Substation charging. Hold it: the charge draws enemies.','danger')}
+    s.p+=dt/SUB_T;
+    if((s.waveT-=dt)<=0){s.waveT=SUB_WAVE_T;subWave(s)}
+    if(!s.sab&&s.p>=0.5&&relay){s.sab=true;const a=rnd(0,Math.PI*2),n=3+(RUN?RUN.stop:0);
+      for(let i=0;i<n;i++){const p=nearestPlain(Math.max(20,Math.min(W-20,relay.x+Math.cos(a)*SUB_SPAWN_D+rnd(-60,60))),Math.max(20,Math.min(H-20,relay.y+Math.sin(a)*SUB_SPAWN_D+rnd(-60,60))));spawnEnemy(p.x,p.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=relay}
+      banner('Saboteurs heading for the Relay feeding the substation.','danger');sfx.saboteurs()}
+    if(s.p>=1)subPowered(s)})}
+// A substation: a hexagonal pad with a pylon and a coil. Dead: grey and dark. Charging: amber, a ring filling
+// round it. Powered: cyan, humming. Drawn over the fog (they are marked from the start), with a line saying what
+// it still needs.
+function drawSubs(){if(!S.subs||!S.subs.length)return;const t=S.t,z=1/cam.z;
+  S.subs.forEach(s=>{const col=s.done?'#8fe3ff':s.on?'#f2b63c':'#8d9aa8',x=s.x,y=s.y;ctx.save();
+    // pad
+    ctx.fillStyle='rgba(16,22,29,0.9)';ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();for(let k=0;k<6;k++){const a=k*Math.PI/3+Math.PI/6;ctx.lineTo(x+Math.cos(a)*26,y+Math.sin(a)*26*0.72)}ctx.closePath();ctx.fill();ctx.stroke();
+    // coil rings up the pylon
+    for(let k=0;k<3;k++){const yy=y-10-k*11,rr=13-k*3,lit=s.done||s.on&&((t*3+k)%3)<1.2;ctx.globalAlpha=lit?1:0.45;ctx.strokeStyle=col;ctx.lineWidth=2.2;ctx.beginPath();ctx.ellipse(x,yy,rr,rr*0.42,0,0,Math.PI*2);ctx.stroke()}
+    ctx.globalAlpha=1;ctx.strokeStyle='#39424d';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y-42);ctx.stroke();
+    ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y-44,s.done?5+Math.sin(t*4):4,0,Math.PI*2);ctx.fill();
+    if(s.done){ctx.globalAlpha=0.25+0.15*Math.sin(t*3);ctx.strokeStyle=col;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,40+Math.sin(t*2)*3,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1}
+    else{
+      // where to stand and how close a Relay must be
+      ctx.setLineDash([5*z,7*z]);ctx.lineWidth=1.3*z;ctx.globalAlpha=0.5;ctx.strokeStyle=s.held?'#f2b63c':'#8d9aa8';ctx.beginPath();ctx.arc(x,y,SUB_HOLD_R,0,Math.PI*2);ctx.stroke();
+      if(!s.linked){ctx.strokeStyle='#5ec8ff';ctx.globalAlpha=0.35;ctx.beginPath();ctx.arc(x,y,SUB_LINK_R,0,Math.PI*2);ctx.stroke()}
+      ctx.setLineDash([]);ctx.globalAlpha=1;
+      // the charge
+      ctx.lineWidth=5;ctx.strokeStyle='rgba(0,0,0,0.6)';ctx.beginPath();ctx.arc(x,y,36,0,Math.PI*2);ctx.stroke();
+      if(s.p>0){ctx.strokeStyle=s.on?'#f2b63c':'#b0892f';ctx.beginPath();ctx.arc(x,y,36,-Math.PI/2,-Math.PI/2+Math.PI*2*Math.min(1,s.p));ctx.stroke()}}
+    // label
+    const f=11*z;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';
+    const lab=s.done?'POWERED':s.on?`CHARGING ${Math.floor(s.p*100)}%`:!s.linked?'NEEDS A RELAY LINK':!s.held?'NEEDS UNITS BESIDE IT':'';
+    const head=(s.gate?'GATE SUBSTATION':'SUBSTATION')+(s.p>0&&!s.on&&!s.done?` ${Math.floor(s.p*100)}%`:'');
+    ctx.lineWidth=3*z;ctx.strokeStyle='rgba(0,0,0,0.75)';ctx.fillStyle=col;
+    ctx.strokeText(head,x,y-54-f*1.15);ctx.fillText(head,x,y-54-f*1.15);ctx.strokeText(lab,x,y-54);ctx.fillText(lab,x,y-54);
+    ctx.restore()})}
 // ---------- v4: the sector map ----------
 // A run's stops are laid out as a small branching map: every stop but the last offers a choice of
 // two or three, joined by lines, so a choice now limits where you can go next. Each stop has its
@@ -3679,16 +3751,18 @@ const SECTOR_TYPE={
   drill:{name:'Drill stop',col:'#d7dde5',desc:'Find the breach vein by the wall and drain it to break through. Drain other veins on the way for cards.'},
   hive:{name:'Hive stop',col:HIVE_COL,desc:'Two Hive veins here instead of one, each ringed by brood mounds. Break the mounds and drain the veins for Blooded cards.'},
   nest:{name:'Mega Nest',col:'#ff6fd8',desc:'A smaller map given over to one fight: a Mega Nest the size of a mountain in the middle of it, with nests dug into its slopes. No veins and no wall. Destroy every nest on it to crack it open, then bring it down for Blooded cards. Its fall opens the way on.'},
+  sub:{name:'Substations',col:'#5ec8ff',desc:'No breach vein here. Three dead substations stand on your side of the barrier, marked from the start. Link each to the Rig with a Relay (or park the Rig beside it) and keep units next to it while it charges. Charging draws enemies. Power all three to open the way on. The veins here still pay cards.'},
   contract:{name:'The contract',col:'#f2b63c',desc:'The heart of the Core. The contract vein waits here, with its guardian.'}};
 const SECTOR_CALLS=['orbital','stasis','emp','droppod','bulwark','carpet','minefield','overclock','gravity','decoy'];
 const SECTOR_BAND={rim:{name:'Rim',col:'#5ec8ff'},split:{name:'Rim / Dense edge',col:'#8fa8ff'},dense:{name:'Dense Field',col:'#b48bff'},core:{name:'Core',col:'#ff5c4d'}};
 const sectorBandKey=st=>st.split?'split':st.band, sectorDat=ci=>50+40*ci;
 function genSector(){const R=Math.random,cols=[];
-  RUN_STOPS.forEach((st,ci)=>{const n=st.final?1:ci===0?2:3,col=[];let hive=false,nest=false;
+  RUN_STOPS.forEach((st,ci)=>{const n=st.final?1:ci===0?2:3,col=[];let hive=false,nest=false,sub=false;
     for(let i=0;i<n;i++){
       if(st.final){col.push({type:'contract',ground:[],bonus:null,next:[]});continue}
       let type='drill';if(st.band==='dense'&&!st.split&&!hive&&R()<0.4){type='hive';hive=true} // (the Rim / Dense edge has too few Dense sites for two hives)
       else if(st.band==='dense'&&!st.split&&!nest&&R()<0.5){type='nest';nest=true}
+      else if(ci>=1&&!sub&&R()<0.3){type='sub';sub=true} // (a Substations stop: from the second stop on, one a column at most)
       if(type==='nest'){col.push({type,ground:R()<0.5?['glass']:[],bonus:['dat','call','unit'][Math.floor(R()*3)],call:SECTOR_CALLS[Math.floor(R()*SECTOR_CALLS.length)],next:[]});continue} // (no veins: no vein ground or supply cache)
       const pool=['rich','calm','brood',...(st.band==='dense'?['glass']:[])],ground=[pool.splice(Math.floor(R()*pool.length),1)[0]];
       if(R()<0.35){const p2=pool.filter(g=>!(g==='calm'&&ground.includes('brood'))&&!(g==='brood'&&ground.includes('calm')));if(p2.length)ground.push(p2[Math.floor(R()*p2.length)])}
@@ -3737,6 +3811,7 @@ function secIcon(t,c){
   if(t==='drill')return `<path d="M0 -9 L7 0 L0 9 L-7 0Z" fill="none" stroke="${c}" stroke-width="2"/><circle r="2.2" fill="${c}"/>`;
   if(t==='hive')return `<circle r="10" fill="none" stroke="${c}" stroke-width="1.6" stroke-dasharray="3 2.4"/><circle r="6" fill="none" stroke="${c}" stroke-width="1.8"/><circle r="2.6" fill="${c}"/>`;
   if(t==='nest')return `<circle r="5" fill="${c}"/><circle r="9.5" fill="none" stroke="${c}" stroke-width="1.4" opacity=".7"/>${[0,1,2,3,4,5,6].map(q=>{const a=q/7*Math.PI*2;return `<circle cx="${(Math.cos(a)*12.5).toFixed(1)}" cy="${(Math.sin(a)*12.5).toFixed(1)}" r="2.1" fill="${c}"/>`}).join('')}`;
+  if(t==='sub')return `<path d="M-9 6 L0 -10 L9 6Z" fill="none" stroke="${c}" stroke-width="1.8"/><path d="M1 -5 L-3 1 L1 1 L-1 6" fill="none" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>${[-9,0,9].map(q=>`<circle cx="${q}" cy="11" r="1.8" fill="${c}"/>`).join('')}`;
   if(t==='contract')return `<path d="${[0,1,2,3,4,5].map(q=>{const a=q*Math.PI/3-Math.PI/2;return (q?'L':'M')+(Math.cos(a)*10).toFixed(1)+' '+(Math.sin(a)*10).toFixed(1)}).join('')}Z" fill="none" stroke="${c}" stroke-width="2"/><circle r="3.5" fill="${c}"/>`;
   return `<text text-anchor="middle" dy=".35em" fill="${c}" font-family="IBM Plex Mono,monospace" font-size="13" font-weight="600">?</text>`}
 function renderSector(){const sc=RUN.sector,svg=document.getElementById('secMap'),reach=new Set(secReach()),nc=sc.cols.length,cw=620/(nc-1);
@@ -7392,7 +7467,7 @@ function denseMaze(){
     return true;
   };
   const bx=B.centre, out=B.out, exitPt=B.exitPt, inn=frameXY(bx-BARRIER_HALF-160,B.y), can=q=>frameAB(q.x,q.y).a;
-  const pts=[...S.sites,...S.hiveSites,S.contractSite].filter(v=>v&&dist(v,S.base)>1&&v.x>60&&v.x<W-60).map(v=>({x:v.x,y:v.y,r:MAZE_ROOM}));
+  const pts=[...S.sites,...S.hiveSites,S.contractSite,...(S.subSites||[])].filter(v=>v&&dist(v,S.base)>1&&v.x>60&&v.x<W-60).map(v=>({x:v.x,y:v.y,r:MAZE_ROOM}));
   const sides=[
     {start:{x:S.base.x,y:S.base.y,r:240},pts:[...pts.filter(q=>can(q)<bx-BARRIER_HALF),{x:S.breachSite.x,y:S.breachSite.y,r:MAZE_ROOM},{...inn,r:120}]},
     {start:{...out,r:120},pts:[...pts.filter(q=>can(q)>bx+BARRIER_HALF),{...exitPt,r:160}]}];
@@ -12744,7 +12819,7 @@ function update(dt){
   S.tracers=S.tracers.filter(t=>(t.t-=dt)>0);if(S.amFx)S.amFx=S.amFx.filter(f=>(f.t+=dt)<0.6);
   if(!S.shardShots)S.shardShots=[];updateShardShots(dt);
   if(!S.lances)S.lances=[];updateLances(dt);updatePointDefence(dt);
-  if(!S.fires)S.fires=[];if(!S.kits)S.kits={};updateKitEffects(dt);updateFieldRelays(dt);updateBoss(dt);updateBreaches(dt);updateBurrows(dt);updateCaltrops(dt);
+  if(!S.fires)S.fires=[];if(!S.kits)S.kits={};updateKitEffects(dt);updateFieldRelays(dt);updateBoss(dt);updateBreaches(dt);updateBurrows(dt);updateSubs(dt);updateCaltrops(dt);
   if(!S.smears)S.smears=[];updateSmears();
   S._nadeBirth=[]; // projectiles launched by an explosion (cluster bomblets) join after this pass
   S.nades=S.nades.filter(n=>{n.t+=dt;if(n.style==='mortar'&&!n.whistled&&n.t>=n.dur-MORTAR_WHISTLE&&n.t<n.dur-0.2){n.whistled=true;if(sfxReady('mortarWhistle',0.35))sndAt(n.tx,n.ty,()=>mortarWhistle(n.dur-n.t))}if(n.track&&n.track.hp>0&&S.enemies.includes(n.track)&&!(n.trackTo&&n.t/n.dur>n.trackTo)){n.tx=n.track.x;n.ty=n.track.y}const pt=Math.min(1,n.t/n.dur);n.x=n.x0+(n.tx-n.x0)*pt;n.y=n.y0+(n.ty-n.y0)*pt;if(pt>=1){explodeNade(n);return false}return true});
@@ -14349,6 +14424,7 @@ function draw(){
   // fog
   if(!debugNoFog){blurFogged(vw,vh,shkx,shky);ctx.imageSmoothingEnabled=true;ctx.drawImage(dimSoftC,0,0,W,H)}
   drawExit();
+  drawSubs();
   drawRegrowMarks();
   // energy pulses through the crack network (only where something can see) and bearing beams
   drawExplorationLight(x0-40,y0-40,x1+40,y1+40,vw,vh,shkx,shky);
@@ -14506,6 +14582,7 @@ function guideStep(){const B=S.base,v=S.activeVein;
   if(S.barrier&&S.barrier.open||S.megaDone)return [`The way is open: walk the Rig off the <b>${EDGE_WORD[EXIT_DIR]}</b> edge to the next stop.`,'Select the Rig (<kbd>Z</kbd>) and right-click by that edge. Or drain more veins first, for more cards.'];
   if(bossAlive())return ['Bring down the <b>Shieldbearer</b> guarding the contract vein.','Its shields block shots from the front: flank it, and keep clear of its fiery breath.'];
   if(canLockdown())return ['Press <kbd>F</kbd> to lock on and start drilling.',''];
+  if(S.subs&&subsLeft())return ['Power the <b>substations</b>: build a Relay next to one (or park the Rig beside it), then keep units beside it while it charges.',`${S.subs.length-subsLeft()}/${S.subs.length} powered. Charging draws enemies to it. The last one opens the way on.`];
   const bv=S.breachVein&&veinAlive(S.breachVein)&&S.breachVein.seen?S.breachVein:null;
   let f=bv;if(!f){let fd=1e9;S.veins.forEach(x=>{if(!veinAlive(x)||!x.seen||x.contract&&!x.mine.found)return;const d=dist(B,x);if(d<fd){fd=d;f=x}})}
   if(!f)return ['Find a vein: <b>pulses of light</b> run along the cracks toward one. Follow them.','Fire a Probe (<kbd>G</kbd>), or send Troopers ahead (select, then right-click), to scout further.'];
@@ -14636,7 +14713,7 @@ function hud(){
     const cv=S.veins.find(v=>v.contract);
     if(RUN&&!stopInfo().final){
       $('hObjK')._tc=`Stop ${RUN.stop+1}/${RUN_STOPS.length} · ${STOP_SPLIT?'Rim / Dense':STOP_BAND==='rim'?'Rim':STOP_BAND==='dense'?'Dense':'Core'}`;
-      $('hObj')._tc=ready?'ready to drill — press F':S.barrier&&S.barrier.open||S.megaDone?`way open — head ${EDGE_WORD[EXIT_DIR]}`:S.megaNest?(megaShelled()?`destroy its nests (${megaSlotsLeft()} left)`:'destroy the Mega Nest')+(megaSlotsLeft()<MEGA_SLOTS?` · regrows ${Math.max(0,Math.ceil(S.megaRegrowT))}s`:'')+(S.megaIntro&&S.megaPhase?(S.megaPhase==='assault'?' · ATTACKING':` · lull ${Math.ceil(S.megaPhaseT)}s`):''):S.breachVein&&S.breachVein.seen?'drain the breach vein':'find the breach vein';
+      $('hObj')._tc=ready?'ready to drill — press F':S.barrier&&S.barrier.open||S.megaDone?`way open — head ${EDGE_WORD[EXIT_DIR]}`:S.megaNest?(megaShelled()?`destroy its nests (${megaSlotsLeft()} left)`:'destroy the Mega Nest')+(megaSlotsLeft()<MEGA_SLOTS?` · regrows ${Math.max(0,Math.ceil(S.megaRegrowT))}s`:'')+(S.megaIntro&&S.megaPhase?(S.megaPhase==='assault'?' · ATTACKING':` · lull ${Math.ceil(S.megaPhaseT)}s`):''):S.subs&&S.subs.length?`power the substations (${S.subs.length-subsLeft()}/${S.subs.length})`:S.breachVein&&S.breachVein.seen?'drain the breach vein':'find the breach vein';
       $('hObjBar')._sw=(100*RUN.stop/(RUN_STOPS.length-1))+'%';
     }else{
     $('hObjK')._tc=S.contractAwake?(RUN?`Stop ${RUN.stop+1}/${RUN_STOPS.length} · Contract`:'Contract vein'):'Veins';
