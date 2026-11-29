@@ -1262,7 +1262,7 @@ const BRUTE_R=22, BRUTE_HP=420, BRUTE_SPEED=20, BRUTE_DMG=20, BRUTE_CHANCE=0.05,
 // that fight like any wave enemy — they go for your units and structures, not Relays or cables
 // the way saboteurs do. Always Core-tier (black body, red outline) wherever the Brute fell.
 const SWARM_R=5, SWARM_HP=14, SWARM_SPEED=95, SWARM_DMG=2.5;
-const BASE_R=30, BASE_SPEED=42, BUILD_R=270, BASE_VISION=450;
+const BASE_R=30, BASE_SPEED=42, BUILD_R=350, BASE_VISION=450; // (v4: BUILD_R was 270: room for a second line of walls behind the first)
 // Trooper firing cooldown, range +50% (165 -> 247.5).
 const TROOP_R=7, TROOP_SPEED=125, TROOP_VISION=340, TROOP_RANGE=247.5, TROOP_DMG=7, TROOP_CD=1.3/1.2; // fires 20% faster than the old 1.3s
 // A Trooper's round punches through: after its target it carries on along the same line out to its
@@ -10121,11 +10121,16 @@ function wallSnap(w,noTurrets){let best=null,bd=WALL_SNAP/Math.min(1,cam.z);wall
 // back, and only they are paid for (WALL_DAT_PER_SLAT each, no base price: the posts are still there)
 function wallToMend(d){if(!d.s0||!d.s1)return null;const eq=(ax,ay,bx,by)=>Math.abs(ax-bx)<0.5&&Math.abs(ay-by)<0.5;
   return (S.wallLines||[]).find(L=>L.raiseT0!=null&&L.type!=='glass'&&((eq(L.x0,L.y0,d.x0,d.y0)&&eq(L.x1,L.y1,d.x1,d.y1))||(eq(L.x0,L.y0,d.x1,d.y1)&&eq(L.x1,L.y1,d.x0,d.y0))))||null}
+// v4: a breach has to be won before it can be closed. A broken slat with an enemy within MEND_CLEAR_R of it can't be
+// mended (the rest of the wall's broken slats still can), a new wall can't be drawn through enemies (WALL_CLEAR_R of
+// its line), and a mended slat takes MEND_RISE_T to stand up (it blocks from about 60% of the way), at full health.
+const MEND_CLEAR_R=70, WALL_CLEAR_R=45, MEND_RISE_T=3;
+const wallFoes=()=>S.enemies.filter(e=>e.hp>0&&e.kind!=='nest');
 function wallPlan(d){
   const M=wallToMend(d);
-  if(M){const broken=M.slats.filter(sl=>sl.dead),cost=Math.round(broken.length*WALL_DAT_PER_SLAT*(S.mods.podTowers?3:S.mods.wallTowers?2:1)*WALL_TYPES[M.type||'std'].cost),L=Math.hypot(M.x1-M.x0,M.y1-M.y0);
-    const why=!broken.length?'This wall is already whole':!inBuildRange({x:d.x0,y:d.y0})||!inBuildRange({x:d.x1,y:d.y1})?'Both ends inside the ring':S.dat<cost?`Need ◆${cost}`:'';
-    return {x0:d.x0,y0:d.y0,x1:d.x1,y1:d.y1,L,n:Math.max(1,Math.round(L/WALL_SLAT)),cost,ok:!why,why,mend:M,broken}}
+  if(M){const dead=M.slats.filter(sl=>sl.dead),foes=dead.length?wallFoes():[],broken=dead.filter(sl=>!foes.some(e=>dist(e,sl)<MEND_CLEAR_R+(e.r||8))),held=dead.length-broken.length,cost=Math.round(broken.length*WALL_DAT_PER_SLAT*(S.mods.podTowers?3:S.mods.wallTowers?2:1)*WALL_TYPES[M.type||'std'].cost),L=Math.hypot(M.x1-M.x0,M.y1-M.y0);
+    const why=!dead.length?'This wall is already whole':!broken.length?'Enemies are in the breach: clear them first':!inBuildRange({x:d.x0,y:d.y0})||!inBuildRange({x:d.x1,y:d.y1})?'Both ends inside the ring':S.dat<cost?`Need ◆${cost}`:'';
+    return {x0:d.x0,y0:d.y0,x1:d.x1,y1:d.y1,L,n:Math.max(1,Math.round(L/WALL_SLAT)),cost,ok:!why,why,mend:M,broken,held}}
   let x1=d.x1,y1=d.y1,L=Math.hypot(x1-d.x0,y1-d.y0);
   if(L>WALL_MAX_LEN){const k=WALL_MAX_LEN/L;x1=d.x0+(x1-d.x0)*k;y1=d.y0+(y1-d.y0)*k;L=WALL_MAX_LEN}
   const n=Math.max(1,Math.round(L/WALL_SLAT)),cost=Math.round((WALL_DAT_BASE+n*WALL_DAT_PER_SLAT)*wallCostMult());
@@ -10133,6 +10138,7 @@ function wallPlan(d){
   if(L<WALL_MIN_LEN)why='Too short';
   else if(!inBuildRange(a)||!inBuildRange(b))why='Both ends inside the ring';
   else if(terrainAt(a.x,a.y)===2||terrainAt(b.x,b.y)===2)why='A post would land on rock';
+  else if(wallFoes().some(e=>pointSegDist(e,a,b)<WALL_CLEAR_R+(e.r||8)))why='Enemies are in the way: clear them first';
   else if(S.dat<cost)why=`Need ◆${cost}`;
   return {x0:d.x0,y0:d.y0,x1,y1,L,n,cost,ok:!why,why};
 }
@@ -10144,7 +10150,8 @@ function finishWallDraw(){
   if(P.L<WALL_MIN_LEN)return; // just a click
   if(!P.ok){note(P.why);return}
   if(!payDat(P.cost,'A wall'))return;
-  if(P.mend){const hp=wallSlatHp(P.mend.type);P.broken.forEach(sl=>{sl.dead=false;sl.hp=sl.maxHp=hp;sl.flashT=0;sl.growT0=S.t;sl.up=0});S.wallDirty=true;tone(200,0.12,'square',0.06,0,420);return}
+  if(P.mend){const hp=wallSlatHp(P.mend.type);P.broken.forEach(sl=>{sl.dead=false;sl.hp=sl.maxHp=hp;sl.flashT=0;sl.growT0=S.t;sl.growD=MEND_RISE_T;sl.up=0});S.wallDirty=true;tone(200,0.12,'square',0.06,0,420);
+    if(P.held)note(`${P.broken.length} slat${P.broken.length===1?'':'s'} going back up · ${P.held} still held by enemies`);return}
   // an end snapped onto another wall's end or a Turret is already anchored: no post needs launching there
   const anch=[!!d.s0,!!d.s1&&P.x1===d.x1&&P.y1===d.y1];
   const L=P.L,ux=(P.x1-P.x0)/L,uy=(P.y1-P.y0)/L,seg=L/P.n,line={x0:P.x0,y0:P.y0,x1:P.x1,y1:P.y1,ux,uy,ang:Math.atan2(uy,ux),posts:anch.slice(),anchored:anch,raiseT0:anch[0]&&anch[1]?S.t:null,slats:[],type:wallType()};
@@ -10253,7 +10260,7 @@ function updateWallLines(dt){
     });
     if(L.raiseT0==null)return;const el=S.t-L.raiseT0,step=WALL_RAISE_STEP*(WALL_TYPES[T].raise||1);
     L.slats.forEach(sl=>{const was=sl.up;let up=Math.max(0,Math.min(1,(el-sl.order*step)/WALL_RAISE_T));
-      if(sl.growT0!=null){up=Math.min(up,(S.t-sl.growT0)/1.2);if(up>=1)sl.growT0=null}
+      if(sl.growT0!=null){up=Math.min(up,(S.t-sl.growT0)/(sl.growD||1.2));if(up>=1){sl.growT0=null;sl.growD=null}}
       sl.up=up;if(was<0.6&&sl.up>=0.6){S.wallDirty=true;if(sfxReady('slat',0.05)){if(T==='heavy')tone(90+Math.random()*30,0.09,'square',0.035);else tone(150+Math.random()*60,0.05,'square',0.03)}}});
   });
   // a line with every slat broken is gone, posts and all (a glass ridge keeps growing back)
