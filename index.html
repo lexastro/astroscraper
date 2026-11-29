@@ -8792,7 +8792,7 @@ function sqReinforce(id){const q=S.sqs.find(x=>x.id===id);if(!q||S.over)return;c
   if(!sqNearRig(q)){note(`Bring ${sqTitle(q)} inside the Rig's heal ring to reinforce`);return}
   if(!payDat(sqReinfCost(q),'Reinforcements'))return;
   sqSpawn(q,miss);q.last=q.size;sndAt(S.base.x,S.base.y,()=>sfx.build());note(`${sqTitle(q)} back to full strength`);updateBuildBar()}
-function sqSelect(id,look){const q=S.sqs.find(x=>x.id===id);if(!q)return;const m=sqMembers(q);if(!m.length)return;S.sel.base=false;S.sel.troops.clear();m.forEach(t=>S.sel.troops.add(t.id));closeProdMenu();
+function sqSelect(id,look,add){const q=S.sqs.find(x=>x.id===id);if(!q)return;const m=sqMembers(q);if(!m.length)return;S.sel.base=false;if(!add)S.sel.troops.clear();m.forEach(t=>S.sel.troops.add(t.id));closeProdMenu();
   if(look){cam.x=m.reduce((a,t)=>a+t.x,0)/m.length;cam.y=m.reduce((a,t)=>a+t.y,0)/m.length;clampCam()}sfx.click()}
 // experience is for damage dealt: every SQ_XP_DMG health a squad's shots, blows and shells take off enemies is one
 // point (damage to a nest counts half; overkill counts nothing). damageEnemy credits the unit that struck, and a
@@ -8817,27 +8817,41 @@ function sqTick(dt){if(!S.sqm)return;
   if(S.sel.troops.size){const pick=new Set();S.troops.forEach(t=>{if(t.sq!=null&&S.sel.troops.has(t.id))pick.add(t.sq)});
     if(pick.size)S.troops.forEach(t=>{if(t.hp>0&&pick.has(t.sq))S.sel.troops.add(t.id)})}
   sqCohere()}
-// the roster: a row per squad under the Challenges sheet (click selects it, double-click looks at it)
+// The squad bar: a row of cards along the bottom of the screen, one per squad (as in a Total War battle). A card shows
+// the unit type's icon and colour, the callsign, a pip per member (dark when lost), the squad's health, its rank
+// chevrons and experience. Click selects the squad (Shift or Ctrl adds it to the selection), double-click looks at it.
+// A card flashes red while its squad is being hit. A squad that is short has a reinforce tab over its card.
+// The drilling console and vein surveys sit above the bar (body.sqBarOn, --sqBarH).
+const SQ_ICON={troop:'▲',marksman:'⌁',brawler:'⛊',grenadier:'✺',artillery:'☄',rocket:'➶',mech:'◫'}, SQ_COL={troop:'#5ec8ff',marksman:'#e0c06a',brawler:'#f2b63c',grenadier:'#ff8a4c',artillery:'#b48bff',rocket:'#ff5c6a',mech:'#7bd389'};
 let sqUiT=0,sqUiSig='';
-function sqUI(){let el=document.getElementById('sqSheet');const on=!!(S&&S.sqm&&S.sqs&&S.sqs.length&&!menuOpen&&!S.over);
-  if(!el){if(!on)return;el=document.createElement('div');el.id='sqSheet';document.body.appendChild(el);
-    const st=document.createElement('style');st.textContent='#sqSheet{position:absolute;right:max(10px,env(safe-area-inset-right,0px));width:250px;max-width:calc(100vw - 32px);z-index:13;display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:11px}'+
-      '#sqSheet[hidden]{display:none}.sqRow{display:flex;align-items:center;gap:6px;background:rgba(14,19,24,.92);border:1px solid #2c3742;border-left:3px solid #5ec8ff;border-radius:4px;padding:3px 6px;color:var(--fg);cursor:pointer;text-align:left;font:inherit}'+
-      '.sqRow:hover{border-color:#5ec8ff}.sqRow.sel{background:rgba(30,44,58,.95)}.sqRow.low{border-left-color:#ff5c4d}.sqRow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'+
-      '.sqRow .rk{color:#ffd27a;letter-spacing:-1px;flex:none}.sqRow .ct{flex:none;color:var(--muted)}.sqRow.low .ct{color:#ff8a7a}.sqRow .xp{flex:none;width:26px;height:4px;background:#1c232c;border-radius:2px;overflow:hidden}.sqRow .xp i{display:block;height:100%;background:#ffd27a}'+
-      '.sqRf{flex:none;background:#1d3a2a;border:1px solid #3f8a5c;color:#bff0cf;border-radius:3px;font:inherit;font-size:10px;padding:1px 5px;cursor:pointer}.sqRf.far{opacity:.45}@media (max-width:720px){#sqSheet{width:210px}}';
+function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.sqs&&S.sqs.length&&!menuOpen&&!S.over);
+  if(!el){if(!on)return;el=document.createElement('div');el.id='sqBar';document.body.appendChild(el);
+    const st=document.createElement('style');st.textContent=
+      '#sqBar{position:absolute;left:262px;right:190px;bottom:max(10px,env(safe-area-inset-bottom,0px));z-index:6;display:flex;flex-wrap:wrap-reverse;justify-content:center;gap:5px;pointer-events:none;font-family:var(--mono)}#sqBar[hidden]{display:none}'+
+      '.sqCard{pointer-events:auto;position:relative;box-sizing:border-box;width:60px;height:68px;background:linear-gradient(#18202a,#0d1217);border:1px solid #2c3742;border-top:3px solid var(--kc);border-radius:4px;cursor:pointer;display:flex;flex-direction:column;align-items:center;padding:2px 4px 4px;gap:2px;color:var(--fg);transition:transform .1s,border-color .1s;user-select:none}'+
+      '.sqCard:hover{border-color:var(--kc)}.sqCard.sel{transform:translateY(-5px);border-color:#fff;box-shadow:0 0 0 1px #fff,0 4px 12px rgba(0,0,0,.6);background:linear-gradient(#263444,#131b24)}'+
+      '.sqCard.hit{animation:sqHit .5s ease-in-out infinite}@keyframes sqHit{50%{border-color:#ff4a3d;box-shadow:0 0 10px rgba(255,74,61,.7)}}@media (prefers-reduced-motion:reduce){.sqCard.hit{animation:none;border-color:#ff4a3d}}'+
+      '.sqCard .ic{font-size:19px;line-height:22px;color:var(--kc)}.sqCard .nm{font-size:8.5px;letter-spacing:.06em;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:uppercase}'+
+      '.sqCard .rk{position:absolute;top:1px;right:3px;font-size:8px;color:#ffd27a;letter-spacing:-1px}.sqCard .pips{display:flex;gap:2px}.sqCard .pips i{width:6px;height:6px;border-radius:50%;background:#2a333d}.sqCard .pips i.on{background:var(--kc)}.sqCard.low .pips i:not(.on){background:#5a1f1a}'+
+      '.sqCard .hp,.sqCard .xp{width:100%;background:#1c232c;border-radius:2px;overflow:hidden;flex:none}.sqCard .hp{height:4px}.sqCard .xp{height:2px}.sqCard .hp i,.sqCard .xp i{display:block;height:100%}.sqCard .xp i{background:#ffd27a}'+
+      '.sqRf{pointer-events:auto;position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);white-space:nowrap;background:#1d3a2a;border:1px solid #3f8a5c;color:#bff0cf;border-radius:3px;font:inherit;font-size:9.5px;padding:1px 5px;cursor:pointer}.sqRf.far{opacity:.5}'+
+      'body.sqBarOn .drillMeter,body.sqBarOn .veinSurveys{margin-bottom:var(--sqBarH,78px)}'+
+      '@media (max-width:720px){#sqBar{left:8px;right:84px;bottom:calc(84px + env(safe-area-inset-bottom,0px));justify-content:flex-start}.sqCard{width:50px;height:60px}.sqCard .ic{font-size:16px;line-height:18px}}';
     document.head.appendChild(st);
-    el.addEventListener('click',e=>{const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}const r=e.target.closest('.sqRow');if(r)sqSelect(+r.dataset.id,false)});
-    el.addEventListener('dblclick',e=>{const r=e.target.closest('.sqRow');if(r)sqSelect(+r.dataset.id,true)})}
-  el.hidden=!on;if(!on)return;
-  const now=performance.now();if(now-sqUiT<200)return;sqUiT=now;
-  const ch=document.getElementById('chSheet'),top=ch&&!ch.hidden&&ch.offsetHeight?ch.getBoundingClientRect().bottom+6:54;if(el._top!==top){el._top=top;el.style.top=top+'px'}
+    el.addEventListener('click',e=>{const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}const r=e.target.closest('.sqCard');if(r){sqSelect(+r.dataset.id,false,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}});
+    el.addEventListener('dblclick',e=>{const r=e.target.closest('.sqCard');if(r&&!e.target.closest('.sqRf'))sqSelect(+r.dataset.id,true)})}
+  el.hidden=!on;document.body.classList.toggle('sqBarOn',on);if(!on)return;
+  const now=performance.now();if(now-sqUiT<150)return;sqUiT=now;
   const rows=S.sqs.map(q=>{const m=sqMembers(q),n=m.length,sel=m.some(t=>S.sel.troops.has(t.id)),near=n<q.size&&sqNearRig(q),cost=n<q.size?sqReinfCost(q):0,
-      nx=q.rank<SQ_XP.length-1?(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]):1;return {q,n,sel,near,cost,nx}});
-  const sig=rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,Math.round(r.nx*13),S.dat>=r.cost?1:0].join(',')).join('|');if(sig===sqUiSig)return;sqUiSig=sig;
-  el.innerHTML=rows.map(({q,n,sel,near,cost,nx})=>`<div class="sqRow${sel?' sel':''}${n<q.size?' low':''}" data-id="${q.id}" title="${sqTitle(q)} · ${SQ_RANK[q.rank]}${q.rank?` (+${Math.round(SQ_DMG*q.rank*100)}% damage, +${Math.round(SQ_HP*q.rank*100)}% health)`:''}. Click to select, double-click to look.">`+
-    `<span class="nm">${sqTitle(q)}</span><span class="rk" title="${SQ_RANK[q.rank]}">${'▲'.repeat(q.rank)}</span><span class="xp" title="Experience to the next rank"><i style="width:${Math.round(nx*100)}%"></i></span><span class="ct">${n}/${q.size}</span>`+
-    (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the Rig’s heal ring to reinforce'}">+◆${cost}</button>`:'')+`</div>`).join('')}
+      hp=n?m.reduce((a,t)=>a+t.hp/t.maxHp,0)/n:0,hit=m.some(t=>t.flashT>0),nx=q.rank<SQ_XP.length-1?(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]):1;return {q,n,sel,near,cost,hp,hit,nx}});
+  const sig=rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0].join(',')).join('|');
+  if(sig!==sqUiSig){sqUiSig=sig;
+    el.innerHTML=rows.map(({q,n,sel,near,cost,hp,hit,nx})=>{let pips='';for(let i=0;i<q.size;i++)pips+=i<n?'<i class="on"></i>':'<i></i>';
+      return `<div class="sqCard${sel?' sel':''}${n<q.size?' low':''}${hit?' hit':''}" data-id="${q.id}" style="--kc:${SQ_COL[q.kind]||'#cfe9ff'}" title="${sqTitle(q)} · ${SQ_RANK[q.rank]}${q.rank?` (+${Math.round(SQ_DMG*q.rank*100)}% damage, +${Math.round(SQ_HP*q.rank*100)}% health)`:''} · ${n} of ${q.size}. Click to select (Shift adds), double-click to look.">`+
+      `<span class="rk">${'▲'.repeat(q.rank)}</span><span class="ic">${SQ_ICON[q.kind]||'●'}</span><span class="nm">${q.name}</span><span class="pips">${pips}</span>`+
+      `<span class="hp"><i style="width:${Math.round(hp*100)}%;background:${hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a'}"></i></span><span class="xp"><i style="width:${Math.round(nx*100)}%"></i></span>`+
+      (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the heal ring round the Rig to reinforce'}">+◆${cost}</button>`:'')+`</div>`}).join('')}
+  const h=el.offsetHeight+10;if(el._h!==h){el._h=h;document.body.style.setProperty('--sqBarH',h+'px')}}
 // A squad stays together. Its members' places are set as one tight cluster (SQ_SLOTS, about 16 apart): round the
 // Rig or whatever they guard, when following the Rig, and at the end of a plain move order (the squad's ordered spots are
 // pulled in round their middle; Paladins holding a shield wall stand in a row across it instead). Units manning a
