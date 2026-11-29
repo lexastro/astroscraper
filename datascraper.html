@@ -8758,7 +8758,7 @@ const unitFoldKeys=()=>[...document.querySelectorAll('#fold_units button[data-un
 // ---------- v4: Squads (a test, set in Settings, read when a run starts) ----------
 // Your units fight as named squads instead of on their own. A squad is a locked group of one unit type (SQ_SIZE of
 // them): selecting any member selects them all, so it is ordered as one. At most SQ_MAX squads. Buying a unit buys a
-// whole squad. A squad earns experience from enemies that die near it and is promoted (SQ_RANK): each rank is +10%
+// whole squad. A squad earns experience from the damage it deals and is promoted (SQ_RANK): each rank is +10%
 // damage and +12% health for every member. A squad that has lost members can be reinforced for Dat while one of them
 // is inside the Rig's heal ring, and keeps its rank; a squad with nobody left is gone, rank and all. Free units (stop
 // bonuses, drop pods, barracks cards) fill a squad that is short before they form a new one.
@@ -8767,7 +8767,7 @@ const SQM_KEY='datascraper_squads';let SQM_ON=false;try{SQM_ON=localStorage.getI
 function setSqmOn(on){SQM_ON=!!on;try{localStorage.setItem(SQM_KEY,SQM_ON?'1':'0')}catch(e){}paintSqmBtn()}
 function paintSqmBtn(){const b=document.getElementById('sqmToggleBtn');if(b)b.textContent=`[Test] Squads: ${SQM_ON?'On':'Off'} — units fight as named squads that earn ranks, can be reinforced at the Rig, and are lost for good when wiped out (new runs)`}
 document.getElementById('sqmToggleBtn').onclick=()=>setSqmOn(!SQM_ON);paintSqmBtn();
-const SQ_SIZE={troop:3,brawler:4,grenadier:2,rocket:2,marksman:2,mech:1,artillery:1}, SQ_MAX=6, SQ_XP=[0,10,30,70], SQ_RANK=['Green','Seasoned','Veteran','Elite'], SQ_DMG=0.1, SQ_HP=0.12, SQ_XP_R=320, SQ_REINF=0.75;
+const SQ_SIZE={troop:3,brawler:4,grenadier:2,rocket:2,marksman:2,mech:1,artillery:1}, SQ_MAX=6, SQ_XP=[0,10,30,70], SQ_RANK=['Green','Seasoned','Veteran','Elite'], SQ_DMG=0.1, SQ_HP=0.12, SQ_REINF=0.75;
 const SQ_NAMES=['Ash','Brine','Cinder','Dusk','Ember','Flint','Gale','Hollow','Iron','Jackal','Kite','Lantern','Mica','Nettle','Onyx','Pike'];
 const sqKindName=k=>k==='troop'?'Troopers':k==='brawler'?'Paladins':k==='marksman'?'Marksmen':k==='mech'?'Mech':k==='artillery'?'Artillery':(FABS[k]?FABS[k].name:'Unit')+'s';
 const sqTitle=q=>`${q.name} ${sqKindName(q.kind)}`;
@@ -8794,9 +8794,12 @@ function sqReinforce(id){const q=S.sqs.find(x=>x.id===id);if(!q||S.over)return;c
   sqSpawn(q,miss);q.last=q.size;sndAt(S.base.x,S.base.y,()=>sfx.build());note(`${sqTitle(q)} back to full strength`);updateBuildBar()}
 function sqSelect(id,look){const q=S.sqs.find(x=>x.id===id);if(!q)return;const m=sqMembers(q);if(!m.length)return;S.sel.base=false;S.sel.troops.clear();m.forEach(t=>S.sel.troops.add(t.id));closeProdMenu();
   if(look){cam.x=m.reduce((a,t)=>a+t.x,0)/m.length;cam.y=m.reduce((a,t)=>a+t.y,0)/m.length;clampCam()}sfx.click()}
-// an enemy died: the nearest squad with a member in reach learns from it
-function sqKill(e){let best=null,bd=SQ_XP_R;S.troops.forEach(t=>{if(t.sq==null||t.hp<=0)return;const d=dist(t,e);if(d<bd){bd=d;best=t}});const q=sqOf(best);if(!q)return;
-  q.xp+=e.maxHp>150?3:1;
+// experience is for damage dealt: every SQ_XP_DMG health a squad's shots, blows and shells take off enemies is one
+// point (damage to a nest counts half; overkill counts nothing). damageEnemy credits the unit that struck, and a
+// shell credits the squad that fired it (S._sqCred while it bursts).
+const SQ_XP_DMG=35;
+function sqCredit(id,dealt,e){const q=S.sqs&&S.sqs.find(x=>x.id===id);if(!q)return;
+  q.xp+=dealt/SQ_XP_DMG*(e.kind==='nest'?0.5:1);
   while(q.rank<SQ_XP.length-1&&q.xp>=SQ_XP[q.rank+1]){q.rank++;const m=sqMembers(q);m.forEach(t=>{sqFit(t,q);burst(t.x,t.y,'#ffd27a',12,110,0.5)});
     banner(`${sqTitle(q)} promoted: ${SQ_RANK[q.rank]}.`,'success');tone(523,0.12,'triangle',0.06);tone(659,0.12,'triangle',0.06,0.12);tone(784,0.3,'triangle',0.06,0.24)}}
 function sqTick(dt){if(!S.sqm)return;
@@ -10586,7 +10589,10 @@ function revealCircle(x,y,r){
   fogX.fillStyle=g;fogX.beginPath();fogX.arc(x/FOG_S,y/FOG_S,r/FOG_S,0,Math.PI*2);fogX.fill();
 }
 // src: who fired, for direct fire only (the Shieldbearer's shields stop it from in front)
-function damageEnemy(e,d,src){if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;e.hp-=d;/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);spark(e.x,e.y,C.accent,2)}
+function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
+  const cred=src&&src.sq!=null?src.sq:S._sqCred,h=e.hp;damageEnemy0(e,d,src);
+  if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}}
+function damageEnemy0(e,d,src){if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;e.hp-=d;/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);spark(e.x,e.y,C.accent,2)}
 // Grenadier round: travels to where the target is right now (not a lead/intercept shot) and
 // explodes there, splashing every enemy within GREN_SPLASH_R of the landing point.
 // Shared by Grenadier rounds and the Big Guns artillery shell — opts lets a shell carry its own
@@ -10598,10 +10604,11 @@ function launchProjectile(from,target,opts){
   const tx=target.x,ty=target.y,d=dist(from,{x:tx,y:ty});
   const speed=opts.speed||GREN_PROJ_SPEED;
   (S._nadeBirth||S.nades).push({x:from.x,y:from.y,x0:from.x,y0:from.y,tx,ty,t:0,dur:Math.max(opts.minDur||0.12,d/speed),
-    dmg:opts.dmg,splashR:opts.splashR,color:opts.color,big:!!opts.big,pellet:!!opts.pellet,vsBig:opts.vsBig||1,style:opts.style||null,track:opts.track||null,trackTo:opts.trackTo||0,spin:rnd(-3,3),kit:opts.kit||null,sub:!!opts.sub});
+    dmg:opts.dmg,splashR:opts.splashR,color:opts.color,big:!!opts.big,pellet:!!opts.pellet,vsBig:opts.vsBig||1,style:opts.style||null,track:opts.track||null,trackTo:opts.trackTo||0,spin:rnd(-3,3),kit:opts.kit||null,sub:!!opts.sub,sq:from&&from.sq!=null?from.sq:null});
 }
 function launchNade(from,target){launchProjectile(from,target,{speed:GREN_PROJ_SPEED})}
-function explodeNade(n){
+function explodeNade(n){const k=S._sqCred;S._sqCred=n.sq!=null?n.sq:null;try{explodeNade0(n)}finally{S._sqCred=k}} // (Squads: the burst is credited to the squad that fired it)
+function explodeNade0(n){
   // a "pellet" (Mech shotgun round) never explodes — it just resolves as a single direct hit on
   // whatever enemy is nearest where it landed, same as a Trooper's shot, no splash/shake/boom.
   if(n.pellet){
@@ -12917,7 +12924,7 @@ function update(dt){
     if(e.kind==='nest'){nestDestroyed(e);sndAt(e.x,e.y,()=>sfx.kill());return false}
     if(e.silent)return false;
     if(e.boss){bossDied(e);return false}
-    stat('kills');if(S.sqm)sqKill(e);
+    stat('kills');
     if(S.mods.broodPact)broodRise(e);
     if(e.kind==='fracture')fractureBurst(e);
     if(e.shard==='colossus'){S.nodes.push({x:e.x,y:e.y,amt:COL_DAT,max:COL_DAT,found:true});burst(e.x,e.y,SH_HOT,34,200,0.8);burst(e.x,e.y,'#1a0a0c',26,150,0.9);shakeScreen(6,0.4);sndAt(e.x,e.y,()=>sfx.explode());msg(`Colossus down — it dropped ${COL_DAT} Dat.`);return false}
