@@ -1071,6 +1071,9 @@ async function run(d){
       <label class="volRow"><span>Ambience</span><input type="range" id="volAmb" min="0" max="100"></label>
       <label class="volRow"><span>Effects</span><input type="range" id="volSfx" min="0" max="100"></label>
     </div>
+    <div class="volRows">
+      <label class="volRow" title="How fast pinching or two-finger scrolling on a trackpad zooms the map (a mouse wheel is unaffected)"><span>Trackpad zoom</span><input type="range" id="padZoom" min="10" max="200" step="5"></label>
+    </div>
     <button id="recordingToggleBtn" class="metaUnlock secondary"></button>
     <button id="expedToggleBtn" class="metaUnlock secondary"></button>
     <button id="debugUnlockAllBtn" class="metaUnlock secondary">[Debug] Unlock everything free</button>
@@ -8513,7 +8516,16 @@ cv.addEventListener('dblclick',e=>{
   const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}
   selectAllOfKind(t,h,bu);
 });
-cv.addEventListener('wheel',e=>{e.preventDefault();const w0=toWorld(e.clientX,e.clientY);cam.z=Math.min(2.2,Math.max(0.35,cam.z*(e.deltaY>0?0.9:1.1)));const w1=toWorld(e.clientX,e.clientY);cam.x+=w0.x-w1.x;cam.y+=w0.y-w1.y;clampCam()},{passive:false});
+// v4: a mouse wheel zooms a fixed 10% a notch; a trackpad (lots of small pixel deltas, or a pinch, which the
+// browser sends as ctrl+wheel) zooms by how far the fingers actually move, so it doesn't race. Never more than a
+// notch's worth per event.
+const ZOOM_PAD_K=0.0022, ZOOM_PINCH_K=0.006;
+function wheelZoomF(e){const px=e.deltaY*(e.deltaMode===1?33:e.deltaMode===2?400:1);
+  const pinch=e.ctrlKey,pad=pinch||(e.deltaMode===0&&Math.abs(e.deltaY)<50&&(e.deltaY%1!==0||Math.abs(e.deltaY)<40||e.deltaX!==0));
+  if(!pad)return px>0?0.9:1.1;
+  return Math.min(1.1,Math.max(0.9,Math.exp(-px*(pinch?ZOOM_PINCH_K:ZOOM_PAD_K)*(meta.padZoom??100)/100)))}
+{const el=document.getElementById('padZoom');el.value=meta.padZoom??100;el.oninput=()=>{meta.padZoom=+el.value;saveMeta()}} // Settings → Trackpad zoom (10–200%)
+cv.addEventListener('wheel',e=>{e.preventDefault();const w0=toWorld(e.clientX,e.clientY);cam.z=Math.min(2.2,Math.max(0.35,cam.z*wheelZoomF(e)));const w1=toWorld(e.clientX,e.clientY);cam.x+=w0.x-w1.x;cam.y+=w0.y-w1.y;clampCam()},{passive:false});
 addEventListener('keydown',e=>{
   if(!document.getElementById('sectorOverlay').hidden)return; // v4: the sector map is up
   if(menuOpen&&e.key==='`'&&e.target.tagName!=='INPUT'){setDebugMode(!debugNoFog);return} // (on the menu too: shows the save/load buttons)
