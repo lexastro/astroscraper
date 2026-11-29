@@ -8815,7 +8815,8 @@ function sqTick(dt){if(!S.sqm)return;
     return true});
   // a squad is selected whole
   if(S.sel.troops.size){const pick=new Set();S.troops.forEach(t=>{if(t.sq!=null&&S.sel.troops.has(t.id))pick.add(t.sq)});
-    if(pick.size)S.troops.forEach(t=>{if(t.hp>0&&pick.has(t.sq))S.sel.troops.add(t.id)})}}
+    if(pick.size)S.troops.forEach(t=>{if(t.hp>0&&pick.has(t.sq))S.sel.troops.add(t.id)})}
+  sqCohere()}
 // the roster: a row per squad under the Challenges sheet (click selects it, double-click looks at it)
 let sqUiT=0,sqUiSig='';
 function sqUI(){let el=document.getElementById('sqSheet');const on=!!(S&&S.sqm&&S.sqs&&S.sqs.length&&!menuOpen&&!S.over);
@@ -8837,8 +8838,41 @@ function sqUI(){let el=document.getElementById('sqSheet');const on=!!(S&&S.sqm&&
   el.innerHTML=rows.map(({q,n,sel,near,cost,nx})=>`<div class="sqRow${sel?' sel':''}${n<q.size?' low':''}" data-id="${q.id}" title="${sqTitle(q)} · ${SQ_RANK[q.rank]}${q.rank?` (+${Math.round(SQ_DMG*q.rank*100)}% damage, +${Math.round(SQ_HP*q.rank*100)}% health)`:''}. Click to select, double-click to look.">`+
     `<span class="nm">${sqTitle(q)}</span><span class="rk" title="${SQ_RANK[q.rank]}">${'▲'.repeat(q.rank)}</span><span class="xp" title="Experience to the next rank"><i style="width:${Math.round(nx*100)}%"></i></span><span class="ct">${n}/${q.size}</span>`+
     (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the Rig’s heal ring to reinforce'}">+◆${cost}</button>`:'')+`</div>`).join('')}
+// A squad stays together. Its members' places are set as one tight cluster (SQ_SLOTS, about 16 apart): round the
+// Rig or whatever they guard, when following the Rig, and at the end of a move order (the squad's ordered spots are
+// pulled in round their middle; Paladins holding a shield wall stand in a row across it instead). Units manning a
+// wall keep their places on it.
+const SQ_SEP=48;
+const SQ_SLOTS={1:[[0,0]],2:[[-8,0],[8,0]],3:[[-9,6],[9,6],[0,-9]],4:[[-8,-8],[8,-8],[-8,8],[8,8]]};
+function sqCohere(){S.sqs.forEach(q=>{const m=sqMembers(q);if(m.length<2)return;const sl=SQ_SLOTS[Math.min(4,m.length)],slot=i=>sl[i%sl.length];
+    // guarding: one arc of the guard ring for the whole squad (round the Rig each squad has its own bearing)
+    const gs=m.filter(t=>t.state==='guard'&&t.guard&&!t.manning);
+    if(gs.length>1){const g=gs[0].guard;if(q.gRef!==g){q.gRef=g;q.gA=g===S.base?q.id*2.399:gs[0].guardAng}
+      const r0=guardRadius(g)+40;gs.forEach((t,i)=>{if(t.guard!==g)return;const o=slot(i);t.guardAng=q.gA+o[0]/r0;t.guardDist=40+o[1]})}
+    // following the Rig
+    const fs=m.filter(t=>t.following);if(fs.length>1){const r0=BASE_FOOTPRINT+44;fs.forEach((t,i)=>{const o=slot(i);t.followAng=q.id*2.399+o[0]/r0;t.followDist=r0+o[1]})}
+})
+  // a move order: pull each squad's spots together round their middle (once per order: a new order makes new dest
+  // objects). Squads sent to the same spot would land on top of each other, so those are set round it, side by side.
+  const fresh=[];S.sqs.forEach(q=>{const ms=sqMembers(q).filter(t=>t.state==='move'&&t.dest&&!t.manning);if(!ms.length||!ms.some(t=>!t.dest._sq))return;
+    let cx=0,cy=0;ms.forEach(t=>{cx+=t.dest.x;cy+=t.dest.y});fresh.push({q,ms,cx:cx/ms.length,cy:cy/ms.length})});
+  if(!fresh.length)return;
+  // (squads whose middles land closer than SQ_SEP are pushed apart, a few passes, so no two stand on each other)
+  if(fresh.length>1){for(let it=0;it<8;it++){let moved=false;for(let i=0;i<fresh.length;i++)for(let j=i+1;j<fresh.length;j++){const a=fresh[i],b=fresh[j];let dx=b.cx-a.cx,dy=b.cy-a.cy,d=Math.hypot(dx,dy);
+        if(d>=SQ_SEP)continue;if(d<0.5){const an=(i*2.399+j)%6.283;dx=Math.cos(an);dy=Math.sin(an);d=1}const k=(SQ_SEP-d)/2/d;a.cx-=dx*k;a.cy-=dy*k;b.cx+=dx*k;b.cy+=dy*k;moved=true}if(!moved)break}
+    fresh.forEach(f=>{if(terrainAt(f.cx,f.cy)===2){const q=nearestPlain(f.cx,f.cy);f.cx=q.x;f.cy=q.y}})}
+  fresh.forEach(({q,ms,cx,cy})=>{const sl=SQ_SLOTS[Math.min(4,ms.length)],row=q.kind==='brawler'&&ms[0].wall&&ms[0].wallAng!=null,wa=row?ms[0].wallAng:0;
+    ms.forEach((t,i)=>{let ox,oy;if(row){const k=(i-(ms.length-1)/2)*15;ox=-Math.sin(wa)*k;oy=Math.cos(wa)*k}else{const o=sl[i%sl.length];ox=o[0];oy=o[1]}
+      let x=cx+ox,y=cy+oy;if(terrainAt(x,y)===2){x=cx;y=cy}if(terrainAt(x,y)!==2){t.dest.x=x;t.dest.y=y}t.dest._sq=true})})}
+// one selection ring round the whole squad (members far apart, as on a wall, get their own small rings)
+function sqRings(){ctx.save();ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;
+  S.sqs.forEach(q=>{const m=sqMembers(q).filter(t=>!t.hidden);if(!m.length||!m.some(t=>S.sel.troops.has(t.id)))return;let x=0,y=0;m.forEach(t=>{x+=t.x;y+=t.y});x/=m.length;y/=m.length;
+    let r=0;m.forEach(t=>{r=Math.max(r,Math.hypot(t.x-x,t.y-y)+t.r)});
+    if(r>64){m.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()});return}
+    ctx.beginPath();ctx.arc(x,y,Math.max(14,r+7),0,Math.PI*2);ctx.stroke()});
+  ctx.restore()}
 // each squad's callsign and rank over it on the map: bright when selected, faint otherwise
-function drawSqTags(){if(!S.sqm||!S.sqs||cam.z<0.55)return;const z=1/cam.z;ctx.save();ctx.font=`700 ${9*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=2.5*z;ctx.strokeStyle='rgba(0,0,0,0.7)';
+function drawSqTags(){if(!S.sqm||!S.sqs)return;sqRings();if(cam.z<0.55)return;const z=1/cam.z;ctx.save();ctx.font=`700 ${9*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=2.5*z;ctx.strokeStyle='rgba(0,0,0,0.7)';
   S.sqs.forEach(q=>{const m=sqMembers(q).filter(t=>!t.hidden);if(!m.length)return;let x=0,y=1e9;m.forEach(t=>{x+=t.x;y=Math.min(y,t.y)});x/=m.length;
     const sel=m.some(t=>S.sel.troops.has(t.id)),s=q.name.toUpperCase()+(q.rank?' '+'▲'.repeat(q.rank):'');ctx.globalAlpha=sel?0.95:0.45;ctx.fillStyle=q.rank?'#ffd27a':'#cfe9ff';ctx.strokeText(s,x,y-16*z);ctx.fillText(s,x,y-16*z)});
   ctx.restore()}
@@ -14508,7 +14542,7 @@ function draw(){
    ctx.stroke();ctx.restore()}
   (S.shoves||[]).forEach(f=>{const k=f.t/0.3;ctx.save();ctx.globalAlpha=0.5*(1-k);ctx.fillStyle=BRAWL_COLOR;ctx.beginPath();ctx.moveTo(f.x,f.y);ctx.arc(f.x,f.y,BRAWL_KB_R*(0.5+0.5*k),f.a-BRAWL_KB_ARC/2,f.a+BRAWL_KB_ARC/2);ctx.closePath();ctx.fill();ctx.restore()});
   // troops
-  S.troops.forEach(t=>{if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
+  S.troops.forEach(t=>{if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel&&!(S.sqm&&t.sq!=null)){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()} // (Squads: one ring round the squad, sqRings)
     drawUnitBody(t);
     if(t.hp<t.maxHp)hpbar(t.x,t.y-14,16,t.hp/t.maxHp);
     if(sel&&t.grp!=null){ctx.fillStyle='#bfe6ff';ctx.font='bold 9px monospace';ctx.textAlign='center';ctx.fillText(t.grp,t.x,t.y-20);ctx.textAlign='start'}
