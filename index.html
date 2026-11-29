@@ -1520,7 +1520,7 @@ const UNIT_BARRACKS={
 function raiseUnitCap(k,n){const B=UNIT_BARRACKS[k];n=Math.min(n,B.max-unitLimit(k));if(n<=0)return 0;S.capAdd[k]=(S.capAdd[k]||0)+n;spawnFreeTroops(n,k);updateBuildBar();return n}
 function barracksCard(k){const B=UNIT_BARRACKS[k],nm=FABS[k].name,pl=B.n===1?nm:nm==='Marksman'?'Marksmen':nm+'s';
   return {id:B.id,name:B.name,get desc(){return `Field ${B.n} more ${pl} at a time (up to ${B.max}), and ${B.n===1?'a free '+nm+' joins':B.n+' free '+pl+' join'} you to fill ${B.n===1?'it':'them'}.`},
-    has:()=>!fabUnlocked(k)||unitLimit(k)>=B.max,apply:()=>{raiseUnitCap(k,B.n)}}}
+    has:()=>!!(S&&S.sqm)||!fabUnlocked(k)||unitLimit(k)>=B.max,apply:()=>{raiseUnitCap(k,B.n)}}}
 const unitHave=k=>k==='troop'?squadCount():unitAlive(k);
 function squadCount(){return S.troops.filter(t=>(t.kind||'troop')==='troop').length}
 // raises the Trooper limit by up to n and sends that many Troopers out for free; returns how many it added
@@ -2223,7 +2223,7 @@ const UPGRADES={
     {id:'callDelay',name:'Priority Uplink',up:1,get desc(){return cardLv('callDelay')?`Call-downs land in ${Math.round(100-upPct('callDelay',50,0.15))}% of the time.`:'Call-downs land twice as fast.'},has:()=>S.mods.callDelayMult<1,apply:()=>{S.mods.callDelayMult=1-upPct('callDelay',50,0.15)/100}},
     {id:'callRadius',name:'Wide Payload',up:1,get desc(){return `Call-downs cover ${upPct('callRadius',40)}% more ground.`},has:()=>S.mods.callRadiusMult>1,apply:()=>{S.mods.callRadiusMult=1+upPct('callRadius',40)/100}},
     {id:'callCrate',name:'Requisition Crate',up:1,get desc(){return `${['Two','Three','Four','Five'][cardLv('callCrate')]} free call-downs, chosen at random.`},apply:()=>{msg(`Requisitioned: ${giftCall(upN('callCrate',2,1))}.`)}},
-    {id:'barracks1',name:'Barracks Expansion',get desc(){return `Field ${BARRACKS_SLOTS} more Troopers at a time (up to ${SQUAD_CAP_MAX}), and ${BARRACKS_SLOTS} free Troopers join you to fill them.`},has:()=>S.squadCap>=SQUAD_CAP_MAX,apply:()=>{raiseSquadCap(BARRACKS_SLOTS)}},
+    {id:'barracks1',name:'Barracks Expansion',get desc(){return `Field ${BARRACKS_SLOTS} more Troopers at a time (up to ${SQUAD_CAP_MAX}), and ${BARRACKS_SLOTS} free Troopers join you to fill them.`},has:()=>!!(S&&S.sqm)||S.squadCap>=SQUAD_CAP_MAX,apply:()=>{raiseSquadCap(BARRACKS_SLOTS)}},
     barracksCard('brawler'),barracksCard('grenadier'),
   ],
   Epic:[
@@ -8743,11 +8743,11 @@ function closeProdMenu(){prodMenuOpen=false}
 function unitAlive(k){return S.troops.filter(t=>(t.kind||'troop')===k&&t.hp>0&&!t.fr).length}
 function fabUnlocked(k){const f=FABS[k];if(f.disabled)return false;return dbgGod||!f.unlock||!!meta[f.unlock]}
 function fabPips(k){const f=FABS[k],st=S.fab[k],n=Math.max(0,Math.min(f.charges,st.n));return '●'.repeat(n)+'○'.repeat(f.charges-n)+(st.n<=0?` ◆${FAB_DAT[k]}`:'')+(f.cap?` · ${unitAlive(k)} / ${unitLimit(k)}`:'')}
-// Squads: how many more squads of this type there is room for (its unit limit, and the squad limit), and the button's line
+// Squads: how many more squads there is room for (the squad limit is the only limit), and the button's line
 const SQ_MAX_TOP=12, sqMax=()=>S.sqMax||SQ_MAX; // (v4: the run's squad limit: SQ_MAX to start, +1 from some Challenges, SQ_MAX_TOP at most)
-function sqRoom(k){const z=sqSizeOf(k),have=k==='troop'?squadCount():unitHave(k),lim=k==='troop'?S.squadCap:unitLimit(k);return Math.max(0,Math.min(Math.floor((lim-have)/z),sqMax()-S.sqs.length))}
+function sqRoom(k){return Math.max(0,sqMax()-S.sqs.length)} // (v4: the per-type unit limits don't apply to squads: only the squad limit does)
 function sqBtnText(k){const mine=S.sqs.filter(q=>q.kind===k).length,room=sqRoom(k),z=sqSizeOf(k);
-  return `${mine} squad${mine===1?'':'s'}`+(room?` · ◆${unitPrice(k)*z} for ${z}`:S.sqs.length>=sqMax()?` · ${sqMax()}/${sqMax()} squads`:' · at its limit')}
+  return `${mine} squad${mine===1?'':'s'}`+(room?` · ◆${unitPrice(k)*z} for ${z}`:` · ${sqMax()}/${sqMax()} squads`)}
 function unitPips(k){const n=unitHave(k),c=unitLimit(k);if(S.sqm)return sqBtnText(k);return `${n} / ${c}`+(n<c?`  ◆${unitPrice(k)}`:'')}
 function squadPips(){const n=squadCount(),c=S.squadCap;return `${n} / ${c}`+(n<c?`  ◆${SQUAD_DAT}`:'')}
 // Spend one charge of fabricator k; false (with a message) if it's empty.
@@ -8791,7 +8791,6 @@ function sqSpawn(q,n){const B=S.base,out=[],g=sqGroup(sqMembers(q));for(let i=0;
 // buying a unit buys a squad of them
 function sqBuy(k){const n=sqSizeOf(k),nm=sqKindName(k),cost=unitPrice(k)*n;
   if(S.sqs.length>=sqMax()){note(`Squad limit ${sqMax()}: reinforce the squads you have`);return}
-  if(k==='troop'?squadCount()+n>S.squadCap:unitHave(k)+n>unitLimit(k)){note(`${nm}: no room for a whole squad (${k==='troop'?squadCount():unitHave(k)}/${k==='troop'?S.squadCap:unitLimit(k)})`);return}
   if(!payDat(cost,'A squad of '+nm))return;
   const q=sqNew(k);sqSpawn(q,n);q.last=n;sndAt(S.base.x,S.base.y,()=>sfx.build());msg(`${sqTitle(q)} report for duty.`);updateBuildBar()}
 const sqNearRig=q=>sqMembers(q).some(t=>dist(t,S.base)<=UNIT_REGEN_R);
@@ -14946,15 +14945,15 @@ const CH_REWARDS={
   troops:  {label:r=>S.sqm&&sqMax()<SQ_MAX_TOP?'+1 squad limit':`${r.n} free Troopers`,ok:()=>true,
             give:r=>{if(S.sqm&&sqMax()<SQ_MAX_TOP){S.sqMax=sqMax()+1;updateBuildBar();return `room for one more squad: you can field ${S.sqMax} now`}spawnFreeTroops(r.n,'troop');return `${r.n} Troopers join you`}},
   drones:  {label:r=>`${r.n} repair drones`,ok:()=>true,give:r=>{addDrones(r.n);return `${r.n} repair drones join the swarm`}},
-  barracks:{label:()=>`Barracks module: +${BARRACKS_SLOTS} Trooper limit`,ok:()=>S.squadCap<SQUAD_CAP_MAX,
+  barracks:{label:()=>`Barracks module: +${BARRACKS_SLOTS} Trooper limit`,ok:()=>!S.sqm&&S.squadCap<SQUAD_CAP_MAX, // (not in the Squads test: unit limits don't apply there)
             give:()=>{const n=raiseSquadCap(BARRACKS_SLOTS);return `a barracks module — ${n} Troopers join you and you can field ${S.squadCap} now`}},
-  unitcap: {label:r=>`${UNIT_BARRACKS[r.u].name}: +${UNIT_BARRACKS[r.u].n} ${FABS[r.u].name} limit`,ok:r=>fabUnlocked(r.u)&&unitLimit(r.u)<UNIT_BARRACKS[r.u].max,
+  unitcap: {label:r=>`${UNIT_BARRACKS[r.u].name}: +${UNIT_BARRACKS[r.u].n} ${FABS[r.u].name} limit`,ok:r=>!S.sqm&&fabUnlocked(r.u)&&unitLimit(r.u)<UNIT_BARRACKS[r.u].max,
             give:r=>{const n=raiseUnitCap(r.u,UNIT_BARRACKS[r.u].n);return `${UNIT_BARRACKS[r.u].name} — ${n} ${n===1?FABS[r.u].name:unitPl(r.u)} join you and you can field ${unitLimit(r.u)} now`}},
   recruit: {label:r=>`${r.n} free ${r.n===1?FABS[r.u].name:unitPl(r.u)}`,ok:r=>!fabUnlocked(r.u),
             give:r=>{spawnFreeTroops(r.n,r.u);updateBuildBar();return `${r.n===1?'a':r.n} ${r.n===1?FABS[r.u].name:unitPl(r.u)} join${r.n===1?'s':''} you`}}};
 function chRollReward(val){const opts=[];const add=(w,r)=>{if(CH_REWARDS[r.k].ok(r))opts.push([w,r])};
   if(val<2){add(3,{k:'calls',n:2});add(2,{k:'troops',n:3});add(1,{k:'drones',n:2})}
-  else{add(2,{k:'calls',n:3});add(1,{k:'cache'});add(2,{k:'barracks'});
+  else{add(2,{k:'calls',n:3});add(1,{k:'cache'});add(2,{k:'barracks'});if(S.sqm&&sqMax()<SQ_MAX_TOP)add(2.5,{k:'troops',n:5}); // (Squads test: +1 squad limit stands in for the barracks rewards)
     Object.keys(UNIT_BARRACKS).filter(k=>FABS[k]&&!FABS[k].disabled).forEach(k=>add(0.6,{k:'unitcap',u:k}));
     chLocked().forEach(k=>add(0.5,{k:'recruit',u:k,n:k==='mech'?1:2}))}
   if(!opts.length)return {k:'troops',n:val<2?3:5};
