@@ -3380,8 +3380,8 @@ function reset(landing){
   S.exped=!tutorialMap&&!!(RUN&&RUN.exped);S.frScanCd=0;
   S.sqm=!tutorialMap&&!!(RUN&&RUN.sqm);S.sqs=[];S.sqSeq=0;
   addDrones(tutorialMap?TUT_DRONES:DRONE_COUNT);
-  for(let i=0;i<(pressureOn('lean')?4:SQUAD_START_N);i++){const u=mkTroop(i);S.troops.push(u);guardBastion(u)}
-  if(!pressureOn('lean'))for(let i=0;i<(tutorialMap?4:BRAWL_START_N);i++){ /* the tutorial gets a few Paladins to show the shield wall */const u=mkTroop(100+i,'brawler');S.troops.push(u);guardBastion(u)}
+  for(let i=0;i<(S.sqm?SQ_START*SQ_SIZE.troop:pressureOn('lean')?4:SQUAD_START_N);i++){const u=mkTroop(i);S.troops.push(u);guardBastion(u)}
+  if(!pressureOn('lean'))for(let i=0;i<(S.sqm?SQ_START*SQ_SIZE.brawler:tutorialMap?4:BRAWL_START_N);i++){ /* the tutorial gets a few Paladins to show the shield wall */const u=mkTroop(100+i,'brawler');S.troops.push(u);guardBastion(u)}
   if(S.exped){const u=mkTroop(300,'mech');u.fr=true;S.troops.push(u);guardBastion(u)}
   prodMenuOpen=false;
 
@@ -5642,7 +5642,7 @@ function updateShardShots(dt){
       for(const u of hitList){const r=u===B?BASE_R:(u.r||10);if(u.kind==='stabilizer'?!stabTowerHit(u,sh.x,sh.y):Math.hypot(u.x-sh.x,u.y-sh.y)>r+3)continue;
         // a Paladin holding a shield wall turns shards that come at its face
         if(gatShielded(u,{x:sh.x-sh.vx,y:sh.y-sh.vy})){spark(sh.x,sh.y,'#9fb6d0',4);if(sfxReady('block',0.08))tone(1300,0.04,'square',0.03);return false}
-        if(u.kind==='brawler'&&u.wall&&!u.dest){let da=Math.atan2(sh.y-u.y,sh.x-u.x)-u.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)<1.1){spark(sh.x,sh.y,BRAWL_COLOR,4);if(sfxReady('block',0.08))tone(1400,0.04,'square',0.03);if(hasKit(u,'warden'))wardenReflect(sh,u);return false}}
+        if(u.kind==='brawler'&&u.wall&&!u.dest){let da=Math.atan2(sh.y-u.y,sh.x-u.x)-u.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)<1.1){spark(sh.x,sh.y,BRAWL_COLOR,4);if(sfxReady('block',0.08))tone(1400,0.04,'square',0.03);if(S.sqm&&u.sq!=null)sqBlock(u,sh.dmg);if(hasKit(u,'warden'))wardenReflect(sh,u);return false}}
         u.hp-=structHit(u,u.kind?allyHit(u,sh.dmg):sh.dmg,'shot',sh.src);u.lastHitBy='enemy';hitFlash(u);spark(sh.x,sh.y,C.enemy,2);if(u===B&&sfxReady('damage',0.3))sndAt(sh.x,sh.y,()=>sfx.damage());return false}
     }
     sh.ang+=sh.spin*dt;return (sh.life-=dt)>0;
@@ -8743,7 +8743,11 @@ function closeProdMenu(){prodMenuOpen=false}
 function unitAlive(k){return S.troops.filter(t=>(t.kind||'troop')===k&&t.hp>0&&!t.fr).length}
 function fabUnlocked(k){const f=FABS[k];if(f.disabled)return false;return dbgGod||!f.unlock||!!meta[f.unlock]}
 function fabPips(k){const f=FABS[k],st=S.fab[k],n=Math.max(0,Math.min(f.charges,st.n));return '●'.repeat(n)+'○'.repeat(f.charges-n)+(st.n<=0?` ◆${FAB_DAT[k]}`:'')+(f.cap?` · ${unitAlive(k)} / ${unitLimit(k)}`:'')}
-function unitPips(k){const n=unitHave(k),c=unitLimit(k);if(S.sqm){const z=sqSizeOf(k);return `${n} / ${c}`+(n+z<=c&&S.sqs.length<SQ_MAX?`  ◆${unitPrice(k)*z} ×${z}`:'')}return `${n} / ${c}`+(n<c?`  ◆${unitPrice(k)}`:'')}
+// Squads: how many more squads of this type there is room for (its unit limit, and the squad limit), and the button's line
+function sqRoom(k){const z=sqSizeOf(k),have=k==='troop'?squadCount():unitHave(k),lim=k==='troop'?S.squadCap:unitLimit(k);return Math.max(0,Math.min(Math.floor((lim-have)/z),SQ_MAX-S.sqs.length))}
+function sqBtnText(k){const mine=S.sqs.filter(q=>q.kind===k).length,room=sqRoom(k),z=sqSizeOf(k);
+  return `${mine} squad${mine===1?'':'s'}`+(room?` · ◆${unitPrice(k)*z} for ${z}`:S.sqs.length>=SQ_MAX?` · ${SQ_MAX}/${SQ_MAX} squads`:' · at its limit')}
+function unitPips(k){const n=unitHave(k),c=unitLimit(k);if(S.sqm)return sqBtnText(k);return `${n} / ${c}`+(n<c?`  ◆${unitPrice(k)}`:'')}
 function squadPips(){const n=squadCount(),c=S.squadCap;return `${n} / ${c}`+(n<c?`  ◆${SQUAD_DAT}`:'')}
 // Spend one charge of fabricator k; false (with a message) if it's empty.
 function useFab(k){
@@ -8757,17 +8761,19 @@ function updateFabs(dt){} // v4: no timed refills (see FAB_DAT)
 const unitFoldKeys=()=>[...document.querySelectorAll('#fold_units button[data-unit]')].map(b=>b.dataset.unit).filter(fabUnlocked);
 // ---------- v4: Squads (a test, set in Settings, read when a run starts) ----------
 // Your units fight as named squads instead of on their own. A squad is a locked group of one unit type (SQ_SIZE of
-// them): selecting any member selects them all, so it is ordered as one. At most SQ_MAX squads. Buying a unit buys a
-// whole squad. A squad earns experience from the damage it deals and is promoted (SQ_RANK): each rank is +10%
+// them): selecting any member selects them all, so it is ordered as one. At most SQ_MAX squads; a run starts with SQ_START full squads each of Troopers and Paladins. Buying a unit buys a
+// whole squad. A squad earns experience from the damage it deals (Paladins also from what they block and soak up) and is promoted (SQ_RANK): each rank is +10%
 // damage and +12% health for every member. A squad that has lost members can be reinforced for Dat while one of them
 // is inside the Rig's heal ring, and keeps its rank; a squad with nobody left is gone, rank and all. Free units (stop
-// bonuses, drop pods, barracks cards) fill a squad that is short before they form a new one.
+// bonuses, drop pods, barracks cards) fill a squad that is short; if none is, they join the smallest squad of their type
+// and make it one bigger (up to SQ_OVER over its size), and only then form a new squad.
 // (The code's older "squad" names — squadCount, S.squadCap — are the Trooper limit; these are sq / SQ.)
 const SQM_KEY='datascraper_squads';let SQM_ON=false;try{SQM_ON=localStorage.getItem(SQM_KEY)==='1'}catch(e){}
 function setSqmOn(on){SQM_ON=!!on;try{localStorage.setItem(SQM_KEY,SQM_ON?'1':'0')}catch(e){}paintSqmBtn()}
 function paintSqmBtn(){const b=document.getElementById('sqmToggleBtn');if(b)b.textContent=`[Test] Squads: ${SQM_ON?'On':'Off'} — units fight as named squads that earn ranks, can be reinforced at the Rig, and are lost for good when wiped out (new runs)`}
 document.getElementById('sqmToggleBtn').onclick=()=>setSqmOn(!SQM_ON);paintSqmBtn();
-const SQ_SIZE={troop:3,brawler:4,grenadier:2,rocket:2,marksman:2,mech:1,artillery:1}, SQ_MAX=6, SQ_XP=[0,10,30,70], SQ_RANK=['Green','Seasoned','Veteran','Elite'], SQ_DMG=0.1, SQ_HP=0.12, SQ_REINF=0.75;
+const SQ_SIZE={troop:4,brawler:5,grenadier:2,rocket:2,marksman:2,mech:1,artillery:1}, SQ_MAX=8, SQ_START=2, SQ_OVER=2, // (SQ_START: Trooper and Paladin squads a run starts with, each full size; SQ_OVER: how far a free unit can take a squad over its size)
+   SQ_XP=[0,10,30,70], SQ_RANK=['Green','Seasoned','Veteran','Elite'], SQ_DMG=0.1, SQ_HP=0.12, SQ_REINF=0.75;
 const SQ_NAMES=['Ash','Brine','Cinder','Dusk','Ember','Flint','Gale','Hollow','Iron','Jackal','Kite','Lantern','Mica','Nettle','Onyx','Pike'];
 const sqKindName=k=>k==='troop'?'Troopers':k==='brawler'?'Paladins':k==='marksman'?'Marksmen':k==='mech'?'Mech':k==='artillery'?'Artillery':(FABS[k]?FABS[k].name:'Unit')+'s';
 const sqTitle=q=>`${q.name} ${sqKindName(q.kind)}`;
@@ -8798,15 +8804,25 @@ function sqSelect(id,look,add){const q=S.sqs.find(x=>x.id===id);if(!q)return;con
 // point (damage to a nest counts half; overkill counts nothing). damageEnemy credits the unit that struck, and a
 // shell credits the squad that fired it (S._sqCred while it bursts).
 const SQ_XP_DMG=35;
-function sqCredit(id,dealt,e){const q=S.sqs&&S.sqs.find(x=>x.id===id);if(!q)return;
-  q.xp+=dealt/SQ_XP_DMG*(e.kind==='nest'?0.5:1);
+// Troopers do most of the shooting, so their damage counts for less (SQ_XP_K). Paladins earn theirs by holding the
+// line: a shot one blocks with its shield counts in full, and the damage one soaks up counts SQ_XP_SOAK of it (sqBlock).
+const SQ_XP_K={troop:0.6}, SQ_XP_SOAK=0.5;
+function sqCredit(id,dealt,e){const q=S.sqs&&S.sqs.find(x=>x.id===id);if(!q)return;sqGain(q,dealt/SQ_XP_DMG*(e.kind==='nest'?0.5:1)*(SQ_XP_K[q.kind]||1))}
+function sqBlock(u,amt){const q=sqOf(u);if(q&&amt>0)sqGain(q,amt/SQ_XP_DMG)}
+function sqGain(q,pts){q.xp+=pts;
   while(q.rank<SQ_XP.length-1&&q.xp>=SQ_XP[q.rank+1]){q.rank++;const m=sqMembers(q);m.forEach(t=>{sqFit(t,q);burst(t.x,t.y,'#ffd27a',12,110,0.5)});
     banner(`${sqTitle(q)} promoted: ${SQ_RANK[q.rank]}.`,'success');tone(523,0.12,'triangle',0.06);tone(659,0.12,'triangle',0.06,0.12);tone(784,0.3,'triangle',0.06,0.24)}}
 function sqTick(dt){if(!S.sqm)return;
   S.troops.forEach(t=>{if(t.sq!=null&&t.sqR==null){const q=sqOf(t);if(q)t.sqR=q.rank;else t.sq=null}}); // (carried from the last stop: its health already has its rank in it)
-  // loose units (the starting ones, free gifts) join a squad of their kind that is short, or form a new one
-  S.troops.forEach(u=>{if(u.sq!=null||u.hp<=0||u.fr)return;const k=u.kind||'troop';
-    let q=S.sqs.find(x=>x.kind===k&&sqMembers(x).length<x.size);if(!q)q=sqNew(k);sqJoin(u,q);q.last=sqMembers(q).length});
+  // loose units (the starting ones, free gifts), type by type: they fill squads that are short; then enough of them
+  // to make whole squads do; a few left over make existing squads one bigger each (up to SQ_OVER over their size);
+  // and only if there is no squad of the type to join do they start a short one
+  {const loose=new Map();S.troops.forEach(u=>{if(u.sq!=null||u.hp<=0||u.fr)return;const k=u.kind||'troop';if(!loose.has(k))loose.set(k,[]);loose.get(k).push(u)});
+   loose.forEach((us,k)=>{const z=sqSizeOf(k),put=(u,q)=>{sqJoin(u,q);q.last=sqMembers(q).length};
+     S.sqs.filter(x=>x.kind===k).forEach(q=>{while(us.length&&sqMembers(q).length<q.size)put(us.shift(),q)});
+     while(us.length>=z){const q=sqNew(k);for(let i=0;i<z;i++)put(us.shift(),q)}
+     while(us.length){const grow=S.sqs.filter(x=>x.kind===k&&x.size<z+SQ_OVER).sort((a,b)=>a.size-b.size)[0];if(!grow)break;grow.size++;put(us.shift(),grow)}
+     if(us.length){const q=sqNew(k);while(us.length)put(us.shift(),q)}})}
   // losses, and squads with nobody left
   S.sqs=S.sqs.filter(q=>{const n=sqMembers(q).length;
     if(n<q.last&&n>0)note(`${sqTitle(q)}: ${n} of ${q.size} left`);
@@ -9063,7 +9079,8 @@ function updateBuildBar(){
   document.querySelectorAll('#buildBar button[data-unit]').forEach(b=>{
     const k=b.dataset.unit;
     b._hd=!fabUnlocked(k);
-    if(k==='troop'){b._ds=squadCount()>=S.squadCap;b.classList.toggle('dry',S.dat<SQUAD_DAT);document.getElementById('cf_'+k)._tc=squadPips();return}
+    if(k==='troop'&&!S.sqm){b._ds=squadCount()>=S.squadCap;b.classList.toggle('dry',S.dat<SQUAD_DAT);document.getElementById('cf_'+k)._tc=squadPips();return}
+    if(isSquadLike(k)&&S.sqm){b._ds=!sqRoom(k);b.classList.toggle('dry',S.dat<unitPrice(k)*sqSizeOf(k));document.getElementById('cf_'+k)._tc=unitPips(k);return}
     if(isSquadLike(k)){b._ds=unitHave(k)>=unitLimit(k);b.classList.toggle('dry',S.dat<unitPrice(k));document.getElementById('cf_'+k)._tc=unitPips(k);return}
     b._ds=false;b.classList.toggle('dry',S.fab[k].n<=0);
     document.getElementById('cf_'+k)._tc=fabPips(k);
@@ -9085,7 +9102,7 @@ function updateBuildBar(){
    fb.classList.toggle('busy',['turret','podturret','wall','relay'].includes(buildMode));
    const nb=['turret','podturret','relay'].filter(k=>fabUnlocked(k)).reduce((t,k)=>t+S.fab[k].n,0);
    document.getElementById('cFoldBuild')._tc=`${nb} ready`;
-   document.getElementById('cFoldUnits')._tc=`▲ ${squadCount()}/${S.squadCap}`
+   document.getElementById('cFoldUnits')._tc=S.sqm?`${S.sqs.length}/${SQ_MAX} squads`:`▲ ${squadCount()}/${S.squadCap}`
    if(buildFolder)alignFolder(document.getElementById('fold_'+buildFolder),buildFolder==='build'?fb:fu);
    if(callMenuOpen)alignFolder(document.getElementById('callBar'),document.getElementById('bCall'))}
   {const lb=document.getElementById('bLance');if(lb){lb.hidden=!S.mods.lanceGraft;if(S.mods.lanceGraft){const B=S.base,rest=Math.max(0,(B.lanceRest||0)-S.t),cd=Math.max(0,(S.lanceReady||0)-S.t);
@@ -9747,7 +9764,7 @@ function manWall(L,units){
 // damage an enemy deals to one of your units: less if it's manning a standing wall
 // v4: a Breaker brawls in the thick of the crowd, so it takes only BREAKER_TAKE of every hit (about 4.5x as tough)
 const BREAKER_TAKE=0.22;
-function allyHit(t,d,src){return choirLinkShare(t,allyHit0(t,d,src))}
+function allyHit(t,d,src){const r=choirLinkShare(t,allyHit0(t,d,src));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
 function allyHit0(t,d,src){if(t.kind==='mech'&&hasKit(t,'breaker'))d*=BREAKER_TAKE;if(src&&gatShielded(t,src)){d*=GAT_SHIELD_MELEE;if(sfxReady('gatBlock',0.1))tone(1100,0.04,'square',0.025);spark(t.x+Math.cos(t.ang)*12,t.y+Math.sin(t.ang)*12,'#9fb6d0',3)}
   if(!(t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning)))return d;return d*(1-MAN_DMG_RED)*(hasKit(t,'lmg')&&t.manning.type==='heavy'?0.5:1)}
 // ---- the Rig & Stabilizer kit (reward cards): Heavy Armour, Point Defence, Deflector, Rift Shielding ----
