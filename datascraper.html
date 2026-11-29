@@ -10682,10 +10682,45 @@ function rebuildWallGrid(){
   (S.wallLines||[]).forEach(L=>L.slats.forEach(sl=>{if(sl.dead)return;const r=sl.half+(L.thick||WALL_THICK);
     for(let gx=Math.floor((sl.x-r)/WALL_GRID);gx<=Math.floor((sl.x+r)/WALL_GRID);gx++)for(let gy=Math.floor((sl.y-r)/WALL_GRID);gy<=Math.floor((sl.y+r)/WALL_GRID);gy++){const k=key(gx,gy);if(!g.has(k))g.set(k,[]);g.get(k).push(sl)}}));
 }
+// ---------- v4: reading a defence ----------
+// 1. Damage states: a slat under WALL_WORN of its health glows amber along its length, under WALL_FAIL red and
+//    pulsing (drawWallWear, over the wall sprites and their own crack art).
+// 2. A marker: a wall with a failing slat that has been hit in the last WALL_MARK_T seconds gets a red "!" over its
+//    weakest slat, pinned to the edge of the screen when the wall is out of view.
+// 3. A callout: when a slat falls (wallDown) a banner and an alarm say so (at most one every WALL_CALL_GAP seconds),
+//    and a "WALL DOWN" marker stands on the gap for WALL_DOWN_T seconds, pinned to the screen edge like the other.
+const WALL_WORN=0.65, WALL_FAIL=0.35, WALL_MARK_T=4, WALL_CALL_GAP=6, WALL_DOWN_T=6;
+function wallDown(w){const L=w.line;if(!L||L.trench||!S.enemies.some(e=>e.hp>0&&e.kind!=='nest'&&dist(e,w)<260))return; // (only when something is there to come through)
+  const F=S.wallFx||(S.wallFx=[]),near=F.find(f=>dist(f,w)<60);if(near){near.t=S.t;near.n++}else F.push({x:w.x,y:w.y,t:S.t,n:1});
+  if(S.t-(S.wallCallT??-99)>=WALL_CALL_GAP){S.wallCallT=S.t;banner('A wall section is down: enemies can get through.','danger');tone(520,0.12,'square',0.06);tone(390,0.12,'square',0.06,0.14);tone(520,0.12,'square',0.06,0.28);tone(390,0.2,'square',0.06,0.42)}}
+function drawWallWear(){const lines=S.wallLines;if(!lines||!lines.length)return;const worn=[],fail=[];
+  lines.forEach(L=>{if(L.trench||L.type==='shield'||L.raiseT0==null&&!L.crater&&!L.relayRing)return;const c=Math.cos(L.ang),sn=Math.sin(L.ang);
+    L.slats.forEach(sl=>{if(sl.dead||sl.up<1||!sl.maxHp)return;const f=sl.hp/sl.maxHp;if(f>=WALL_WORN)return;const h=sl.half*0.92;(f<WALL_FAIL?fail:worn).push(sl.x-c*h,sl.y-sn*h,sl.x+c*h,sl.y+sn*h)})});
+  if(!worn.length&&!fail.length)return;ctx.save();ctx.lineCap='butt';ctx.lineWidth=WALL_THICK*0.5;
+  const run=(a,col,al)=>{if(!a.length)return;ctx.strokeStyle=col;ctx.globalAlpha=al;ctx.beginPath();for(let i=0;i<a.length;i+=4){ctx.moveTo(a[i],a[i+1]);ctx.lineTo(a[i+2],a[i+3])}ctx.stroke()};
+  run(worn,'#f2b63c',0.4);run(fail,'#ff4a3d',0.5+0.3*Math.sin(S.t*8));ctx.restore()}
+// a marker in screen-constant size at (x,y), pinned inside the view when that's off screen (with a small arrow toward it)
+function wallMark(x,y,x0,y0,x1,y1,col,label,pulse){const z=1/cam.z,mL=Math.min(270,innerWidth*0.3)*z,mR=70*z,mT=95*z,mB=135*z, // (kept clear of the build bar, the top bar and the bottom edge)
+    cx=Math.max(x0+mL,Math.min(x1-mR,x)),cy=Math.max(y0+mT,Math.min(y1-mB,y)),off=cx!==x||cy!==y,py=off?cy:cy-26*z;
+  ctx.save();ctx.translate(cx,py);ctx.scale(z,z);const k=1+0.12*Math.sin(S.t*9)*pulse;
+  ctx.fillStyle='rgba(10,6,6,0.85)';ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-11*k);ctx.lineTo(11*k,0);ctx.lineTo(0,11*k);ctx.lineTo(-11*k,0);ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle=col;ctx.font=`700 13px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('!',0,1);
+  if(label){ctx.font=`700 10px ${css('--mono')}`;ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,0.8)';ctx.strokeText(label,0,-20);ctx.fillText(label,0,-20)}
+  if(off){const a=Math.atan2(y-cy,x-cx);ctx.rotate(a);ctx.beginPath();ctx.moveTo(22,0);ctx.lineTo(15,-5);ctx.lineTo(15,5);ctx.closePath();ctx.fill()}
+  ctx.restore()}
+function drawWallAlerts(x0,y0,x1,y1){const lines=S.wallLines||[];
+  // sections close to breaking
+  lines.forEach(L=>{if(L.trench||L.type==='shield')return;let worst=null,wf=WALL_FAIL,hit=false;
+    L.slats.forEach(sl=>{if(sl.dead||sl.up<1||!sl.maxHp)return;const f=sl.hp/sl.maxHp;if(f<WALL_FAIL&&S.t-(sl.hitT??-99)<WALL_MARK_T)hit=true;if(f<wf){wf=f;worst=sl}});
+    if(worst&&hit)wallMark(worst.x,worst.y,x0,y0,x1,y1,'#ff4a3d','',1)});
+  // gaps
+  if(S.wallFx&&S.wallFx.length){S.wallFx=S.wallFx.filter(f=>S.t-f.t<WALL_DOWN_T);
+    S.wallFx.forEach(f=>{const a=(S.t*1.4)%1,z=1/cam.z;ctx.save();ctx.strokeStyle='#ff4a3d';ctx.lineWidth=2*z;ctx.globalAlpha=0.9*(1-a);ctx.beginPath();ctx.arc(f.x,f.y,14+a*30,0,Math.PI*2);ctx.stroke();ctx.restore();
+      wallMark(f.x,f.y,x0,y0,x1,y1,'#ff4a3d','WALL DOWN',1)})}}
 function damageWall(w,dmg){w.hitT=S.t;const L=w.line;if(L&&L.trench)return;
   dmg/=wallBrace(L); // Reinforced Slats: only while manned, and in step with how full the wall is
   if(L&&L.type==='shield'){if(w.downT>0)return;w.hp-=dmg;hitFlash(w);if(w.hp<=0){w.hp=0;w.downT=SHIELD_DOWN_T;burst(w.x,w.y,C.ally,6,80,0.3);if(sfxReady('paneDown',0.2))tone(320,0.25,'sawtooth',0.035,0,90)}return}
-  w.hp-=dmg;hitFlash(w);if(w.hp<=0&&!w.dead){w.dead=true;S.wallDirty=true;burst(w.x,w.y,L&&L.type==='glass'?'#a86af0':'#8d9aa8',6,90,0.35)}}
+  w.hp-=dmg;hitFlash(w);if(w.hp<=0&&!w.dead){w.dead=true;S.wallDirty=true;burst(w.x,w.y,L&&L.type==='glass'?'#a86af0':'#8d9aa8',6,90,0.35);wallDown(w)}}
 // Two walls touching only at a shared corner (with the other two cells at that corner empty) should
 // seal that corner like a solid wall — otherwise enemies squeeze through the diagonal gap between them.
 function cornerSealed(x,y){
@@ -14272,7 +14307,7 @@ function draw(){
   // walls
   drawManHover();
   drawLanceScars();
-  drawWallLines();drawBracedWalls();
+  drawWallLines();drawWallWear();drawBracedWalls();
   drawThralls();drawMawFx();drawChoirFx();
   S.walls.forEach(w=>{
     if(!w.built){
@@ -14478,6 +14513,7 @@ function draw(){
   // fog
   if(!debugNoFog){blurFogged(vw,vh,shkx,shky);ctx.imageSmoothingEnabled=true;ctx.drawImage(dimSoftC,0,0,W,H)}
   drawExit();
+  drawWallAlerts(x0,y0,x1,y1);
   drawSubs();
   drawRegrowMarks();
   // energy pulses through the crack network (only where something can see) and bearing beams
