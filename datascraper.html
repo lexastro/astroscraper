@@ -8816,7 +8816,7 @@ function sqTick(dt){if(!S.sqm)return;
   // a squad is selected whole
   if(S.sel.troops.size){const pick=new Set();S.troops.forEach(t=>{if(t.sq!=null&&S.sel.troops.has(t.id))pick.add(t.sq)});
     if(pick.size)S.troops.forEach(t=>{if(t.hp>0&&pick.has(t.sq))S.sel.troops.add(t.id)})}
-  sqCohere()}
+  sqCohere(dt)}
 // The squad bar: a row of cards along the bottom of the screen, one per squad (as in a Total War battle). A card shows
 // the unit type's icon and colour, the callsign, a pip per member (dark when lost), the squad's health, its rank
 // chevrons and experience, and small icons for what it has going right now (sqStatus: overclocked, manning a wall,
@@ -8872,12 +8872,24 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
     el.innerHTML=gs.map(g=>{const rs=rows.filter(r=>r.g===g);return `<div class="sqGrp"><div class="sqGL${rs.every(r=>r.sel)?' sel':''}" data-g="${g}" title="Group ${g}: click to select it, or press ${g}">GROUP ${g}</div><div class="sqGC">${rs.map(card).join('')}</div></div>`}).join('')+rows.filter(r=>r.g==null).map(card).join('')}
   const h=el.offsetHeight+10;if(el._h!==h){el._h=h;document.body.style.setProperty('--sqBarH',h+'px')}}
 // A squad stays together. Its members' places are set as one tight cluster (SQ_SLOTS, about 16 apart): round the
-// Rig or whatever they guard, when following the Rig, and at the end of a plain move order (the squad's ordered spots are
+// Rig or whatever they guard, when following the Rig, and, when nothing is remembered (sqRemember), at the end of a plain move order (the squad's ordered spots are
 // pulled in round their middle; Paladins holding a shield wall stand in a row across it instead). Units manning a
 // wall keep their places on it.
 const SQ_SEP=48;
 const SQ_SLOTS={1:[[0,0]],2:[[-8,0],[8,0]],3:[[-9,6],[9,6],[0,-9]],4:[[-8,-8],[8,-8],[-8,8],[8,8]]};
-function sqCohere(){S.sqs.forEach(q=>{const m=sqMembers(q);if(m.length<2)return;const sl=SQ_SLOTS[Math.min(4,m.length)],slot=i=>sl[i%sl.length];
+// A squad remembers how it was standing. Whenever all its members have been still for a moment (and none is chasing a
+// target), each one's place relative to the squad's middle is noted (t.sqOff). A plain move order then sets them down
+// the same way round the new spot, so a squad spread into a line stays a line and a tight one stays tight. A squad
+// with nothing remembered yet falls back to the tight cluster (or a row, for Paladins holding a shield wall).
+const SQ_MEM_STILL=0.4, SQ_MEM_MAX=200;
+function sqRemember(dt){S.sqs.forEach(q=>{const m=sqMembers(q);
+    m.forEach(t=>{const mv=Math.hypot(t.x-(t._sx??t.x),t.y-(t._sy??t.y));t._sx=t.x;t._sy=t.y;t._still=mv<0.2?(t._still||0)+dt:0});
+    if(m.length<2||!m.every(t=>t._still>SQ_MEM_STILL&&t.state!=='attack'&&t.state!=='move'))return;
+    let cx=0,cy=0;m.forEach(t=>{cx+=t.x;cy+=t.y});cx/=m.length;cy/=m.length;m.forEach(t=>{t.sqOff={x:t.x-cx,y:t.y-cy}})})}
+// the remembered places of these members, centred on their own middle and pulled in if they're spread too wide
+function sqMemOff(ms){let cx=0,cy=0;ms.forEach(t=>{cx+=t.sqOff.x;cy+=t.sqOff.y});cx/=ms.length;cy/=ms.length;
+  const o=ms.map(t=>({x:t.sqOff.x-cx,y:t.sqOff.y-cy})),r=Math.max(...o.map(v=>Math.hypot(v.x,v.y))),k=r>SQ_MEM_MAX?SQ_MEM_MAX/r:1;return o.map(v=>({x:v.x*k,y:v.y*k}))}
+function sqCohere(dt){sqRemember(dt||0);S.sqs.forEach(q=>{const m=sqMembers(q);if(m.length<2)return;const sl=SQ_SLOTS[Math.min(4,m.length)],slot=i=>sl[i%sl.length];
     // guarding: one arc of the guard ring for the whole squad (round the Rig each squad has its own bearing)
     const gs=m.filter(t=>t.state==='guard'&&t.guard&&!t.manning);
     if(gs.length>1){const g=gs[0].guard;if(q.gRef!==g){q.gRef=g;q.gA=g===S.base?q.id*2.399:gs[0].guardAng}
@@ -8895,7 +8907,8 @@ function sqCohere(){S.sqs.forEach(q=>{const m=sqMembers(q);if(m.length<2)return;
         if(d>=SQ_SEP)continue;if(d<0.5){const an=(i*2.399+j)%6.283;dx=Math.cos(an);dy=Math.sin(an);d=1}const k=(SQ_SEP-d)/2/d;a.cx-=dx*k;a.cy-=dy*k;b.cx+=dx*k;b.cy+=dy*k;moved=true}if(!moved)break}
     fresh.forEach(f=>{if(terrainAt(f.cx,f.cy)===2){const q=nearestPlain(f.cx,f.cy);f.cx=q.x;f.cy=q.y}})}
   fresh.forEach(({q,ms,cx,cy})=>{const sl=SQ_SLOTS[Math.min(4,ms.length)],row=q.kind==='brawler'&&ms[0].wall&&ms[0].wallAng!=null,wa=row?ms[0].wallAng:0;
-    ms.forEach((t,i)=>{let ox,oy;if(row){const k=(i-(ms.length-1)/2)*15;ox=-Math.sin(wa)*k;oy=Math.cos(wa)*k}else{const o=sl[i%sl.length];ox=o[0];oy=o[1]}
+    const mem=ms.length>1&&ms.length===sqMembers(q).length&&ms.every(t=>t.sqOff)?sqMemOff(ms):null; // how they were standing
+    ms.forEach((t,i)=>{let ox,oy;if(mem){ox=mem[i].x;oy=mem[i].y}else if(row){const k=(i-(ms.length-1)/2)*15;ox=-Math.sin(wa)*k;oy=Math.cos(wa)*k}else{const o=sl[i%sl.length];ox=o[0];oy=o[1]}
       let x=cx+ox,y=cy+oy;if(terrainAt(x,y)===2){x=cx;y=cy}if(terrainAt(x,y)!==2){t.dest.x=x;t.dest.y=y}t.dest._sq=true})})}
 // A dragged formation is obeyed as drawn, but its places are dealt out so each squad stands together: within each
 // unit type the places are taken in order along the line, squad by squad (the squads in the order they already
