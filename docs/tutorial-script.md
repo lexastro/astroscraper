@@ -274,7 +274,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** Next button
 
-**Scripted here:** Moves the Rig and Troopers to a corridor in the Dense Field, clears enemies within 1,400, places a wreck about 780 out, and tops up Relays.
+**Scripted here:** Moves the Rig, every unit and the drones to a corridor in the Dense Field at least 1,700 from the first lesson, clears their old orders so they stay, clears enemies within 1,400, places a wreck about 780 out, and tops up Relays.
 
 ### 30. Every unit runs a cable
 
@@ -302,7 +302,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 33. Chain them out
 
-**On screen:** Launch another Relay from the first, then send your Troopers onto the wreck to **salvage** it.
+**On screen:** Launch another Relay from the first, then send your Troopers onto the wreck to **salvage** it. A wreck pays **Dat**, a **restock** of everything you build, or **repair drones**. Every map hides more worth finding: other wrecks, **stranded squads** that join you, and **derelict rigs** that drill for you.
 
 **Vesper says:** "Chain another Relay out, then send them on to the wreck."
 
@@ -361,6 +361,8 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 - **Tap the seam:** the seam opens when the step does.
 - **Bank or overdrill waits for you.** It no longer banks itself, and no waves come while it is up.
 - **The collapsing vein** has 45 seconds plus travel time on its clock (it was 22), and the step tells you to move closer to see its hotspots.
+- **Into the Dense Field** is set at least 1,700 from the first lesson's ground, and your units come with the Rig and stay there. They used to walk back to the wall they were manning.
+- **Chain them out** now says what wrecks pay and that maps hide more to find: other wrecks, stranded squads and derelict rigs.
 - **Drain it** now reads "Set up your defenses and drain it."
 - **The tutorial card shows over the card-pick screen.**
 - Vesper's battle lines are muted outside Hold the line, Bank or overdrill, Drain it and Guard your lines.
