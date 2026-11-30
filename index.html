@@ -282,6 +282,10 @@ body:has(#tutPanel:not([hidden])) #rewardOverlay{justify-content:flex-start;padd
   width:min(440px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--accent);border-radius:6px;
   padding:10px 14px 12px;font-size:13px;line-height:1.5;color:var(--fg);box-shadow:0 4px 18px rgba(0,0,0,.5)}
 .tutPanel[hidden]{display:none}
+.tutUiMark{position:fixed;z-index:22;pointer-events:none;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;color:#6ff0ff;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.08em;text-shadow:0 0 6px rgba(0,0,0,.9),0 0 2px #000;animation:tutBob .9s ease-in-out infinite}
+.tutUiMark[hidden]{display:none}.tutUiMark span{transform:translateY(-100%);position:absolute;top:0;white-space:nowrap;padding:1px 6px;border:1px solid #6ff0ff;border-radius:3px;background:rgba(8,20,26,.9)}
+.tutUiMark i{display:block;width:2px;background:#6ff0ff;box-shadow:0 0 6px #6ff0ff;position:relative}.tutUiMark i::after{content:'';position:absolute;left:-4px;bottom:-2px;border:5px solid transparent;border-top:7px solid #6ff0ff;border-bottom:0}
+@keyframes tutBob{0%,100%{opacity:1}50%{opacity:.55}}
 .tutPanel.low{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}
 .tutMedals{display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 6px}
 .tutMedal{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);white-space:nowrap;margin-right:6px}
@@ -991,6 +995,8 @@ async function run(d){
   <div class="tutMedals" id="tutMedals"></div>
   <div class="tutBtns"><button id="tutSkipStep" class="tutLink">Skip this step</button><button id="tutAlt" class="secondary" hidden></button><button id="tutNext" hidden>Next</button></div>
 </div>
+<!-- a tutorial step pointing at something in the HUD (tutUiTick) -->
+<div class="tutUiMark" id="tutUiMark" hidden><span></span><i></i></div>
 
 <div class="overlay" id="overlay" hidden>
   <h1 id="ovTitle"></h1><p id="ovText"></p><div class="runStats" id="ovStats" hidden></div><button id="ovBtn">Return to Base</button>
@@ -5054,6 +5060,10 @@ function tutSwarmOf(es){es.forEach(e=>{e.tutSw=true;e.dmg*=TUT_SW_DMG});tutorial
 const tutCalls=()=>Object.values(S.calls).reduce((a,n)=>a+(n||0),0);
 // the reward grades on the lesson vein's meter, lowest to highest
 const tutGrades=()=>{try{return [...new Set(veinLadder(tutVein()).map(tierName))].join(' → ')}catch(e){return 'low to high'}};
+// where the open seam sits on the drill meter, in screen pixels (top edge of the meter's strip)
+function tutSeamSpot(){const v=tutVein(),m=v&&v.meter;if(!m||!m.seam)return null;const cv=document.getElementById('dmCanvas');if(!cv||!cv.offsetParent)return null;
+  const r=cv.getBoundingClientRect(),vw=meterView(m),f=(m.anchor+m.seam.x*ZOOM_HALF-(vw.c-vw.h))/(2*vw.h);if(!(r.width>0))return null;const box=(cv.closest('.dmBody')||cv).parentElement.getBoundingClientRect();return {x:r.left+Math.max(0,Math.min(1,f))*r.width,y:r.top-1,top:box.top-6,label:'SEAM'}}
+function tutUiTick(st){const el=document.getElementById('tutUiMark');if(!el)return;const q=st&&st.ui&&tutorial&&!tutorial.over?st.ui():null;el._hd=!q;if(q){const top=q.top??q.y;el.style.left=q.x+'px';el.style.top=top+'px';el.children[1].style.height=Math.max(0,q.y-top)+'px';el.firstChild._tc=q.label||''}} // (the label sits at top, a stem runs down to the point)
 const tutPct=v=>v&&v.richness?Math.min(100,Math.floor(100*v.drillProg/v.richness)):0;
 // Builds a lesson's map over the one reset() just rolled: everything is rock but what the level opens up (disks
 // [x,y,r] and corridors [x0,y0,x1,y1,half-width in cells]), then its own rocks and mud; its veins and nothing else.
@@ -5119,13 +5129,23 @@ const TUT_LEVELS=[
     text:()=>`The drill is running. Your three Stabilizers make the <b>steering pad</b> beside the meter. <b>Drag the gold weight</b> to move the needle and keep it on a good band.`,
     vox:"Your Stabilizers make a steering pad. Drag the gold weight to keep the needle on a good band.",
     done:()=>{const v=tutVein();return veinStabs(v).some(st=>(st.strain||0)>0.35)||v.done||!!(v.meter&&v.meter.over)}},
+   {title:'More from every vein',
+    enter:()=>{const v=tutVein(),m=v.meter;if(m&&!m.seam&&!m.seamDone)m.seamAt=Math.min(m.seamAt??1,v.drillProg/v.richness+0.04)}, // (the lesson's seam opens now, not whenever it rolled)
+    text:()=>`There are a couple of ways to squeeze more rewards out of any vein you mine: <b>tapping a seam</b> while you drill, and <b>overdrilling</b> once the vein is tapped. Watch the meter: a seam is about to open.`,
+    vox:"There are a couple of ways to squeeze more out of any vein. Tapping a seam, and overdrilling. Watch the meter, a seam's about to open.",
+    done:()=>{const m=tutVein().meter;return !m||!!m.seam||!!m.seamDone||!!m.over}},
+   {title:'Tap the seam',
+    text:()=>{const m=tutVein().meter,sm=m&&m.seam;return `A <b>seam</b> has opened: the cyan pocket on the meter, marked. Drag the weight to steer the needle into it and <b>hold it there for ${SEAM_HOLD} seconds</b> for a <b>second reward</b> from this vein. Keep off the red sliver inside it.`+(sm?` <b>${Math.round(100*sm.hold/SEAM_HOLD)}%</b> held.`:'')},
+    vox:"There's the seam. Steer into it and hold for eight seconds for a second reward. Keep off the red sliver.",
+    ui:()=>tutSeamSpot(),
+    done:()=>{const m=tutVein().meter;return !m||!!m.seamDone||!!m.over||tutVein().done}},
    {title:'Ride it out',
     text:()=>`Keep the needle on good bands until the vein is tapped. It's quiet out here, so take your time. <b>${tutPct(tutVein())}%</b> drilled.`,
     done:()=>{const v=tutVein();return v.done||!!(v.meter&&v.meter.over)}},
-   {title:'Bank it',
-    text:()=>`Vein tapped! Press <kbd>F</kbd> to <b>bank</b> it. (<kbd>O</kbd> would <b>overdrill</b> for a second reward, at the risk of losing it all. Not today.)`,
-    vox:"Vein tapped. Press F to bank it.",
-    done:()=>tutVein().done},
+   {title:'Bank or overdrill',
+    text:()=>`Vein tapped! Press <kbd>F</kbd> to <b>bank</b> it. Or press <kbd>O</kbd> to <b>overdrill</b>: the drill keeps going for one more reward, but the needle runs wild and if it ruptures the vein you lose everything from it. Your call.`,
+    vox:"Vein tapped. F banks it. O overdrills for one more reward, but if it ruptures you lose the lot. Your call.",
+    done:()=>tutVein().done||!veinAlive(tutVein())},
    {title:'Pick a card',
     text:()=>`Every drained vein pays an upgrade <b>card</b> for the rest of the run. Pick one, or sell it for <span class="dat">Dat</span>.`,
     done:()=>!S.rewardChoice&&!(S.rewardQueue&&S.rewardQueue.length)},
@@ -5363,7 +5383,7 @@ function startTutLevel(id){
 function startTutorial(){startTutLevel(tutLast||TUT_LEVELS[0].id)} // (the pause menu's Restart)
 function endTutorialState(){
   tutorial=null; tutorialMap=false;
-  document.getElementById('tutPanel')._hd=true;
+  document.getElementById('tutPanel')._hd=true;document.getElementById('tutUiMark')._hd=true;
   if(RUN&&RUN.tut)RUN=null;
 }
 function renderTutorialStep(){
@@ -5396,6 +5416,7 @@ function tutTick(){
   // the wait after the job is done.
   const now=performance.now()/1000;if(tutorial.shown!==tutorial.step){tutorial.shown=tutorial.step;tutorial.shownT=now;tutorial.ok=false;tutorial.okT=0;tutorial.talkT=now;tutorial.readT=tutReadT(st)}
   {const tx=st.text();if(tutorial.tx!==tx){tutorial.tx=tx;document.getElementById('tutText')._ih=tx}} // (a step's text can change while it's up)
+  tutUiTick(st);
   if(L.noSel&&S.sel.troops.size)S.sel.troops.clear(); // (the crew is on guard duty: not yours to order this time)
   L.medals.forEach(m=>{if(m.fail&&!tutorial.failed.has(m.id)&&m.fail()){tutorial.failed.add(m.id);document.getElementById('tutMedals')._ih=L.medals.map(m=>tutMedalHtml(m,false,tutorial.failed.has(m.id))).join('');note(`Medal missed: ${m.name}`)}});
   if(L.id==='troops'&&!S.troops.some(t=>t.hp>0)){tutFail('Your squads were wiped out.');return}
@@ -5425,7 +5446,7 @@ function tutComplete(){
 function tutFail(why){if(!tutorial||tutorial.over)return;tutorial.over=true;if(S)S.paused=true;const L=tutorial.lvl,i=TUT_LEVELS.indexOf(L);
   tutShowEnd({kick:`Lesson ${i+1} · ${L.topic}`,title:'Mission failed',story:`${why} Try it again: nothing is lost in training.`,medals:null,pay:'',next:null,retry:true})}
 function tutShowEnd(o){
-  document.getElementById('tutPanel')._hd=true;
+  document.getElementById('tutPanel')._hd=true;document.getElementById('tutUiMark')._hd=true;
   document.getElementById('tutEndKick')._tc=o.kick;document.getElementById('tutEndTitle')._tc=o.title;document.getElementById('tutEndStory')._tc=o.story;
   document.getElementById('tutEndMedals')._ih=o.medals?o.medals.map(({m,won})=>`<div class="tutMedalRow${won?' won':''}"><span class="s">${won?'★':'☆'}</span><b>${m.name}</b><span>${m.desc}</span></div>`).join(''):'';
   document.getElementById('tutEndPay')._ih=o.pay;
