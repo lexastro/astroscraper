@@ -94,7 +94,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Press `Space` to **pause**. You can still give orders while paused.
 
-**Vesper says:** "A wave's on its way. Space pauses the action, and you can still give orders."
+**Vesper says:** "Space pauses the action, and you can still give orders. Nothing attacks until you've dug in."
 
 **Moves on when:** the game is paused once
 
@@ -102,7 +102,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Press `Q`, then **click and drag along the marked line** to draw a **wall**. It stands across the way the enemy will come.
 
-**Vesper says:** "Q for walls. Click and drag across their approach."
+**Vesper says:** "Q for walls. Click and drag along the marked line."
 
 **Moves on when:** a wall is drawn on the marked line
 
@@ -182,7 +182,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** A small raid is coming at your wall. Your units and Turret can handle this one: watch.
 
-**Vesper says:** (no line)
+**Vesper says:** "Small raid coming in. Your crew can handle this one."
 
 **Moves on when:** the raid is dead
 
@@ -192,7 +192,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** A swarm too big to shoot is coming for your wall. Press `C`, pick the **Orbital Lance** and click the middle of the clump.
 
-**Vesper says:** "I've got two call-downs for you. Press C, pick one, and drop it on the next wave."
+**Vesper says:** "That swarm's too big to shoot. Press C, pick the Orbital Lance, and drop it on the clump."
 
 **Moves on when:** a call-down is used
 
@@ -202,7 +202,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** A cyan **seam** has opened on the meter. Hold the needle in it for **8 seconds** for a second reward. Keep off its red sliver.
 
-**Vesper says:** "See that cyan seam? Steer into it and hold for four seconds, but keep off the red sliver inside it. Then come back to your band."
+**Vesper says:** "See that cyan seam? Steer into it and hold for eight seconds, but keep off the red sliver inside it. Then come back to your band."
 
 **Moves on when:** the seam is tapped or closes
 
@@ -260,7 +260,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Locked on: it can't collapse now. Set up your defenses and drain it.
 
-**Vesper says:** "Locked on. It can't collapse now."
+**Vesper says:** "Locked on. It can't collapse now. Set up your defenses and drain it."
 
 **Moves on when:** that vein is drained (or lost)
 
@@ -282,7 +282,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Select **half** your units and **right-click the marked spot**. Keep the other half by the Rig. Watch the cable they trail.
 
-**Vesper says:** "Send the Troopers to the marker, and watch their cables pay out."
+**Vesper says:** "Send half your units to the marker, and watch their cables pay out."
 
 **Moves on when:** a unit has paid out more than 150 of cable
 
@@ -314,7 +314,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Your Relays have just been destroyed, and the units they carried have lost their line. Watch the violet **Sanity** bar drain: at zero a unit **turns on you**. Keep the other half ready to fight it.
 
-**Vesper says:** "Raiders incoming. Lose a Relay and the units on it lose their nerve. Protect it."
+**Vesper says:** "The Relays are down. Watch their Sanity. At zero, they turn on us."
 
 **Moves on when:** the units that turned are dead and nobody is cut off (or nobody was cut off after 20 seconds, or 90 seconds pass)
 
@@ -327,32 +327,9 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 **Vesper says:** "Scout, drill, defend, upgrade, push deeper. You're ready, Commander."
 
 **Moves on when:** Finish tutorial / Keep playing buttons
-## Voice lines waiting to be recorded
+## Voice recordings
 
-Vesper's lines are recorded clips. The script above shows the new wording, but the game still plays the old recordings for these until they are re-recorded. Players using a browser voice hear the new wording already.
-
-**Rewritten so Vesper is not the Rig or inside it** (7 tutorial lines, and 10 battle lines not shown in this script):
-
-- Welcome: was "I'm Vesper. I run the Rig."
-- Move the Rig: was "Select me ... I'm not fast, but I get there."
-- Build a Turret: was "drop a Turret inside my ring". It now says "on the end of your wall", to match the new instruction.
-- Watch the yield: was "floats over me while we drill. If it turns amber, steer back before it settles." It now says the needle has slipped onto a lower band.
-- Mine it in time: was "Bought us time. Get me onto the mining point".
-- Drain it: was "It can't collapse under us now."
-- Into the Dense Field: was "I can't walk on it".
-- Battle lines: both landing lines, the Core arrival line, the barrier-down line, "We're redlining", both patrol lines, one hull-at-half line and both hull-critical lines.
-
-**No line yet:**
-
-- **First contact:** suggested line: "Small raid coming in. Your crew can handle this one."
-
-**Out of step with the game:**
-
-- **Guard your lines:** Vesper says "Raiders incoming. Lose a Relay and the units on it lose their nerve. Protect it." There are no raiders now: the Relays are destroyed by the script. Suggested line: "The Relays are down. Watch their Sanity. At zero, they turn on us."
-
-- **Tap the seam:** Vesper says "hold for four seconds". The game and the text say 8 seconds.
-- **Tactical pause:** Vesper says "A wave's on its way". The lesson now holds the waves back until Hold the line.
-- **Call in support:** Vesper says "drop it on the next wave". A small raid is sent in for this step, so "this raid" would match better.
+Every line above has a recorded clip that matches its wording. The 24 lines that had changed (14 tutorial lines and 10 battle lines) were re-recorded on 2026-11-29 with the same voice.
 
 ## What has changed
 
