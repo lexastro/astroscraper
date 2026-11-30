@@ -7,7 +7,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 - Each step shows one instruction in the panel and Vesper speaks one line as it opens.
 - A step either waits for the Next button or moves on by itself the moment you do the thing it asks. Every step that moves on by itself also has a Skip button.
 - Vesper only speaks her tutorial lines. Her normal battle lines (waves, saboteurs, yield, seams and so on) are muted except on the four steps where the fight is the lesson: Hold the line, Bank or overdrill, Drain it and Guard your lines. Win and lose lines always play.
-- The first drill is held to the script from locking on until Hold the line. See step 8.
+- The first drill is held to the script from locking on until Hold the line. See step 9.
 - The map is fixed, with no nests, no hive veins and no wandering enemies beyond each vein's guards. Veins do not ripen or collapse, except the one the collapse lesson spawns.
 
 ## Part 1: The basics
@@ -339,7 +339,7 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 ## What has changed
 
 - **The on-screen text is short.** Every step is one or two sentences, 25 words at most and 16 on average. Before, most steps were a full paragraph.
-- **The first drill is scripted.** Steps 8 to 21 used to run on the game's own clocks: the first wave came 17 seconds after locking on, saboteurs and Quakers followed, the needle swayed and could rupture the vein, the seam opened by itself, and the vein could finish draining before the lessons did. All of that is now held until step 22.
+- **The first drill is scripted.** Steps 9 to 21 used to run on the game's own clocks: the first wave came 17 seconds after locking on, saboteurs and Quakers followed, the needle swayed and could rupture the vein, the seam opened by itself, and the vein could finish draining before the lessons did. All of that is now held until step 22.
 - **Formations comes first.** It is now step 4: the formation drag is how you first send your Troopers into the marked vein. It used to come after the Turret.
 - **The wall is marked.** Steps 11 to 13 are now wall, chain, then Turret. The wall's line is drawn on the ground, square across the direction every tutorial enemy comes from, and the Turret goes on the wall's end.
 - Step 20 sends in a small raid to use the call-down on. It walks straight at the middle of the marked wall.
