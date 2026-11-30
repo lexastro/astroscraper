@@ -36,9 +36,17 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** any unit is selected
 
-### 4. Scout the vein
+### 4. Formations
 
-**On screen:** Pulses of light in the cracks lead to a vein. One lies **[direction]**: **right-click inside it** to send your Troopers in.
+**On screen:** A vein lies **[direction]**, marked. With your Troopers selected, **right-click and drag** inside the circle: the drag is their front line.
+
+**Vesper says:** "Right-drag with units selected to set a front line."
+
+**Moves on when:** a formation is dragged (or the vein is found anyway)
+
+### 5. Scout the vein
+
+**On screen:** Pulses of light in the cracks lead to veins like this one. Your Troopers will clear its guards and find the spot to drill.
 
 **Vesper says:** "See the pulses running through the cracks? Follow them upstream to the vein."
 
@@ -46,7 +54,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** The vein's guards are waiting at it from the start. They only fight once your units go in.
 
-### 5. Dat Crystal
+### 6. Dat Crystal
 
 **On screen:** **Dat Crystal** (◆, top left) drops from enemies. Units scoop it up by walking over it.
 
@@ -56,7 +64,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ## Part 2: Drilling a vein
 
-### 6. Survey it with a Stabilizer
+### 7. Survey it with a Stabilizer
 
 **On screen:** Press `E` and click a **glowing hotspot** in the vein to pin a **Stabilizer**. The first one surveys the vein.
 
@@ -64,7 +72,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** the first Stabilizer is pinned on the vein
 
-### 7. Move the Rig
+### 8. Move the Rig
 
 **On screen:** Select the Rig (`Z`) and **right-click the mining point** in the vein.
 
@@ -72,7 +80,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** the Rig is on the mining point
 
-### 8. Start drilling
+### 9. Start drilling
 
 **On screen:** Press `F` to lock on, then `F` again to stop the needle on a good band. Keep off the red.
 
@@ -82,7 +90,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** From here to step 22 the drill is held: no waves, saboteurs or Quakers; the needle does not sway; a strike on red asks you to try again; the bands do not shrink; extraction stops at 12%.
 
-### 9. Tactical pause
+### 10. Tactical pause
 
 **On screen:** Press `Space` to **pause**. You can still give orders while paused.
 
@@ -90,7 +98,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** the game is paused once
 
-### 10. Lay a wall
+### 11. Lay a wall
 
 **On screen:** Press `Q`, then **click and drag along the marked line** to draw a **wall**. It stands across the way the enemy will come.
 
@@ -100,7 +108,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** Marks the line to draw along, square across the direction every tutorial enemy comes from, 210 out from the Rig.
 
-### 11. Chain it
+### 12. Chain it
 
 **On screen:** **Click the wall's end**, then click the end of the next marked line to extend it. **Right-click** to finish.
 
@@ -110,7 +118,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** Marks a second stretch from the wall's end, bent back toward the Rig.
 
-### 12. Build a Turret
+### 13. Build a Turret
 
 **On screen:** Press `T` and click the **marked end of your wall** to place a **Turret** on it.
 
@@ -119,14 +127,6 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 **Moves on when:** a Turret is placed on one of the wall's ends
 
 **Scripted here:** Marks the wall's free end.
-
-### 13. Formations
-
-**On screen:** Select units, then **right-click and drag** to set their front line.
-
-**Vesper says:** "Right-drag with units selected to set a front line."
-
-**Moves on when:** a formation is dragged
 
 ### 14. Man the wall
 
@@ -322,8 +322,8 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 **Rewritten so Vesper is not the Rig or inside it** (7 tutorial lines, and 10 battle lines not shown in this script):
 
 - 1. Welcome: was "I'm Vesper. I run the Rig."
-- 7. Move the Rig: was "Select me ... I'm not fast, but I get there."
-- 12. Build a Turret: was "drop a Turret inside my ring". It now says "on the end of your wall", to match the new instruction.
+- 8. Move the Rig: was "Select me ... I'm not fast, but I get there."
+- 13. Build a Turret: was "drop a Turret inside my ring". It now says "on the end of your wall", to match the new instruction.
 - 19. Watch the yield: was "floats over me while we drill".
 - 26. Mine it in time: was "Bought us time. Get me onto the mining point".
 - 27. Drain it: was "It can't collapse under us now."
@@ -340,7 +340,8 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 
 - **The on-screen text is short.** Every step is one or two sentences, 25 words at most and 16 on average. Before, most steps were a full paragraph.
 - **The first drill is scripted.** Steps 8 to 21 used to run on the game's own clocks: the first wave came 17 seconds after locking on, saboteurs and Quakers followed, the needle swayed and could rupture the vein, the seam opened by itself, and the vein could finish draining before the lessons did. All of that is now held until step 22.
-- **The wall is marked.** Steps 10 to 12 are now wall, chain, then Turret. The wall's line is drawn on the ground, square across the direction every tutorial enemy comes from, and the Turret goes on the wall's end.
+- **Formations comes first.** It is now step 4: the formation drag is how you first send your Troopers into the marked vein. It used to come after the Turret.
+- **The wall is marked.** Steps 11 to 13 are now wall, chain, then Turret. The wall's line is drawn on the ground, square across the direction every tutorial enemy comes from, and the Turret goes on the wall's end.
 - Step 20 sends in a small raid to use the call-down on. It walks straight at the middle of the marked wall.
 - Step 21: the seam opens when the step does.
 - Step 25: the collapsing vein has 45 seconds plus travel time on its clock. It was 22.
