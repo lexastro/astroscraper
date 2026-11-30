@@ -56,9 +56,9 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 6. Dat Crystal
 
-**On screen:** **Dat Crystal** (◆, top left) drops from enemies. Units scoop it up by walking over it.
+**On screen:** Enemies drop **Dat Crystal** (◆, top left). Units scoop it up by walking over it. Spend it to **recruit units**, **build defenses** and **buy call-downs**.
 
-**Vesper says:** "Found it. Dat Crystal is what we spend. Scoop it up as you go."
+**Vesper says:** "Enemies drop Dat Crystals. Spend them to recruit units, build defenses, and buy call-downs."
 
 **Moves on when:** Next button
 
