@@ -210,7 +210,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 23. Hold the line
 
-**On screen:** The waves are real now. **Hold out** until the vein is drained. **Right-click an enemy** to focus fire on it.
+**On screen:** The waves are real now. **Hold out** until the vein is drained. With units selected, **right-click an enemy** to focus their fire on it.
 
 **Vesper says:** "Now hold the line until the vein runs dry."
 
