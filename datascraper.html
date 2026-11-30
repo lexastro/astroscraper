@@ -2514,7 +2514,7 @@ function strikeReady(){const v=S.activeVein;return !!(v&&v.meter&&v.meter.phase=
 function doStrike(){
   const v=S.activeVein; if(!strikeReady())return;
   const m=v.meter, hit=stripAt(m.strip,m.p);
-  if(hit.red){ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
+  if(hit.red){if(tutHold(v)){note('That was red: in a real run the vein would rupture. Try again');tone(240,0.18,'square',0.06);return}ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(hit.jackpot){msg(`JACKPOT — struck the ${tierName(tier)} sliver! The vein is overcharged. Hold the Stabilizers to keep it.`);sfx.win();shakeScreen(5,0.3);burst(v.mine.x,v.mine.y,TIER_COLOR[tier],30,180,0.8)}
@@ -2524,7 +2524,7 @@ function updateMeter(v,dt){
   const m=v.meter; if(!m)return;
   if(m.phase==='strike'){
     m.p+=m.dir*dt/STRIKE_SWEEP_T; if(m.p>1){m.p=2-m.p;m.dir=-1} if(m.p<0){m.p=-m.p;m.dir=1}
-    m.t+=dt;
+    if(!tutHold(v))m.t+=dt; // (the tutorial's first strike waits for you: no shrinking)
     const k=Math.max(STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);
     m.strip.segs.forEach(q=>{if(q.red)return;if(q.c==null){q.c=(q.a+q.b)/2;q.h=(q.b-q.a)/2}q.a=q.c-q.h*k;q.b=q.c+q.h*k});
     return;
@@ -2534,7 +2534,7 @@ function updateMeter(v,dt){
   if(m.over==='offer'){m.offerT=(m.offerT??OVER_OFFER_T)-dt;if(m.offerT<=0)m.over='bank'}
   if(m.over==='run'){m.overT+=dt;m.safe=1-(1-OVER_SAFE_MIN)*Math.min(1,m.overT/OVER_T);
     if(m.overT>=OVER_T){m.over='won';v.bonus=(v.bonus||0)+1;banner('Overdrill held! Second reward.','success');stat('overdrills');sfx.win();burst(v.mine.x,v.mine.y,C.accent,36,200,0.9)}}
-  const sv=steerState(v), K=(METER_K_BASE+METER_K_STAB*stabHold(v))*(1+0.5*sv.sh.auth)*(1-STEER_WOBBLE*sv.L), sig=METER_TURB[m.anchorTier]*(m.over==='run'?OVER_TURB:1);
+  const sv=steerState(v), K=(METER_K_BASE+METER_K_STAB*stabHold(v))*(1+0.5*sv.sh.auth)*(1-STEER_WOBBLE*sv.L), sig=tutHold(v)?0:METER_TURB[m.anchorTier]*(m.over==='run'?OVER_TURB:1);
   // v4: the Stabilizers take a while to bring the needle round — it's pulled toward m.aim, which
   // only catches up with where the weight points over STEER_LAG seconds, so a last-second swing
   // of the weight can't flip the payout
@@ -2560,7 +2560,7 @@ function updateMeter(v,dt){
     if(!m.inRed){m.inRed=true;banner('ALARM — needle in the red! Steer out.','danger')}
     m.redT=(m.redT||0)+dt;
     m.alarmT=(m.alarmT||0)-dt;if(m.alarmT<=0){m.alarmT=0.3;m.alarmHi=!m.alarmHi;tone(m.alarmHi?980:740,0.13,'square',0.07)}
-    if(m.redT>=RED_GRACE){ruptureVein(v,'The drill needle stayed in the red too long — the vein ruptured!');return}
+    if(m.redT>=RED_GRACE){if(tutHold(v)){m.redT=RED_GRACE*0.5;msg('In a real run the vein would have ruptured by now. Steer out of the red.')}else{ruptureVein(v,'The drill needle stayed in the red too long — the vein ruptured!');return}}
     return;
   }
   if(m.inRed){m.inRed=false;msg('Needle back out of the red — hold it steady.')}
@@ -2581,7 +2581,7 @@ function updateMeter(v,dt){
   if(dr&&!m.drift&&S.t>(m.driftCue||0)){m.driftCue=S.t+2.5;tone(980,0.07,'square',0.035);tone(980,0.07,'square',0.035,0.12);voxSay('drift')/*VOX*/}
   m.drift=dr;
   // the seam: opens partway through, and fills while the needle sits in it
-  if(!m.seamDone&&!m.seam&&!m.over&&v.drillProg>=m.seamAt*v.richness)openSeam(v);
+  {const H=tutHold(v);if(!m.seamDone&&!m.seam&&!m.over&&v.drillProg>=m.seamAt*v.richness&&!(H&&!H.seam)){openSeam(v);if(H&&m.seam)m.seam.t=Math.max(m.seam.t,75)}}
   if(m.seam){const sm=m.seam;
     if(Math.abs(m.x-sm.x)<=sm.hw){sm.hold+=dt;sm.inT=(sm.inT||0)+dt;if(sm.inT>0.5){sm.inT=0;tone(1320+440*sm.hold/SEAM_HOLD,0.05,'sine',0.03)}}
     if(sm.hold>=SEAM_HOLD){m.seam=null;m.seamDone=true;v.bonus=(v.bonus||0)+1;banner('Seam tapped! Second reward.','success');stat('seams');sfx.win();burst(v.mine.x,v.mine.y,'#6ff0ff',30,180,0.8)}
@@ -2691,7 +2691,7 @@ function updateMeterUI(){
     title._tc=m.phase==='zoom'?'Struck — locking in…':m.inRed?`⚠ RUPTURE IN ${Math.max(0,RED_GRACE-m.redT).toFixed(1)}s — steer out of the red!`:m.redT>0?`Drilling — danger easing (${Math.round(100*m.redT/RED_GRACE)}%)`
       :m.over==='offer'?`Vein tapped — bank it or overdrill (${Math.ceil(m.offerT??OVER_OFFER_T)}s)`:m.over==='run'?`OVERDRILL — hold on ${Math.ceil(OVER_T-m.overT)}s`
       :m.drift?`⚠ Needle on ${tierName(m.hereTier)} — yield slipping!`:m.seam?`SEAM open — ${Math.ceil(m.seam.t)}s · ${Math.round(100*m.seam.hold/SEAM_HOLD)}% tapped`
-      :v.stalled?'Drilling — STALLED':v.paused?'Drilling — PAUSED':'Drilling';
+      :v.stalled?'Drilling — STALLED':v.paused?'Drilling — PAUSED':tutHold(v)?'Drilling — on hold for the lesson':'Drilling';
     title._sc=m.inRed||m.redT>0||m.over==='run'?C.enemy:m.drift?'#ffb33c':m.seam?'#6ff0ff':'';
     yieldEl._tc=`Yield: ${tierName(m.yieldTier)}${v.bonus?` · +${v.bonus} bonus`:''}`;yieldEl._sc=CARD_TIER_COLOR[m.yieldTier];
     const hold=nStab?Math.round(100*stabHold(v)/nStab):0;
@@ -2703,7 +2703,7 @@ function updateMeterUI(){
   // extraction progress, and how long the drill has left at its current rate
   {const f=Math.min(1,v.drillProg/v.richness), left=(v.richness-v.drillProg)/(DRILL_RATE*S.mods.drillRateMult);
    document.getElementById('dmProgFill')._sw=(100*f).toFixed(1)+'%';
-   document.getElementById('dmProgTxt')._tc=m.phase==='drill'?`${Math.floor(100*f)}% · ${fmtT(left)} left`:''}
+   document.getElementById('dmProgTxt')._tc=m.phase==='drill'?(tutHold(v)&&v.drillProg>=tutHold(v).cap*v.richness-0.01?`${Math.floor(100*f)}% · on hold`:`${Math.floor(100*f)}% · ${fmtT(left)} left`):''}
   {const tx=hint.textContent;if(hint._ti!==tx){hint._ti=tx;hint.title=tx}} // (the hint is one line now: its full text on hover)
   updateStabBay(v);
   const cvm=document.getElementById('dmCanvas'), dpr=devicePixelRatio||1, Wc=Math.max(1,Math.round(cvm.clientWidth*dpr)), Hc=Math.round(30*dpr);
@@ -4974,10 +4974,10 @@ const TUTORIAL_STEPS=[
    target:()=>{const v=tutVein();return{x:v.mine.x,y:v.mine.y,r:40}},
    done:()=>!!canLockdown()||S.base.locked},
   {title:'Start drilling',
-   text:()=>`The Rig is in position. Press <kbd>F</kbd> (or the <b>Begin Drilling</b> button under the Rig) to lock on. A needle sweeps the drill meter — press <kbd>F</kbd> again to stop it on a good band. The meter zooms in on where you hit, and the drill starts.`,
+   text:()=>`The Rig is in position. Press <kbd>F</kbd> (or the <b>Begin Drilling</b> button under the Rig) to lock on. A needle sweeps the drill meter — press <kbd>F</kbd> again to stop it on a good band. The meter zooms in on where you hit, and the drill starts. Take your time here: in a real run the bands shrink while you wait and a strike on red ruptures the vein, but not in this lesson.`,
    done:()=>S.base.locked},
   {title:'Tactical pause',
-   text:()=>`The first wave is on its way. Press <kbd>Space</kbd> to <b>pause</b> the action. While it's paused you can still select units, give orders and call in builds — they all go ahead when you press <kbd>Space</kbd> again. Use it any time you need a moment to plan. Pause now.`,
+   text:()=>`Drilling draws the enemy, but nothing will attack until you've dug in: this lesson holds the waves back. Press <kbd>Space</kbd> to <b>pause</b> the action. While it's paused you can still select units, give orders and call in builds — they all go ahead when you press <kbd>Space</kbd> again. Use it any time you need a moment to plan. Pause now.`,
    done:()=>S.tacPause||S.tacUsed},
   {title:'Build a Turret',
    text:()=>`Dig in — you can do all of this while paused. Open the <b>Build</b> menu (<kbd>B</kbd>) and pick <b>Turret</b> — or just press <kbd>T</kbd> — then click inside the Rig's ring to launch a <b>Turret</b>. The Rig's fabricators hold a small free stock of each thing it can make; once a stock runs out, each one costs Dat Crystal.`,
@@ -5013,14 +5013,16 @@ const TUTORIAL_STEPS=[
   {title:'Watch the yield',
    text:()=>`The tier you're being paid sits <b>over the Rig</b> while it drills, so you can keep fighting and still see it. If the needle wanders onto a lower band it turns <b>amber</b> — like <b>▼ RARE → COMMON</b> — with a double beep and an amber glow round the console. The pay follows where the needle has spent the last few seconds, so a quick brush costs nothing; steer it back before it settles there.`},
   {title:'Call in support',
-   enter:()=>{['orbital','stasis'].forEach(id=>{if(!(S.calls[id]>0))grantCall(id,1)});tutorial.callN=Object.values(S.calls).reduce((a,n)=>a+(n||0),0)},
-   text:()=>`Call-downs are one-shot strikes from orbit. Press <kbd>C</kbd> (or the <b>Call-down</b> button), pick one, and click where it should land: anywhere near the Rig or a live Relay, or <b>anywhere a unit or a Probe can see</b>. You've been given a free <b>Orbital Lance</b> and <b>Stasis Field</b> — try one on the next wave. (In a run you start with two charges each of the two call-downs in your <b>Loadout</b>, picked on the main menu; once they're used, a call costs Dat.)`,
+   enter:()=>{['orbital','stasis'].forEach(id=>{if(!(S.calls[id]>0))grantCall(id,1)});tutorial.callN=Object.values(S.calls).reduce((a,n)=>a+(n||0),0);tutRaid()},
+   text:()=>`Call-downs are one-shot strikes from orbit. Press <kbd>C</kbd> (or the <b>Call-down</b> button), pick one, and click where it should land: anywhere near the Rig or a live Relay, or <b>anywhere a unit or a Probe can see</b>. You've been given a free <b>Orbital Lance</b> and <b>Stasis Field</b>, and a small raid is walking in now — drop one on it. (In a run you start with two charges each of the two call-downs in your <b>Loadout</b>, picked on the main menu; once they're used, a call costs Dat.)`,
    done:()=>{const n=Object.values(S.calls).reduce((a,n)=>a+(n||0),0);return n<(tutorial.callN??0)||S.callsIn.length>0||tutVein().done||!veinAlive(tutVein())}},
   {title:'Tap the seam',
+   enter:()=>tutSeam(),
    text:()=>`Partway through the drill a thin cyan <b>seam</b> opens on the meter, off to one side, and an arrow on the steering pad points to it. Steer the needle into it and keep it there <b>8 seconds</b> in all before it closes, and the vein pays a <b>second reward</b>. A <b>red sliver</b> opens inside the seam and widens the longer it's open, and it's red like any other — so get in early and steer round it. Getting there means leaning hard — the Stabilizers you lean on strain and draw the enemy — and the needle leaves your band while it's out there, so bring it back afterwards.`,
    done:()=>{const v=tutVein(),m=v&&v.meter;return !m||!!m.seamDone||!!m.over||v.done||!veinAlive(v)}},
   {title:'Hold the line',
-   text:()=>`Waves pour out of the nests around the vein. A <b>rumble and red markers</b> at the screen edge warn you where the next one is coming from, and every few waves a <b>great wave</b> comes. Each wave brings a swarm of small swarmers that pile up against your walls. <b>Right-click an enemy</b> to focus your units on it. Deploy more Troopers, or <b>Marksmen</b> for long-range shots that pierce a line of enemies (both cost Dat). If the needle slips into the red an alarm sounds: steer it back out within a few seconds or the vein ruptures. Hold out until the vein is drained.`,
+   enter:()=>tutRelease(),
+   text:()=>`That's everything. From here the drill runs for real and the waves come on their own. Waves pour out of the nests around the vein. A <b>rumble and red markers</b> at the screen edge warn you where the next one is coming from, and every few waves a <b>great wave</b> comes. Each wave brings a swarm of small swarmers that pile up against your walls. <b>Right-click an enemy</b> to focus your units on it. Deploy more Troopers, or <b>Marksmen</b> for long-range shots that pierce a line of enemies (both cost Dat). If the needle slips into the red an alarm sounds: steer it back out within a few seconds or the vein ruptures. Hold out until the vein is drained.`,
    done:()=>{const v=tutVein(),m=v&&v.meter;return v.done||!veinAlive(v)||!!(m&&m.over)}},
   {title:'Bank or overdrill',
    text:()=>`The vein is tapped out. Press <kbd>F</kbd> to <b>bank</b> it, or <kbd>O</kbd> to <b>overdrill</b>: for 20 seconds red closes in from both ends of the meter, the needle bucks harder and a wave comes straight away. Hold the needle clear and the vein pays <b>another reward</b>; let it rupture and you lose everything it would have paid. Do nothing and it banks itself after a few seconds.`,
@@ -5068,6 +5070,24 @@ const TUTORIAL_STEPS=[
    text:()=>`Scout a vein, drill it, defend it, take an upgrade, push deeper. Veins nearer the Black Flame pay far more but are guarded far harder. Drain three and the hidden <b>contract vein</b> reveals itself — drain that to win the run. Crystal you bring home buys permanent upgrades between runs.`,
    finish:true},
 ];
+// v4: the first vein's drill is SCRIPTED. From locking on until the 'Hold the line' step nothing happens on its own
+// clock: no waves, saboteurs or Quakers, the needle doesn't sway and can't rupture the vein (a strike on red just
+// asks for another go, and the bands don't shrink while you wait), extraction stops at a cap, and the seam only
+// opens when its own step does. tutHold(v) is what's held (null once the script lets go). One small raid is sent in
+// for the call-down step (tutRaid), and 'Hold the line' starts the real waves (tutRelease). Vesper only speaks her
+// tutorial lines, except on the steps where the fight is the lesson (TUT_VOX_FREE).
+const tutIdx=t=>TUTORIAL_STEPS.findIndex(x=>x.title===t), TUT_CAP=0.12, TUT_CAP_SEAM=0.55, TUT_VOX_FREE=['Hold the line','Bank or overdrill','Drain it','Guard your lines'];
+function tutHold(v){if(!tutorial||!v||v!==tutorial.vein)return null;const i=tutorial.step;if(i>=tutIdx('Hold the line'))return null;
+  const seam=i>=tutIdx('Tap the seam');return {seam,cap:seam?TUT_CAP_SEAM:TUT_CAP}}
+const tutVoxFree=()=>!tutorial||TUT_VOX_FREE.includes(TUTORIAL_STEPS[tutorial.step].title);
+// a small raid for the call-down lesson: six Echoes from one side, a few seconds out
+function tutRaid(){const v=tutVein();if(!v||!S.base.locked||S.activeVein!==v)return;const a=v.waveDir??0;
+  for(let i=0;i<6;i++){const q=nearestPlain(Math.max(40,Math.min(W-40,v.x+Math.cos(a)*620+rnd(-60,60))),Math.max(40,Math.min(H-40,v.y+Math.sin(a)*620+rnd(-60,60))));spawnEnemy(q.x,q.y,'wave',{bigP:0})}
+  sfx.wave()}
+// the seam's own step: it opens now (and stays open a good while)
+function tutSeam(){const v=tutVein(),m=v&&v.meter;if(m&&m.phase==='drill'&&!m.seamDone&&!m.seam)m.seamAt=0}
+// 'Hold the line': the real waves start, the first one a few seconds out
+function tutRelease(){const v=tutVein();if(!v||S.activeVein!==v)return;v.waveT=10;v.warnSent=false;v.saboteurT=SABOTEUR_INTERVAL[v.band];v.quakerT=QUAKER_INTERVAL[v.band]}
 // The collapse-rescue lesson: a vein that's already unstable, near the Rig, with just enough time
 // on its clock to reach it (plus a margin). If it collapses before you lock on, another takes its place.
 function tutSpawnDemo(again){
@@ -5075,7 +5095,7 @@ function tutSpawnDemo(again){
   const free=S.sites.filter(st=>!st.vein&&!used.has(st)&&dist(st,B)>400), rim=free.filter(st=>st.band==='rim');
   const sites=(rim.length?rim:free).sort((a,b)=>dist(a,B)-dist(b,B));
   const site=sites[0];if(!site){tutorial.demo=null;return}
-  const travel=Math.max(0,dist(site,B)-STAB_RANGE+120)/BASE_SPEED, left=22+travel;
+  const travel=Math.max(0,dist(site,B)-STAB_RANGE+120)/BASE_SPEED, left=45+travel;
   const v=emergeVein(site,{ripeT:0,guards:false});v.tutDemo=true;v.seen=true;v.mine.found=true;
   v.ripeT=ripePeakT(v)+1; v.lifeBonus=Math.max(0,left-(UNSTABLE_T-1)); // already unstable, with `left` seconds to go
   tutorial.demo=v;
@@ -12416,7 +12436,9 @@ function update(dt){
     if(v.meter&&v.meter.phase==='drill'){
     // v2: the drill runs on its own power — no Dat Crystal burn, no stalling
     v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt;
+    {const H=tutHold(v);if(H)v.drillProg=Math.min(v.drillProg,H.cap*v.richness)}
     }
+    if(tutHold(v)){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30)} // (scripted: nothing comes on its own yet)
     v.waveT-=dt;
     if(!v.warnSent&&v.waveT<=Math.min(nextWaveBig(v)?WAVE_WARN_BIG_T:WAVE_WARN_T,veinWaveInterval(v)*0.8)){v.warnSent=true;startWaveWarn(v,v.waveT)}
     if(v.waveT<=0){
@@ -15218,6 +15240,7 @@ function voxHear(s){if(!VOX.on||menuOpen)return;s=String(s);
     voxSay(key,d&&VOX_DIRS.includes(d[1])?d[1]:null);return}}
 // dir: the fill-in for the line's {dir}, {tier} or {side} (lower case), or null
 function voxSay(key,dir,force){const E=VOX_EV[key];if(!E||!VOX.on)return;
+  if(tutorial&&!force&&key!=='win'&&key!=='lose'&&!tutVoxFree())return; // the tutorial is scripted: only its own lines, until the fight is the lesson
   // the yield dipping while you chase a seam (and until you're back on your band) is expected
   if(!force&&(key==='drift'||key==='slip'||(key==='climb'&&voxSeamChase()))&&voxSeamBusy())return;
   const slot=(E.l[0].match(/\{(tier|side)\}/)||[])[1];if(slot&&dir&&!VOX_VARS[slot].includes(dir))dir=null;
