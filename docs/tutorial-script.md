@@ -16,7 +16,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** You command the **Rig**, a mobile mining laser, and its crew. Let's drill your first vein.
 
-**Vesper says:** "Hello, Commander. I'm Vesper. I run the Rig. Let's drill your first vein together."
+**Vesper says:** "Hello, Commander. I'm Vesper, your operations officer. Let's drill your first vein together."
 
 **Moves on when:** Next button
 
@@ -68,7 +68,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Select the Rig (`Z`) and **right-click the mining point** in the vein.
 
-**Vesper says:** "Select me, then right-click the mining point. I'm not fast, but I get there."
+**Vesper says:** "Select the Rig, then right-click the mining point. It's not fast, but it gets there."
 
 **Moves on when:** the Rig is on the mining point
 
@@ -94,7 +94,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Press `T` and click inside the Rig's ring to place a **Turret**.
 
-**Vesper says:** "Press T, and drop a Turret inside my ring."
+**Vesper says:** "Press T, and drop a Turret inside the Rig's ring."
 
 **Moves on when:** a Turret is launched
 
@@ -166,7 +166,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Your pay tier shows **over the Rig**. If it turns **amber**, steer the needle back to your band.
 
-**Vesper says:** "Your pay grade floats over me while we drill. If it turns amber, steer back before it settles."
+**Vesper says:** "Your pay grade floats over the Rig while it drills. If it turns amber, steer back before it settles."
 
 **Moves on when:** Next button
 
@@ -234,7 +234,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Move the Rig onto it and lock on (`F`) before the countdown ends.
 
-**Vesper says:** "Bought us time. Get me onto the mining point and lock on."
+**Vesper says:** "That bought some time. Get the Rig onto the mining point and lock on."
 
 **Moves on when:** the Rig locks on to that vein
 
@@ -242,7 +242,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** Locked on: it can't collapse now. Drain it as before.
 
-**Vesper says:** "Locked on. It can't collapse under us now."
+**Vesper says:** "Locked on. It can't collapse now."
 
 **Moves on when:** that vein is drained (or lost)
 
@@ -254,7 +254,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **On screen:** This is the **Dense Field**. The Rig can't cross the violet **rift**, and **every unit needs a cable** back to the Rig.
 
-**Vesper says:** "Welcome to the Dense Field. Rift everywhere. I can't walk on it, but the Troopers can wade."
+**Vesper says:** "Welcome to the Dense Field. Rift everywhere. The Rig can't walk on it, but the Troopers can wade."
 
 **Moves on when:** Next button
 
@@ -309,12 +309,25 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 **Vesper says:** "Scout, drill, defend, upgrade, push deeper. You're ready, Commander."
 
 **Moves on when:** Finish tutorial / Keep playing buttons
-## Where the voice and the text disagree
+## Voice lines waiting to be recorded
 
-Vesper's lines are recorded clips, so these need a new recording to fix. The on-screen text is right in each case.
+Vesper's lines are recorded clips. The script above shows the new wording, but the game still plays the old recordings for these until they are re-recorded. Players using a browser voice hear the new wording already.
+
+**Rewritten so Vesper is not the Rig or inside it** (7 tutorial lines, and 10 battle lines not shown in this script):
+
+- 1. Welcome: was "I'm Vesper. I run the Rig."
+- 7. Move the Rig: was "Select me ... I'm not fast, but I get there."
+- 10. Build a Turret: was "inside my ring".
+- 19. Watch the yield: was "floats over me while we drill".
+- 26. Mine it in time: was "Bought us time. Get me onto the mining point".
+- 27. Drain it: was "It can't collapse under us now."
+- 28. Into the Dense Field: was "I can't walk on it".
+- Battle lines: both landing lines, the Core arrival line, the barrier-down line, "We're redlining", both patrol lines, one hull-at-half line and both hull-critical lines.
+
+**Out of step with the game:**
 
 - **21. Tap the seam:** Vesper says "hold for four seconds". The game and the text say 8 seconds.
-- **9. Tactical pause:** Vesper says "A wave's on its way". The lesson now holds the waves back until step 22, so her line promises a wave that doesn't come yet.
+- **9. Tactical pause:** Vesper says "A wave's on its way". The lesson now holds the waves back until step 22.
 - **20. Call in support:** Vesper says "drop it on the next wave". A small raid is sent in for this step, so "this raid" would match better.
 
 ## What has changed
