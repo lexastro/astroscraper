@@ -2571,6 +2571,7 @@ function updateMeter(v,dt){
   m.share[here.tier]=m.share[here.tier]||0;
   for(const t in m.share){m.share[t]+=((t===here.tier?1:0)-m.share[t])*k;if(m.share[t]>bs){bs=m.share[t];best=t}}
   // v4: say so the moment the payout changes — a slip is loud (it's easy to miss while you're fighting)
+  if(tutKeepYield(v))best=m.yieldTier; // (the yield lesson shows the warning without docking the pay)
   if(best!==m.yieldTier){const down=tierRank(best)<tierRank(m.yieldTier);
     if(down){voxHear(`YIELD SLIPPED to ${tierName(best)}`);/* (no banner: the meter shows it) */tone(660,0.16,'triangle',0.08,0,440);tone(520,0.22,'triangle',0.07,0.17,330)}
     else{msg(`Yield climbed to ${tierName(best)}.`);tone(660,0.12,'sine',0.06,0,880);tone(880,0.18,'sine',0.05,0.12,1175)}}
@@ -5013,7 +5014,12 @@ const TUTORIAL_STEPS=[
    text:()=>`Steering <b>strains</b> the Stabilizers you lean on, and the enemy goes for those. Don't lean harder than you need.`},
   // v4: the newer drill mechanics — the yield readout, call-downs, seams and Overdrill
   {title:'Watch the yield',
-   text:()=>`Your pay tier shows <b>over the Rig</b>. If it turns <b>amber</b>, steer the needle back to your band.`},
+   enter:()=>tutYieldDemo(),
+   leave:()=>{const m=tutVein().meter;if(m)m.share={[m.yieldTier]:1}},
+   text:()=>{const v=tutVein(),m=v&&v.meter,y=tutorial.yd;if(!(y&&y.ok&&m))return 'Your pay tier shows <b>over the Rig</b>. If the needle sits on a lower band it warns you, like <b>▼ RARE → COMMON</b>: steer back before your pay drops.';
+     return `Your pay tier shows <b>over the Rig</b>. The needle has slipped onto a lower band, so it warns <b>▼ ${tierName(m.yieldTier).toUpperCase()} → ${tierName(stripAt(m.strip,m.anchor+m.x*ZOOM_HALF).tier).toUpperCase()}</b>: your pay is about to drop. <b>Drag the weight</b> to bring the needle back to your band.`},
+   done:()=>{const y=tutorial.yd,v=tutVein(),m=v&&v.meter;if(!y||!m||v.done||!veinAlive(v))return true;if(!y.ok)return S.t-y.t0>6;if(m.drift)y.seen=true;
+     return y.seen&&!m.drift&&!!m.hereTier&&tierRank(m.hereTier)>=tierRank(m.yieldTier)}},
   {title:'First contact',
    enter:()=>tutRaid(),
    text:()=>`A small raid is coming at your wall. Your units and Turret can handle this one: watch.`,
@@ -5105,6 +5111,25 @@ function tutSwarm(){const es=tutAttack(TUT_SW_N,80);es.forEach(e=>{e.tutSw=true;
 function tutScriptTick(){if(!tutorial||tutorial.swEnd==null||S.t<tutorial.swEnd)return;tutorial.swEnd=null;S.enemies.forEach(e=>{if(e.tutSw){e.tutSw=false;e.hp=Math.min(e.hp,8)}})}
 // while the first vein's bank-or-overdrill choice is up, the tutorial waits: no auto-bank, no new waves
 const tutWait=v=>!!(tutorial&&v&&v===tutorial.vein&&v.meter&&v.meter.over==='offer');
+// 'Watch the yield', hands on: the script slides the weight (and the needle with it) onto a band that pays less, so
+// the readout over the Rig shows its amber warning, and the step ends when the player steers back. If nothing in
+// reach pays less than the tier being paid (the strike landed on the vein's lowest tier), a band one tier up is laid
+// over the needle's home and the pay raised to it, so there is something to slip from. The pay can't actually drop
+// while the step is up (tutKeepYield).
+function tutYieldDemo(){const v=tutVein(),m=v&&v.meter;tutorial.yd={t0:S.t,seen:false,ok:false};if(!m||m.phase!=='drill'||S.activeVein!==v)return;
+  const sh=steerShape(v);if(sh.cs.length<3||!(sh.reach>0.05))return;let xmin=1e9,xmax=-1e9;sh.cs.forEach(c=>{xmin=Math.min(xmin,c.x);xmax=Math.max(xmax,c.x)});
+  // put the weight s of the way out to one side, and read where that really sends the needle
+  const put=s0=>{m.w={x:sh.cx+(s0>0?s0*(xmax-sh.cx):s0*(sh.cx-xmin)),y:sh.cy};return steerState(v).target},at=x=>stripAt(m.strip,m.anchor+x*ZOOM_HALF);
+  const tries=[0.3,-0.3,0.4,-0.4,0.5,-0.5,0.6,-0.6,0.75,-0.75,0.9,-0.9,1,-1];
+  // the nearest spot in reach that pays less than `tier`, isn't red, and has no red on the way back
+  const clear=tg=>{for(let k=0;k<=12;k++)if(at(tg*k/12).red)return false;return true}; // (no red between there and home: steering back must be safe)
+  const find=tier=>{for(const s0 of tries){const tg=put(s0),h=at(tg);if(Math.abs(tg)>0.08&&!h.red&&tierRank(h.tier)<tierRank(tier)&&clear(tg))return tg}return null};
+  let x=find(m.yieldTier);
+  if(x==null){const hi=veinLadder(v).find(t=>tierRank(t)>tierRank(m.yieldTier));x=hi?find(hi):null; // nothing lower in reach: lay a band one tier up over the needle's home
+    if(x!=null){const hw=Math.abs(x)*0.5*ZOOM_HALF;m.strip.segs.unshift({a:m.anchor-hw,b:m.anchor+hw,tier:hi,c:m.anchor,h:hw});m.yieldTier=m.anchorTier=hi;m.share={[hi]:1}}}
+  if(x==null){m.w={x:sh.cx,y:sh.cy};return}
+  put(tries.find(s0=>Math.abs(put(s0)-x)<1e-6));m.x=m.aim=x;m.offT=0;m.wn=0;tutorial.yd.ok=true}
+const tutKeepYield=v=>!!(tutorial&&v&&v===tutorial.vein&&TUTORIAL_STEPS[tutorial.step].title==='Watch the yield');
 // the seam's own step: it opens now (and stays open a good while)
 function tutSeam(){const v=tutVein(),m=v&&v.meter;if(m&&m.phase==='drill'&&!m.seamDone&&!m.seam)m.seamAt=0}
 // 'Hold the line': the real waves start, the first one a few seconds out
@@ -15261,7 +15286,7 @@ const VOX_TUT={
   'Pin all three':"Pin the other two hotspots. Three Stabilizers make a steering triangle.",
   'Steer the needle':"Drag the gold weight on the pad to steer the needle.",
   'The price of steering':"Careful. Leaning loads those Stabilizers, and the enemy notices.",
-  'Watch the yield':"Your pay grade floats over the Rig while it drills. If it turns amber, steer back before it settles.",
+  'Watch the yield':"Your pay grade floats over the Rig. The needle's slipped onto a lower band. Steer it back before the pay drops.",
   'Call in support':"I've got two call-downs for you. Press C, pick one, and drop it on the next wave.",
   'Tap the seam':"See that cyan seam? Steer into it and hold for four seconds, but keep off the red sliver inside it. Then come back to your band.",
   'Hold the line':"Now hold the line until the vein runs dry.",

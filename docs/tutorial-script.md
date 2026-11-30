@@ -170,11 +170,13 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 19. Watch the yield
 
-**On screen:** Your pay tier shows **over the Rig**. If it turns **amber**, steer the needle back to your band.
+**On screen:** Your pay tier shows **over the Rig**. The needle has slipped onto a lower band, so it warns **▼ ${tierName(m.yieldTier).toUpperCase()} → ${tierName(stripAt(m.strip,m.anchor+m.x*ZOOM_HALF).tier).toUpperCase()}**: your pay is about to drop. **Drag the weight** to bring the needle back to your band.
 
-**Vesper says:** "Your pay grade floats over the Rig while it drills. If it turns amber, steer back before it settles."
+**Vesper says:** "Your pay grade floats over the Rig. The needle's slipped onto a lower band. Steer it back before the pay drops."
 
-**Moves on when:** Next button
+**Moves on when:** the warning has shown and the needle is back on the paid band
+
+**Scripted here:** Slides the weight, and the needle with it, onto a band that pays less, so the warning shows over the Rig. The way back never crosses red. If nothing in reach pays less (the strike landed on the lowest tier), a band one tier up is laid over the needle’s home and the pay raised to it. The pay cannot actually drop during this step.
 
 ### 20. First contact
 
@@ -334,7 +336,7 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 - Welcome: was "I'm Vesper. I run the Rig."
 - Move the Rig: was "Select me ... I'm not fast, but I get there."
 - Build a Turret: was "drop a Turret inside my ring". It now says "on the end of your wall", to match the new instruction.
-- Watch the yield: was "floats over me while we drill".
+- Watch the yield: was "floats over me while we drill. If it turns amber, steer back before it settles." It now says the needle has slipped onto a lower band.
 - Mine it in time: was "Bought us time. Get me onto the mining point".
 - Drain it: was "It can't collapse under us now."
 - Into the Dense Field: was "I can't walk on it".
@@ -358,6 +360,7 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 - **The first drill is scripted.** From Start drilling to Tap the seam the game used to run on its own clocks: the first wave came 17 seconds after locking on, saboteurs and Quakers followed, the needle swayed and could rupture the vein, the seam opened by itself, and the vein could finish draining before the lessons did. All of that is now held until Hold the line.
 - **Formations comes first.** The formation drag is how you first send your Troopers into the marked vein.
 - **The wall is marked.** Wall, chain, then Turret. The wall's line is drawn on the ground, square across the direction every tutorial enemy comes from, and the Turret goes on the wall's end.
+- **Watch the yield is hands-on.** The script slides the needle onto a lower band so the warning shows, and the step ends when you steer back. It used to be a paragraph to read.
 - **First contact is a new step.** A small raid arrives and your units kill it. It has no Vesper line yet.
 - **The call-down has a real job.** A swarm that only a call-down can kill piles up on the wall.
 - **Tap the seam:** the seam opens when the step does.
