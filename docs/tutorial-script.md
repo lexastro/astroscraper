@@ -82,7 +82,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 9. Start drilling
 
-**On screen:** Press `F` to lock on, then `F` again to stop the needle on a good band. Keep off the red.
+**On screen:** A needle sweeps the bands. Press `F` to **strike**: stop it on a good band. Brighter bands pay more. **Keep off the red.**
 
 **Vesper says:** "In position. Press F to lock on, then F again to stop the needle on a good band."
 

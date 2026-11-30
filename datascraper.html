@@ -4980,8 +4980,8 @@ const TUTORIAL_STEPS=[
    target:()=>{const v=tutVein();return{x:v.mine.x,y:v.mine.y,r:40}},
    done:()=>!!canLockdown()||S.base.locked},
   {title:'Start drilling',
-   text:()=>`Press <kbd>F</kbd> to lock on, then <kbd>F</kbd> again to stop the needle on a good band. Keep off the red.`,
-   done:()=>S.base.locked},
+   text:()=>S.base.locked?`A needle sweeps the bands. Press <kbd>F</kbd> to <b>strike</b>: stop it on a good band. Brighter bands pay more. <b>Keep off the red.</b>`:`Press <kbd>F</kbd> to lock on, then <kbd>F</kbd> again to stop the needle on a good band. Keep off the red.`,
+   done:()=>{const v=tutVein(),m=v.meter;return v.done||!veinAlive(v)||(S.base.locked&&!!m&&(m.phase==='zoom'||m.phase==='drill'))}}, // (stays up through the strike, not just the lock-on)
   {title:'Tactical pause',
    text:()=>`Press <kbd>Space</kbd> to <b>pause</b>. You can still give orders while paused.`,
    done:()=>S.tacPause||S.tacUsed},
@@ -5284,14 +5284,17 @@ function advanceTutorial(){
 function tutTick(){
   if(!tutorial||menuOpen)return;
   const st=TUTORIAL_STEPS[tutorial.step];
-  // a step that finishes itself still stays up until Vesper has read its line (and at least TUT_READ_MIN seconds), so a
-  // quick player, or units doing the job by themselves, can't cut a line off; TUT_READ_MAX caps the wait
-  const now=performance.now()/1000;if(tutorial.shown!==tutorial.step){tutorial.shown=tutorial.step;tutorial.shownT=now;tutorial.ok=false}
-  if(!tutorial.ok&&st.done&&st.done())tutorial.ok=true;
-  if(tutorial.ok){const dw=now-tutorial.shownT,talk=VOX.on&&((VOXQ.cur&&VOXQ.cur.key==='tut')||VOXQ.q.some(x=>x.key==='tut'));
-    if(dw>=TUT_READ_MAX||(dw>=TUT_READ_MIN&&!talk))advanceTutorial()}
+  // The tutorial's pacing rule: no step moves on by itself until Vesper has finished its line and TUT_READ_AFTER more
+  // seconds have gone by, nor before the text has been up long enough to read (tutReadT, from its length). So a quick
+  // player, or units doing the job by themselves, can't cut a step short. TUT_READ_MAX caps the wait after the job is done.
+  const now=performance.now()/1000;if(tutorial.shown!==tutorial.step){tutorial.shown=tutorial.step;tutorial.shownT=now;tutorial.ok=false;tutorial.okT=0;tutorial.talkT=now;tutorial.readT=tutReadT(st)}
+  {const tx=st.text();if(tutorial.tx!==tx){tutorial.tx=tx;document.getElementById('tutText')._ih=tx}} // (a step's text can change while it's up)
+  if(VOX.on&&((VOXQ.cur&&VOXQ.cur.key==='tut')||VOXQ.q.some(x=>x.key==='tut')))tutorial.talkT=now;
+  if(!tutorial.ok&&st.done&&st.done()){tutorial.ok=true;tutorial.okT=now}
+  if(tutorial.ok&&(now-tutorial.okT>=TUT_READ_MAX||(now-tutorial.shownT>=tutorial.readT&&now-tutorial.talkT>=TUT_READ_AFTER)))advanceTutorial();
 }
-const TUT_READ_MIN=2.5, TUT_READ_MAX=14;
+const TUT_READ_MIN=3, TUT_READ_TOP=9, TUT_READ_WORD=0.3, TUT_READ_AFTER=1.5, TUT_READ_MAX=14;
+function tutReadT(st){let n=0;try{n=String(st.text()).replace(/<[^>]*>/g,' ').trim().split(/\s+/).length}catch(e){}return Math.max(TUT_READ_MIN,Math.min(TUT_READ_TOP,n*TUT_READ_WORD))}
 // "Finish" returns to the main menu; "Keep playing" just closes the guide and leaves the run
 // going, back on normal rules for any further veins.
 function finishTutorial(toMenu){
