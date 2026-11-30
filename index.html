@@ -1500,6 +1500,8 @@ const FAB_FLIGHT_SPEED=380;
 // Medium and Large nests still put free charges back.
 // v4: build and unit prices doubled
 const FAB_DAT={turret:60,podturret:150,relay:24,grenadier:60,artillery:90,mech:120,rocket:90,brawler:30,marksman:70}, STAB_DAT=24, PROBE_DAT=8;
+// in the tutorial every fabricator, the Stabilizer, the Probe and every call-down is free: stocks never go down and call-downs cost nothing
+function tutFree(){return !!tutorial}
 // Troopers aren't stocked: you can field up to S.squadCap of them at once (SQUAD_CAP_START, raised by
 // Challenges and a reward card up to SQUAD_CAP_MAX), each new one costing SQUAD_DAT.
 const SQUAD_CAP_START=12, SQUAD_CAP_MAX=36, BARRACKS_SLOTS=3, SQUAD_START_N=6, SQUAD_DAT=40;
@@ -7460,7 +7462,7 @@ addEventListener('pointerdown',e=>{curX=e.clientX;curY=e.clientY},{passive:true,
 // says what this one costs: free from its stock (with how many are left) or the Dat it will cost
 let curOnCv=false;addEventListener('pointermove',e=>{curOnCv=e.target===cv},{passive:true});
 function cursorCost(){if(!S||S.over||menuOpen)return null;
-  const stock=(n,dat)=>n>0?{t:`Free · ${n} left`,c:'ok'}:{t:`◆${dat}`,c:S.dat>=dat?'dat':'no'};
+  const stock=(n,dat)=>tutFree()?{t:'Free',c:'ok'}:n>0?{t:`Free · ${n} left`,c:'ok'}:{t:`◆${dat}`,c:S.dat>=dat?'dat':'no'};
   if(callMode)return stock(S.calls[callMode]||0,callPrice(callMode));
   if(probeMode)return stock(S.probeCharges,PROBE_DAT);
   if(buildMode==='stabilizer')return stock(S.stabCharges,STAB_DAT);
@@ -8883,7 +8885,7 @@ function squadPips(){const n=squadCount(),c=S.squadCap;return `${n} / ${c}`+(n<c
 function useFab(k){
   const f=FABS[k],st=S.fab[k];
   if(st.n<=0){if(!takeStock(FAB_DAT[k],f.name))return false;updateBuildBar();return true}
-  st.n--;updateBuildBar();return true;
+  if(!tutFree())st.n--;updateBuildBar();return true;
 }
 function updateFabs(dt){} // v4: no timed refills (see FAB_DAT)
 // Units walk straight out of the Rig.
@@ -9596,7 +9598,7 @@ const CALLDOWNS={};
 let callMode=null,callMenuOpen=false;
 function toggleCallMenu(on){callMenuOpen=on==null?!callMenuOpen:on;if(callMenuOpen)buildFolder=null;if(!callMenuOpen&&callMode)callMode=null;updateBuildBar();sfx.click()}
 const callIds=()=>Object.keys(CALLDOWNS).filter(id=>!CALLDOWNS[id].unlocked||CALLDOWNS[id].unlocked()||(S.calls[id]||0)>0);
-function callPrice(id){return Math.round(CALLDOWNS[id].dat*(S.mods.callPriceMult||1))}
+function callPrice(id){return tutFree()?0:Math.round(CALLDOWNS[id].dat*(S.mods.callPriceMult||1))}
 function callR(id){return CALLDOWNS[id].r*(S.mods.callRadiusMult||1)}
 function callDelay(id){return CALLDOWNS[id].delay*(S.mods.callDelayMult||1)}
 // the points calls can be made round: the Rig and every live tethered Relay
@@ -9614,7 +9616,7 @@ function callLineEnd(s,w){const dx=w.x-s.x,dy=w.y-s.y,L=Math.hypot(dx,dy)||1,l=M
 function fireCall(w){const id=callMode,K=CALLDOWNS[id];if(!K){setCallMode(null);return}
   if(K.line&&!S.callStart){if(!inCallRange(w)){note('Out of sight: start it somewhere you can see, or near the Rig or a live Relay');return}S.callStart={x:w.x,y:w.y};note('Now click where the line ends');sfx.click();return}
   if(!K.line&&!inCallRange(w)){note('Out of sight: call it somewhere you can see, or near the Rig or a live Relay');return}
-  if((S.calls[id]||0)>0)S.calls[id]--;else{const p=callPrice(id);if(S.dat<p){note(`${K.name} costs ◆${p}`);setCallMode(null);return}S.dat-=p}stat('calls');
+  if(tutFree());else if((S.calls[id]||0)>0)S.calls[id]--;else{const p=callPrice(id);if(S.dat<p){note(`${K.name} costs ◆${p}`);setCallMode(null);return}S.dat-=p}stat('calls');
   if(K.line){const s=S.callStart,e=callLineEnd(s,w),T=callDelay(id),r=callR(id),echo=rand()<(S.mods.callEcho||0);
     for(let k=0;k<(echo?2:1);k++)for(let i=0;i<CARPET_N;i++){const f=i/(CARPET_N-1),o=k?r*0.8:0,nx=-(e.y-s.y),ny=e.x-s.x,nl=Math.hypot(nx,ny)||1;
       S.callsIn.push({id,x:s.x+(e.x-s.x)*f+nx/nl*o,y:s.y+(e.y-s.y)*f+ny/nl*o,t:0,T:T+i*CARPET_GAP+k*0.5,r,quiet:i>0||k>0})}
@@ -9644,7 +9646,7 @@ function buildCallBar(){const bar=document.getElementById('callBar'),bc=document
   if(bar._ids!==ids.join()){bar._ids=ids.join();bar.innerHTML='';ids.forEach(id=>{const K=CALLDOWNS[id],b=document.createElement('button');b.dataset.call=id;
     const i=ids.indexOf(id);b.innerHTML=`<span class="icon">${K.icon}</span><span>${K.name}</span><span class="cost" id="cc_${id}"></span>${i<10?`<span class="key num">${(i+1)%10}</span>`:''}`;b.onclick=()=>tryCall(id);bar.appendChild(b)})}
   ids.forEach(id=>{const b=bar.querySelector(`[data-call="${id}"]`),n=S.calls[id]||0;if(!b)return;b.classList.toggle('on',callMode===id);b.classList.toggle('dry',!n&&S.dat<callPrice(id));
-    const el=document.getElementById('cc_'+id);if(el)el.textContent=callMode===id?'Aim…':(n?`${n} free · `:'')+'◆'+callPrice(id)})}
+    const el=document.getElementById('cc_'+id);if(el)el.textContent=callMode===id?'Aim…':tutFree()?'Free':(n?`${n} free · `:'')+'◆'+callPrice(id)})}
 
 // ---- the call-downs themselves ----
 // Orbital Lance: a beam from orbit, heavy damage in a tight circle (half on nests and Quakers).
@@ -9786,7 +9788,7 @@ function fireProbe(w){
   S.probes.push({x0:S.base.x,y0:S.base.y,x:S.base.x,y:S.base.y,ux:dx/L,uy:dy/L,d:0,lastDrop:-PROBE_DROP,max:probeRange(),done:false,fade:1});
   if(S.probeCharges<=0)return false;
   if(S.probeCharges===PROBE_CHARGES)S.probeRechargeT=PROBE_RECHARGE_T;
-  S.probeCharges--;
+  if(!tutFree())S.probeCharges--;
   setProbeMode(false);
   tone(520,0.08,'square',0.05);tone(880,0.25,'sine',0.05,0.05,1400);
   return true;
@@ -10507,7 +10509,7 @@ function fireStabilizer(w){
   const d=dist(w,src);
   if(S.stabCharges<=0&&!takeStock(STAB_DAT,'Stabilizer'))return;
   S.stabShots.push({x0:src.x,y0:src.y,tx:w.x,ty:w.y,t:0,dur:Math.max(0.45,d/STAB_FLIGHT_SPEED),spin:rnd(2,4)*(rnd(0,1)<0.5?-1:1)});
-  if(S.stabCharges>0)S.stabCharges--;
+  if(S.stabCharges>0&&!tutFree())S.stabCharges--;
   tone(240,0.12,'square',0.06,0,520);
   updateBuildBar();
   return true;
@@ -10551,7 +10553,7 @@ function updatePods(dt){
     const pick=podPick(p);
     if(!pick){p.wait='spread';return true}
     if(S.stabCharges<=0&&!(autoBuy&&S.dat>=STAB_DAT)){p.wait='charge';return true}
-    if(S.stabCharges>0)S.stabCharges--;else payDat(STAB_DAT,'Stabilizer');
+    if(tutFree());else if(S.stabCharges>0)S.stabCharges--;else payDat(STAB_DAT,'Stabilizer');
     p.wait='';p.cd=0.35;
     const sh={x0:p.x,y0:p.y,tx:pick.q.x,ty:pick.q.y,t:0,dur:pick.dur,spin:rnd(2,4)*(rnd(0,1)<0.5?-1:1),pod:true};
     S.stabShots.push(sh);p.claims.push({h:pick.h,ang:pick.ang,shot:sh});
