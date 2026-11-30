@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rocks, Tilted Camera</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0e12;--panel:#141a21;--panel2:#1c242e;--fg:#d7dde5;--muted:#7f8b98;--line:#2a3440;--accent:#f2b63c;--ally:#5ec8ff;color-scheme:dark;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;--sans:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--sans)}
+header,main,footer{max-width:1500px;margin:0 auto;padding:0 24px}
+header{padding-top:26px}
+h1{font:600 24px/1.2 var(--mono);margin:0 0 6px}h1 span{color:var(--accent)}
+.sub{color:var(--muted);margin:0 0 14px;max-width:980px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 14px;font:12px var(--mono);color:var(--muted)}
+.bar button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:6px 12px;font:inherit;cursor:pointer}
+.bar button[aria-pressed="true"]{border-color:var(--accent);color:#fff}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,640px),1fr));gap:16px;padding-bottom:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0}
+.card.wide{grid-column:1/-1}
+.card h2{margin:0;padding:10px 14px;font:600 14px var(--mono);border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.card h2 .k{color:var(--accent)}
+.card h2 .hint{margin-left:auto;font:400 11px var(--mono);color:var(--muted)}
+.card canvas{display:block;width:100%;height:auto;cursor:zoom-in;background:#101418}
+.card.wide canvas{cursor:zoom-out}
+.card p{margin:0;padding:10px 14px 12px;font-size:13px;color:#b9c2cc;border-top:1px solid var(--line)}
+.card p b{color:var(--fg)}
+.status{font:12px var(--mono);color:var(--muted)}
+footer{color:var(--muted);font-size:12px;padding-bottom:40px}
+footer code{font:12px var(--mono);color:var(--fg)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Rocks &amp; mountains, <span>tilted camera</span></h1>
+  <p class="sub">The same map drawn four ways. "Today" is the game's own terrain painter, unchanged. The other three use that same painter's heights and colours, seen through the Rig's tilted camera: each point is drawn half its height up the screen, so you now see the south face of every rise, and anything behind a tall rise is hidden. Click a panel to see it full width.</p>
+  <div class="bar"><span>Zone</span><button data-z="0" aria-pressed="true">Rim</button><button data-z="1" aria-pressed="false">Dense Field</button><button data-z="2" aria-pressed="false">Core</button><span class="status" id="st">painting…</span></div>
+</header>
+<main>
+  <section class="card"><h2><span class="k">Today</span> top-down<span class="hint">the game as it is</span></h2><canvas id="cv0"></canvas>
+    <p>Rock climbs in uneven tiers, lit from the top-left with hard cast shadows; the rift steps down into a glowing chasm; loose stones are heaped at the foot of the rock.</p></section>
+  <section class="card"><h2><span class="k">A</span> Terraces, stood up<span class="hint">same heights, tilted</span></h2><canvas id="cv1"></canvas>
+    <p><b>The nearest to today:</b> the tiers become stepped cliffs, each with a front face in the rock's own colour (layered, darker toward its foot, a dark line along the lip). The rift's far walls show as you look down into it. Stones become small standing boulders.</p></section>
+  <section class="card"><h2><span class="k">B</span> Terraces with boulder crowns<span class="hint">A + rounded boulders</span></h2><canvas id="cv2"></canvas>
+    <p><b>A, with a They Are Billions feel:</b> rounded boulders ride the lip of every tier and gather in the higher parts, so the cliffs read as broken rock instead of clean steps. Still the same ground plan and heights.</p></section>
+  <section class="card"><h2><span class="k">C</span> Boulder heaps<span class="hint">mountains made of boulders</span></h2><canvas id="cv3"></canvas>
+    <p><b>Closest to They Are Billions:</b> rock is a heap of packed, rounded boulders, small at the edges and big and stacked high in the middle, so the deep parts of a rock mass rise into a mountain. The rock's outline and what it blocks stay exactly as today.</p></section>
+</main>
+<footer>
+  <p>The small white figures are a Trooper's height in the new standing style, there for scale (a unit hidden behind a rise would be drawn as a blue silhouette; rock edges are low, so it rarely happens). The terrain is made by a copy of the game's terrain worker (from <code>datascraper.html</code>, unchanged apart from also sending back its heights); the tilt, the cliff faces and the boulders are this page's own code. Nothing here is in the game yet.</p>
+</footer>
+<script type="text/plain" id="tw">
+// ---- Astroscraper terrain painter: runs in a Web Worker so the game never stalls while a map is painted.
+// It gets the map's cells (what blocks movement), the crack network, the vein sites and the glass
+// shards, builds a full-resolution heightmap (rock climbing in uneven tiers, rift stepping down into
+// chasms, mud pans, the crystal wall, cracks cut into the ground, a shattered patch at every vein
+// site), lights it from the top-left with hard cast shadows, and sends it back tile by tile, nearest
+// the camera first. Loose stones and glass chunks go back as a list for the game to draw on top.
+let JOB=0,FOCUS={x:0,y:0};
+onmessage=e=>{const d=e.data;if(d.type==='focus'){FOCUS=d;return}if(d.type==='job'){JOB=d.id;run(d).catch(err=>postMessage({type:'error',id:d.id,msg:String(err&&err.stack||err)}))}};
+const Y=()=>new Promise(r=>setTimeout(r,0)); // let a newer job's message in
+function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function mkNoise(rand){const L=new Float32Array(65536);for(let i=0;i<65536;i++)L[i]=rand();
+  const sm=t=>t*t*(3-2*t);
+  const val=(x,y)=>{const ix=Math.floor(x),iy=Math.floor(y),fx=sm(x-ix),fy=sm(y-iy),o=((iy&255)<<8),o2=(((iy+1)&255)<<8),a=L[o|(ix&255)],b=L[o|((ix+1)&255)],c=L[o2|(ix&255)],d=L[o2|((ix+1)&255)];return a+(b-a)*fx+(c-a)*fy+(a-b-c+d)*fx*fy};
+  const fbm=(x,y,o)=>{let s=0,amp=0.5,tot=0;for(let k=0;k<o;k++){s+=val(x+k*31.7,y-k*17.3)*amp;tot+=amp;amp*=0.5;x*=2.02;y*=2.02}return s/tot};
+  const ridge=(x,y,o)=>{let s=0,amp=0.5,tot=0;for(let k=0;k<o;k++){s+=(1-Math.abs(val(x+k*11.1,y+k*5.3)*2-1))*amp;tot+=amp;amp*=0.5;x*=2.05;y*=2.05}return s/tot};
+  return {val,fbm,ridge}}
+const ss=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)};
+const hash=(x,y)=>{let h=Math.imul(x|0,374761393)+Math.imul(y|0,668265263);h=Math.imul(h^h>>>13,1274126177);return ((h^h>>>16)>>>0)/4294967296};
+const G=0,MUD=1,ROCK=2,RIFT=3,WALL=4,GLASS=5;
+const PAL=[ // rim, dense, core
+  {ground:[27,30,33],rock:[78,82,86],mud:[60,47,33],riftWall:[56,40,64],riftFloor:[20,8,30],glow:[190,100,255],glass:[150,80,220],wall:[70,150,205],ember:null},
+  {ground:[30,25,38],rock:[84,76,96],mud:[52,40,40],riftWall:[64,42,78],riftFloor:[24,8,36],glow:[200,110,255],glass:[160,85,235],wall:[70,150,210],ember:null},
+  {ground:[30,23,21],rock:[64,57,55],mud:[44,32,26],riftWall:[58,34,40],riftFloor:[26,8,14],glow:[255,110,60],glass:[175,90,230],wall:[80,155,215],ember:[255,110,40]}];
+const TIER_W=[7,4,11,5,3.5,9,4,6,3,8,4,7],WALL_W=[6,9,5,10,7,12,6,9],RIFT_W=[5,8,4,10,6,7];
+function tierOf(d,maxLv,W){let lv=0,acc=0;while(lv<maxLv){acc+=W[lv%W.length];if(d<acc)break;lv++}return lv}
+const Lx=-0.62,Ly=-0.62,Lz=0.48,HS=36,TS=256,VR=82,WARP=32;
+
+async function run(d){
+  const id=d.id,W=d.W,H=d.H,TC=d.TC,GX=d.GX,GY=d.GY,K=d.kind,NP=W*H;
+  const N=mkNoise(mulberry(d.seed*7+5)),rand=mulberry(d.seed*131+1);
+  const bandAt=(x,y)=>{if(d.band!=null)return d.band;const r=Math.hypot(x-d.epi.x,y-d.epi.y);return r<=d.coreR?2:r<=d.denseR?1:0};
+  // ---- coarse noise grids (every GS px, sampled bilinearly) — the slow, low-frequency noise
+  const GS=4,GW=Math.ceil(W/GS)+2,GH=Math.ceil(H/GS)+2;
+  const grid=f=>{const a=new Float32Array(GW*GH);for(let j=0;j<GH;j++)for(let i=0;i<GW;i++)a[j*GW+i]=f(i*GS,j*GS);return a};
+  const smp=(a,x,y)=>{const gx=x/GS,gy=y/GS,ix=gx|0,iy=gy|0,tx=gx-ix,ty=gy-iy,o=iy*GW+ix,A=a[o],B=a[o+1],C=a[o+GW],D=a[o+GW+1];return A+(B-A)*tx+(C-A)*ty+(A-B-C+D)*tx*ty};
+  const gWX=grid((x,y)=>(N.fbm(x/80,y/80,3)-0.5)*WARP),gWY=grid((x,y)=>(N.fbm(x/80+40,y/80+40,3)-0.5)*WARP);
+  const gE=grid((x,y)=>(N.fbm(x/34,y/34,3)-0.5)*0.28),gMud=grid((x,y)=>(N.fbm(x/22,y/22,2)-0.5)*0.22),gRift=grid((x,y)=>(N.fbm(x/30+50,y/30,2)-0.5)*0.3);
+  // ---- materials: the cells, roughened by noise, cut crisply
+  const cellK=(gx,gy)=>{gx=gx<0?0:gx>=GX?GX-1:gx;gy=gy<0?0:gy>=GY?GY-1:gy;return K[gy*GX+gx]};
+  const mat=new Uint8Array(NP);
+  for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}for(let x=0;x<W;x++){
+    const wx=x+smp(gWX,x,y),wy=y+smp(gWY,x,y),gx=wx/TC-0.5,gy=wy/TC-0.5,ix=Math.floor(gx),iy=Math.floor(gy),tx=gx-ix,ty=gy-iy;
+    const a=cellK(ix,iy),b=cellK(ix+1,iy),c=cellK(ix,iy+1),e4=cellK(ix+1,iy+1);
+    if(a===b&&b===c&&c===e4){if(a===G)continue;if(a===ROCK||a===WALL||a===RIFT){mat[y*W+x]=a;continue}} // well inside one kind: no edge to roughen
+    const wA=(1-tx)*(1-ty),wB=tx*(1-ty),wC=(1-tx)*ty,wD=tx*ty;
+    const e=smp(gE,x,y);let m=G;
+    if((a===MUD||b===MUD||c===MUD||e4===MUD)&&((a===MUD?wA:0)+(b===MUD?wB:0)+(c===MUD?wC:0)+(e4===MUD?wD:0))+smp(gMud,x,y)>0.5)m=MUD;
+    const fg=((a===GLASS?wA:0)+(b===GLASS?wB:0)+(c===GLASS?wC:0)+(e4===GLASS?wD:0)),fr=((a===RIFT?wA:0)+(b===RIFT?wB:0)+(c===RIFT?wC:0)+(e4===RIFT?wD:0));if((fr>0||fg>0)&&fr+fg*0.8+smp(gRift,x,y)>0.5)m=RIFT;
+    if(fg>0&&fg+e>0.55)m=GLASS;
+    const fR=((a===ROCK?wA:0)+(b===ROCK?wB:0)+(c===ROCK?wC:0)+(e4===ROCK?wD:0));if(fR>0&&fR+e>0.5)m=ROCK;
+    const fW=((a===WALL?wA:0)+(b===WALL?wB:0)+(c===WALL?wC:0)+(e4===WALL?wD:0));if(fW>0&&fW+e*0.8>0.5)m=WALL;
+    mat[y*W+x]=m}}
+  await Y();if(id!==JOB)return;
+  // ---- distance in from the edge of each region (one chamfer pass for every material at once)
+  const DT=new Uint16Array(NP);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x,m=mat[i];if(m===G||m===GLASS){DT[i]=0;continue}
+    let v=65000;
+    if(x>0)v=Math.min(v,mat[i-1]===m?DT[i-1]+4:4);else v=4;
+    if(y>0){v=Math.min(v,mat[i-W]===m?DT[i-W]+4:4);if(x>0)v=Math.min(v,mat[i-W-1]===m?DT[i-W-1]+6:6);if(x<W-1)v=Math.min(v,mat[i-W+1]===m?DT[i-W+1]+6:6)}else v=Math.min(v,4);
+    DT[i]=v}
+  for(let y=H-1;y>=0;y--)for(let x=W-1;x>=0;x--){const i=y*W+x,m=mat[i];if(m===G||m===GLASS)continue;let v=DT[i];
+    if(x<W-1)v=Math.min(v,mat[i+1]===m?DT[i+1]+4:4);
+    if(y<H-1){v=Math.min(v,mat[i+W]===m?DT[i+W]+4:4);if(x<W-1)v=Math.min(v,mat[i+W+1]===m?DT[i+W+1]+6:6);if(x>0)v=Math.min(v,mat[i+W-1]===m?DT[i+W-1]+6:6)}
+    DT[i]=v}
+  await Y();if(id!==JOB)return;
+  // ---- heights
+  const gT=grid((x,y)=>N.fbm(x/22,y/22,3)),gSc=grid((x,y)=>N.fbm(x/90,y/90,2)),gMax=grid((x,y)=>N.fbm(x/160+20,y/160,2)),gRough=grid((x,y)=>(N.ridge(x/26,y/26,4)-0.5)*0.12);
+  const gRM=grid((x,y)=>N.fbm(x/140+5,y/140,2)),gRT=grid((x,y)=>N.fbm(x/20,y/20,3)),gWT=grid((x,y)=>N.fbm(x/26,y/26,3));
+  const Hh=new Float32Array(NP),LV=new Uint8Array(NP);
+  for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}for(let x=0;x<W;x++){const i=y*W+x,m=mat[i];if(m===G||m===GLASS)continue;const dd=DT[i]/4;
+    if(m===ROCK){const maxLv=3+Math.floor(smp(gMax,x,y)*9.6),sc=0.8+smp(gSc,x,y)*0.6,lv=tierOf((dd+(smp(gT,x,y)-0.5)*9)/sc,maxLv,TIER_W);LV[i]=lv;Hh[i]=0.35+lv*0.24+smp(gRough,x,y)+(N.val(x/4,y/4)-0.5)*0.03}
+    else if(m===WALL){const lv=tierOf((dd+(smp(gWT,x,y)-0.5)*10)/1.1,8,WALL_W);LV[i]=lv;Hh[i]=0.5+lv*0.3}
+    else if(m===RIFT){const maxLv=3+Math.floor(smp(gRM,x,y)*4.8),lv=tierOf((dd+(smp(gRT,x,y)-0.5)*8)/0.9,maxLv,RIFT_W);LV[i]=lv;Hh[i]=-(0.22+lv*0.22)+smp(gRough,x,y)*0.6}
+    else if(m===MUD){Hh[i]=-0.07*ss(0,7,dd)}}}
+  await Y();if(id!==JOB)return;
+  // ---- cracks: cut into the ground as crisp trenches, as wide and deep as the crack itself
+  let CUTS=new Uint8Array(NP);const CK=new Uint8Array(NP),CD=new Uint8Array(NP),net=d.net,dep=d.dep,cid=d.cid,sites=d.sites;
+  const nearSite=(x,y)=>{for(const s of sites){const dx=x-s.x,dy=y-s.y;if(dx*dx+dy*dy<VR*VR*0.85)return true}return false};
+  for(let k=0;k<dep.length;k++){if((k&2047)===0){await Y();if(id!==JOB)return}const x1=net[k*4],y1=net[k*4+1],x2=net[k*4+2],y2=net[k*4+3],dp=dep[k],sd=cid[k],L=Math.hypot(x2-x1,y2-y1);if(L<0.01)continue;
+    const ux=(x2-x1)/L,uy=(y2-y1)/L,cw=0.45+0.6*hash(sd,21);
+    for(let t=0;t<=L;t+=0.6){const px=x1+ux*t,py=y1+uy*t;if(nearSite(px,py))continue;
+      const cx=px,cy=py; // cut right on the segment: the game's pulses of light run down these same lines
+      const w=Math.min(2.2,(0.3+1.4*Math.pow(dp,1.5))*cw*(0.3+1.2*N.val(px/13+sd*3.7,py/13))*(0.6+0.7*N.val(px/110+5,py/110)));
+      for(let yy=Math.floor(cy-w-1);yy<=cy+w+1;yy++){if(yy<0||yy>=H)continue;for(let xx=Math.floor(cx-w-1);xx<=cx+w+1;xx++){if(xx<0||xx>=W)continue;const i=yy*W+xx,m=mat[i];
+        if(m===WALL||m===GLASS||m===RIFT)continue;const dd=Math.hypot(xx+0.5-cx,yy+0.5-cy);if(dd>w)continue;
+        const u=dd/w,cut=(0.035+0.3*Math.pow(dp,1.5))*Math.min(1,(1-u)*3.2),kk=Math.max(0,1-u/0.6)*255;
+        if(kk>CK[i]){CK[i]=kk;CD[i]=dp*255}
+        const cq=cut*700;if(cq>CUTS[i])CUTS[i]=cq}}}}
+  for(let i=0;i<NP;i++)if(CUTS[i])Hh[i]-=CUTS[i]/700;
+  CUTS=null;
+  // ---- every vein site: the ground there shattered like struck glass, a few tiny pieces gone
+  const lights=[];
+  sites.forEach((st,si)=>{const ang=st.ang.slice().sort((p,q)=>p-q),rings=[7,15,30,50,VR],removed=new Set(),pr=mulberry(d.seed*17+3+si*101);
+    for(let sct=0;sct<ang.length;sct++)for(const half of [0,100]){if(pr()<0.45)removed.add(sct*16+half);if(pr()<0.12)removed.add(sct*16+1+half)}
+    if(removed.size<2){removed.add(0);removed.add(16+100)}
+    const SZ=VR*2+9,LA=new Uint8Array(SZ*SZ),ox=Math.round(st.x)-VR-4,oy=Math.round(st.y)-VR-4;
+    for(let y=oy;y<oy+SZ;y++)for(let x=ox;x<ox+SZ;x++){if(x<0||y<0||x>=W||y>=H)continue;
+      const i=y*W+x,m=mat[i];if(m!==G&&m!==MUD)continue;
+      const dx=x-st.x,dy=y-st.y,r0=Math.hypot(dx,dy),th0=(Math.atan2(dy,dx)+6.283)%6.283;
+      const th=th0+(N.val(r0/11+3,th0*2.3)-0.5)*0.22,r=r0+(N.val(th0*3.1,r0/15+9)-0.5)*7;if(r>VR+2)continue;
+      let sct=ang.length-1;for(let k=0;k<ang.length;k++)if(ang[k]<=th)sct=k;
+      const a0=ang[sct],a1=sct+1<ang.length?ang[sct+1]:ang[0]+6.283,thw=th<a0?th+6.283:th;
+      const mid=(a0+a1)/2+(hash(sct,5)-0.5)*(a1-a0)*0.4,split=r>4&&hash(sct,9)<0.75,half=split&&thw>mid?100:0;
+      const dAng=Math.min(thw-a0,a1-thw,split?Math.abs(thw-mid):9)*Math.max(4,r);
+      const rj=rings.map((R,k)=>R*(0.8+0.4*hash(sct*13+k,7))).filter((R,k)=>k===rings.length-1||k===0||hash(sct*13+k,11)<0.65);let ring=0;while(ring<rj.length-1&&r>rj[ring])ring++;
+      let dRing=99;for(let k=0;k<rj.length-1;k++)dRing=Math.min(dRing,Math.abs(r-rj[k]));
+      const near=1-Math.min(1,r/VR),gw=0.6+1.6*near*near,key=sct*16+ring+half,lift=-0.18*Math.pow(near,1.2),tilt=(hash(key,1)-0.5)*0.08+(dx*(hash(key,2)-0.5)+dy*(hash(key,3)-0.5))*0.002;
+      const li=(y-oy)*SZ+(x-ox);
+      if(removed.has(key)&&ring<=1&&r<(ring?rj[1]:rj[0])&&r<17){Hh[i]=-0.9;CK[i]=255;CD[i]=255;LA[li]=255;continue}
+      const crack=Math.min(dAng/gw,dRing/(gw*0.7));
+      if(crack<1){Hh[i]+=lift-0.3*Math.min(1,(1-crack)*3.2);CK[i]=Math.max(CK[i],(1-crack)*255);CD[i]=Math.max(CD[i],(0.4+0.6*near)*255);LA[li]=Math.min(255,Math.pow(1-crack,1.5)*0.75*(1-r0/VR*0.6)/1.6*255);continue}
+      Hh[i]+=lift+tilt*near}
+    st._la=LA;st._ox=ox;st._oy=oy;st._sz=SZ});
+  sites.forEach(st=>{const RG=230,SZ=RG*2+1,LA=new Uint8Array(SZ*SZ),ox=Math.round(st.x)-RG,oy=Math.round(st.y)-RG;
+    for(let y=oy;y<oy+SZ;y++)for(let x=ox;x<ox+SZ;x++){if(x<0||y<0||x>=W||y>=H)continue;const i=y*W+x;if(!CK[i])continue;
+      const dd=Math.hypot(x-st.x,y-st.y);if(dd>RG)continue;const ck=CK[i]/255,cd=CD[i]/255,f=dd/200;
+      let a=Math.pow(ck,2.2)*(0.25+0.75*cd*cd)*Math.exp(-3.4*f*f)*0.75;
+      const sx=x-st._ox,sy=y-st._oy;if(sx>=0&&sy>=0&&sx<st._sz&&sy<st._sz)a=Math.max(a,st._la[sy*st._sz+sx]/255);
+      LA[(y-oy)*SZ+(x-ox)]=Math.min(255,a*255)}
+    lights.push({x:ox,y:oy,size:SZ,a:LA});st._la=null});
+  await Y();if(id!==JOB)return;
+  // ---- cast shadows: one sweep down each diagonal toward the light
+  const SH=new Uint8Array(NP),C=0.55*1.414;
+  const sweep=(sx,sy)=>{let m=-1e9,prev=-1e9,k=0;for(let x=sx,y=sy;x<W&&y<H;x++,y++,k++){const i=y*W+x,v=Hh[i]*HS+C*k;if(m>v)SH[i]=1;if(prev>m)m=prev;prev=v}};
+  for(let x=0;x<W;x++)sweep(x,0);for(let y=1;y<H;y++)sweep(0,y);
+  // ---- loose stones, glass chunks (one per blocking shard) and the crystal wall's heap of glass
+  const items=[],pal=b=>PAL[b];
+  const chunk=(x,y,R,lift,col)=>{const n=3+(rand()*3|0),angs=[];for(let j=0;j<n;j++)angs.push(rand()*6.283);angs.sort((p,q)=>p-q);
+    for(let j=1;j<n;j++)if(angs[j]-angs[j-1]<0.6)angs[j]=angs[j-1]+0.6+rand()*0.5;
+    const st=1+rand()*rand()*1.8,sa=rand()*6.283,cs=Math.cos(sa),sn=Math.sin(sa),P=[];angs.forEach(a=>{const rr=R*(0.55+rand()*0.5);const px=Math.cos(a)*rr,py=Math.sin(a)*rr,u=px*cs+py*sn,v=-px*sn+py*cs;P.push(x+(u*st)*cs-v*sn,y+(u*st)*sn+v*cs)});
+    const tx=(rand()-0.5)*1.3,ty=(rand()-0.5)*1.3,nl=Math.hypot(tx,ty,1);
+    items.push({t:1,x,y,R,P,nx:tx/nl,ny:ty/nl,nz:1/nl,h:R*(0.25+0.5*Math.hypot(tx,ty))+lift,th:1.4+R*0.12+lift*0.12,hue:0.85+rand()*0.3,arc:rand(),col})};
+  d.shards.forEach(s=>{const c=pal(bandAt(s.x,s.y)).glass;chunk(s.x,s.y,s.r*0.95,0,c);if(rand()<0.6){const a=rand()*6.283;chunk(s.x+Math.cos(a)*s.r*0.9,s.y+Math.sin(a)*s.r*0.9,s.r*(0.3+rand()*0.3),0,c)}
+    for(let k=0;k<5;k++){const a=rand()*6.283,rr=s.r*(0.8+rand()*1.2);items.push({t:2,x:s.x+Math.cos(a)*rr,y:s.y+Math.sin(a)*rr,L:1.5+rand()*4,a:rand()*6.283,w:0.5+rand()*1.2,col:c})}});
+  // the wall: big slabs in its heart, smaller toward its edges, standing higher the deeper they are
+  {const BK=new Map(),CB=40,placed=(x,y,R)=>{const bx=Math.floor(x/CB),by=Math.floor(y/CB);for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const L=BK.get((bx+i)+','+(by+j));if(L)for(const c of L)if(Math.hypot(c.x-x,c.y-y)<(c.R+R)*0.42)return true}return false};
+    for(let y=0;y<H;y+=5)for(let x=0;x<W;x+=5){const xx=x+((rand()*5)|0),yy=y+((rand()*5)|0);if(xx>=W||yy>=H)continue;const i=yy*W+xx;if(mat[i]!==WALL||rand()>0.35)continue;
+      const inn=Math.min(1,DT[i]/4/45),R=7+inn*14+Math.pow(rand(),1.5)*12*(0.4+inn);if(placed(xx,yy,R))continue;
+      chunk(xx,yy,R,LV[i]*5+inn*10,pal(bandAt(xx,yy)).wall);const c=items[items.length-1],key=Math.floor(xx/CB)+','+Math.floor(yy/CB);(BK.get(key)||BK.set(key,[]).get(key)).push(c);
+      if(DT[i]<24&&rand()<0.5){const a=rand()*6.283,rr=R+rand()*14;items.push({t:2,x:xx+Math.cos(a)*rr,y:yy+Math.sin(a)*rr,L:1.5+rand()*4,a:rand()*6.283,w:0.5+rand()*1.2,col:pal(bandAt(xx,yy)).wall})}}}
+  // stones: heaped at the foot of the rock, thin elsewhere
+  {const n=Math.round(NP/190);for(let k=0;k<n;k++){const x=rand()*W,y=rand()*H,i=(y|0)*W+(x|0),m=mat[i];if(m!==G&&m!==MUD)continue;
+    let near=0;for(const q of [[14,0],[-14,0],[0,14],[0,-14],[20,20],[-20,-20]]){const xx=Math.max(0,Math.min(W-1,x+q[0]|0)),yy=Math.max(0,Math.min(H-1,y+q[1]|0));if(mat[yy*W+xx]===ROCK){near=1;break}}
+    if(!near&&rand()>0.3)continue;const R=near?1+rand()*3.6:0.8+rand()*1.8,tone=(near?0.8:0.65)+rand()*0.3,nn=6+(rand()*3|0),rot=rand()*6.3,P=[];
+    for(let j=0;j<nn;j++){const a=rot+j/nn*6.283,rr=R*(0.72+rand()*0.4);P.push(x+Math.cos(a)*rr,y+Math.sin(a)*rr*0.85)}
+    items.push({t:0,x,y,R,P,tone,col:pal(bandAt(x,y)).rock})}}
+  items.sort((p,q)=>p.y-q.y);
+  postMessage({type:'meta',id,items,lights});
+  // ---- tiles, nearest the camera first
+  const gN1=grid((x,y)=>N.fbm(x/140,y/140,3)),gN2=grid((x,y)=>N.fbm(x/28,y/28,3)),gRT2=grid((x,y)=>N.fbm(x/18,y/18,3)),gEm=grid((x,y)=>N.ridge(x/70,y/70,3)),gEmF=grid((x,y)=>N.fbm(x/40,y/40,2)),gWeb=grid((x,y)=>N.ridge(x/45,y/45,3)),gMT=grid((x,y)=>N.fbm(x/16,y/16,2)),gWl=grid((x,y)=>N.fbm(x/14,y/14,2));
+  const tiles=[];for(let ty=0;ty<H;ty+=TS)for(let tx=0;tx<W;tx+=TS)tiles.push({x:tx,y:ty,w:Math.min(TS,W-tx),h:Math.min(TS,H-ty)});
+  const VC2=13,vor=(x,y)=>{const cx=Math.floor(x/VC2),cy=Math.floor(y/VC2);let d1=1e9,d2=1e9;for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const px=(cx+i+hash(cx+i,cy+j))*VC2,py=(cy+j+hash(cy+j+91,cx+i-37))*VC2,dd=Math.hypot(x-px,y-py);if(dd<d1){d2=d1;d1=dd}else if(dd<d2)d2=dd}return d2-d1};
+  const flat=0.35+0.85*(Lz/0.9);
+  const shadeTile=T=>{const buf=new Uint8ClampedArray(T.w*T.h*4);
+    for(let yy=0;yy<T.h;yy++)for(let xx=0;xx<T.w;xx++){const x=T.x+xx,y=T.y+yy,i=y*W+x,o=(yy*T.w+xx)*4,m=mat[i],h=Hh[i],P=PAL[bandAt(x,y)];
+      const xl=x>0?i-1:i,xr=x<W-1?i+1:i,yu=y>0?i-W:i,yd=y<H-1?i+W:i;
+      const dx=(Hh[xr]-Hh[xl])*HS*0.5,dy=(Hh[yd]-Hh[yu])*HS*0.5,nl=Math.hypot(dx,dy,1),nx=-dx/nl,ny=-dy/nl,nz=1/nl;
+      let lit=0.35+0.85*Math.max(0,nx*Lx+ny*Ly+nz*Lz)/0.9;
+      const gr=hash(x,y);let r,g,b,er=0,eg=0,eb=0;
+      if(m===G||m===GLASS){const n1=smp(gN1,x,y),n2=smp(gN2,x,y);const L=0.86+0.38*(n1-0.5)+0.22*(n2-0.5)+0.10*(N.val(x/5,y/5)-0.5)+0.08*(gr-0.5);
+        const c=P.ground;if(m===GLASS){r=(c[0]*0.8+10)*L;g=c[1]*0.6*L;b=(c[2]*0.8+16)*L}else{r=c[0]*L;g=c[1]*L;b=c[2]*L}
+        if(gr<0.025){r*=0.6;g*=0.6;b*=0.6}else if(gr>0.985){r*=1.35;g*=1.35;b*=1.32}
+        lit/=flat;
+        if(P.ember){const w=smp(gEm,x,y);if(w>0.94){const k=ss(0.94,0.985,w)*(0.5+0.5*smp(gEmF,x,y));er=P.ember[0]*k*0.55;eg=P.ember[1]*k*0.5;eb=P.ember[2]*k*0.4;r*=0.6;g*=0.6;b*=0.6}}}
+      else if(m===MUD){const ml=(0.9+0.3*(smp(gMT,x,y)-0.5)+0.06*(gr-0.5))*(DT[i]>24&&vor(x,y)<1.4?0.55:1);r=P.mud[0]*ml;g=P.mud[1]*ml;b=P.mud[2]*ml;lit/=flat}
+      else if(m===ROCK){const lv=LV[i],strata=N.ridge(x/9+h*6,y/40,2);let base=(0.78+Math.min(1.25,0.35+lv*0.1)*0.35)*(0.92+0.32*(smp(gRT2,x,y)-0.5)+0.05*(gr-0.5));if(strata>0.82)base*=0.82;
+        const steep=1-nz;r=(P.rock[0]-10*steep)*base;g=(P.rock[1]-14*steep)*base;b=(P.rock[2]-20*steep)*base;
+        if(P.ember&&strata>0.9&&lv<=1&&steep>0.2){const k=ss(0.9,0.97,strata);er=P.ember[0]*k*0.6;eg=P.ember[1]*k*0.5;eb=P.ember[2]*k*0.3}}
+      else if(m===RIFT){const lv=LV[i],depth=Math.min(1,lv/5),steep=1-nz,c0=P.riftWall,c1=P.riftFloor,base=0.9+0.4*(smp(gRT2,x,y)-0.5)+0.05*(gr-0.5);
+        r=(c0[0]+(c1[0]-c0[0])*depth)*base;g=(c0[1]+(c1[1]-c0[1])*depth)*base;b=(c0[2]+(c1[2]-c0[2])*depth)*base;
+        if(steep>0.15&&N.ridge(x/9+h*5,y/30,2)>0.85){r*=0.8;g*=0.8;b*=0.8}
+        const gl=ss(0.15,1,depth)*0.6;er=P.glow[0]*gl*0.35;eg=P.glow[1]*gl*0.35;eb=P.glow[2]*gl*0.35;
+        const web=smp(gWeb,x,y);if(web>0.9&&nz>0.9&&lv>=1){const w=ss(0.9,0.975,web)*(0.4+0.6*depth);er+=P.glow[0]*w*0.8;eg+=P.glow[1]*w*0.8;eb+=P.glow[2]*w*0.8}}
+      else{const c=P.wall,lv=LV[i],tone=(0.22+0.04*Math.min(8,lv))*(0.92+0.32*(smp(gWl,x,y)-0.5));r=c[0]*tone;g=c[1]*tone;b=c[2]*tone;
+        const rz=2*nz*(nx*Lx+ny*Ly+nz*Lz)-Lz,spec=Math.pow(Math.max(0,rz),60);er=220*spec*0.7;eg=240*spec*0.7;eb=255*spec*0.7;const steep=1-nz;er+=6+20*steep;eg+=14+35*steep;eb+=22+45*steep}
+      if(SH[i])lit*=0.62;
+      const cdk=CK[i]?1-0.55*(CK[i]/255)*(CD[i]/255):1;
+      buf[o]=(r*lit+er)*cdk;buf[o+1]=(g*lit+eg)*cdk;buf[o+2]=(b*lit+eb)*cdk;buf[o+3]=255}
+    return buf};
+  const step=()=>{if(id!==JOB)return;if(!tiles.length){postMessage({type:'done',id});return}
+    let bi=0,bd=1e18;for(let k=0;k<tiles.length;k++){const t=tiles[k],dx=t.x+t.w/2-FOCUS.x,dy=t.y+t.h/2-FOCUS.y,dd=dx*dx+dy*dy;if(dd<bd){bd=dd;bi=k}}
+    const T=tiles.splice(bi,1)[0],buf=shadeTile(T);postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:buf.buffer},[buf.buffer]);setTimeout(step,0)};
+  step();
+}
+
+</script>
+<script>
+(()=>{'use strict';
+// ---- the scene: a hand-laid map of 60px cells (the game's TCELL), painted by the game's terrain worker
+const TC=60,LAYOUT=[
+  '................',
+  '.RRRR.......RRR.',
+  'RRRRRR.....RRRRR',
+  'RRRRR...M...RRRR',
+  '.RRR...MM....RR.',
+  '.......M..FF....',
+  '..RR.....FFFF...',
+  '.RRRR...FFFFF...',
+  '.RRRRR...FFF..RR',
+  '..RRR.........RR'];
+const GX=LAYOUT[0].length,GY=LAYOUT.length,W=GX*TC,H=GY*TC,KIND={'.':0,M:1,R:2,F:3};
+const K=[];LAYOUT.forEach(r=>[...r].forEach(ch=>K.push(KIND[ch])));
+const ROCK=2,RIFT=3,MUD=1,WALL=4;
+const ZONES=[{seed:11,band:0},{seed:23,band:1},{seed:37,band:2}];
+// the worker's own palette (rim, dense, core)
+const PAL=[{ground:[27,30,33],rock:[78,82,86],mud:[60,47,33],riftWall:[56,40,64]},{ground:[30,25,38],rock:[84,76,96],mud:[52,40,40],riftWall:[64,42,78]},{ground:[30,23,21],rock:[64,57,55],mud:[44,32,26],riftWall:[58,34,40]}];
+// units for scale (world px); the first stands just behind the north-west rock
+const UNITS=[[150,36],[420,150],[460,180],[440,330],[620,250],[700,520],[300,560],[860,60]];
+function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hsh=(x,y)=>{let h=Math.imul(x|0,374761393)+Math.imul(y|0,668265263);h=Math.imul(h^h>>>13,1274126177);return ((h^h>>>16)>>>0)/4294967296};
+const vn=(x,y)=>{const ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy,sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy),a=hsh(ix,iy),b=hsh(ix+1,iy),c=hsh(ix,iy+1),d=hsh(ix+1,iy+1);return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy};
+// a few cracks across the open ground, in the worker's format
+function cracks(seed){const r=mulberry(seed),net=[],dep=[],cid=[];
+  for(let c=0;c<7;c++){let x=r()*W,y=r()*H,a=r()*6.28;const d0=0.3+r()*0.6;for(let s=0;s<26;s++){a+=(r()-0.5)*0.9;const L=8+r()*16,x2=x+Math.cos(a)*L,y2=y+Math.sin(a)*L;net.push(x,y,x2,y2);dep.push(d0*(1-s/30));cid.push(c*7+1);x=x2;y=y2}}
+  return {net:new Float32Array(net),dep:new Float32Array(dep),cid:new Int32Array(cid)}}
+const SRC=document.getElementById('tw').textContent.replace("postMessage({type:'meta',id,items,lights});","postMessage({type:'meta',id,items,lights,Hh,mat,LV});");
+function paint(z){const Z=ZONES[z],cr=cracks(Z.seed);return new Promise((res,rej)=>{
+  const w=new Worker(URL.createObjectURL(new Blob([SRC],{type:'text/javascript'}))),TD=new Uint8ClampedArray(W*H*4);let meta=null;
+  w.onmessage=e=>{const d=e.data;if(d.type==='meta')meta=d;else if(d.type==='tile'){const b=new Uint8ClampedArray(d.buf);for(let yy=0;yy<d.h;yy++)TD.set(b.subarray(yy*d.w*4,(yy+1)*d.w*4),((d.y+yy)*W+d.x)*4)}
+    else if(d.type==='done'){w.terminate();res({TD,Hh:meta.Hh,mat:meta.mat,LV:meta.LV,items:meta.items,band:Z.band,seed:Z.seed})}else if(d.type==='error'){w.terminate();rej(d.msg)}};
+  w.onerror=e=>rej(e.message);
+  w.postMessage({type:'job',id:1,W,H,TC,GX,GY,kind:K,seed:Z.seed,band:Z.band,epi:{x:-90000,y:0},coreR:0,denseR:0,net:cr.net,dep:cr.dep,cid:cr.cid,sites:[],shards:[]})})}
+
+// ---- the tilted camera: a point (x,y,z) is drawn at (x, y - z*TILT), like the Rig, towers and glass
+const TILT=0.5,HS=36,PAD=72,S=2,HX=1.7,RX=1.4,U_OL='rgba(16,19,23,0.85)';
+const L2=[-0.707,-0.707]; // the sun's direction across the ground (from the top-left)
+function project(R,mode){const Wd=W*S,Hd=(H+PAD)*S,img=new ImageData(Wd,Hd),D=img.data,DEP=new Float32Array(Wd*Hd).fill(-1e9);
+  const {Hh,mat,LV,TD}=R,P=PAL[R.band],Zw=new Float32Array(W*H),CO=new Float32Array(W*H*3);
+  for(let i=0;i<W*H;i++){const mi=mat[i];let h=Hh[i]*HS*(mi===ROCK||mi===WALL?HX:mi===RIFT?RX:1),r=TD[i*4],g=TD[i*4+1],b=TD[i*4+2];
+    if(mode===3&&mat[i]===ROCK){h=Math.min(h,4+LV[i]*2);const x=i%W,y=(i/W)|0,t=0.35+0.25*vn(x/5,y/5);r=P.rock[0]*t;g=P.rock[1]*t;b=P.rock[2]*t} // under the heap: dark rubble
+    Zw[i]=h;CO[i*3]=r;CO[i*3+1]=g;CO[i*3+2]=b}
+  const smp=(A,x,y)=>{x=Math.max(0,Math.min(W-1.001,x-0.5));y=Math.max(0,Math.min(H-1.001,y-0.5));const ix=x|0,iy=y|0,fx=x-ix,fy=y-iy,o=iy*W+ix;return A[o]*(1-fx)*(1-fy)+A[o+1]*fx*(1-fy)+A[o+W]*(1-fx)*fy+A[o+W+1]*fx*fy};
+  const smpC=(x,y,out)=>{x=Math.max(0,Math.min(W-1.001,x-0.5));y=Math.max(0,Math.min(H-1.001,y-0.5));const ix=x|0,iy=y|0,fx=x-ix,fy=y-iy,o=(iy*W+ix)*3,a=(1-fx)*(1-fy),b=fx*(1-fy),c=(1-fx)*fy,d=fx*fy,o2=o+W*3;
+    for(let k=0;k<3;k++)out[k]=CO[o+k]*a+CO[o+3+k]*b+CO[o2+k]*c+CO[o2+3+k]*d};
+  const matAt=(x,y)=>mat[Math.max(0,Math.min(H-1,y|0))*W+Math.max(0,Math.min(W-1,x|0))];
+  const col=[0,0,0],step=1/S;for(let p=0;p<Wd*Hd;p++){D[p*4]=P.ground[0];D[p*4+1]=P.ground[1];D[p*4+2]=P.ground[2];D[p*4+3]=255}
+  for(let j=0;j<H*S;j++){const wy=(j+0.5)*step;
+    for(let X=0;X<Wd;X++){const wx=(X+0.5)*step,z=smp(Zw,wx,wy),zf=smp(Zw,wx,wy+step);
+      const sy=(wy+PAD-z*TILT)*S,bot=(wy+step+PAD-zf*TILT)*S;let Y0=Math.floor(sy),Y1=Math.max(Y0,Math.ceil(bot)-1);if(Y0>=Hd)continue;if(Y0<0)Y0=0;if(Y1>=Hd)Y1=Hd-1;
+      smpC(wx,wy,col);
+      const span=Y1-Y0;
+      if(span<=2){for(let Y=Y0;Y<=Y1;Y++){const p=Y*Wd+X,o=p*4;D[o]=col[0];D[o+1]=col[1];D[o+2]=col[2];D[o+3]=255;DEP[p]=wy}continue}
+      // a cliff face: the rise's own material, unless it drops into the rift (then it's the rift's wall)
+      const m=matAt(wx,wy),mf=matAt(wx,wy+1.5),base=mf===RIFT&&m!==RIFT?P.riftWall:m===ROCK?P.rock:m===RIFT?P.riftWall:m===MUD?P.mud:m===WALL?[70,150,205]:P.ground;
+      const gx=(smp(Zw,wx+1.5,wy)-smp(Zw,wx-1.5,wy))/3,nx=-gx,ny=1,nl=Math.hypot(nx,ny),side=Math.max(0,(nx*L2[0]+ny*L2[1])/nl);
+      for(let Y=Y0;Y<=Y1;Y++){const p=Y*Wd+X,o=p*4;
+        if(Y-Y0<1){D[o]=col[0];D[o+1]=col[1];D[o+2]=col[2];D[o+3]=255;DEP[p]=wy;continue}
+        const t=(Y-Y0)/Math.max(1,span),zAt=z-(Y-sy)/S/TILT;
+        let lit=(0.42+0.6*side)*(1.1-0.55*t)*(0.88+0.16*vn(wx/7,zAt/5))*(0.78+0.3*vn(wx/14+7,zAt/2.4));
+        if(Y-Y0<2.2&&span>5)lit*=0.55; // a dark crease along the lip
+        D[o]=base[0]*lit*0.98;D[o+1]=base[1]*lit;D[o+2]=base[2]*lit*1.06;D[o+3]=255;DEP[p]=wy}}}
+  return {img,DEP,Wd,Hd,Zw,P}}
+// ---- sprites (boulders, units) laid over the terrain with a depth test on the map's y
+function spriteOver(V,cv,ox,oy,depth,opts){const w=cv.width,h=cv.height;if(!w||!h)return;const sd=cv.getContext('2d').getImageData(0,0,w,h).data,D=V.img.data,{Wd,Hd,DEP}=V,sil=opts&&opts.sil,shadow=opts&&opts.shadow;
+  for(let y=0;y<h;y++){const Y=oy+y;if(Y<0||Y>=Hd)continue;for(let x=0;x<w;x++){const X=ox+x;if(X<0||X>=Wd)continue;const s=(y*w+x)*4,a=sd[s+3]/255;if(a<=0.01)continue;const p=Y*Wd+X,o=p*4;
+    let r=sd[s],g=sd[s+1],b=sd[s+2],al=a;
+    if(DEP[p]>depth){if(!sil)continue;r=94;g=200;b=255;al=a*0.5} // hidden: a silhouette, for units only
+    D[o]=D[o]*(1-al)+r*al;D[o+1]=D[o+1]*(1-al)+g*al;D[o+2]=D[o+2]*(1-al)+b*al;if(!shadow&&!(DEP[p]>depth)&&a>0.5)DEP[p]=depth}}}
+// a rounded boulder, drawn the game's way: a dome lit from the top-left, darker toward its foot, a lit rim, a dark outline
+function boulderCanvas(b){const R=b.R,rx=R,ry=R*0.82,hz=b.h*TILT,m=3,w=Math.ceil((rx*2+m*2)*S),h=Math.ceil((ry*2+hz+m*2)*S),cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const c=cv.getContext('2d');c.scale(S,S);const cx=rx+m,cy=m+ry+hz,col=b.col,t=b.tone,r=mulberry(b.seed),N=b.R>8?8:7,pts=[];
+  for(let i=0;i<N;i++){const a=i/N*Math.PI*2+b.rot,j=0.7+0.38*r(),sn=Math.sin(a);pts.push([cx+Math.cos(a)*rx*j,cy+sn*ry*j*(sn>0?0.95:1)-hz*(0.5-0.5*sn)])}
+  const path=()=>{c.beginPath();for(let i=0;i<N;i++){const p=pts[i],q=pts[(i+1)%N],mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2;if(!i){const z=pts[N-1];c.moveTo((z[0]+p[0])/2,(z[1]+p[1])/2)}c.quadraticCurveTo(p[0],p[1],mx,my)}c.closePath()};
+  const k=v=>Math.min(255,v)|0,hx=cx-rx*0.45,hy=cy-hz-ry*0.45,g=c.createRadialGradient(hx,hy,R*0.08,hx+rx*0.2,hy+ry*0.3,R*1.75);
+  g.addColorStop(0,`rgb(${k(col[0]*t*1.3)},${k(col[1]*t*1.3)},${k(col[2]*t*1.3)})`);g.addColorStop(0.45,`rgb(${k(col[0]*t)},${k(col[1]*t)},${k(col[2]*t)})`);g.addColorStop(1,`rgb(${k(col[0]*t*0.32)},${k(col[1]*t*0.32)},${k(col[2]*t*0.34)})`);
+  path();c.fillStyle=g;c.fill();
+  c.save();path();c.clip();
+  // the lit top: a flatter, lighter plane over the upper part, the way the sun catches a boulder's crown
+  c.fillStyle=`rgba(${k(col[0]*t*1.45)},${k(col[1]*t*1.45)},${k(col[2]*t*1.5)},0.55)`;c.beginPath();c.ellipse(cx-rx*0.12+(r()-0.5)*rx*0.2,cy-hz-ry*0.05,rx*0.72,ry*0.55,(r()-0.5)*0.6,0,Math.PI*2);c.fill();
+  const fg=c.createLinearGradient(0,cy-hz*0.4,0,cy+ry);fg.addColorStop(0,'rgba(0,0,0,0)');fg.addColorStop(1,'rgba(0,0,0,0.5)');c.fillStyle=fg;c.fillRect(0,0,w,h);
+  c.strokeStyle='rgba(255,255,255,0.16)';c.lineWidth=0.6;c.beginPath();c.ellipse(cx+rx*0.12,cy-hz*0.5+ry*0.15,rx*0.98,ry*0.9+hz*0.5,0,Math.PI*1.05,Math.PI*1.62);c.stroke();
+  if(R>4&&r()<0.7){c.strokeStyle='rgba(10,12,14,0.5)';c.lineWidth=0.5;const a0=r()*6.28;c.beginPath();c.moveTo(cx+Math.cos(a0)*rx*0.2,cy-hz*0.5+Math.sin(a0)*ry*0.2);c.quadraticCurveTo(cx+rx*(r()-0.5),cy-hz*0.5+ry*(r()-0.3),cx+Math.cos(a0+2.5)*rx*0.8,cy-hz*0.4+Math.sin(a0+2.5)*ry*0.7);c.stroke()}
+  c.restore();path();c.strokeStyle=b.R>7?'rgba(12,14,17,0.55)':U_OL;c.lineWidth=0.55;c.stroke();
+  return {cv,ox:Math.round((b.x-cx)*S),oy:Math.round((b.y+PAD-b.z*TILT-cy)*S)}}
+function shadowCanvas(x,y,z,rx,ry,dist,al){const m=2,w=Math.ceil((rx*2+m*2)*S),h=Math.ceil((ry*2+m*2)*S),cv=document.createElement('canvas');cv.width=w;cv.height=h;const c=cv.getContext('2d');c.scale(S,S);
+  const g=c.createRadialGradient(rx+m,ry+m,0,rx+m,ry+m,rx);g.addColorStop(0,`rgba(0,0,0,${al})`);g.addColorStop(0.7,`rgba(0,0,0,${al*0.8})`);g.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=g;c.beginPath();c.ellipse(rx+m,ry+m,rx,ry,0,0,Math.PI*2);c.fill();
+  return {cv,ox:Math.round((x+dist-rx-m)*S),oy:Math.round((y+dist*0.6+PAD-z*TILT-ry-m)*S)}}
+// a Trooper-sized figure in the standing style: white armour, black undersuit, blue eye slits, round shadow
+function unitCanvas(){const w=12*S,h=22*S,cv=document.createElement('canvas');cv.width=w;cv.height=h;const c=cv.getContext('2d');c.scale(S,S);
+  const rr=(x,y,ww,hh,f)=>{c.fillStyle=f;c.fillRect(x,y,ww,hh);c.strokeStyle=U_OL;c.lineWidth=0.5;c.strokeRect(x,y,ww,hh)};
+  rr(4,14,1.6,6,'#20242a');rr(6.4,14,1.6,6,'#20242a');rr(3.2,7.5,5.6,7,'#d8dde2');rr(2,8,1.5,5,'#c3c9cf');rr(8.5,8,1.5,5,'#c3c9cf');
+  rr(3.6,2.5,4.8,5,'#e6e9ec');c.fillStyle='#5ec8ff';c.fillRect(4.4,4.4,1.3,0.9);c.fillRect(6.3,4.4,1.3,0.9);c.fillStyle='#e6e9ec';c.fillRect(5.6,0.6,0.8,2);
+  return cv}
+const UCV=unitCanvas();
+// the boulders each way of drawing asks for
+function boulders(R,mode,V){const out=[],{mat,LV,items}=R,col=PAL[R.band].rock,rnd=mulberry(R.seed*97+mode),Zw=V.Zw;
+  const zAt=(x,y)=>Zw[Math.max(0,Math.min(H-1,y|0))*W+Math.max(0,Math.min(W-1,x|0))],mAt=(x,y)=>mat[Math.max(0,Math.min(H-1,y|0))*W+Math.max(0,Math.min(W-1,x|0))],lvAt=(x,y)=>LV[Math.max(0,Math.min(H-1,y|0))*W+Math.max(0,Math.min(W-1,x|0))];
+  items.forEach(it=>{if(it.t!==0)return;const r=it.R*1.25;out.push({x:it.x,y:it.y,z:zAt(it.x,it.y),R:r,h:r*1.1,col:it.col,tone:it.tone,rot:rnd()*6,seed:(rnd()*1e6)|0})});
+  if(mode===2){for(let y=4;y<H;y+=8)for(let x=4;x<W;x+=8){const px=x+(rnd()-0.5)*7,py=y+(rnd()-0.5)*7;if(mAt(px,py)!==ROCK)continue;
+      const lv=lvAt(px,py),lip=lvAt(px,py+7)<lv||mAt(px,py+7)!==ROCK,side=lvAt(px+7,py)<lv||lvAt(px-7,py)<lv;
+      if(!((lip&&rnd()<0.75)||(side&&rnd()<0.35)||rnd()<0.03))continue;const r=3.2+rnd()*4.2+Math.min(lv,6)*0.6;
+      out.push({x:px,y:py,z:zAt(px,py)-r*0.25,R:r,h:r*1.15,col,tone:0.85+rnd()*0.35,rot:rnd()*6,seed:(rnd()*1e6)|0})}}
+  if(mode===3){for(let y=5;y<H;y+=10)for(let x=5;x<W;x+=10){const px=x+(rnd()-0.5)*10,py=y+(rnd()-0.5)*10;if(mAt(px,py)!==ROCK)continue;
+      const lv=Math.min(lvAt(px,py),9),r=5+lv*1.9+rnd()*5;if(rnd()<0.42-lv*0.025)continue;
+      out.push({x:px,y:py,z:zAt(px,py)+lv*6.5,R:r,h:r*(0.85+lv*0.05),col,tone:(0.72+rnd()*0.28)*(0.55+0.55*Math.min(1,lv/7)),rot:rnd()*6,seed:(rnd()*1e6)|0})}}
+  return out.sort((a,b)=>a.y-b.y)}
+function render(R,mode){
+  if(mode===0){const cv=document.createElement('canvas');cv.width=W*S;cv.height=(H+PAD)*S;const c=cv.getContext('2d');const G0=PAL[R.band].ground;c.fillStyle=`rgb(${G0})`;c.fillRect(0,0,cv.width,cv.height);
+    const t=document.createElement('canvas');t.width=W;t.height=H;t.getContext('2d').putImageData(new ImageData(R.TD,W,H),0,0);c.imageSmoothingEnabled=true;c.drawImage(t,0,PAD*S,W*S,H*S);
+    c.save();c.translate(0,PAD*S);c.scale(S,S);R.items.forEach(it=>{if(it.t===0)drawStone(c,it)});
+    UNITS.forEach(([x,y])=>{c.fillStyle='rgba(0,0,0,0.4)';c.beginPath();c.arc(x+2,y+2,4.5,0,7);c.fill();c.fillStyle='#e6e9ec';c.strokeStyle=U_OL;c.lineWidth=0.6;c.beginPath();c.arc(x,y,4,0,7);c.fill();c.stroke()});c.restore();
+    label(c,'map as painted today');return cv}
+  const V=project(R,mode),B=boulders(R,mode,V);
+  // every boulder's soft shadow first, then the boulders back to front, then the units
+  B.forEach(b=>{const s=shadowCanvas(b.x,b.y,b.z,b.R*1.05,b.R*0.7,b.h*0.3,0.42);spriteOver(V,s.cv,s.ox,s.oy,b.y+b.R*2,{shadow:true})});
+  B.forEach(b=>{const s=boulderCanvas(b);spriteOver(V,s.cv,s.ox,s.oy,b.y+b.R*0.35)});
+  UNITS.forEach(([x,y])=>{const z=Math.max(0,V.Zw[(y|0)*W+(x|0)]),s=shadowCanvas(x,y,z,5,2.6,0,0.45);spriteOver(V,s.cv,s.ox,s.oy,y+4,{shadow:true});
+    spriteOver(V,UCV,Math.round((x-6)*S),Math.round((y+PAD-z*TILT-21)*S),y+1,{sil:true})});
+  const cv=document.createElement('canvas');cv.width=V.Wd;cv.height=V.Hd;const c=cv.getContext('2d');c.putImageData(V.img,0,0);return cv}
+function label(c,t){}
+// the game's own stone drawing, for the top-down view
+function chunkPath(c,P,dx,dy){c.beginPath();for(let j=0;j<P.length;j+=2){const X=P[j]+(dx||0),Y=P[j+1]+(dy||0);j?c.lineTo(X,Y):c.moveTo(X,Y)}c.closePath()}
+function drawStone(c,it){const R=it.R,sc=it.col,tone=it.tone;c.fillStyle='rgba(0,0,0,0.45)';chunkPath(c,it.P,R*0.5,R*0.5);c.fill();
+  const g=c.createLinearGradient(it.x-R,it.y-R,it.x+R,it.y+R);g.addColorStop(0,`rgb(${sc[0]*tone*1.25|0},${sc[1]*tone*1.25|0},${sc[2]*tone*1.25|0})`);g.addColorStop(1,`rgb(${sc[0]*tone*0.5|0},${sc[1]*tone*0.5|0},${sc[2]*tone*0.5|0})`);
+  c.fillStyle=g;chunkPath(c,it.P);c.fill();c.strokeStyle='rgba(8,10,12,0.6)';c.lineWidth=0.6;c.stroke()}
+// ---- page
+const CACHE={},cvs=[0,1,2,3].map(i=>document.getElementById('cv'+i)),st=document.getElementById('st');
+async function show(z){st.textContent='painting…';await new Promise(r=>setTimeout(r,30));
+  try{if(!CACHE[z]){const R=await paint(z);CACHE[z]=[0,1,2,3].map(m=>render(R,m))}
+    CACHE[z].forEach((src,i)=>{const cv=cvs[i];cv.width=src.width;cv.height=src.height;cv.getContext('2d').drawImage(src,0,0)});st.textContent='';document.documentElement.dataset.ready=z}
+  catch(e){st.textContent='error: '+e;console.error(e)}}
+document.querySelectorAll('[data-z]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-z]').forEach(q=>q.setAttribute('aria-pressed',q===b));show(+b.dataset.z)});
+cvs.forEach(cv=>cv.onclick=()=>cv.closest('.card').classList.toggle('wide'));
+const q=new URLSearchParams(location.search);if(q.get('wide'))cvs[+q.get('wide')].closest('.card').classList.add('wide');
+const z0=+(q.get('z')||0);document.querySelectorAll('[data-z]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.z===z0));show(z0);
+})();
+</script>
+</body>
+</html>
