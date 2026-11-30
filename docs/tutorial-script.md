@@ -278,7 +278,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 30. Every unit runs a cable
 
-**On screen:** Select your Troopers and **right-click the marked spot**. Watch the cable they trail.
+**On screen:** Select **half** your units and **right-click the marked spot**. Keep the other half by the Rig. Watch the cable they trail.
 
 **Vesper says:** "Send the Troopers to the marker, and watch their cables pay out."
 
@@ -286,7 +286,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 31. The end of the line
 
-**On screen:** Send them on to the marked **wreck**. A cable only reaches **400**.
+**On screen:** Send that half on to the marked **wreck**. A cable only reaches **400**.
 
 **Vesper says:** "Cables only reach so far. Push on toward the wreck, and you'll see."
 
@@ -310,13 +310,13 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ### 34. Guard your lines
 
-**On screen:** Raiders are coming. If a **Relay** is destroyed, the units on it lose **Sanity** and can turn on you. Fight them off.
+**On screen:** Your Relays have just been destroyed, and the units they carried have lost their line. Watch the violet **Sanity** bar drain: at zero a unit **turns on you**. Keep the other half ready to fight it.
 
 **Vesper says:** "Raiders incoming. Lose a Relay and the units on it lose their nerve. Protect it."
 
-**Moves on when:** the four raiders are dead (or 60 seconds pass)
+**Moves on when:** the units that turned are dead and nobody is cut off (or nobody was cut off after 20 seconds, or 90 seconds pass)
 
-**Scripted here:** Sends four raiders across the Relay line. Vesper's normal battle lines are allowed.
+**Scripted here:** Destroys every Relay outright. Units beyond cable reach of the Rig lose their line, their Sanity runs out in about 16 seconds, and they turn hostile. Vesper's normal battle lines are allowed.
 
 ### 35. That's the loop
 
@@ -346,6 +346,8 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 
 **Out of step with the game:**
 
+- **Guard your lines:** Vesper says "Raiders incoming. Lose a Relay and the units on it lose their nerve. Protect it." There are no raiders now: the Relays are destroyed by the script. Suggested line: "The Relays are down. Watch their Sanity. At zero, they turn on us."
+
 - **Tap the seam:** Vesper says "hold for four seconds". The game and the text say 8 seconds.
 - **Tactical pause:** Vesper says "A wave's on its way". The lesson now holds the waves back until Hold the line.
 - **Call in support:** Vesper says "drop it on the next wave". A small raid is sent in for this step, so "this raid" would match better.
@@ -362,6 +364,8 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 - **Bank or overdrill waits for you.** It no longer banks itself, and no waves come while it is up.
 - **The collapsing vein** has 45 seconds plus travel time on its clock (it was 22), and the step tells you to move closer to see its hotspots.
 - **Into the Dense Field** is set at least 1,700 from the first lesson's ground, and your units come with the Rig and stay there. They used to walk back to the wall they were manning.
+- **The cable steps send only half your units out.** The other half stays by the Rig.
+- **Guard your lines is scripted.** The Relays are destroyed, the units out at the wreck lose their line, their Sanity runs out and they turn on you; the half you kept back fights them. It used to send four raiders.
 - **Chain them out** now says what wrecks pay and that maps hide more to find: other wrecks, stranded squads and derelict rigs.
 - **Drain it** now reads "Set up your defenses and drain it."
 - **The tutorial card shows over the card-pick screen.**
