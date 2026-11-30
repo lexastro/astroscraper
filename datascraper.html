@@ -276,7 +276,8 @@ body.lowGfx #fogGrain{display:none}
 .dmFoot{margin-top:4px;min-height:0}
 #dmHint{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
 #dmStrike,#dmBank,#dmOver{padding:3px 12px}
-.tutPanel{position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 72px);z-index:20;
+body:has(#tutPanel:not([hidden])) #rewardOverlay{justify-content:flex-start;padding-top:200px} /* the tutorial card sits over the card pick: the cards start below it */
+.tutPanel{position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 72px);z-index:21;
   width:min(440px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--accent);border-radius:6px;
   padding:10px 14px 12px;font-size:13px;line-height:1.5;color:var(--fg);box-shadow:0 4px 18px rgba(0,0,0,.5)}
 .tutPanel[hidden]{display:none}
@@ -2531,7 +2532,7 @@ function updateMeter(v,dt){
   }
   if(m.phase==='zoom'){m.t+=dt;if(m.t>=ZOOM_T){m.phase='drill';v.startT=S.t}return}
   if(m.phase!=='drill'||v.paused)return;
-  if(m.over==='offer'){m.offerT=(m.offerT??OVER_OFFER_T)-dt;if(m.offerT<=0)m.over='bank'}
+  if(m.over==='offer'&&!tutWait(v)){m.offerT=(m.offerT??OVER_OFFER_T)-dt;if(m.offerT<=0)m.over='bank'}
   if(m.over==='run'){m.overT+=dt;m.safe=1-(1-OVER_SAFE_MIN)*Math.min(1,m.overT/OVER_T);
     if(m.overT>=OVER_T){m.over='won';v.bonus=(v.bonus||0)+1;banner('Overdrill held! Second reward.','success');stat('overdrills');sfx.win();burst(v.mine.x,v.mine.y,C.accent,36,200,0.9)}}
   const sv=steerState(v), K=(METER_K_BASE+METER_K_STAB*stabHold(v))*(1+0.5*sv.sh.auth)*(1-STEER_WOBBLE*sv.L), sig=tutHold(v)?0:METER_TURB[m.anchorTier]*(m.over==='run'?OVER_TURB:1);
@@ -2689,7 +2690,7 @@ function updateMeterUI(){
     hint._tc='Stop on a good band. Thin sliver: a tier up. Red: rupture.';
   }else{
     title._tc=m.phase==='zoom'?'Struck — locking in…':m.inRed?`⚠ RUPTURE IN ${Math.max(0,RED_GRACE-m.redT).toFixed(1)}s — steer out of the red!`:m.redT>0?`Drilling — danger easing (${Math.round(100*m.redT/RED_GRACE)}%)`
-      :m.over==='offer'?`Vein tapped — bank it or overdrill (${Math.ceil(m.offerT??OVER_OFFER_T)}s)`:m.over==='run'?`OVERDRILL — hold on ${Math.ceil(OVER_T-m.overT)}s`
+      :m.over==='offer'?(tutWait(v)?'Vein tapped — bank it (F) or overdrill (O)':`Vein tapped — bank it or overdrill (${Math.ceil(m.offerT??OVER_OFFER_T)}s)`):m.over==='run'?`OVERDRILL — hold on ${Math.ceil(OVER_T-m.overT)}s`
       :m.drift?`⚠ Needle on ${tierName(m.hereTier)} — yield slipping!`:m.seam?`SEAM open — ${Math.ceil(m.seam.t)}s · ${Math.round(100*m.seam.hold/SEAM_HOLD)}% tapped`
       :v.stalled?'Drilling — STALLED':v.paused?'Drilling — PAUSED':tutHold(v)?'Drilling — on hold for the lesson':'Drilling';
     title._sc=m.inRed||m.redT>0||m.over==='run'?C.enemy:m.drift?'#ffb33c':m.seam?'#6ff0ff':'';
@@ -5013,9 +5014,16 @@ const TUTORIAL_STEPS=[
   // v4: the newer drill mechanics — the yield readout, call-downs, seams and Overdrill
   {title:'Watch the yield',
    text:()=>`Your pay tier shows <b>over the Rig</b>. If it turns <b>amber</b>, steer the needle back to your band.`},
+  {title:'First contact',
+   enter:()=>tutRaid(),
+   text:()=>`A small raid is coming at your wall. Your units and Turret can handle this one: watch.`,
+   target:()=>{const f=(tutorial.raid||[]).find(e=>e.hp>0&&S.enemies.includes(e));return f?{x:f.x,y:f.y,r:40}:null},
+   done:()=>!tutorial.raid||!tutorial.raid.length||(S.t-tutorial.raidT>3&&tutorial.raid.every(e=>e.hp<=0||!S.enemies.includes(e)))||tutVein().done||!veinAlive(tutVein())},
   {title:'Call in support',
-   enter:()=>{['orbital','stasis'].forEach(id=>{if(!(S.calls[id]>0))grantCall(id,1)});tutorial.callN=Object.values(S.calls).reduce((a,n)=>a+(n||0),0);tutRaid()},
-   text:()=>`A raid is coming. Press <kbd>C</kbd>, pick a <b>call-down</b> and click where it should land.`,
+   enter:()=>{['orbital','stasis'].forEach(id=>{if(!(S.calls[id]>0))grantCall(id,1)});tutorial.callN=Object.values(S.calls).reduce((a,n)=>a+(n||0),0);tutSwarm()},
+   leave:()=>{tutorial.swEnd=S.t+3.5},
+   target:()=>{const es=(tutorial.swarm||[]).filter(e=>e.hp>0&&S.enemies.includes(e));if(!es.length)return null;return{x:es.reduce((a,e)=>a+e.x,0)/es.length,y:es.reduce((a,e)=>a+e.y,0)/es.length,r:70,label:'CALL-DOWN HERE'}},
+   text:()=>`A swarm too big to shoot is coming for your wall. Press <kbd>C</kbd>, pick the <b>Orbital Lance</b> and click the middle of the clump.`,
    done:()=>{const n=Object.values(S.calls).reduce((a,n)=>a+(n||0),0);return n<(tutorial.callN??0)||S.callsIn.length>0||tutVein().done||!veinAlive(tutVein())}},
   {title:'Tap the seam',
    enter:()=>tutSeam(),
@@ -5026,14 +5034,14 @@ const TUTORIAL_STEPS=[
    text:()=>`The waves are real now. <b>Hold out</b> until the vein is drained. <b>Right-click an enemy</b> to focus fire on it.`,
    done:()=>{const v=tutVein(),m=v&&v.meter;return v.done||!veinAlive(v)||!!(m&&m.over)}},
   {title:'Bank or overdrill',
-   text:()=>`Vein tapped. <kbd>F</kbd> <b>banks</b> it. <kbd>O</kbd> <b>overdrills</b> for another reward, at the risk of losing it all.`,
+   text:()=>`Vein tapped. <kbd>F</kbd> <b>banks</b> it. <kbd>O</kbd> <b>overdrills</b> for another reward, at the risk of losing it all. Take your time: it waits for you here.`,
    done:()=>{const v=tutVein();return v.done||!veinAlive(v)}},
   {title:'Pick a reward',
    text:()=>`Pick an upgrade card, or sell it for Dat.`,
    done:()=>!S.rewardChoice&&!(S.rewardQueue&&S.rewardQueue.length)},
   {topic:'Veins over time',title:'A vein about to collapse',
    enter:()=>{S.stabCharges=STAB_CHARGES;updateBuildBar();tutSpawnDemo(false)},
-   text:()=>{const d=tutorial.demo;return `Veins go <b>unstable and collapse</b>. One to the <b>${d?compass(d.x-S.base.x,d.y-S.base.y):'side'}</b> is about to: pin a Stabilizer on it (<kbd>E</kbd>) to buy time.`},
+   text:()=>{const d=tutorial.demo;return `Veins go <b>unstable and collapse</b>. One to the <b>${d?compass(d.x-S.base.x,d.y-S.base.y):'side'}</b> is about to. <b>Move the Rig closer</b> until you can see its glowing hotspots, then pin a Stabilizer on one (<kbd>E</kbd>) to buy time.`},
    target:()=>{const d=tutorial.demo;return d?{x:d.x,y:d.y,r:d.r+20}:null},
    done:()=>{tutCheckDemo();const d=tutorial.demo;return !!d&&veinStabs(d).length>0}},
   {title:'Mine it in time',
@@ -5041,7 +5049,7 @@ const TUTORIAL_STEPS=[
    target:()=>{const d=tutorial.demo;return d?{x:d.mine.x,y:d.mine.y,r:40}:null},
    done:()=>{tutCheckDemo();const d=tutorial.demo;return !!d&&S.activeVein===d&&S.base.locked}},
   {title:'Drain it',
-   text:()=>`Locked on: it can't collapse now. Drain it as before.`,
+   text:()=>`Locked on: it can't collapse now. Set up your defenses and drain it.`,
    done:()=>{const d=tutorial.demo;return !d||d.done||d.collapsed}},
   {topic:'The deep zone',title:'Into the Dense Field',
    enter:()=>tutDeepSetup(),
@@ -5081,12 +5089,21 @@ const tutIdx=t=>TUTORIAL_STEPS.findIndex(x=>x.title===t), TUT_CAP=0.12, TUT_CAP_
 function tutHold(v){if(!tutorial||!v||v!==tutorial.vein)return null;const i=tutorial.step;if(i>=tutIdx('Hold the line'))return null;
   const seam=i>=tutIdx('Tap the seam');return {seam,cap:seam?TUT_CAP_SEAM:TUT_CAP}}
 const tutVoxFree=()=>!tutorial||TUT_VOX_FREE.includes(TUTORIAL_STEPS[tutorial.step].title);
-// a small raid for the call-down lesson: six Echoes from one side, a few seconds out
-function tutRaid(){const v=tutVein();if(!v||!S.base.locked||S.activeVein!==v)return;const B=S.base,w=tutWallPlan();
-  // straight out from the Rig through the middle of the marked wall, so it walks into it head on
+// The tutorial's two scripted attacks, both straight out from the Rig through the middle of the marked wall:
+// tutRaid, a small raid your units and Turret kill by themselves (the 'First contact' step), and tutSwarm, a big swarm
+// for the call-down step. The swarm is built to be a job for a call-down: it does TUT_SW_DMG of its damage and takes
+// TUT_SW_TAKE of anything that isn't a call-down (damageEnemy0, S._callDmg), so it just piles up on the wall. A few
+// seconds after a call-down is used whatever is left goes back to being ordinary and nearly dead (tutScriptTick).
+const TUT_SW_N=26, TUT_SW_DMG=0.03, TUT_SW_TAKE=0.04;
+function tutAttack(n,jit){const v=tutVein();if(!v||!S.base.locked||S.activeVein!==v)return [];const B=S.base,w=tutWallPlan(),n0=S.enemies.length;
   const a=w?Math.atan2((w.a.y+w.b.y)/2-B.y,(w.a.x+w.b.x)/2-B.x):v.waveDir??0,o=w?B:v;
-  for(let i=0;i<6;i++){const q=nearestPlain(Math.max(40,Math.min(W-40,o.x+Math.cos(a)*620+rnd(-45,45))),Math.max(40,Math.min(H-40,o.y+Math.sin(a)*620+rnd(-45,45))));spawnEnemy(q.x,q.y,'wave',{bigP:0})}
-  sfx.wave()}
+  for(let i=0;i<n;i++){const q=nearestPlain(Math.max(40,Math.min(W-40,o.x+Math.cos(a)*620+rnd(-jit,jit))),Math.max(40,Math.min(H-40,o.y+Math.sin(a)*620+rnd(-jit,jit))));spawnEnemy(q.x,q.y,'wave',{bigP:0})}
+  sfx.wave();return S.enemies.slice(n0)}
+function tutRaid(){tutorial.raid=tutAttack(6,45);tutorial.raidT=S.t}
+function tutSwarm(){const es=tutAttack(TUT_SW_N,80);es.forEach(e=>{e.tutSw=true;e.dmg*=TUT_SW_DMG});tutorial.swarm=es;tutorial.swEnd=null}
+function tutScriptTick(){if(!tutorial||tutorial.swEnd==null||S.t<tutorial.swEnd)return;tutorial.swEnd=null;S.enemies.forEach(e=>{if(e.tutSw){e.tutSw=false;e.hp=Math.min(e.hp,8)}})}
+// while the first vein's bank-or-overdrill choice is up, the tutorial waits: no auto-bank, no new waves
+const tutWait=v=>!!(tutorial&&v&&v===tutorial.vein&&v.meter&&v.meter.over==='offer');
 // the seam's own step: it opens now (and stays open a good while)
 function tutSeam(){const v=tutVein(),m=v&&v.meter;if(m&&m.phase==='drill'&&!m.seamDone&&!m.seam)m.seamAt=0}
 // 'Hold the line': the real waves start, the first one a few seconds out
@@ -5221,6 +5238,7 @@ function renderTutorialStep(){
 }
 function advanceTutorial(){
   if(!tutorial)return;
+  {const st=TUTORIAL_STEPS[tutorial.step];if(st&&st.leave)st.leave()}
   tutorial.step++;
   if(tutorial.step>=TUTORIAL_STEPS.length){finishTutorial(true);return}
   sfx.resume();
@@ -9476,7 +9494,7 @@ const ORB_NEST=0.8; // v4: was half
 const ORB_DMG=450, STASIS_T=4, EMP_DMG=25, EMP_STUN=1.5, DROPPOD_N=4, DROPPOD_DMG=60, DECOY_T=10, DECOY_HP=320, DECOY_PULL=650;
 const CARPET_N=7, CARPET_LEN=[90,380], CARPET_DMG=80, CARPET_GAP=0.13, MINE_N=10, MINE_DMG=90, MINE_BLAST=55, MINE_TRIP=14, MINE_ARM=0.6, MINE_MAX=60;
 const OVERCLOCK_T=12, GRAV_T=3, GRAV_PULL=240;
-function callEnemiesIn(x,y,r,f){S.enemies.forEach(e=>{if(e.hp>0&&e.kind!=='nest'&&Math.hypot(e.x-x,e.y-y)<r+(e.r||8))f(e)})}
+function callEnemiesIn(x,y,r,f){const k=S._callDmg;S._callDmg=true;try{S.enemies.forEach(e=>{if(e.hp>0&&e.kind!=='nest'&&Math.hypot(e.x-x,e.y-y)<r+(e.r||8))f(e)})}finally{S._callDmg=k}} // (S._callDmg: a call-down is doing the damage)
 function callFx(x,y,r,col,life,kind){S.callFx.push({x,y,r,col,t:0,life,kind})}
 function updateCallFx(dt){if(S.callFx.length)S.callFx=S.callFx.filter(q=>(q.t+=dt)<q.life);
   if(S.decoys.length)S.decoys=S.decoys.filter(d=>{d.t-=dt;if(d.hp<=0||d.t<=0){burst(d.x,d.y,C.accent,10,90,0.4);return false}return true})}
@@ -10777,7 +10795,8 @@ function revealCircle(x,y,r){
 function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
   const cred=src&&src.sq!=null?src.sq:S._sqCred,h=e.hp;damageEnemy0(e,d,src);
   if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}}
-function damageEnemy0(e,d,src){if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;e.hp-=d;/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);spark(e.x,e.y,C.accent,2)}
+function damageEnemy0(e,d,src){if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
+  if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;e.hp-=d;/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);spark(e.x,e.y,C.accent,2)}
 // Grenadier round: travels to where the target is right now (not a lead/intercept shot) and
 // explodes there, splashing every enemy within GREN_SPLASH_R of the landing point.
 // Shared by Grenadier rounds and the Big Guns artillery shell — opts lets a shell carry its own
@@ -12470,7 +12489,7 @@ function update(dt){
     v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt;
     {const H=tutHold(v);if(H)v.drillProg=Math.min(v.drillProg,H.cap*v.richness)}
     }
-    if(tutHold(v)){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30)} // (scripted: nothing comes on its own yet)
+    if(tutHold(v)||tutWait(v)){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30)} // (scripted: nothing comes on its own yet)
     v.waveT-=dt;
     if(!v.warnSent&&v.waveT<=Math.min(nextWaveBig(v)?WAVE_WARN_BIG_T:WAVE_WARN_T,veinWaveInterval(v)*0.8)){v.warnSent=true;startWaveWarn(v,v.waveT)}
     if(v.waveT<=0){
@@ -13189,7 +13208,7 @@ function update(dt){
   S.tracers=S.tracers.filter(t=>(t.t-=dt)>0);if(S.amFx)S.amFx=S.amFx.filter(f=>(f.t+=dt)<0.6);
   if(!S.shardShots)S.shardShots=[];updateShardShots(dt);
   if(!S.lances)S.lances=[];updateLances(dt);updatePointDefence(dt);
-  if(!S.fires)S.fires=[];if(!S.kits)S.kits={};updateKitEffects(dt);updateFieldRelays(dt);updateBoss(dt);updateBreaches(dt);updateBurrows(dt);updateSubs(dt);sqTick(dt);updateCaltrops(dt);
+  if(!S.fires)S.fires=[];if(!S.kits)S.kits={};updateKitEffects(dt);updateFieldRelays(dt);updateBoss(dt);updateBreaches(dt);updateBurrows(dt);updateSubs(dt);sqTick(dt);tutScriptTick();updateCaltrops(dt);
   if(!S.smears)S.smears=[];updateSmears();
   S._nadeBirth=[]; // projectiles launched by an explosion (cluster bomblets) join after this pass
   S.nades=S.nades.filter(n=>{n.t+=dt;if(n.style==='mortar'&&!n.whistled&&n.t>=n.dur-MORTAR_WHISTLE&&n.t<n.dur-0.2){n.whistled=true;if(sfxReady('mortarWhistle',0.35))sndAt(n.tx,n.ty,()=>mortarWhistle(n.dur-n.t))}if(n.track&&n.track.hp>0&&S.enemies.includes(n.track)&&!(n.trackTo&&n.t/n.dur>n.trackTo)){n.tx=n.track.x;n.ty=n.track.y}const pt=Math.min(1,n.t/n.dur);n.x=n.x0+(n.tx-n.x0)*pt;n.y=n.y0+(n.ty-n.y0)*pt;if(pt>=1){explodeNade(n);return false}return true});

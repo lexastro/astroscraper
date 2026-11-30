@@ -1,13 +1,13 @@
 # Astroscraper tutorial script
 
-What the tutorial shows on screen and what Vesper says, step by step, taken from the game's code. 34 steps in four parts.
+What the tutorial shows on screen and what Vesper says, step by step, taken from the game's code. 35 steps in four parts.
 
 ## How the tutorial is run
 
 - Each step shows one instruction in the panel and Vesper speaks one line as it opens.
 - A step either waits for the Next button or moves on by itself the moment you do the thing it asks. Every step that moves on by itself also has a Skip button.
 - Vesper only speaks her tutorial lines. Her normal battle lines (waves, saboteurs, yield, seams and so on) are muted except on the four steps where the fight is the lesson: Hold the line, Bank or overdrill, Drain it and Guard your lines. Win and lose lines always play.
-- The first drill is held to the script from locking on until Hold the line. See step 9.
+- The first drill is held to the script from locking on until Hold the line. See the Start drilling step.
 - The map is fixed, with no nests, no hive veins and no wandering enemies beyond each vein's guards. Veins do not ripen or collapse, except the one the collapse lesson spawns.
 
 ## Part 1: The basics
@@ -88,7 +88,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** the Rig locks on
 
-**Scripted here:** From here to step 22 the drill is held: no waves, saboteurs or Quakers; the needle does not sway; a strike on red asks you to try again; the bands do not shrink; extraction stops at 12%.
+**Scripted here:** From here until Hold the line the drill is held: no waves, saboteurs or Quakers; the needle does not sway; a strike on red asks you to try again; the bands do not shrink; extraction stops at 12%.
 
 ### 10. Tactical pause
 
@@ -176,17 +176,27 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** Next button
 
-### 20. Call in support
+### 20. First contact
 
-**On screen:** A raid is coming. Press `C`, pick a **call-down** and click where it should land.
+**On screen:** A small raid is coming at your wall. Your units and Turret can handle this one: watch.
+
+**Vesper says:** (no line)
+
+**Moves on when:** the raid is dead
+
+**Scripted here:** Sends a small raid (six Echoes) straight at the middle of the marked wall. Your units and Turret kill it.
+
+### 21. Call in support
+
+**On screen:** A swarm too big to shoot is coming for your wall. Press `C`, pick the **Orbital Lance** and click the middle of the clump.
 
 **Vesper says:** "I've got two call-downs for you. Press C, pick one, and drop it on the next wave."
 
 **Moves on when:** a call-down is used
 
-**Scripted here:** Gives one Orbital Lance and one Stasis Field, and sends in a small raid (six Echoes) from one side.
+**Scripted here:** Gives one Orbital Lance and one Stasis Field, and sends 26 Echoes at the wall. This swarm does 3% of its normal damage and takes 4% of any damage that is not a call-down, so it piles up on the wall until a call-down lands. A few seconds after the call-down, anything left is weakened so your units finish it.
 
-### 21. Tap the seam
+### 22. Tap the seam
 
 **On screen:** A cyan **seam** has opened on the meter. Hold the needle in it for **8 seconds** for a second reward. Keep off its red sliver.
 
@@ -196,7 +206,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** The seam opens now and stays open for at least 75 seconds. Extraction may run on to 55%.
 
-### 22. Hold the line
+### 23. Hold the line
 
 **On screen:** The waves are real now. **Hold out** until the vein is drained. **Right-click an enemy** to focus fire on it.
 
@@ -206,17 +216,17 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** The script lets go: the first real wave is 10 seconds out with its warning, and saboteurs, Quakers, needle sway and ruptures are back on. Vesper's normal battle lines are allowed again.
 
-### 23. Bank or overdrill
+### 24. Bank or overdrill
 
-**On screen:** Vein tapped. `F` **banks** it. `O` **overdrills** for another reward, at the risk of losing it all.
+**On screen:** Vein tapped. `F` **banks** it. `O` **overdrills** for another reward, at the risk of losing it all. Take your time: it waits for you here.
 
 **Vesper says:** "Vein's tapped. F banks it. O overdrills, if you're feeling brave."
 
 **Moves on when:** the vein is banked or the overdrill ends
 
-**Scripted here:** Vesper's normal battle lines are allowed.
+**Scripted here:** The choice waits for you: it does not bank itself, and no new waves come while it is up. Vesper's normal battle lines are allowed.
 
-### 24. Pick a reward
+### 25. Pick a reward
 
 **On screen:** Pick an upgrade card, or sell it for Dat.
 
@@ -226,9 +236,9 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ## Part 3: Veins over time
 
-### 25. A vein about to collapse
+### 26. A vein about to collapse
 
-**On screen:** Veins go **unstable and collapse**. One to the **[direction]** is about to: pin a Stabilizer on it (`E`) to buy time.
+**On screen:** Veins go **unstable and collapse**. One to the **[direction]** is about to. **Move the Rig closer** until you can see its glowing hotspots, then pin a Stabilizer on one (`E`) to buy time.
 
 **Vesper says:** "That vein is going unstable. Get in range and pin a hotspot. Quickly."
 
@@ -236,7 +246,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** Tops up the Stabilizer stock and spawns a vein that is already unstable, with 45 seconds plus the travel time on its clock. If it collapses first, another takes its place.
 
-### 26. Mine it in time
+### 27. Mine it in time
 
 **On screen:** Move the Rig onto it and lock on (`F`) before the countdown ends.
 
@@ -244,9 +254,9 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** the Rig locks on to that vein
 
-### 27. Drain it
+### 28. Drain it
 
-**On screen:** Locked on: it can't collapse now. Drain it as before.
+**On screen:** Locked on: it can't collapse now. Set up your defenses and drain it.
 
 **Vesper says:** "Locked on. It can't collapse now."
 
@@ -256,7 +266,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 ## Part 4: The deep zone
 
-### 28. Into the Dense Field
+### 29. Into the Dense Field
 
 **On screen:** This is the **Dense Field**. The Rig can't cross the violet **rift**, and **every unit needs a cable** back to the Rig.
 
@@ -266,7 +276,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** Moves the Rig and Troopers to a corridor in the Dense Field, clears enemies within 1,400, places a wreck about 780 out, and tops up Relays.
 
-### 29. Every unit runs a cable
+### 30. Every unit runs a cable
 
 **On screen:** Select your Troopers and **right-click the marked spot**. Watch the cable they trail.
 
@@ -274,7 +284,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** a unit has paid out more than 150 of cable
 
-### 30. The end of the line
+### 31. The end of the line
 
 **On screen:** Send them on to the marked **wreck**. A cable only reaches **400**.
 
@@ -282,7 +292,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** a unit's cable runs out (or the wreck is salvaged)
 
-### 31. Relays carry the line
+### 32. Relays carry the line
 
 **On screen:** Press `R` and launch a **Relay** toward the wreck. Units run their cable from the nearest Relay.
 
@@ -290,7 +300,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** a linked Relay stands away from the Rig
 
-### 32. Chain them out
+### 33. Chain them out
 
 **On screen:** Launch another Relay from the first, then send your Troopers onto the wreck to **salvage** it.
 
@@ -298,7 +308,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** the wreck is salvaged
 
-### 33. Guard your lines
+### 34. Guard your lines
 
 **On screen:** Raiders are coming. If a **Relay** is destroyed, the units on it lose **Sanity** and can turn on you. Fight them off.
 
@@ -308,7 +318,7 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Scripted here:** Sends four raiders across the Relay line. Vesper's normal battle lines are allowed.
 
-### 34. That's the loop
+### 35. That's the loop
 
 **On screen:** Scout, drill, defend, upgrade, push deeper. Drain three veins to reveal the **contract vein**, and drain that to win.
 
@@ -321,31 +331,39 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 
 **Rewritten so Vesper is not the Rig or inside it** (7 tutorial lines, and 10 battle lines not shown in this script):
 
-- 1. Welcome: was "I'm Vesper. I run the Rig."
-- 8. Move the Rig: was "Select me ... I'm not fast, but I get there."
-- 13. Build a Turret: was "drop a Turret inside my ring". It now says "on the end of your wall", to match the new instruction.
-- 19. Watch the yield: was "floats over me while we drill".
-- 26. Mine it in time: was "Bought us time. Get me onto the mining point".
-- 27. Drain it: was "It can't collapse under us now."
-- 28. Into the Dense Field: was "I can't walk on it".
+- Welcome: was "I'm Vesper. I run the Rig."
+- Move the Rig: was "Select me ... I'm not fast, but I get there."
+- Build a Turret: was "drop a Turret inside my ring". It now says "on the end of your wall", to match the new instruction.
+- Watch the yield: was "floats over me while we drill".
+- Mine it in time: was "Bought us time. Get me onto the mining point".
+- Drain it: was "It can't collapse under us now."
+- Into the Dense Field: was "I can't walk on it".
 - Battle lines: both landing lines, the Core arrival line, the barrier-down line, "We're redlining", both patrol lines, one hull-at-half line and both hull-critical lines.
+
+**No line yet:**
+
+- **First contact:** suggested line: "Small raid coming in. Your crew can handle this one."
 
 **Out of step with the game:**
 
-- **21. Tap the seam:** Vesper says "hold for four seconds". The game and the text say 8 seconds.
-- **9. Tactical pause:** Vesper says "A wave's on its way". The lesson now holds the waves back until step 22.
-- **20. Call in support:** Vesper says "drop it on the next wave". A small raid is sent in for this step, so "this raid" would match better.
+- **Tap the seam:** Vesper says "hold for four seconds". The game and the text say 8 seconds.
+- **Tactical pause:** Vesper says "A wave's on its way". The lesson now holds the waves back until Hold the line.
+- **Call in support:** Vesper says "drop it on the next wave". A small raid is sent in for this step, so "this raid" would match better.
 
 ## What has changed
 
-- **The on-screen text is short.** Every step is one or two sentences, 25 words at most and 16 on average. Before, most steps were a full paragraph.
-- **The first drill is scripted.** Steps 9 to 21 used to run on the game's own clocks: the first wave came 17 seconds after locking on, saboteurs and Quakers followed, the needle swayed and could rupture the vein, the seam opened by itself, and the vein could finish draining before the lessons did. All of that is now held until step 22.
-- **Formations comes first.** It is now step 4: the formation drag is how you first send your Troopers into the marked vein. It used to come after the Turret.
-- **The wall is marked.** Steps 11 to 13 are now wall, chain, then Turret. The wall's line is drawn on the ground, square across the direction every tutorial enemy comes from, and the Turret goes on the wall's end.
-- Step 20 sends in a small raid to use the call-down on. It walks straight at the middle of the marked wall.
-- Step 21: the seam opens when the step does.
-- Step 25: the collapsing vein has 45 seconds plus travel time on its clock. It was 22.
-- Vesper's battle lines are muted outside steps 22, 23, 27 and 33.
+- **The on-screen text is short.** Every step is one or two sentences. Before, most steps were a full paragraph.
+- **The first drill is scripted.** From Start drilling to Tap the seam the game used to run on its own clocks: the first wave came 17 seconds after locking on, saboteurs and Quakers followed, the needle swayed and could rupture the vein, the seam opened by itself, and the vein could finish draining before the lessons did. All of that is now held until Hold the line.
+- **Formations comes first.** The formation drag is how you first send your Troopers into the marked vein.
+- **The wall is marked.** Wall, chain, then Turret. The wall's line is drawn on the ground, square across the direction every tutorial enemy comes from, and the Turret goes on the wall's end.
+- **First contact is a new step.** A small raid arrives and your units kill it. It has no Vesper line yet.
+- **The call-down has a real job.** A swarm that only a call-down can kill piles up on the wall.
+- **Tap the seam:** the seam opens when the step does.
+- **Bank or overdrill waits for you.** It no longer banks itself, and no waves come while it is up.
+- **The collapsing vein** has 45 seconds plus travel time on its clock (it was 22), and the step tells you to move closer to see its hotspots.
+- **Drain it** now reads "Set up your defenses and drain it."
+- **The tutorial card shows over the card-pick screen.**
+- Vesper's battle lines are muted outside Hold the line, Bank or overdrill, Drain it and Guard your lines.
 
 ## Left out of the short text
 
@@ -364,6 +382,6 @@ These details were in the old paragraphs and are no longer said anywhere in the 
 
 ## Still not scripted
 
-- **Step 27, Drain it:** a normal drill, with waves, saboteurs and Quakers on their own clocks.
+- **Drain it:** a normal drill, with waves, saboteurs and Quakers on their own clocks.
 - **Unit voices:** your units still speak when ordered or hurt. Only Vesper is limited to the script.
-- **Step 4, Scout the vein:** the fight with the vein's guards plays out however it goes.
+- **Scout the vein:** the fight with the vein's guards plays out however it goes.
