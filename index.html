@@ -4979,18 +4979,18 @@ const TUTORIAL_STEPS=[
   {title:'Tactical pause',
    text:()=>`Press <kbd>Space</kbd> to <b>pause</b>. You can still give orders while paused.`,
    done:()=>S.tacPause||S.tacUsed},
-  {title:'Build a Turret',
-   text:()=>`Press <kbd>T</kbd> and click inside the Rig's ring to place a <b>Turret</b>.`,
-   target:()=>({x:S.base.x,y:S.base.y,r:RIG_BUILD_R}),
-   done:()=>S.turrets.some(t=>t.built)||S.fabShots.some(sh=>sh.k==='turret')},
   {title:'Lay a wall',
-   text:()=>`Press <kbd>Q</kbd>, then <b>click and drag</b> inside the ring to draw a <b>wall</b>. Walls stop enemies, not your units.`,
-   target:()=>({x:S.base.x,y:S.base.y,r:RIG_BUILD_R}),
-   done:()=>(S.wallLines||[]).length>=1},
+   text:()=>tutWallPlan()?`Press <kbd>Q</kbd>, then <b>click and drag along the marked line</b> to draw a <b>wall</b>. It stands across the way the enemy will come.`:`Press <kbd>Q</kbd>, then <b>click and drag</b> inside the ring to draw a <b>wall</b>. Walls stop enemies, not your units.`,
+   target:()=>{const w=tutWallPlan();return w?{x:(w.a.x+w.b.x)/2,y:(w.a.y+w.b.y)/2,r:30,line:[w.a,w.b],label:'DRAW THE WALL HERE'}:{x:S.base.x,y:S.base.y,r:RIG_BUILD_R}},
+   done:()=>tutWallDrawn()},
   {title:'Chain it',
-   text:()=>`<b>Click the wall's end</b>, then click again to extend it. <b>Right-click</b> to finish.`,
-   target:()=>({x:S.base.x,y:S.base.y,r:RIG_BUILD_R}),
+   text:()=>`<b>Click the wall's end</b>, then click the end of the next marked line to extend it. <b>Right-click</b> to finish.`,
+   target:()=>{const w=tutWallPlan();return w?{x:(w.b.x+w.c.x)/2,y:(w.b.y+w.c.y)/2,r:30,line:[w.b,w.c],label:'EXTEND IT HERE'}:{x:S.base.x,y:S.base.y,r:RIG_BUILD_R}},
    done:()=>(S.wallLines||[]).length>=2},
+  {title:'Build a Turret',
+   text:()=>`Press <kbd>T</kbd> and click the <b>marked end of your wall</b> to place a <b>Turret</b> on it.`,
+   target:()=>{const q=tutTurretSpot();return q?{x:q.x,y:q.y,r:24,label:'TURRET HERE'}:{x:S.base.x,y:S.base.y,r:RIG_BUILD_R}},
+   done:()=>tutTurretOnWall()},
   {title:'Formations',
    text:()=>`Select units, then <b>right-click and drag</b> to set their front line.`,
    done:()=>!!S.formDragged},
@@ -5081,13 +5081,39 @@ function tutHold(v){if(!tutorial||!v||v!==tutorial.vein)return null;const i=tuto
   const seam=i>=tutIdx('Tap the seam');return {seam,cap:seam?TUT_CAP_SEAM:TUT_CAP}}
 const tutVoxFree=()=>!tutorial||TUT_VOX_FREE.includes(TUTORIAL_STEPS[tutorial.step].title);
 // a small raid for the call-down lesson: six Echoes from one side, a few seconds out
-function tutRaid(){const v=tutVein();if(!v||!S.base.locked||S.activeVein!==v)return;const a=v.waveDir??0;
-  for(let i=0;i<6;i++){const q=nearestPlain(Math.max(40,Math.min(W-40,v.x+Math.cos(a)*620+rnd(-60,60))),Math.max(40,Math.min(H-40,v.y+Math.sin(a)*620+rnd(-60,60))));spawnEnemy(q.x,q.y,'wave',{bigP:0})}
+function tutRaid(){const v=tutVein();if(!v||!S.base.locked||S.activeVein!==v)return;const B=S.base,w=tutWallPlan();
+  // straight out from the Rig through the middle of the marked wall, so it walks into it head on
+  const a=w?Math.atan2((w.a.y+w.b.y)/2-B.y,(w.a.x+w.b.x)/2-B.x):v.waveDir??0,o=w?B:v;
+  for(let i=0;i<6;i++){const q=nearestPlain(Math.max(40,Math.min(W-40,o.x+Math.cos(a)*620+rnd(-45,45))),Math.max(40,Math.min(H-40,o.y+Math.sin(a)*620+rnd(-45,45))));spawnEnemy(q.x,q.y,'wave',{bigP:0})}
   sfx.wave()}
 // the seam's own step: it opens now (and stays open a good while)
 function tutSeam(){const v=tutVein(),m=v&&v.meter;if(m&&m.phase==='drill'&&!m.seamDone&&!m.seam)m.seamAt=0}
 // 'Hold the line': the real waves start, the first one a few seconds out
 function tutRelease(){const v=tutVein();if(!v||S.activeVein!==v)return;v.waveT=10;v.warnSent=false;v.saboteurT=SABOTEUR_INTERVAL[v.band];v.quakerT=QUAKER_INTERVAL[v.band]}
+// v4: the tutorial marks where to build. Its enemies (the call-down raid, then the real waves) all come from one
+// direction, the first vein's waveDir, so tutWallPlan picks that direction once (turning it until the marked ground is
+// clear) and lays out: a wall a..b square across their approach, TUT_WALL_D out from the Rig; a second stretch b..c bent
+// back toward the Rig, for the chaining step; and the wall's free end a, where the Turret goes.
+const TUT_WALL_D=210, TUT_WALL_H=105, TUT_WALL_C=110;
+function tutWallPlan(){const v=tutVein(),B=S.base;if(!v||!tutorial)return null;if(tutorial.wall!==undefined)return tutorial.wall;
+  const ok=(x,y)=>inMap(x,y,60)&&terrainAt(x,y)===0,base=v.waveDir??0;
+  for(let k=0;k<21;k++){const d=base+(k%2?1:-1)*Math.ceil(k/2)*0.3,P={x:v.x+Math.cos(d)*WAVE_SPAWN_DIST,y:v.y+Math.sin(d)*WAVE_SPAWN_DIST};
+    const ang=Math.atan2(P.y-B.y,P.x-B.x),fx=Math.cos(ang),fy=Math.sin(ang),ux=-fy,uy=fx,cx=B.x+fx*TUT_WALL_D,cy=B.y+fy*TUT_WALL_D;
+    const a={x:cx-ux*TUT_WALL_H,y:cy-uy*TUT_WALL_H},b={x:cx+ux*TUT_WALL_H,y:cy+uy*TUT_WALL_H};
+    if(![0,0.25,0.5,0.75,1].every(f=>ok(a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f)))continue;
+    const cs=Math.cos(0.9),sn=Math.sin(0.9),c={x:b.x+(ux*cs-fx*sn)*TUT_WALL_C,y:b.y+(uy*cs-fy*sn)*TUT_WALL_C};
+    if(!ok(c.x,c.y)||!ok((b.x+c.x)/2,(b.y+c.y)/2))continue;
+    v.waveDir=d;return tutorial.wall={a,b,c,dir:d}}
+  return tutorial.wall=null}
+const tutNear=(q,r,rad)=>Math.hypot(q.x-r.x,q.y-r.y)<=rad;
+// a wall drawn on the marked line (either way round)
+function tutWallDrawn(){const w=tutWallPlan(),Ls=S.wallLines||[];if(!w)return Ls.length>=1;
+  return Ls.some(L=>{const e0={x:L.x0,y:L.y0},e1={x:L.x1,y:L.y1};return (tutNear(e0,w.a,80)&&tutNear(e1,w.b,80))||(tutNear(e0,w.b,80)&&tutNear(e1,w.a,80))})}
+// the wall end the Turret goes on: the real end nearest the plan's free end
+function tutTurretSpot(){const w=tutWallPlan();let best=null,bd=1e9;(S.wallLines||[]).forEach(L=>[{x:L.x0,y:L.y0},{x:L.x1,y:L.y1}].forEach(e=>{const d=w?Math.hypot(e.x-w.a.x,e.y-w.a.y):dist(e,S.base);if(d<bd){bd=d;best=e}}));
+  return best&&(!w||bd<140)?best:w?w.a:null}
+function tutTurretOnWall(){const ends=[];(S.wallLines||[]).forEach(L=>ends.push({x:L.x0,y:L.y0},{x:L.x1,y:L.y1}));
+  const at=q=>!ends.length||ends.some(e=>tutNear(e,q,45));return S.turrets.some(t=>t.built&&at(t))||S.fabShots.some(sh=>sh.k==='turret'&&at({x:sh.tx,y:sh.ty}))}
 // The collapse-rescue lesson: a vein that's already unstable, near the Rig, with just enough time
 // on its clock to reach it (plus a margin). If it collapses before you lock on, another takes its place.
 function tutSpawnDemo(again){
@@ -5228,7 +5254,12 @@ function drawTutorialTarget(){
   const t=tutTarget(); if(!t)return;
   const p=(Math.sin(performance.now()/260)+1)/2;
   ctx.strokeStyle=C.accent;ctx.lineWidth=3/cam.z;ctx.globalAlpha=0.5+p*0.5;
-  ctx.setLineDash([12/cam.z,8/cam.z]);ctx.beginPath();ctx.arc(t.x,t.y,t.r+p*10,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+  if(t.line){const [a,b]=t.line; // a line to draw along: a bright dashed bar, a ring on each end
+    ctx.lineCap='round';ctx.lineWidth=7/cam.z;ctx.setLineDash([14/cam.z,10/cam.z]);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.setLineDash([]);ctx.lineCap='butt';
+    ctx.lineWidth=3/cam.z;[a,b].forEach(q=>{ctx.beginPath();ctx.arc(q.x,q.y,12+p*4,0,Math.PI*2);ctx.stroke()})}
+  else{ctx.setLineDash([12/cam.z,8/cam.z]);ctx.beginPath();ctx.arc(t.x,t.y,t.r+p*10,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])}
+  if(t.label){const z=1/cam.z,ty=t.line?Math.min(t.line[0].y,t.line[1].y)-20*z:t.y-t.r-16*z;ctx.globalAlpha=1;ctx.font=`700 ${12*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';
+    ctx.lineWidth=3*z;ctx.strokeStyle='rgba(0,0,0,0.8)';ctx.strokeText(t.label,t.x,ty);ctx.fillStyle=C.accent;ctx.fillText(t.label,t.x,ty)}
   ctx.globalAlpha=1;
 }
 function drawTutorialArrow(vw,vh){
@@ -15188,7 +15219,7 @@ const VOX_TUT={
   'Move the Rig':"Select the Rig, then right-click the mining point. It's not fast, but it gets there.",
   'Start drilling':"In position. Press F to lock on, then F again to stop the needle on a good band.",
   'Tactical pause':"A wave's on its way. Space pauses the action, and you can still give orders.",
-  'Build a Turret':"Press T, and drop a Turret inside the Rig's ring.",
+  'Build a Turret':"Press T, and drop a Turret on the end of your wall.",
   'Lay a wall':"Q for walls. Click and drag across their approach.",
   'Chain it':"Click the end of the wall to keep it going.",
   'Formations':"Right-drag with units selected to set a front line.",

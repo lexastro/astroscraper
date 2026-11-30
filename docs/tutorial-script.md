@@ -90,29 +90,35 @@ What the tutorial shows on screen and what Vesper says, step by step, taken from
 
 **Moves on when:** the game is paused once
 
-### 10. Build a Turret
+### 10. Lay a wall
 
-**On screen:** Press `T` and click inside the Rig's ring to place a **Turret**.
-
-**Vesper says:** "Press T, and drop a Turret inside the Rig's ring."
-
-**Moves on when:** a Turret is launched
-
-### 11. Lay a wall
-
-**On screen:** Press `Q`, then **click and drag** inside the ring to draw a **wall**. Walls stop enemies, not your units.
+**On screen:** Press `Q`, then **click and drag along the marked line** to draw a **wall**. It stands across the way the enemy will come.
 
 **Vesper says:** "Q for walls. Click and drag across their approach."
 
-**Moves on when:** one wall exists
+**Moves on when:** a wall is drawn on the marked line
 
-### 12. Chain it
+**Scripted here:** Marks the line to draw along, square across the direction every tutorial enemy comes from, 210 out from the Rig.
 
-**On screen:** **Click the wall's end**, then click again to extend it. **Right-click** to finish.
+### 11. Chain it
+
+**On screen:** **Click the wall's end**, then click the end of the next marked line to extend it. **Right-click** to finish.
 
 **Vesper says:** "Click the end of the wall to keep it going."
 
 **Moves on when:** two walls exist
+
+**Scripted here:** Marks a second stretch from the wall's end, bent back toward the Rig.
+
+### 12. Build a Turret
+
+**On screen:** Press `T` and click the **marked end of your wall** to place a **Turret** on it.
+
+**Vesper says:** "Press T, and drop a Turret on the end of your wall."
+
+**Moves on when:** a Turret is placed on one of the wall's ends
+
+**Scripted here:** Marks the wall's free end.
 
 ### 13. Formations
 
@@ -317,7 +323,7 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 
 - 1. Welcome: was "I'm Vesper. I run the Rig."
 - 7. Move the Rig: was "Select me ... I'm not fast, but I get there."
-- 10. Build a Turret: was "inside my ring".
+- 12. Build a Turret: was "drop a Turret inside my ring". It now says "on the end of your wall", to match the new instruction.
 - 19. Watch the yield: was "floats over me while we drill".
 - 26. Mine it in time: was "Bought us time. Get me onto the mining point".
 - 27. Drain it: was "It can't collapse under us now."
@@ -334,7 +340,8 @@ Vesper's lines are recorded clips. The script above shows the new wording, but t
 
 - **The on-screen text is short.** Every step is one or two sentences, 25 words at most and 16 on average. Before, most steps were a full paragraph.
 - **The first drill is scripted.** Steps 8 to 21 used to run on the game's own clocks: the first wave came 17 seconds after locking on, saboteurs and Quakers followed, the needle swayed and could rupture the vein, the seam opened by itself, and the vein could finish draining before the lessons did. All of that is now held until step 22.
-- Step 20 sends in a small raid to use the call-down on.
+- **The wall is marked.** Steps 10 to 12 are now wall, chain, then Turret. The wall's line is drawn on the ground, square across the direction every tutorial enemy comes from, and the Turret goes on the wall's end.
+- Step 20 sends in a small raid to use the call-down on. It walks straight at the middle of the marked wall.
 - Step 21: the seam opens when the step does.
 - Step 25: the collapsing vein has 45 seconds plus travel time on its clock. It was 22.
 - Vesper's battle lines are muted outside steps 22, 23, 27 and 33.
