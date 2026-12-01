@@ -9646,7 +9646,7 @@ function holdSelected(){
   if(!sel.length){note('Select Troopers or Paladins');return}
   const release=sel.every(t=>t.hold);
   /*VOX*/if(!release)squadSay(squadSpeaker(sel),'hold');
-  sel.forEach(t=>{t.hold=!release;t.queue=null;t.wallHome=null;t.following=false;t.guard=null;t.dest=null;t.target=null;t.pace=null;t.state='idle';t.post={x:t.x,y:t.y}});
+  sel.forEach(t=>{t.hold=!release;t.focus=null;t.queue=null;t.wallHome=null;t.following=false;t.guard=null;t.dest=null;t.target=null;t.pace=null;t.state='idle';t.post={x:t.x,y:t.y}});
   sfx.click();updateBuildBar();
 }
 // Moves a following unit toward its personal orbit point around the (possibly moving) Rig.
@@ -10675,7 +10675,7 @@ function drawManHover(){
 const ATTACK_FX_MS=900;
 function drawAttackMarks(){
   const now=performance.now(),targets=new Set();
-  S.troops.forEach(t=>{if(S.sel.troops.has(t.id)&&t.state==='attack'&&t.target&&t.target.hp>0)targets.add(t.target)});
+  S.troops.forEach(t=>{if(S.sel.troops.has(t.id)&&t.state==='attack'&&t.target&&t.target.hp>0)targets.add(t.target);if(S.sel.troops.has(t.id)&&t.hold&&t.focus&&t.focus.hp>0)targets.add(t.focus)});
   ctx.save();ctx.strokeStyle=C.enemy;ctx.lineWidth=1.5/cam.z;
   targets.forEach(e=>{const r=(e.r||8)+7,q=4,rot=now/900;ctx.globalAlpha=0.8;ctx.beginPath();
     for(let i=0;i<4;i++){const a=rot+i*Math.PI/2;ctx.moveTo(e.x+Math.cos(a-0.35)*r,e.y+Math.sin(a-0.35)*r);ctx.arc(e.x,e.y,r,a-0.35,a+0.35)}ctx.stroke()});
@@ -10758,6 +10758,8 @@ function rightClick(w,queue){
   // mountain even when nobody can see its middle; where shapes overlap, the one you clicked nearest the middle of wins)
   let en=null,enD=Infinity;S.enemies.forEach(e=>{if(!(visible(e)||e.mega&&e.seen))return;const d=dist(e,w0);
     if(d<e.r+10||e.megaGlass&&dist(e,{x:w0.x,y:w0.y+45})<55){const k=d/(e.r+10);if(k<enD){enD=k;en=e}}});
+  if(queue&&en){const hr=selT.filter(t=>t.hold&&t.kind!=='brawler');if(hr.length){hr.forEach(t=>{t.focus=en});S.attackFx={e:en,t0:performance.now()};sfx.click();
+    if(hr.length===selT.length)return;hr.forEach(t=>selT.splice(selT.indexOf(t),1))}} // (the rest of the selection takes the order as usual)
   {const wl=!en&&selT.length?wallLineAt(w):null;/*VOX*/if(selT.length)squadOrder(selT,en,wl);if(wl){manWall(wl,selT);return}}
   const nd=S.nodes.find(n=>n.found&&dist(n,w)<28);
   const nearBase=dist(S.base,w)<S.base.r+40;
@@ -10793,7 +10795,7 @@ function rightClick(w,queue){
     if(wallSlot.size&&!wallSlot.has(t)){off={x:off.x-Math.cos(wallFace)*42,y:off.y-Math.sin(wallFace)*42}}
     // a Paladin standing in (or walking to) a shield wall, ordered onto an enemy, goes back to its place after
     const home=en&&t.kind==='brawler'&&t.wall&&(t.dest||t.post)?{x:(t.dest||t.post).x,y:(t.dest||t.post).y,ang:t.wallAng,form:t.formAng,man:t.manning}:(en&&t.wallHome)||null;
-    t.following=false;t.guard=null;t.wall=false;t.pace=null;t.formAng=null;t.manning=null;t.wallHome=null;t.queue=null;
+    t.following=false;t.guard=null;t.wall=false;t.pace=null;t.formAng=null;t.manning=null;t.wallHome=null;t.queue=null;t.focus=null;
     if(en){t.state='attack';t.target=en;t.dest=null;t.wallHome=home}
     else if(friend){
       if(t===friend){t.state='idle';t.dest=null;t.target=null;t.post={x:t.x,y:t.y};return}
@@ -13879,7 +13881,10 @@ function mortarReach(t,e,range){if(e.hp<=0||e.kind==='nest'&&!(e.seen||debugNoFo
   if(dist(t,e)<=range*MORTAR_RANGE&&(visible(e)||e.kind==='nest'))return true;
   if(S.kits.marksman==='spotter'&&e.markT>0)return true;
   if(S.mods.relayDef==='radar'&&radarRelays().some(r=>dist(r,e)<RELAY_RADAR_VISION))return true;return false}
-function mortarTarget(t,range){const ord=t.state==='attack'&&t.target&&S.enemies.includes(t.target)&&mortarReach(t,t.target,range)?t.target:null;if(ord)return ord;
+// what a unit was told to shoot: its attack order or, planted on Hold, the focus you gave it with Shift+right-click
+// (it keeps its place and its Hold; it shoots the focus whenever it's in reach, else whatever is nearest)
+function ordT(t){if(t.state==='attack')return t.target;const f=t.focus;if(f&&t.hold&&f.hp>0&&S.enemies.includes(f)&&visible(f))return f;if(f&&(!t.hold||f.hp<=0||!S.enemies.includes(f)))t.focus=null;return null}
+function mortarTarget(t,range){const ord=(t._ot=ordT(t))&&S.enemies.includes(t._ot)&&mortarReach(t,t._ot,range)?t._ot:null;if(ord)return ord;
   let best=null,bs=-1e9;S.enemies.forEach(e=>{if(!mortarReach(t,e,range))return;const d=dist(t,e),sc=(e.markT>0?2000:0)+(isBigTarget(e)?800:0)-d;if(sc>bs){bs=sc;best=e}});return best}
 function fireMortar(t,e){t.ang=Math.atan2(e.y-t.y,e.x-t.x);t.shotT=S.t;const d=dist(t,e),ca=Math.cos(t.ang),sa=Math.sin(t.ang),m={x:t.x+ca*17,y:t.y+sa*17};
   launchProjectile(m,e,{speed:9999,minDur:1.2+Math.min(2.2,d/900),dmg:MORTAR_DMG*S.mods.troopDmgMult,splashR:MORTAR_SPLASH,color:'#ffb36b',big:true,vsBig:MORTAR_VS_BIG,style:'mortar',track:e,trackTo:0.55,kit:'mortar'});
@@ -14040,7 +14045,7 @@ function amToW(t,lx,ly){const r=t.ang+Math.PI/2,c=Math.cos(r),s=Math.sin(r);retu
 const amrMuzzle=t=>amToW(t,2.2,-0.8-AM_RL);
 // what it shoots: what you told it to, else the nearest armour it can see, else the nearest anything
 function amrTarget(t,range){
-  if(t.state==='attack'&&t.target&&t.target.hp>0&&S.enemies.includes(t.target)&&dist(t,t.target)-(t.target.mega?t.target.r:0)<=range)return t.target;
+  if((t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)-(t._ot.mega?t._ot.r:0)<=range)return t._ot;
   let best=null,bs=-1e9;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d>range+(e.r||0))return;const sc=(amrArmoured(e)?2000:0)-d;if(sc>bs){bs=sc;best=e}});return best}
 function amrFire(t,c,onWall){const arm=amrArmoured(c),m=amrMuzzle(t);
   damageEnemy(c,AMR_DMG*S.mods.troopDmgMult*(arm?AMR_VS_ARMOUR:1),t);
@@ -14697,7 +14702,7 @@ function update(dt){
             sndAt(t.x,t.y,()=>sfx.rail())}
           t.cd=MARK_CD/squadFireRateMult();if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0))}}
       else if(t.cd<=0){let best=null,bd=range;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d<bd){bd=d;best=e}});
-        if(t.state==='attack'&&t.target&&t.target.hp>0&&S.enemies.includes(t.target)&&dist(t,t.target)<=range+(t.target.r||0))best=t.target; // your order first
+        if((t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)<=range+(t._ot.r||0))best=t._ot; // your order first
         if(best){t.chargeT=MARK_CHARGE;t.chargeTgt=best;t.ang=Math.atan2(best.y-t.y,best.x-t.x);sndAt(t.x,t.y,()=>sfx.railCharge())}}
     }
     // v4: Line Holders have to set their gun up before they can fire (LMG_DEPLOY) and pack it away again
@@ -14708,7 +14713,7 @@ function update(dt){
     // (so does an Anti-Materiel Marksman, slower, on a tripod; one manning a Heavy Armour wall is set up at once)
     if(kit==='lmg'||(rock&&kit==='mortar')||(mark&&kit==='amr')){const tried=(t.x-px0)**2+(t.y-py0)**2>0.02;let tg=null,td=range;const DEP=kit==='amr'?AMR_DEPLOY:LMG_DEPLOY,STO=kit==='amr'?AMR_STOW:LMG_STOW;
       if(kit==='mortar')tg=mortarTarget(t,range);else if(kit==='amr')tg=amrTarget(t,range);
-      else if(t.state==='attack'&&t.target&&t.target.hp>0&&S.enemies.includes(t.target)&&dist(t,t.target)-(t.target.mega?t.target.r:0)<=range)tg=t.target;
+      else if((t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)-(t._ot.mega?t._ot.r:0)<=range)tg=t._ot;
       else enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0)return;const d=dist(e,t);if(d<td){td=d;tg=e}});
       if(tg)t.lmgSeen=S.t;
       // (planted in Hold position they set up and stay set up, kneeling with the gun ready, until moved on)
@@ -14722,7 +14727,7 @@ function update(dt){
       if(kit==='amr'){const dir=t.dep>dep0?1:t.dep<dep0?-1:0;if(dir&&dir!==t._depDir){t._depDir=dir;if(dir>0?dep0<=0&&t.dep<1:dep0>=1)sndAt(t.x,t.y,dir>0?amrUnfold:amrFold)}}
       if(t.dep>0){t.x=px0;t.y=py0;if(tg)t.ang=Math.atan2(tg.y-t.y,tg.x-t.x);else if(planted&&t.formAng!=null&&S.t-(t.shotT??-9)>1.4)t.ang=t.formAng}}
     const movedNow=(t.x-px0)**2+(t.y-py0)**2>0.02;
-    const ord=t.state==='attack'&&t.target&&t.target.hp>0&&S.enemies.includes(t.target)&&dist(t,t.target)-(brawl||t.target.mega?t.target.r||0:0)<=range?t.target:null; // what you told it to shoot (a Mega Nest from the edge of its mountain)
+    const ord=(t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)-(brawl||t._ot.mega?t._ot.r||0:0)<=range?t._ot:null; // what you told it to shoot (a Mega Nest from the edge of its mountain)
     // a mortar crew: once it's set up, lobs a shell at whatever it can reach (see mortarTarget), no laser
     // Anti-Materiel: once set up, it aims (the warning line) for AMR_AIM, then fires one heavy round
     if(mark&&kit==='amr'){
