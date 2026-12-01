@@ -789,13 +789,13 @@ async function run(d){
   await Y();if(id!==JOB)return;
   // ---- cracks: cut into the ground as crisp trenches, as wide and deep as the crack itself
   let CUTS=new Uint8Array(NP);const CK=new Uint8Array(NP),CD=new Uint8Array(NP),net=d.net,dep=d.dep,cid=d.cid,sites=d.sites;
-  const PRX=d.iso?new Float32Array(GW*GH):null;let prxN=0; // New art: how near a crack each spot is (0..1, more for a deep one)
+  const PRX=d.iso?new Float32Array(GW*GH):null,PDX=d.iso?new Float32Array(GW*GH):null,PDY=d.iso?new Float32Array(GW*GH):null;let prxN=0; // New art: how near a crack each spot is (0..1, more for a deep one)
   const nearSite=(x,y)=>{for(const s of sites){const dx=x-s.x,dy=y-s.y;if(dx*dx+dy*dy<NS2)return true}return false},NS2=d.iso?KNOT_R*KNOT_R*0.62:VR*VR*0.85;
   for(let k=0;k<dep.length;k++){if((k&2047)===0){await Y();if(id!==JOB)return}const x1=net[k*4],y1=net[k*4+1],x2=net[k*4+2],y2=net[k*4+3],dp=dep[k],sd=cid[k],L=Math.hypot(x2-x1,y2-y1);if(L<0.01)continue;
     const ux=(x2-x1)/L,uy=(y2-y1)/L,cw=0.45+0.6*hash(sd,21);
     for(let t=0;t<=L;t+=0.6){const px=x1+ux*t,py=y1+uy*t;if(nearSite(px,py))continue;
       const cx=px,cy=py; // cut right on the segment: the game's pulses of light run down these same lines
-      if(PRX&&(prxN++%12)===0){const gx0=Math.round(px/GS),gy0=Math.round(py/GS),pv=0.35+0.65*dp;for(let b=-7;b<=7;b++){const gy=gy0+b;if(gy<0||gy>=GH)continue;for(let a=-7;a<=7;a++){const gx=gx0+a;if(gx<0||gx>=GW)continue;const v=pv*(1-Math.hypot(a,b)/7.5);if(v>PRX[gy*GW+gx])PRX[gy*GW+gx]=v}}}
+      if(PRX&&(prxN++%12)===0){const gx0=Math.round(px/GS),gy0=Math.round(py/GS),pv=0.35+0.65*dp;for(let b=-7;b<=7;b++){const gy=gy0+b;if(gy<0||gy>=GH)continue;for(let a=-7;a<=7;a++){const gx=gx0+a;if(gx<0||gx>=GW)continue;const v=pv*(1-Math.hypot(a,b)/7.5);if(v>PRX[gy*GW+gx]){PRX[gy*GW+gx]=v;PDX[gy*GW+gx]=ux;PDY[gy*GW+gx]=uy}}}}
       let sp=0;if(d.iso)for(const q of sites){const v=1-Math.hypot(px-q.x,py-q.y)/320;if(v>sp)sp=v} // New art: how near a vein this stretch of crack is
       const w=Math.min(2.2+0.5*sp,(0.3+1.4*Math.pow(dp,1.5))*cw*(0.3+1.2*N.val(px/13+sd*3.7,py/13))*(0.6+0.7*N.val(px/110+5,py/110))*(1+0.5*sp));
       for(let yy=Math.floor(cy-w-1);yy<=cy+w+1;yy++){if(yy<0||yy>=H)continue;for(let xx=Math.floor(cx-w-1);xx<=cx+w+1;xx++){if(xx<0||xx>=W)continue;const i=yy*W+xx,m=mat[i];
@@ -807,12 +807,21 @@ async function run(d){
   CUTS=null;
   // New art: here and there along the cracks the ground beside them has broken into plates, like the ones at a vein but fewer: each
   // one lifted or sunk a little and tipped its own way, with straight breaks between them. Deeper cracks break more of the ground.
-  if(PRX){const KN2=KNOT_R*KNOT_R*1.5,inKnot=(x,y)=>{for(const q of sites){const dx=x-q.x,dy=y-q.y;if(dx*dx+dy*dy<KN2)return true}return false},cx=v=>v<0?0:v>W-1?W-1:v,cy=v=>v<0?0:v>H-1?H-1:v,ON=new Map();
+  if(PRX){const KN2=KNOT_R*KNOT_R*1.5,inKnot=(x,y)=>{for(const q of sites){const dx=x-q.x,dy=y-q.y;if(dx*dx+dy*dy<KN2)return true}return false},cx=v=>v<0?0:v>W-1?W-1:v,cy=v=>v<0?0:v>H-1?H-1:v,PT=new Map(),ON=new Map();
+    // The ground breaks in patches. Each patch has its own grain: the plates in it are long splinters lying along the crack they broke
+    // from, of their own length and width, and some are snapped in two across the middle.
     for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}for(let x=0;x<W;x++){if(smp(PRX,x,y)<0.1)continue;const i=y*W+x,m=mat[i];if(m!==G&&m!==MUD)continue;
-      vorS(x,y,26,1500);const sx=VO[2],sy=VO[3],idv=VO[1],e=VO[0],key=Math.round(sx*7)+Math.round(sy*7)*65536;let K=ON.get(key);
-      if(K===undefined){const ps=smp(PRX,cx(sx),cy(sy));K=ps>0.28&&!inKnot(sx,sy)&&hash(idv*99991,3)<0.8*ss(0.5,0.66,N.fbm(sx/170+9,sy/170,2))?Math.min(1,ps*1.25):0;ON.set(key,K)}
+      vorS(x,y,150,2100);const pkey=Math.round(VO[2])+Math.round(VO[3])*65536;let P=PT.get(pkey);
+      if(P===undefined){const qx=VO[2],qy=VO[3],pid=VO[1];let ax=0,ay=0,best=0; // the grain: the way the strongest crack near the patch's middle runs
+        for(let b=-5;b<=5;b++)for(let a=-5;a<=5;a++){const gx=Math.round(qx/GS)+a*3,gy=Math.round(qy/GS)+b*3;if(gx<0||gy<0||gx>=GW||gy>=GH)continue;const v=PRX[gy*GW+gx];if(v>best){best=v;ax=PDX[gy*GW+gx];ay=PDY[gy*GW+gx]}}
+        const ang=best>0?Math.atan2(ay,ax):pid*3.14;P=best>0.45&&hash(pid*99991,3)<0.26?{x:qx,y:qy,c:Math.cos(ang),s:Math.sin(ang),st:2+1.6*hash(pid*77773,5),cell:13+9*hash(pid*55001,7),salt:1500+((pid*900)|0)}:null;PT.set(pkey,P)}
+      if(!P)continue;
+      const rx=x-P.x,ry=y-P.y,u=(rx*P.c+ry*P.s)/P.st,v=-rx*P.s+ry*P.c;vorS(u,v,P.cell,P.salt);
+      const su=VO[2],sv=VO[3],idv=VO[1];let e=VO[0],key=pkey*31+Math.round(su*5)+Math.round(sv*5)*4099,K=ON.get(key);
+      if(K===undefined){const wx=P.x+su*P.st*P.c-sv*P.s,wy=P.y+su*P.st*P.s+sv*P.c,ps=smp(PRX,cx(wx),cy(wy));K=ps>0.42&&!inKnot(wx,wy)&&hash(idv*99991,3)<0.72?Math.min(1,ps*1.25):0;ON.set(key,K)}
       if(K<=0)continue;
-      const a=idv*6.283,w=0.7+0.7*K;let g=K*((((idv*9.7)%1)-0.4)*5+Math.max(-9,Math.min(9,(x-sx)*Math.cos(a)+(y-sy)*Math.sin(a)))*0.42);
+      let pid2=idv;if(((idv*31.7)%1)<0.4){const b2=idv*17.3,side=(u-su)*Math.cos(b2)+(v-sv)*Math.sin(b2);e=Math.min(e,Math.abs(side));pid2=side>0?(idv*3.1)%1:(idv*5.3)%1} // snapped across
+      const a=pid2*6.283,w=0.7+0.7*K;let g=K*((((pid2*9.7)%1)-0.4)*5+Math.max(-9,Math.min(9,((u-su)*P.st)*Math.cos(a)+(v-sv)*Math.sin(a)))*0.42);
       if(e<w){const c=1-e/w;g-=(1+3*K)*c;if(c*200>CK[i]){CK[i]=c*200;CD[i]=Math.max(CD[i],(0.3+0.5*K)*255)}}
       Hh[i]+=g/HPX}}}
   // ---- every vein site: the ground there shattered like struck glass, a few tiny pieces gone
@@ -954,7 +963,7 @@ async function run(d){
     for(let xx=0;xx<T.w;xx++){const x=T.x+xx;let yb=bot,lr=0,lg=0,lb=0;
       for(let y=yB;y>=yA&&yb>T.y;y--){const i=y*W+x,hp=Hh[i]*(mat[i]===RIFT?HPR:HPX),top=Math.ceil(y-hp);if(top>=yb)continue;
         const r1=yb<bot?yb:bot,r0=top>T.y?top:T.y;yb=top;if(r1<=r0)continue;
-        shadeAt(x,y);const tr=SR,tg=SG,tb=SB,m=mat[i],hf=y+1<H?Hh[i+W]*(mat[i+W]===RIFT?HPR:HPX):hp,cliff=hp-hf>2.5,rock=m===ROCK||m===WALL;
+        shadeAt(x,y);const tr=SR,tg=SG,tb=SB,m=mat[i],hf=y+1<H?Hh[i+W]*(mat[i+W]===RIFT?HPR:HPX):Math.min(hp,0),cliff=hp-hf>2.5,rock=m===ROCK||m===WALL;
         const f=Math.max(-1,Math.min(1,((x<W-2?Hh[i+2]:Hh[i])-(x>1?Hh[i-2]:Hh[i]))*HPX/12)),fl=rock?(CSD&&m===ROCK?(0.84-0.26*CSD[i]/127)*(0.82+0.36*CID[i]/255)*0.82:0.66+0.2*f):0.55,core=CID&&m===ROCK&&bandAt(x,y)===2,band=7.3+LV[i]*3.1+Math.floor(x/90)*5.7;
         for(let row=r0;row<r1;row++){const z=y-row,o=((row-T.y)*T.w+xx)*4;let cr=tr,cg=tg,cb=tb;
           if(cliff&&row!==top&&z<hp-1.3){const k=fl*(rock?0.84+0.3*N.val(band,z/5.5):1)*(0.72+0.28*Math.min(1,(z-hf)/Math.max(6,(hp-hf)*0.6)));cr*=k;cg*=k;cb*=k*1.03;
@@ -965,7 +974,8 @@ async function run(d){
     return {buf,occ}};
   const step=()=>{if(id!==JOB)return;if(!tiles.length){postMessage({type:'done',id});return}
     let bi=0,bd=1e18;for(let k=0;k<tiles.length;k++){const t=tiles[k],dx=t.x+t.w/2-FOCUS.x,dy=t.y+t.h/2-FOCUS.y,dd=dx*dx+dy*dy;if(dd<bd){bd=dd;bi=k}}
-    const T=tiles.splice(bi,1)[0];if(d.iso){const R=projectTile(T);postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:R.buf.buffer,occ:R.occ.buffer},[R.buf.buffer,R.occ.buffer])}
+    const T=tiles.splice(bi,1)[0];if(d.iso){const R=projectTile(T),ck=new Uint8Array(T.w*T.h);for(let yy=0;yy<T.h;yy++)for(let xx=0;xx<T.w;xx++){const i=(T.y+yy)*W+T.x+xx;if(CK[i])ck[yy*T.w+xx]=CK[i]*(0.35+0.65*CD[i]/255)}
+      postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:R.buf.buffer,occ:R.occ.buffer,ck:ck.buffer},[R.buf.buffer,R.occ.buffer,ck.buffer])}
     else{const buf=shadeTile(T);postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:buf.buffer},[buf.buffer])}setTimeout(step,0)};
   step();
 }
@@ -3205,6 +3215,11 @@ function updateStrays(dt){
 // ---- drawing ----
 // Pulses travel INWARD: the bright front is the inner edge of the band at radius R, with a fainter
 // trail just outside it — energy being drawn in toward the source.
+// New art: a pulse is a band of light at its distance from the vein; it is then shown only where the ground is actually cracked
+// (see drawExplorationLight), so it runs through every crack there is: the network's, the knot's shards and the broken plates.
+function drawPulseBand(src,R,col,I,c){c.strokeStyle=col;
+  c.globalAlpha=Math.min(1,0.55*I);c.lineWidth=2*PULSE_W;c.beginPath();c.arc(src.x,src.y,R+PULSE_W,0,Math.PI*2);c.stroke();
+  c.globalAlpha=Math.min(1,I*1.2);c.lineWidth=PULSE_W;c.beginPath();c.arc(src.x,src.y,R+PULSE_W*0.5,0,Math.PI*2);c.stroke();c.globalAlpha=1}
 function drawPulseRing(src,R,col,I,vx0,vy0,vx1,vy1,c){
   c=c||ctx;
   const pd=src.pd,pi=src.pi,net=S.crackNet,dep=S.crackDepth;
@@ -3291,6 +3306,7 @@ function drawExplorationLight(vx0,vy0,vx1,vy1,vw,vh,shkx,shky){
   P.setTransform(1,0,0,1,0,0);P.globalCompositeOperation='source-over';P.clearRect(0,0,pulseLayer.width,pulseLayer.height);
   P.setTransform(dpr,0,0,dpr,0,0);P.translate(vw/2+shkx,vh/2+shky);P.scale(cam.z,cam.z);P.translate(-cam.x,-cam.y);
   P.globalCompositeOperation='lighter';P.lineCap='round';
+  const band=NEWART&&TPAINT.ckc&&terrainWorker; // New art: bands of light, masked to the cracks afterwards
   S.veins.forEach(v=>{
     if(v.contract||!veinAlive(v)||!v.pd)return;
     const drilling=S.activeVein===v&&v.meter&&v.meter.phase==='drill';
@@ -3304,14 +3320,15 @@ function drawExplorationLight(vx0,vy0,vx1,vy1,vw,vh,shkx,shky){
       const sink=Math.max(0,Math.min(1,(R-VEIN_GLOW_R*0.35)/(VEIN_GLOW_R*0.7)));
       if(sink<=0)continue;
       const I=startIn*sink*(0.2+0.8*Math.pow(1-R/(v.reach||PULSE_REACH),1.2));
-      drawPulseRing(v,R,col,I,vx0,vy0,vx1,vy1,P);
+      if(band)drawPulseBand(v,R,col,I,P);else drawPulseRing(v,R,col,I,vx0,vy0,vx1,vy1,P);
     }
   });
   S.strays.forEach((st,k)=>{
     if(!st.live||!st.pd)return;
     const f=((S.t+st.pulsePh)%PULSE_PERIOD)/PULSE_PERIOD, R=STRAY_REACH*(1-f); // inward, like a vein's
-    if(R>12)drawPulseRing(st,R,STRAY_COL,0.55*Math.min(1,f*4)*(0.3+0.7*f),vx0,vy0,vx1,vy1,P);
+    if(R>12){const I=0.55*Math.min(1,f*4)*(0.3+0.7*f);if(band)drawPulseBand(st,R,STRAY_COL,I,P);else drawPulseRing(st,R,STRAY_COL,I,vx0,vy0,vx1,vy1,P)}
   });
+  if(band){P.globalAlpha=1;P.globalCompositeOperation='destination-in';P.imageSmoothingEnabled=true;P.drawImage(TPAINT.ckc,0,0,W,H)} // keep the light only in the cracks
   if(!debugNoFog){P.globalAlpha=1;P.globalCompositeOperation='destination-out';P.imageSmoothingEnabled=true;P.drawImage(fogMaskSoftC,0,0,W,H)}
   if(NEWART&&TPAINT.ov){P.globalAlpha=1;P.globalCompositeOperation='destination-out';P.imageSmoothingEnabled=true;P.drawImage(TPAINT.ov,0,0,W,H)} // New art: pulses run behind standing rock, not over it
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='lighter';ctx.globalAlpha=1;ctx.drawImage(pulseLayer,0,0);ctx.restore();
@@ -16711,7 +16728,7 @@ function rimVariant(){if(!RUN)return 2;if(RUN.rimVar==null)RUN.rimVar=Math.floor
 function startTerrainPaint(loading){
   if(!terrainWorker||!S.crackNet)return;
   loading=loading||TPAINT.loading; // (a repaint while the loading screen is up, e.g. a resumed save cutting its breach again, keeps the loading screen tracking it)
-  const id=++TPAINT.id;TPAINT.depth=NEWART?new Uint8Array(W*H):null;TPAINT.ov=null;if(NEWART){const o=document.createElement('canvas');o.width=Math.ceil(W/2);o.height=Math.ceil(H/2);TPAINT.ov=o} // (ov: where rock stands in front of the ground behind it, for hiding light that lies on that ground)
+  const id=++TPAINT.id;TPAINT.depth=NEWART?new Uint8Array(W*H):null;TPAINT.ov=null;TPAINT.ckc=null;if(NEWART){const o=document.createElement('canvas');o.width=Math.ceil(W/2);o.height=Math.ceil(H/2);TPAINT.ov=o;const q=document.createElement('canvas');q.width=o.width;q.height=o.height;TPAINT.ckc=q} // (ov: where rock stands in front of the ground behind it, for hiding light that lies on that ground)
   TPAINT.items=null;TPAINT.buckets=null;TPAINT.got=0;TPAINT.done=new Set();TPAINT.on=true;TPAINT.NTX=Math.ceil(W/TP_TS);TPAINT.todo=TPAINT.NTX*Math.ceil(H/TP_TS);
   const sites=(S.crackSites||[]).filter(Boolean).map(st=>({x:st.x,y:st.y,ang:st.knotAng||[]}));
   const shards=(S.glassShards||[]).map(sh=>({x:sh.x,y:sh.y,r:sh.r}));
@@ -16744,6 +16761,10 @@ if(terrainWorker)terrainWorker.onmessage=e=>{const d=e.data;if(d.id!==TPAINT.id)
       const sc=TPAINT.scr||(TPAINT.scr=document.createElement('canvas')),mk=TPAINT.msk||(TPAINT.msk=document.createElement('canvas'));sc.width=mk.width=d.w;sc.height=mk.height=d.h;
       const sx=sc.getContext('2d'),mx=mk.getContext('2d'),im=mx.createImageData(d.w,d.h);for(let k=0;k<oc.length;k++)if(oc[k]>3)im.data[k*4+3]=255;mx.putImageData(im,0,0);
       if(TPAINT.ov){const ox=TPAINT.ov.getContext('2d');ox.clearRect(d.x/2,d.y/2,d.w/2,d.h/2);ox.drawImage(mk,d.x/2,d.y/2,d.w/2,d.h/2)}
+      if(TPAINT.ckc&&d.ck){ // every crack cut into this tile (the network's, the vein knots' and the broken plates'): the pulses light exactly these
+        const ck=new Uint8Array(d.ck),kt=TPAINT.ckt||(TPAINT.ckt=document.createElement('canvas'));kt.width=d.w;kt.height=d.h;const kx=kt.getContext('2d'),ki=kx.createImageData(d.w,d.h);
+        for(let k=0;k<ck.length;k++)if(ck[k]){ki.data[k*4]=ki.data[k*4+1]=ki.data[k*4+2]=255;ki.data[k*4+3]=Math.min(255,ck[k]*1.6)}kx.putImageData(ki,0,0);
+        const cx2=TPAINT.ckc.getContext('2d');cx2.imageSmoothingEnabled=true;cx2.clearRect(d.x/2,d.y/2,d.w/2,d.h/2);cx2.drawImage(kt,d.x/2,d.y/2,d.w/2,d.h/2)}
       sx.save();sx.translate(-d.x,-d.y);if(TPAINT.buckets)drawTerrainItems(sx,d.x,d.y,d.w,d.h,0);paintOldCables(sx,d.x,d.y,d.w,d.h);sx.restore();
       sx.globalCompositeOperation='destination-out';sx.drawImage(mk,0,0);sx.globalCompositeOperation='source-over';tc.drawImage(sc,d.x,d.y);
       if(TPAINT.buckets)drawTerrainItems(tc,d.x,d.y,d.w,d.h,1);
