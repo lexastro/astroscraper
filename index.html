@@ -6343,11 +6343,26 @@ function drawLancerStand(e){glUse();const k=Math.min(1,e.charge/LANCE_CHARGE),t=
   const keep=GL_ZK;GL_ZK=ZST;glSpires(glCluster(e.x,e.y+1,e.ang,{n:4,r:4,h:7,lean:0.55,w:5,seed:53,off:0.4}),{col});GL_ZK=keep;
   const f0=glPJ([e.x,e.y,7*ZST]),c0=glPJ([e.x,e.y,z]);ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle=`rgba(255,70,50,${0.35+0.5*k})`;ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(f0[0],f0[1]);ctx.lineTo(c0[0],c0[1]);ctx.stroke();ctx.restore();
   const sp=haloShards(e.x,e.y,z,e.ang||0,R,e.shards||0,e.spin||0,8.5,2.6,false,k);glassCore(e.x,e.y,z,3.8,red,e.flashT>0,0.45+0.5*k,sp,col)}
-function glUp(fn,e){GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}if(TPAINT.depth&&e)isoHide(e.x,e.y,(e.r||8)*1.7,(e.r||8)*4.5)}
+function glUp(fn,e){GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}if(TPAINT.depth&&e)isoGhost(e.x,e.y,(e.r||8)*1.7,(e.r||8)*4.5,C.enemy,()=>{GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}})}
 // New art: hide whatever part of something standing at (x,y) is behind rock that stands in front of it, by drawing that rock
 // back over it. TPAINT.depth says, for each pixel of the painted ground, how far forward the thing shown there really stands.
 function isoHide(x,y,hw,hh){const D=TPAINT.depth;if(!D||!NEWART)return;const yu=Math.round(y);if(yu<2||yu>=H)return;const ts=terrainCv.width/W,xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw));
   for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&D[(yu-n)*W+sx]>n+2)n++;if(n>0)ctx.drawImage(terrainCv,sx*ts,(yu-n+1)*ts,2*ts,n*ts,sx,yu-n+1,2,n)}}
+// New art: like isoHide, but what is hidden still shows as a faint flat fill of colour on the rock, so a squad (or an enemy) behind a
+// cliff isn't lost. The thing is drawn once more onto a scratch canvas, flattened to one colour, and laid over only the part the rock covers.
+const ISO_GH=document.createElement('canvas'),ISO_GX=ISO_GH.getContext('2d');let isoGhosting=false;
+function isoGhost(x,y,hw,hh,col,draw){const D=TPAINT.depth;if(!D||!NEWART||isoGhosting)return;const yu=Math.round(y);if(yu<2||yu>=H)return;
+  const ts=terrainCv.width/W,xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw)),st=[];
+  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&D[(yu-n)*W+sx]>n+2)n++;if(n>0)st.push(sx,yu-n+1,n)}
+  if(!st.length)return;
+  const k=Math.max(1,Math.min(3,cam.z*gDpr())),x0=x-hw-4,y0=y-hh-4,w=Math.ceil((hw*2+8)*k),h=Math.ceil((hh+14)*k),G=ISO_GX;
+  if(ISO_GH.width<w)ISO_GH.width=w;if(ISO_GH.height<h)ISO_GH.height=h;
+  G.setTransform(1,0,0,1,0,0);G.globalCompositeOperation='source-over';G.globalAlpha=1;G.clearRect(0,0,ISO_GH.width,ISO_GH.height);G.setTransform(k,0,0,k,-x0*k,-y0*k);
+  const main=ctx;ctx=G;isoGhosting=true;try{draw()}catch(e){}finally{ctx=main;isoGhosting=false}
+  G.setTransform(1,0,0,1,0,0);G.globalAlpha=1;G.globalCompositeOperation='source-in';G.fillStyle=col;G.fillRect(0,0,w,h);G.globalCompositeOperation='source-over';
+  for(let j=0;j<st.length;j+=3)ctx.drawImage(terrainCv,st[j]*ts,st[j+1]*ts,2*ts,st[j+2]*ts,st[j],st[j+1],2,st[j+2]);
+  ctx.save();ctx.beginPath();for(let j=0;j<st.length;j+=3)ctx.rect(st[j],st[j+1],2,st[j+2]);ctx.clip();ctx.globalAlpha=ISO_GHOST_A;ctx.drawImage(ISO_GH,0,0,w,h,x0,y0,w/k,h/k);ctx.restore()}
+const ISO_GHOST_A=0.45;
 function drawMiteStand(e){const c=miteStand(e);glBlit(e.flashT>0?glTint(c,'#fff'):c,c,e.x,e.y)}
 function drawSabStand(e){const c=sabStand(e);glBlit(c,c,e.x,e.y);if(e.flashT>0){ctx.globalAlpha=0.85;glBlit(glTint(c,'#fff'),c,e.x,e.y);ctx.globalAlpha=1}}
 function drawSplinter(e){
@@ -14290,7 +14305,7 @@ function renderUnit(t,ang,sc,shadow){const S2=Math.ceil(USPR_E*2*sc),c=document.
   return c}
 function blitUnit(c,t,a){let da=t.ang-a;da=Math.atan2(Math.sin(da),Math.cos(da));ctx.save();ctx.translate(t.x,t.y);ctx.rotate(da);ctx.drawImage(c,-USPR_E,-USPR_E,USPR_E*2,USPR_E*2);ctx.restore()}
 function drawUnitBody(t){
-  if(NEWART&&NART.has(t.kind||'troop')){drawUnitNew(t);isoHide(t.x,t.y,13,36);return}
+  if(NEWART&&NART.has(t.kind||'troop')){drawUnitNew(t);isoGhost(t.x,t.y,13,36,C.ally,()=>drawUnitNew(t));return}
   const sc=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),step=Math.PI*2/USPR_ANG,ai=((Math.round(t.ang/step)%USPR_ANG)+USPR_ANG)%USPR_ANG,a=ai*step,kind=t.kind||'troop';
   // the cast shadow, down-right
   const sk=kind+(kitOf(t)||'')+'@'+sc+'#'+ai;let sh=cacheGet(USHD,sk);if(!sh){sh=renderUnit(t,a,sc,true);cachePut(USHD,sk,sh,USHD_CAP)}
@@ -16713,12 +16728,12 @@ function drawStone(c,it){const R=it.R,sc=it.col,tone=it.tone;c.fillStyle='rgba(0
   const g=c.createLinearGradient(it.x-R,it.y-R,it.x+R,it.y+R);g.addColorStop(0,`rgb(${sc[0]*tone*1.25|0},${sc[1]*tone*1.25|0},${sc[2]*tone*1.25|0})`);g.addColorStop(1,`rgb(${sc[0]*tone*0.5|0},${sc[1]*tone*0.5|0},${sc[2]*tone*0.5|0})`);
   c.fillStyle=g;chunkPath(c,it.P);c.fill();c.strokeStyle='rgba(8,10,12,0.6)';c.lineWidth=0.6;c.stroke()}
 // New art: a glass chunk that stands up hides whatever is behind it, like rock does. For each column of the chunk, every pixel from
-// its top down to its foot is marked in the depth map with how far forward that foot is.
+// its top down to its foot is marked in the depth map with how far forward that part of it stands.
 function stampChunkDepth(x,y,w,h){const L=TPAINT.buckets[Math.floor(y/TP_TS)*TPAINT.NTX+Math.floor(x/TP_TS)],D=TPAINT.depth;if(!L||!D)return;
   L.forEach(it=>{if(it.t!==1||!it.sy)return;const P=it.P,n=P.length/2;let xa=1e9,xb=-1e9;for(let j=0;j<n;j++){xa=Math.min(xa,P[j*2]);xb=Math.max(xb,P[j*2])}
     for(let sx=Math.max(x,Math.ceil(xa));sx<=Math.min(x+w-1,Math.floor(xb));sx++){let ya=1e9,yb=-1e9;
       for(let a=0,b=n-1;a<n;b=a++){const ax=P[a*2],ay=P[a*2+1],bx=P[b*2],by=P[b*2+1];if((ax<=sx&&bx>=sx)||(bx<=sx&&ax>=sx)){const t=ax===bx?0:(sx-ax)/(bx-ax),yy=ay+(by-ay)*t;if(yy<ya)ya=yy;if(yy>yb)yb=yy;if(ax===bx){ya=Math.min(ya,by);yb=Math.max(yb,by)}}}
-      if(yb<ya)continue;const foot=Math.round(yb+it.sy);for(let sy=Math.max(y,Math.floor(ya));sy<=Math.min(y+h-1,foot);sy++){const i=sy*W+sx,dv=Math.min(255,foot-sy);if(dv>D[i])D[i]=dv}}})}
+      if(yb<ya)continue;const foot=Math.round(yb+it.sy);for(let sy=Math.max(y,Math.floor(ya));sy<=Math.min(y+h-1,foot);sy++){const i=sy*W+sx,dv=Math.min(255,sy<=yb?it.sy:foot-sy);if(dv>D[i])D[i]=dv}}})} // (the plate's face stands as far forward as it is lifted; its edge below, as far as down to the foot)
 // (pass 0: only what lies on the ground; pass 1: only what stands on the crystal wall; left out: everything)
 function drawTerrainItems(c,x,y,w,h,pass){let L=TPAINT.buckets[Math.floor(y/TP_TS)*TPAINT.NTX+Math.floor(x/TP_TS)];if(!L)return;if(pass!=null)L=L.filter(it=>!!it.front===(pass===1));
   c.save();c.beginPath();c.rect(x,y,w,h);c.clip();
@@ -17361,7 +17376,7 @@ function draw(){
   drawLava();drawDenseGround(x0,y0,x1,y1);drawBreaches(x0,y0,x1,y1); // Burrower cracks, caltrops; magma the Shieldbearer breathed, on the ground under everything
   drawPOIs(); // wrecks and beacons lie on the ground, under the Rig and units
   // cables run under the Rig's turret, hanging from beneath it
-  const ldg=S.landing&&!S.landing.touch;if(!ldg)drawTethers();drawDrones(true);drawRigTower(B);drawBolts();drawRigTop(B);if(!ldg)drawTethersFront();drawDrillReadout(B);if(!S.landing)hpbar(B.x,B.y-RIG_TOP-(B._hov||0)*0.5-8,B.r*2,B.hp/B.maxHp);drawRiftMeter(B);if(NEWART&&TPAINT.depth)isoHide(B.x,B.y,46,RIG_H+12); // New art: the Rig behind rock
+  const ldg=S.landing&&!S.landing.touch;if(!ldg)drawTethers();drawDrones(true);drawRigTower(B);drawBolts();drawRigTop(B);if(!ldg)drawTethersFront();drawDrillReadout(B);if(!S.landing)hpbar(B.x,B.y-RIG_TOP-(B._hov||0)*0.5-8,B.r*2,B.hp/B.maxHp);drawRiftMeter(B);if(NEWART&&TPAINT.depth)isoGhost(B.x,B.y,46,RIG_H+12,C.accent,()=>{drawRigTower(B);drawRigTop(B)}); // New art: the Rig behind rock
   if(WIRELESS_ENABLED){
     const bwt=0.5+0.5*Math.sin(S.t*2.2);
     ctx.strokeStyle=C.cable;ctx.globalAlpha=0.2*bwt;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(B.x,B.y,WIRELESS_TOL_DENSE*S.mods.relayTolMult,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;
@@ -17442,7 +17457,7 @@ function draw(){
   drawRig();drawStrand();positionPoiBtns();
   // enemies (only visible)
     drawSmears();drawChoirThreads();
-  S.enemies.forEach(e=>{if(e.kind==='nest'){if(!e.mega&&(debugNoFog||e.seen)){drawNest(e);if(NEWART&&TPAINT.depth)isoHide(e.x,e.y,e.r*1.5,e.r*2.6)}return}
+  S.enemies.forEach(e=>{if(e.kind==='nest'){if(!e.mega&&(debugNoFog||e.seen)){drawNest(e);if(NEWART&&TPAINT.depth)isoGhost(e.x,e.y,e.r*1.5,e.r*2.6,C.enemy,()=>drawNest(e))}return}
     if(e.kind==='quaker'){if(debugNoFog||visible(e)){if(NEWART)glUp(drawQuaker,e);else drawQuaker(e)}return}
     if(e.horde){if(e.x<x0-10||e.x>x1+10||e.y<y0-10||e.y>y1+10||(!debugNoFog&&!visible(e)))return; // horde: one baked glass splinter each
       if(NEWART)drawMiteStand(e);else drawSwarm(e);return}
