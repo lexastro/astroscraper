@@ -720,7 +720,7 @@ const IPAL_RIM=[
   {name:'slate',base:[41,48,58],drift:[66,72,79],th:0.52,soft:0.12,bank:0.14,rock:[106,114,124],g:[0.96,0.99,1.04]}];
 const IPAL_DENSE={base:[23,16,36],drift:[88,72,112],th:0.5,soft:0.1,bank:0.3,rock:[67,54,94],g:[0.97,0.94,1.06]};
 const IPAL_CORE={base:[23,16,15],drift:[59,54,54],th:0.53,soft:0.11,bank:0.18,rock:[59,50,47],g:[1.06,0.95,0.9]};
-const HPX=18,HPR=4.5,GLASS_BIG=1.6,MAXUP=70,MAXDN=42; // (HPR: the rift stands only a quarter as deep as rock stands high; GLASS_BIG: New art glass chunks are this much bigger, so they overtop a unit) // New art: how many pixels one unit of height stands up on screen, and how far up/down anything can reach
+const HPX=18,HPR=4.5,GLASS_BIG=1.6,MAXUP=86,MAXDN=42; // (HPR: the rift stands only a quarter as deep as rock stands high; GLASS_BIG: New art glass chunks are this much bigger, so they overtop a unit) // New art: how many pixels one unit of height stands up on screen, and how far up/down anything can reach
 
 async function run(d){
   const id=d.id,W=d.W,H=d.H,TC=d.TC,GX=d.GX,GY=d.GY,K=d.kind,NP=W*H;
@@ -765,8 +765,24 @@ async function run(d){
   const gT=grid((x,y)=>N.fbm(x/22,y/22,3)),gSc=grid((x,y)=>N.fbm(x/90,y/90,2)),gMax=grid((x,y)=>N.fbm(x/160+20,y/160,2)),gRough=grid((x,y)=>(N.ridge(x/26,y/26,4)-0.5)*0.12);
   const gRM=grid((x,y)=>N.fbm(x/140+5,y/140,2)),gRT=grid((x,y)=>N.fbm(x/20,y/20,3)),gWT=grid((x,y)=>N.fbm(x/26,y/26,3));
   const Hh=new Float32Array(NP),LV=new Uint8Array(NP);
+  // New art: rock is made of whole chunks, each standing at one height, so cliffs come out angular. The Rim has big slabs that shatter
+  // into small blocks at each terrace edge, the Dense Field tilted crystal blocks, the Core basalt columns. Kept per pixel: which chunk
+  // (CID, for its tone), how near its edge (CE, for the seam), and which side of it (CSD, lit on the left and dark on the right).
+  const CID=d.iso?new Uint8Array(NP):null,CE=d.iso?new Uint8Array(NP):null,CSD=d.iso?new Int8Array(NP):null,VO=[0,0,0,0];
+  const vorS=(x,y,cell,salt)=>{const cx=Math.floor(x/cell),cy=Math.floor(y/cell);let d1=1e9,d2=1e9,bx=0,by=0,bid=0;
+    for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const gx=cx+i,gy=cy+j,px=(gx+0.12+0.76*hash(gx+salt,gy))*cell,py=(gy+0.12+0.76*hash(gy+91+salt,gx-37))*cell,dd=Math.hypot(x-px,y-py);
+      if(dd<d1){d2=d1;d1=dd;bx=px;by=py;bid=hash(gx*7+salt,gy*13+5)}else if(dd<d2)d2=dd}VO[0]=(d2-d1)*0.5;VO[1]=bid;VO[2]=bx;VO[3]=by};
+  const ddAt=(x,y)=>{x=x<0?0:x>=W?W-1:x|0;y=y<0?0:y>=H?H-1:y|0;const i=y*W+x;return mat[i]===ROCK?DT[i]/4:0}; // how far inside the rock a point is
+  const chunkRock=(i,x,y)=>{const b=bandAt(x,y),wx=x+smp(gWX,x,y)*0.28,wy=y+smp(gWY,x,y)*0.28;let hp,half=10,lv=1;
+    if(b===0){vorS(wx,wy,54,0);let ds=ddAt(VO[2],VO[3]);const near=Math.min(Math.abs(ds-30),Math.abs(ds-62)),big=!(hash(VO[1]*99991,7)<0.22||near<9||ds<10);
+      if(!big){vorS(wx,wy,17,300);ds=ddAt(VO[2],VO[3])+(VO[1]-0.5)*6}
+      lv=ds<=2?0:1+(ds>30?1:0)+(ds>62?1:0);hp=lv===0?5+VO[1]*11:[26,48,66][lv-1]+(VO[1]-0.5)*(big?5:15);half=big?24:8}
+    else if(b===1){vorS(wx,wy,34,600);const ds=ddAt(VO[2],VO[3]),a=VO[1]*6.283,tilt=((wx-VO[2])*Math.cos(a)+(wy-VO[3])*Math.sin(a))*0.7;hp=Math.max(5,12+54*VO[1]*ss(4,70,ds)+tilt);lv=1+Math.min(3,ds/25|0);half=13}
+    else{vorS(wx,wy,13,900);const ds=ddAt(VO[2],VO[3]);lv=Math.max(0,Math.round(ds/9+VO[1]*2.2));hp=8+Math.min(7,lv)*9;half=6}
+    Hh[i]=Math.min(80,hp)/HPX;LV[i]=Math.min(12,lv*3);CID[i]=VO[1]*255;CE[i]=Math.min(255,VO[0]*16);CSD[i]=Math.max(-127,Math.min(127,(wx-VO[2])/half*127))};
   for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}for(let x=0;x<W;x++){const i=y*W+x,m=mat[i];if(m===G||m===GLASS)continue;const dd=DT[i]/4;
-    if(m===ROCK){const maxLv=3+Math.floor(smp(gMax,x,y)*9.6),sc=0.8+smp(gSc,x,y)*0.6,lv=tierOf((dd+(smp(gT,x,y)-0.5)*9)/sc,maxLv,TIER_W);LV[i]=lv;Hh[i]=0.35+lv*0.24+smp(gRough,x,y)+(N.val(x/4,y/4)-0.5)*0.03}
+    if(m===ROCK&&CID)chunkRock(i,x,y);
+    else if(m===ROCK){const maxLv=3+Math.floor(smp(gMax,x,y)*9.6),sc=0.8+smp(gSc,x,y)*0.6,lv=tierOf((dd+(smp(gT,x,y)-0.5)*9)/sc,maxLv,TIER_W);LV[i]=lv;Hh[i]=0.35+lv*0.24+smp(gRough,x,y)+(N.val(x/4,y/4)-0.5)*0.03}
     else if(m===WALL){const lv=tierOf((dd+(smp(gWT,x,y)-0.5)*10)/1.1,8,WALL_W);LV[i]=lv;Hh[i]=0.5+lv*0.3}
     else if(m===RIFT){const maxLv=3+Math.floor(smp(gRM,x,y)*4.8),lv=tierOf((dd+(smp(gRT,x,y)-0.5)*8)/0.9,maxLv,RIFT_W);LV[i]=lv;Hh[i]=-(0.22+lv*0.22)+smp(gRough,x,y)*0.6}
     else if(m===MUD){Hh[i]=-0.07*ss(0,7,dd)}}}
@@ -807,7 +823,7 @@ async function run(d){
       if(removed.has(key)&&ring<=1&&r<(ring?rj[1]:rj[0])&&r<17){Hh[i]=-0.9;CK[i]=255;CD[i]=255;LA[li]=255;continue}
       const crack=Math.min(dAng/gw,dRing/(gw*0.7));
       if(crack<1){Hh[i]+=lift-0.3*Math.min(1,(1-crack)*3.2);CK[i]=Math.max(CK[i],(1-crack)*255);CD[i]=Math.max(CD[i],(0.4+0.6*near)*255);LA[li]=Math.min(255,Math.pow(1-crack,1.5)*0.75*(1-r0/VR*0.6)/1.6*255);continue}
-      Hh[i]+=lift+tilt*near}
+      Hh[i]+=lift+tilt*near*(d.iso?3.2:1)}
     st._la=LA;st._ox=ox;st._oy=oy;st._sz=SZ});
   sites.forEach(st=>{const RG=230,SZ=RG*2+1,LA=new Uint8Array(SZ*SZ),ox=Math.round(st.x)-RG,oy=Math.round(st.y)-RG;
     for(let y=oy;y<oy+SZ;y++)for(let x=ox;x<ox+SZ;x++){if(x<0||y<0||x>=W||y>=H)continue;const i=y*W+x;if(!CK[i])continue;
@@ -818,8 +834,8 @@ async function run(d){
     lights.push({x:ox,y:oy,size:SZ,a:LA});st._la=null});
   await Y();if(id!==JOB)return;
   // ---- cast shadows: one sweep down each diagonal toward the light
-  const SH=new Uint8Array(NP),C=0.55*1.414;
-  const sweep=(sx,sy)=>{let m=-1e9,prev=-1e9,k=0;for(let x=sx,y=sy;x<W&&y<H;x++,y++,k++){const i=y*W+x,v=Hh[i]*HS+C*k;if(m>v)SH[i]=1;if(prev>m)m=prev;prev=v}};
+  const SH=new Uint8Array(NP),C=0.55*1.414,SHS=d.iso?HPX:HS; // (New art rock stands much taller, so its shadows are measured in the same pixels it is drawn in)
+  const sweep=(sx,sy)=>{let m=-1e9,prev=-1e9,k=0;for(let x=sx,y=sy;x<W&&y<H;x++,y++,k++){const i=y*W+x,v=Hh[i]*SHS+C*k;if(m>v)SH[i]=1;if(prev>m)m=prev;prev=v}};
   for(let x=0;x<W;x++)sweep(x,0);for(let y=1;y<H;y++)sweep(0,y);
   // ---- loose stones, glass chunks (one per blocking shard) and the crystal wall's heap of glass
   const items=[],pal=b=>PAL[b];
@@ -872,6 +888,9 @@ async function run(d){
       else if(m===MUD){const ml=(0.9+0.3*(smp(gMT,x,y)-0.5)+0.06*(gr-0.5))*(DT[i]>24&&vor(x,y)<1.4?0.55:1);r=P.mud[0]*ml;g=P.mud[1]*ml;b=P.mud[2]*ml;lit/=flat}
       else if(m===ROCK){const lv=LV[i],strata=N.ridge(x/9+h*6,y/40,2);let base=(0.78+Math.min(1.25,0.35+lv*0.1)*0.35)*(0.92+0.32*(smp(gRT2,x,y)-0.5)+0.05*(gr-0.5));if(strata>0.82)base*=0.82;
         const steep=1-nz;{const RK=IP?IP[bandAt(x,y)].rock:P.rock;r=(RK[0]-10*steep)*base;g=(RK[1]-14*steep)*base;b=(RK[2]-20*steep)*base}
+        if(CID){const bd=bandAt(x,y),idv=CID[i]/255,t=bd===0?0.94+0.12*idv:0.82+0.36*idv;r*=t;g*=t;b*=t;
+          if(CE[i]<24){const k=bd===0?0.84:bd===2?0.62:0.75;r*=k;g*=k;b*=k; // the seam between two chunks
+            if(bd===2&&P.ember){const q=0.3*ss(0.52,0.66,N.fbm(x/24,y/24,2));er+=P.ember[0]*q;eg+=P.ember[1]*q;eb+=P.ember[2]*q*0.8}}}
         if(P.ember&&strata>0.9&&lv<=1&&steep>0.2){const k=ss(0.9,0.97,strata);er=P.ember[0]*k*0.6;eg=P.ember[1]*k*0.5;eb=P.ember[2]*k*0.3}}
       else if(m===RIFT){const lv=LV[i],depth=Math.min(1,lv/5),steep=1-nz,c0=P.riftWall,c1=P.riftFloor,base=0.9+0.4*(smp(gRT2,x,y)-0.5)+0.05*(gr-0.5);
         r=(c0[0]+(c1[0]-c0[0])*depth)*base;g=(c0[1]+(c1[1]-c0[1])*depth)*base;b=(c0[2]+(c1[2]-c0[2])*depth)*base;
@@ -894,9 +913,10 @@ async function run(d){
       for(let y=yB;y>=yA&&yb>T.y;y--){const i=y*W+x,hp=Hh[i]*(mat[i]===RIFT?HPR:HPX),top=Math.ceil(y-hp);if(top>=yb)continue;
         const r1=yb<bot?yb:bot,r0=top>T.y?top:T.y;yb=top;if(r1<=r0)continue;
         shadeAt(x,y);const tr=SR,tg=SG,tb=SB,m=mat[i],hf=y+1<H?Hh[i+W]*(mat[i+W]===RIFT?HPR:HPX):hp,cliff=hp-hf>2.5,rock=m===ROCK||m===WALL;
-        const f=Math.max(-1,Math.min(1,((x<W-2?Hh[i+2]:Hh[i])-(x>1?Hh[i-2]:Hh[i]))*HPX/12)),fl=rock?0.66+0.2*f:0.55,band=7.3+LV[i]*3.1+Math.floor(x/90)*5.7;
+        const f=Math.max(-1,Math.min(1,((x<W-2?Hh[i+2]:Hh[i])-(x>1?Hh[i-2]:Hh[i]))*HPX/12)),fl=rock?(CSD&&m===ROCK?(0.84-0.26*CSD[i]/127)*(0.82+0.36*CID[i]/255)*0.82:0.66+0.2*f):0.55,core=CID&&m===ROCK&&bandAt(x,y)===2,band=7.3+LV[i]*3.1+Math.floor(x/90)*5.7;
         for(let row=r0;row<r1;row++){const z=y-row,o=((row-T.y)*T.w+xx)*4;let cr=tr,cg=tg,cb=tb;
-          if(cliff&&row!==top&&z<hp-1.3){const k=fl*(rock?0.84+0.3*N.val(band,z/5.5):1)*(0.72+0.28*Math.min(1,(z-hf)/Math.max(6,(hp-hf)*0.6)));cr*=k;cg*=k;cb*=k*1.03}
+          if(cliff&&row!==top&&z<hp-1.3){const k=fl*(rock?0.84+0.3*N.val(band,z/5.5):1)*(0.72+0.28*Math.min(1,(z-hf)/Math.max(6,(hp-hf)*0.6)));cr*=k;cg*=k;cb*=k*1.03;
+            if(core&&z<13){const q=(1-z/13)*ss(0.42,0.62,N.fbm(x/8,y/8+3,2))*0.7;cr+=(255-cr)*q;cg+=(105-cg)*q;cb+=(36-cb)*q}} // ember light at the foot of the basalt
           else if(cliff&&rock&&row===top){cr*=1.2;cg*=1.2;cb*=1.22}
           buf[o]=cr;buf[o+1]=cg;buf[o+2]=cb;buf[o+3]=255;occ[(row-T.y)*T.w+xx]=z>0?(z<255?z:255):0;lr=cr;lg=cg;lb=cb}}
       for(let row=T.y;row<yb&&row<bot;row++){const o=((row-T.y)*T.w+xx)*4;buf[o]=lr;buf[o+1]=lg;buf[o+2]=lb;buf[o+3]=255}}
