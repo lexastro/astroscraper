@@ -3271,6 +3271,7 @@ function drawExplorationLight(vx0,vy0,vx1,vy1,vw,vh,shkx,shky){
     if(R>12)drawPulseRing(st,R,STRAY_COL,0.55*Math.min(1,f*4)*(0.3+0.7*f),vx0,vy0,vx1,vy1,P);
   });
   if(!debugNoFog){P.globalAlpha=1;P.globalCompositeOperation='destination-out';P.imageSmoothingEnabled=true;P.drawImage(fogMaskSoftC,0,0,W,H)}
+  if(NEWART&&TPAINT.ov){P.globalAlpha=1;P.globalCompositeOperation='destination-out';P.imageSmoothingEnabled=true;P.drawImage(TPAINT.ov,0,0,W,H)} // New art: pulses run behind standing rock, not over it
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='lighter';ctx.globalAlpha=1;ctx.drawImage(pulseLayer,0,0);ctx.restore();
   ctx.save();
   // bearing beams: dashed lines out from the stray they were taken at, in the target's colour
@@ -16638,7 +16639,8 @@ function rimVariant(){if(!RUN)return 2;if(RUN.rimVar==null)RUN.rimVar=Math.floor
 function startTerrainPaint(loading){
   if(!terrainWorker||!S.crackNet)return;
   loading=loading||TPAINT.loading; // (a repaint while the loading screen is up, e.g. a resumed save cutting its breach again, keeps the loading screen tracking it)
-  const id=++TPAINT.id;TPAINT.depth=NEWART?new Uint8Array(W*H):null;TPAINT.items=null;TPAINT.buckets=null;TPAINT.got=0;TPAINT.done=new Set();TPAINT.on=true;TPAINT.NTX=Math.ceil(W/TP_TS);TPAINT.todo=TPAINT.NTX*Math.ceil(H/TP_TS);
+  const id=++TPAINT.id;TPAINT.depth=NEWART?new Uint8Array(W*H):null;TPAINT.ov=null;if(NEWART){const o=document.createElement('canvas');o.width=Math.ceil(W/2);o.height=Math.ceil(H/2);TPAINT.ov=o} // (ov: where rock stands in front of the ground behind it, for hiding light that lies on that ground)
+  TPAINT.items=null;TPAINT.buckets=null;TPAINT.got=0;TPAINT.done=new Set();TPAINT.on=true;TPAINT.NTX=Math.ceil(W/TP_TS);TPAINT.todo=TPAINT.NTX*Math.ceil(H/TP_TS);
   const sites=(S.crackSites||[]).filter(Boolean).map(st=>({x:st.x,y:st.y,ang:st.knotAng||[]}));
   const shards=(S.glassShards||[]).map(sh=>({x:sh.x,y:sh.y,r:sh.r}));
   terrainWorker.postMessage({type:'focus',x:S.base.x,y:S.base.y});TPAINT.focusT=S.t+1;
@@ -16669,9 +16671,11 @@ if(terrainWorker)terrainWorker.onmessage=e=>{const d=e.data;if(d.id!==TPAINT.id)
       const oc=new Uint8Array(d.occ),D=TPAINT.depth;if(D)for(let r=0;r<d.h;r++)D.set(oc.subarray(r*d.w,(r+1)*d.w),(d.y+r)*W+d.x);
       const sc=TPAINT.scr||(TPAINT.scr=document.createElement('canvas')),mk=TPAINT.msk||(TPAINT.msk=document.createElement('canvas'));sc.width=mk.width=d.w;sc.height=mk.height=d.h;
       const sx=sc.getContext('2d'),mx=mk.getContext('2d'),im=mx.createImageData(d.w,d.h);for(let k=0;k<oc.length;k++)if(oc[k]>3)im.data[k*4+3]=255;mx.putImageData(im,0,0);
+      if(TPAINT.ov){const ox=TPAINT.ov.getContext('2d');ox.clearRect(d.x/2,d.y/2,d.w/2,d.h/2);ox.drawImage(mk,d.x/2,d.y/2,d.w/2,d.h/2)}
       sx.save();sx.translate(-d.x,-d.y);if(TPAINT.buckets)drawTerrainItems(sx,d.x,d.y,d.w,d.h,0);paintOldCables(sx,d.x,d.y,d.w,d.h);sx.restore();
       sx.globalCompositeOperation='destination-out';sx.drawImage(mk,0,0);sx.globalCompositeOperation='source-over';tc.drawImage(sc,d.x,d.y);
-      if(TPAINT.buckets)drawTerrainItems(tc,d.x,d.y,d.w,d.h,1)}
+      if(TPAINT.buckets)drawTerrainItems(tc,d.x,d.y,d.w,d.h,1);
+      if(TPAINT.buckets&&D)stampChunkDepth(d.x,d.y,d.w,d.h)}
     else{if(TPAINT.buckets)drawTerrainItems(tc,d.x,d.y,d.w,d.h);
       paintOldCables(tc,d.x,d.y,d.w,d.h)}
     TPAINT.got++;if(TPAINT.done)TPAINT.done.add(Math.floor(d.y/TP_TS)*TPAINT.NTX+Math.floor(d.x/TP_TS));
@@ -16708,6 +16712,13 @@ function drawGlassSplinter(c,it){const ca=Math.cos(it.a),sa=Math.sin(it.a),T=[it
 function drawStone(c,it){const R=it.R,sc=it.col,tone=it.tone;c.fillStyle='rgba(0,0,0,0.45)';chunkPath(c,it.P,R*0.5,R*0.5);c.fill();
   const g=c.createLinearGradient(it.x-R,it.y-R,it.x+R,it.y+R);g.addColorStop(0,`rgb(${sc[0]*tone*1.25|0},${sc[1]*tone*1.25|0},${sc[2]*tone*1.25|0})`);g.addColorStop(1,`rgb(${sc[0]*tone*0.5|0},${sc[1]*tone*0.5|0},${sc[2]*tone*0.5|0})`);
   c.fillStyle=g;chunkPath(c,it.P);c.fill();c.strokeStyle='rgba(8,10,12,0.6)';c.lineWidth=0.6;c.stroke()}
+// New art: a glass chunk that stands up hides whatever is behind it, like rock does. For each column of the chunk, every pixel from
+// its top down to its foot is marked in the depth map with how far forward that foot is.
+function stampChunkDepth(x,y,w,h){const L=TPAINT.buckets[Math.floor(y/TP_TS)*TPAINT.NTX+Math.floor(x/TP_TS)],D=TPAINT.depth;if(!L||!D)return;
+  L.forEach(it=>{if(it.t!==1||!it.sy)return;const P=it.P,n=P.length/2;let xa=1e9,xb=-1e9;for(let j=0;j<n;j++){xa=Math.min(xa,P[j*2]);xb=Math.max(xb,P[j*2])}
+    for(let sx=Math.max(x,Math.ceil(xa));sx<=Math.min(x+w-1,Math.floor(xb));sx++){let ya=1e9,yb=-1e9;
+      for(let a=0,b=n-1;a<n;b=a++){const ax=P[a*2],ay=P[a*2+1],bx=P[b*2],by=P[b*2+1];if((ax<=sx&&bx>=sx)||(bx<=sx&&ax>=sx)){const t=ax===bx?0:(sx-ax)/(bx-ax),yy=ay+(by-ay)*t;if(yy<ya)ya=yy;if(yy>yb)yb=yy;if(ax===bx){ya=Math.min(ya,by);yb=Math.max(yb,by)}}}
+      if(yb<ya)continue;const foot=Math.round(yb+it.sy);for(let sy=Math.max(y,Math.floor(ya));sy<=Math.min(y+h-1,foot);sy++){const i=sy*W+sx,dv=Math.min(255,foot-sy);if(dv>D[i])D[i]=dv}}})}
 // (pass 0: only what lies on the ground; pass 1: only what stands on the crystal wall; left out: everything)
 function drawTerrainItems(c,x,y,w,h,pass){let L=TPAINT.buckets[Math.floor(y/TP_TS)*TPAINT.NTX+Math.floor(x/TP_TS)];if(!L)return;if(pass!=null)L=L.filter(it=>!!it.front===(pass===1));
   c.save();c.beginPath();c.rect(x,y,w,h);c.clip();
@@ -16741,6 +16752,7 @@ function endVeinLight(){
   const L=veinLX;
   if(!L._used)return;L._used=false; // v4 (performance): no vein on screen, so nothing to mask or add
   if(!debugNoFog){L.save();L.globalAlpha=1;L.globalCompositeOperation='destination-out';L.imageSmoothingEnabled=true;L.drawImage(fogMaskSoftC,0,0,W,H);L.restore()}
+  if(NEWART&&TPAINT.ov){L.save();L.globalAlpha=1;L.globalCompositeOperation='destination-out';L.imageSmoothingEnabled=true;L.drawImage(TPAINT.ov,0,0,W,H);L.restore()} // New art: no glow on rock that stands in front of the vein
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='lighter';ctx.globalAlpha=1;ctx.drawImage(veinLayer,0,0);ctx.restore();
 }
 // Free hotspots read as energy welling up from below the surface: a soft glow that breathes.
@@ -17342,13 +17354,14 @@ function draw(){
     if(!alive)drawCutGlyph(de.x,de.y);
     if(de.hp<de.maxHp)hpbar(de.x,de.y-20,22,de.hp/de.maxHp);
   });
+  if(NEWART&&TPAINT.depth){[...S.turrets,...S.relays,...S.stabs,...(S.depots||[])].forEach(o=>isoHide(o.x,o.y,(o.r||12)*1.6,46));for(const w of S.walls.values())isoHide(w.x,w.y,18,34)} // New art: structures behind rock
   // the Mega Nest's mountain goes down before the Rig and units, so they're drawn over it (see the enemy pass)
   S.enemies.forEach(e=>{if(e.kind==='nest'&&e.mega&&(debugNoFog||e.seen))drawNest(e)});
   // the Rig: the Needle tower
   drawLava();drawDenseGround(x0,y0,x1,y1);drawBreaches(x0,y0,x1,y1); // Burrower cracks, caltrops; magma the Shieldbearer breathed, on the ground under everything
   drawPOIs(); // wrecks and beacons lie on the ground, under the Rig and units
   // cables run under the Rig's turret, hanging from beneath it
-  const ldg=S.landing&&!S.landing.touch;if(!ldg)drawTethers();drawDrones(true);drawRigTower(B);drawBolts();drawRigTop(B);if(!ldg)drawTethersFront();drawDrillReadout(B);if(!S.landing)hpbar(B.x,B.y-RIG_TOP-(B._hov||0)*0.5-8,B.r*2,B.hp/B.maxHp);drawRiftMeter(B);
+  const ldg=S.landing&&!S.landing.touch;if(!ldg)drawTethers();drawDrones(true);drawRigTower(B);drawBolts();drawRigTop(B);if(!ldg)drawTethersFront();drawDrillReadout(B);if(!S.landing)hpbar(B.x,B.y-RIG_TOP-(B._hov||0)*0.5-8,B.r*2,B.hp/B.maxHp);drawRiftMeter(B);if(NEWART&&TPAINT.depth)isoHide(B.x,B.y,46,RIG_H+12); // New art: the Rig behind rock
   if(WIRELESS_ENABLED){
     const bwt=0.5+0.5*Math.sin(S.t*2.2);
     ctx.strokeStyle=C.cable;ctx.globalAlpha=0.2*bwt;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(B.x,B.y,WIRELESS_TOL_DENSE*S.mods.relayTolMult,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;
@@ -17408,6 +17421,7 @@ function draw(){
     if(h.sanity<SANITY_MAX)sanityBar(h.x,h.y-10,16,h.sanity/SANITY_MAX);
     if(!h.tetherOk)drawCutGlyph(h.x,h.y); if(h.following)drawFollowGlyph(h.x,h.y);
     if(sel&&h.dest)drawRoute(h,'rgba(232,147,92,0.35)')});
+  if(NEWART&&TPAINT.depth)S.harvesters.forEach(h=>{if(!h.hidden)isoHide(h.x,h.y,(h.r||8)*1.7,(h.r||8)*4)});
   // builders
   S.builders.forEach(bu=>{if(bu.hidden)return;const sel=S.sel.bu.has(bu.id);if(sel){ctx.strokeStyle=C.builder;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(bu.x,bu.y,bu.r+5,0,Math.PI*2);ctx.stroke()}
     ctx.fillStyle=bu.flashT>0?'#fff':C.builder;ctx.beginPath();ctx.moveTo(bu.x,bu.y-bu.r);ctx.lineTo(bu.x+bu.r,bu.y+bu.r*0.7);ctx.lineTo(bu.x-bu.r,bu.y+bu.r*0.7);ctx.closePath();ctx.fill();
@@ -17416,6 +17430,7 @@ function draw(){
     if(bu.sanity<SANITY_MAX)sanityBar(bu.x,bu.y-10,16,bu.sanity/SANITY_MAX);
     if(!bu.tetherOk)drawCutGlyph(bu.x,bu.y); if(bu.following)drawFollowGlyph(bu.x,bu.y);
     if(sel&&bu.dest)drawRoute(bu,'rgba(79,209,197,0.35)')});
+  if(NEWART&&TPAINT.depth)S.builders.forEach(b=>{if(!b.hidden)isoHide(b.x,b.y,(b.r||8)*1.7,(b.r||8)*4)});
   // fallen units mid-reanimation: a grey husk, with a violet ring closing in on it and the husk
   // flushing violet as the moment it rises gets closer
   S.reanim.forEach(c=>{const p=1-Math.max(0,c.t)/REANIMATE_T, fl=0.75+0.25*Math.sin(performance.now()/45);
@@ -17427,7 +17442,7 @@ function draw(){
   drawRig();drawStrand();positionPoiBtns();
   // enemies (only visible)
     drawSmears();drawChoirThreads();
-  S.enemies.forEach(e=>{if(e.kind==='nest'){if(!e.mega&&(debugNoFog||e.seen))drawNest(e);return}
+  S.enemies.forEach(e=>{if(e.kind==='nest'){if(!e.mega&&(debugNoFog||e.seen)){drawNest(e);if(NEWART&&TPAINT.depth)isoHide(e.x,e.y,e.r*1.5,e.r*2.6)}return}
     if(e.kind==='quaker'){if(debugNoFog||visible(e)){if(NEWART)glUp(drawQuaker,e);else drawQuaker(e)}return}
     if(e.horde){if(e.x<x0-10||e.x>x1+10||e.y<y0-10||e.y>y1+10||(!debugNoFog&&!visible(e)))return; // horde: one baked glass splinter each
       if(NEWART)drawMiteStand(e);else drawSwarm(e);return}
