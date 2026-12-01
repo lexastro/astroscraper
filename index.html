@@ -4870,7 +4870,7 @@ const ENEMY_STEPS=[
    text:'Tiny glass needles that swarm in while you drill and make straight for your <b>Relays</b>. One dies to a stray hit, but a pack left alone takes a Relay down. A Turret or a few units by your Relays stops them.',
    art:htFoes([0,1,2,3,4].map(i=>[()=>htE({kind:'saboteur',r:4,seed:i*13}),drawSaboteur,60+i*24,50+(i%2)*26,2.4,4]))},
   {zone:'rim',title:'Quaker',
-   text:'A great stone block that parks out past the Rig and <b>leaps and crashes down</b>, jolting your drill needle and shaking the Stabilizers. Get close and it bounds away. Send <b>Rocketeers</b> or Marksmen to bring it down.',
+   text:'A great stone block that bounds in and <b>leaps onto your units</b>. Its <b>shadow</b> marks where it will land: get out from under it. The landing jolts your drill needle and shakes the Stabilizers, then it sits <b>dazed</b> and takes extra damage. <b>Rocketeers</b> crack it fastest.',
    art:htFoes([[()=>htE({kind:'quaker',r:22,hp:600,maxHp:600}),drawQuaker,107,70,1.6,0]])},
   {zone:'rim',title:'Corrupted units',
    text:'Your own units, turned. A unit whose <b>Sanity runs out</b> goes over to the enemy, and some distress beacons are bait: a corrupted squad waiting to jump you. Keep your units on the cable.',
@@ -7023,30 +7023,41 @@ function drawLancer(e){glUse();
   if(e.hp<e.maxHp)hpbar(e.x,c0[1]-14,e.r*2+6,e.hp/e.maxHp);
 }
 // ---------- Quakers ----------
-// v4: a big stone block whose whole job is to wreck a drilling operation. One lumbers in now and
-// then while you drill and parks at a standoff (QUAKER_STANDOFF from the vein — out past the
-// Rig), then every few seconds leaps high and crashes down. Each landing sends a quake to
-// the vein: it jolts the drill needle (QUAKER_KICK, fading with distance out to QUAKER_REACH) and
-// shakes the vein's Stabilizers, and anything right where it lands takes a hit. Get close with units
-// and it bounds away to a new spot instead. You have to go out and kill it.
-const QUAKER_HP=600, QUAKER_R=22, QUAKER_SPEED=34, QUAKER_STANDOFF=[520,640], QUAKER_JUMP_EVERY=[7,11], QUAKER_AIR_T=1.3;
-const QUAKER_KICK=0.6, QUAKER_REACH=1500, QUAKER_STAB_DMG=20, QUAKER_SPLASH_R=110, QUAKER_SPLASH_DMG=40, QUAKER_SHY_R=190, QUAKER_DAT=25;
+// v4: a big stone block that leaps INTO your defense. One comes bounding in now and then while you drill,
+// hopping towards your lines, then picks the thickest knot of your units (or a Stabilizer or Turret) near the
+// vein and leaps onto it. While it's in the air its SHADOW marks where it will land (QUAKER_SPLASH_R): get your
+// units out from under it. The landing flattens and shoves everything under it, jolts the drill needle and
+// shakes the vein's Stabilizers. Then it sits DAZED for a few seconds, taking QUAKER_DAZE_TAKE damage: punish it.
+const QUAKER_HP=600, QUAKER_R=22, QUAKER_SPEED=34, QUAKER_AIR=[1.5,2.2], QUAKER_HOP=420, QUAKER_LEAP_MAX=520, QUAKER_HUNT_R=900;
+const QUAKER_DAZE=3.5, QUAKER_HOP_DAZE=1.1, QUAKER_WAIT=[1.2,2.2], QUAKER_DAZE_TAKE=1.5, QUAKER_SHOVE=34;
+const QUAKER_KICK=0.6, QUAKER_REACH=1500, QUAKER_STAB_DMG=20, QUAKER_SPLASH_R=110, QUAKER_SPLASH_DMG=40, QUAKER_DAT=25;
 const QUAKER_INTERVAL={rim:55,dense:40,core:38}, QUAKER_MAX={rim:1,dense:2,core:2};
 function spawnQuaker(v){
   const a=rnd(0,Math.PI*2), d=WAVE_SPAWN_DIST*1.1;
   const p=nearestPlain(Math.max(60,Math.min(W-60,v.x+Math.cos(a)*d)),Math.max(60,Math.min(H-60,v.y+Math.sin(a)*d)));
   const core=bandAt(p.x,p.y)==='core', hp=Math.round(QUAKER_HP*(core?CORE_ENEMY_HP_MULT:1)*stopHpMult());
   S.enemies.push({x:p.x,y:p.y,r:QUAKER_R,hp,maxHp:hp,speed:QUAKER_SPEED,dmg:0,cd:0,kind:'quaker',core,target:null,aggro:0,home:{x:p.x,y:p.y},
-    ang:rnd(0,Math.PI*2),faceT:9,stunT:0,vein:v,ring:rnd(QUAKER_STANDOFF[0],QUAKER_STANDOFF[1]),post:null,jumpT:rnd(4,7),air:0,airT:0,from:null,land:null});
-  banner(`A Quaker is lumbering in from the ${compassName(a)||'dark'} — send units to kill it.`,'danger');
+    ang:rnd(0,Math.PI*2),faceT:9,stunT:0,vein:v,jumpT:rnd(1.5,3),air:0,airT:0,from:null,land:null,hop:false,dazeT:-99});
+  banner(`A Quaker is bounding in from the ${compassName(a)||'dark'}. Get your units out of its shadow, then hit it while it's dazed.`,'danger');
   sfx.wave();
 }
-function quakerPost(e,ang){const v=e.vein;return nearestPlain(Math.max(60,Math.min(W-60,v.x+Math.cos(ang)*e.ring)),Math.max(60,Math.min(H-60,v.y+Math.sin(ang)*e.ring)))}
-function quakerLeap(e,to){e.air=QUAKER_AIR_T;e.airT=QUAKER_AIR_T;e.from={x:e.x,y:e.y};e.land=to}
+// where to come down: the spot that catches the most of yours (units 1 each, Stabilizers and Turrets 1.5), near the vein
+function quakerAim(e){const v=e.vein,c=v||S.base,cands=[];
+  const tr=S.troops.filter(t=>t.hp>0&&dist(t,c)<QUAKER_HUNT_R),st=S.stabs.filter(o=>o.built&&o.hp>0&&dist(o,c)<QUAKER_HUNT_R),tu=S.turrets.filter(o=>o.hp>0&&dist(o,c)<QUAKER_HUNT_R);
+  [...tr,...st,...tu].forEach(o=>{if(dist(o,S.base)<BASE_R+QUAKER_R+10)return; // (never right on top of the Rig)
+    let sc=0;tr.forEach(t=>{if(dist(t,o)<QUAKER_SPLASH_R*0.8)sc+=1});st.concat(tu).forEach(q=>{if(dist(q,o)<QUAKER_SPLASH_R*0.8)sc+=1.5});cands.push({o,sc})});
+  if(!cands.length)return null;cands.sort((p,q)=>q.sc-p.sc);const pick=cands[Math.floor(Math.random()*Math.min(3,cands.length))].o;
+  return nearestPlain(Math.max(60,Math.min(W-60,pick.x+rnd(-14,14))),Math.max(60,Math.min(H-60,pick.y+rnd(-14,14))))}
+function quakerLeap(e,to,hop){const d=dist(e,to);e.air=e.airT=Math.min(QUAKER_AIR[1],QUAKER_AIR[0]+d/900);e.from={x:e.x,y:e.y};e.land=to;e.hop=!!hop;e.ang=Math.atan2(to.y-e.y,to.x-e.x);
+  if(!hop&&!S.quakeShadowMsg&&S.troops.some(t=>t.hp>0&&dist(t,to)<QUAKER_SPLASH_R+12)){S.quakeShadowMsg=true;banner('A Quaker is coming down on your units: move them out of its shadow!','danger')}}
 function quakeAt(e){
   const v=e.vein;
-  burst(e.x,e.y,'#c9a46b',22,170,0.6);S.quakes.push({x:e.x,y:e.y,r:0,t:0});
-  [S.base,...S.troops,...S.turrets,...S.relays,...S.stabs].forEach(o=>{if(o.hp>0&&dist(o,e)<QUAKER_SPLASH_R+(o.r||10)){o.hp-=structHit(o,QUAKER_SPLASH_DMG,'blast');o.lastHitBy='enemy';hitFlash(o)}});
+  burst(e.x,e.y,'#c9a46b',26,190,0.7);S.quakes.push({x:e.x,y:e.y,r:0,t:0});
+  S.troops.forEach(t=>{if(t.hp<=0)return;const d=dist(t,e);if(d>=QUAKER_SPLASH_R+(t.r||8))return;
+    t.hp-=structHit(t,allyHit(t,QUAKER_SPLASH_DMG,e),'blast');t.lastHitBy='enemy';hitFlash(t);
+    const a=d>1?Math.atan2(t.y-e.y,t.x-e.x):rnd(0,Math.PI*2),k=QUAKER_SHOVE*(1-d/(QUAKER_SPLASH_R+20)),nx=t.x+Math.cos(a)*k,ny=t.y+Math.sin(a)*k;
+    if(k>0&&!wallAt(nx,ny)){t.x=nx;t.y=ny}});
+  [S.base,...S.turrets,...S.relays,...S.stabs].forEach(o=>{if(o.hp>0&&dist(o,e)<QUAKER_SPLASH_R+(o.r||10)){o.hp-=structHit(o,QUAKER_SPLASH_DMG,'blast');o.lastHitBy='enemy';hitFlash(o)}});
   const f=v?Math.max(0,1-dist(e,v)/QUAKER_REACH):0;
   shakeScreen(2+5*f,0.35);sndAt(e.x,e.y,()=>sfx.explode());
   if(!v||!veinAlive(v)||S.activeVein!==v||f<=0)return;
@@ -7054,26 +7065,33 @@ function quakeAt(e){
   if(m&&m.phase==='drill'){const sv=steerState(v), away=m.x-sv.target;m.x+=(away?Math.sign(away):(Math.random()<0.5?-1:1))*QUAKER_KICK*f}
   veinStabs(v).forEach(st=>{st.hp-=structHit(st,QUAKER_STAB_DMG*f,'blast');st.lastHitBy='enemy';hitFlash(st)});
   S.quakes.push({x:v.x,y:v.y,r:0,t:0,soft:true});
-  if(!S.quakeMsg){S.quakeMsg=true;banner('A Quaker jolted the drill — kill it!','danger')}
+  if(!S.quakeMsg){S.quakeMsg=true;banner('A Quaker jolted the drill. Hit it while it\'s dazed!','danger')}
 }
+const quakerDazed=e=>e.kind==='quaker'&&e.air<=0&&e.dazeT>S.t;
 function updateQuaker(e,dt){
   const v=e.vein;
   if(e.air>0){ // in the air: carried along to where it lands
     e.air-=dt;const k=1-Math.max(0,e.air)/e.airT;
     e.x=e.from.x+(e.land.x-e.from.x)*k;e.y=e.from.y+(e.land.y-e.from.y)*k;
-    if(e.air<=0){e.air=0;quakeAt(e);e.jumpT=rnd(QUAKER_JUMP_EVERY[0],QUAKER_JUMP_EVERY[1])}
+    if(e.air<=0){e.air=0;quakeAt(e);const dz=e.hop?QUAKER_HOP_DAZE:QUAKER_DAZE;e.dazeT=S.t+dz;e.jumpT=dz+rnd(QUAKER_WAIT[0],QUAKER_WAIT[1])}
     return;
   }
   if(!v||!veinAlive(v)||S.activeVein!==v){ // nothing to wreck: wander home
-    moveToward(e,waypointFor(e,e.home.x,e.home.y),e.speed*0.6*enemyPace(e),dt);return}
-  if(!e.post)e.post=quakerPost(e,Math.atan2(e.y-v.y,e.x-v.x));
-  // shy: something of yours close — bound away round the ring
-  const near=S.troops.some(t=>dist(t,e)<QUAKER_SHY_R);
-  if(near&&e.jumpT>1.5){const a=Math.atan2(e.y-v.y,e.x-v.x)+(Math.random()<0.5?-1:1)*rnd(0.6,1.1);e.post=quakerPost(e,a);quakerLeap(e,e.post);return}
-  if(dist(e,e.post)>24){moveToward(e,waypointFor(e,e.post.x,e.post.y),e.speed*enemyPace(e),dt);e.ang=Math.atan2(e.post.y-e.y,e.post.x-e.x);return}
-  e.jumpT-=dt;
-  if(e.jumpT<=0)quakerLeap(e,{x:e.x+rnd(-20,20),y:e.y+rnd(-20,20)});
+    if(e.dazeT<=S.t)moveToward(e,waypointFor(e,e.home.x,e.home.y),e.speed*0.6*enemyPace(e),dt);return}
+  e.jumpT-=dt;if(e.jumpT>0)return;
+  const to=quakerAim(e)||nearestPlain(v.x+rnd(-120,120),v.y+rnd(-120,120)),d=dist(e,to);
+  if(d<=QUAKER_LEAP_MAX)quakerLeap(e,to,false);
+  else{const a=Math.atan2(to.y-e.y,to.x-e.x),h=Math.min(QUAKER_HOP,d-QUAKER_LEAP_MAX*0.7);
+    quakerLeap(e,nearestPlain(Math.max(60,Math.min(W-60,e.x+Math.cos(a)*h)),Math.max(60,Math.min(H-60,e.y+Math.sin(a)*h))),true)}
 }
+// the shadow where a Quaker will come down: darkens and closes in as it falls (drawn whether or not the Quaker itself is in sight)
+function drawQuakerShadows(){S.enemies.forEach(e=>{if(e.kind!=='quaker'||e.hp<=0||!(e.air>0)||!e.land)return;
+  if(!debugNoFog&&!visible(e.land)&&!visible(e))return;
+  const k=1-e.air/e.airT,R=QUAKER_SPLASH_R,x=e.land.x,y=e.land.y,pulse=0.5+0.5*Math.sin(S.t*14);ctx.save();
+  ctx.globalAlpha=0.12+0.3*k;ctx.fillStyle='#000';ctx.beginPath();ctx.arc(x,y,R,0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=0.25+0.35*k;ctx.fillStyle='#000';ctx.beginPath();ctx.arc(x,y,R*(0.25+0.75*k),0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=(e.hop?0.45:0.7)+(e.hop?0:0.3*pulse*k);ctx.strokeStyle=e.hop?'#c9a46b':'#ff5a3a';ctx.lineWidth=e.hop?2:3;ctx.setLineDash(e.hop?[8,8]:[]);
+  ctx.beginPath();ctx.arc(x,y,R,0,Math.PI*2);ctx.stroke();ctx.restore()})}
 function drawQuaker(e){glUse();
   const ka=e.air>0?1-e.air/e.airT:0,h=e.air>0?Math.sin(Math.PI*ka)*70:0,z=h*2,R=e.r,s=R/7.5;
   // a squat boulder of dark glass, five broad shards jammed together, turning over as it leaps
@@ -7081,6 +7099,8 @@ function drawQuaker(e){glUse();
   const sp=glCluster(e.x,e.y,e.ang*0.15+ka*1.5,{n:5,r:2*s,h:6*s,lean:0.55,w:5*s,seed:21,off:0,z});
   glSpires(sp,{col:e.core?GL_CORE:GL_DARK,noShadow:h>0});glGlow([e.x,e.y,z+2*s],4.5*s,0.5,'255,90,50');
   if(e.flashT>0)glSpires(sp,{ghost:'rgba(255,255,255,0.7)'});
+  if(quakerDazed(e)){ctx.save();ctx.globalCompositeOperation='lighter';for(let i=0;i<3;i++){const a=S.t*4+i*Math.PI*2/3;
+    ctx.fillStyle='rgba(255,200,110,0.9)';ctx.beginPath();ctx.arc(e.x+Math.cos(a)*R*0.9,e.y-R*1.6+Math.sin(a)*R*0.3,2.6,0,Math.PI*2);ctx.fill()}ctx.restore()}
   if(e.hp<e.maxHp)hpbar(e.x,e.y-R-h-10,R*2+6,e.hp/e.maxHp);
 }
 function updateQuakes(dt){S.quakes=S.quakes.filter(q=>{q.t+=dt;q.r=q.t*(q.soft?260:420);return q.t<(q.soft?0.9:0.6)})}
@@ -11487,7 +11507,7 @@ function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
   if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}}
 function damageEnemy0(e,d,src){if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
   if(e.shard==='static'){if(staticDodge(e,src))return;if(e.stp==='charge'&&src&&src.kind==='marksman')d*=STATIC_SNIPE} // (a Static dodges fire in the swarm; charging, it's a sitting duck)
-  if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;e.hp-=d;if(e.sqPrimeT>S.t&&e.hp<1)e.hp=1;/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);spark(e.x,e.y,C.accent,2)}
+  if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;if(quakerDazed(e))d*=QUAKER_DAZE_TAKE;e.hp-=d;if(e.sqPrimeT>S.t&&e.hp<1)e.hp=1;/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);spark(e.x,e.y,C.accent,2)}
 // Grenadier round: travels to where the target is right now (not a lead/intercept shot) and
 // explodes there, splashing every enemy within GREN_SPLASH_R of the landing point.
 // Shared by Grenadier rounds and the Big Guns artillery shell — opts lets a shell carry its own
@@ -17093,7 +17113,7 @@ function draw(){
     ctx.globalAlpha=Math.min(1,a*1.4);ctx.strokeStyle='#dff7ff';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(w.x,w.y,w.r,0,Math.PI*2);ctx.stroke();
   });ctx.globalAlpha=1;
   drawHiveBeacons();
-  drawQuakes();
+  drawQuakes();drawQuakerShadows();
   drawMotes(x0,y0,x1,y1); // under the fog: they only show where you can see
   drawRiftSmoke(x0,y0,x1,y1);drawRiftGlitch(x0,y0,x1,y1);
   // particles (impact sparks, kill/vein/destruction bursts)
@@ -17464,7 +17484,7 @@ const VOX_EV={
   greatWave:{p:1,cd:30,l:["Ground's shaking. Something big is coming from the {dir}.","Great wave building to the {dir}. Brace yourselves."]},
   patrol:{p:2,cd:30,l:["A patrol's spotted the Rig. Company's coming.","You've been noticed. Patrol inbound."]},
   colossus:{p:1,cd:30,l:["Colossus approaching from the {dir}. Go for its cores.","That's a Colossus, {dir}. Burst the cores and it falls."]},
-  quaker:{p:1,cd:30,l:["Quaker to the {dir}. It'll shake the drill. Take it down.","Something heavy, {dir}. A Quaker. Send units out to it."]},
+  quaker:{p:1,cd:30,l:["Quaker to the {dir}. Watch for its shadow.","Something heavy, {dir}. A Quaker. Hit it when it lands."]},
   nest:{p:3,cd:15,l:["Nest destroyed. Go and collect the Dat.","Scratch one nest."]},
   cable:{p:2,cd:15,l:["We've lost a cable. Someone's gone dark.","Line's cut. Get them back in range before they lose their nerve."]},
   lostRelay:{p:2,cd:15,l:["We lost a Relay.","Relay down. Our network just got shorter."]},
@@ -17512,7 +17532,7 @@ const VOX_HEAR=[
   [/STRIKE!/,'ready'],[/^JACKPOT/,'jackpot'],[/^Struck at/,'struck'],[/needle in the red/,'red'],
   [/The Rig took \d+ damage/,'rupture'],[/drained at \w+ (?:tier|grade)/,'drained'],
   [/^Great wave from/,'greatWave'],[/pouring out of|incoming from/,'wave'],[/patrol has spotted/,'patrol'],
-  [/A Colossus is coming/,'colossus'],[/A Quaker is lumbering/,'quaker'],[/destroyed — collect its Dat/,'nest'],
+  [/A Colossus is coming/,'colossus'],[/A Quaker is bounding/,'quaker'],[/destroyed — collect its Dat/,'nest'],
   [/cable .*(snapped|severed)/,'cable'],[/^Relay destroyed/,'lostRelay'],[/^Stabilizer destroyed/,'lostStab'],
   [/turned hostile|— hostile!|detonated!/,'turned'],[/^Distress signal/,'distress'],
   [/Need ◆|costs ◆|need ◆/,'noDat'],[/(Trooper|\w+) limit \d+/,'cap'],
