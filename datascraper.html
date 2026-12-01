@@ -10639,8 +10639,9 @@ function rightClick(w,queue){
   const rawH=[...S.sel.harv].map(id=>S.harvesters.find(h=>h.id===id)).filter(Boolean);
   const rawBu=[...S.sel.bu].map(id=>S.builders.find(b=>b.id===id)).filter(Boolean);
   if(S.sel.base&&rawT.length===0&&rawH.length===0&&rawBu.length===0){
-    if(S.base.locked){note('The Rig is locked while drilling');return}
-    const d=bastionDest(w);if(!d){note('The Rig has no way to walk there');return}
+    if(S.base.locked){note('The Rig is locked while drilling');/*VOX*/squadSay(squadRig(),'locked');return}
+    const d=bastionDest(w);if(!d){note('The Rig has no way to walk there');/*VOX*/squadSay(squadRig(),'nopath');return}
+    /*VOX*/squadSay(squadRig(),'move');
     if(queue&&S.base.dest){(S.base.queue||=[]).push({x:d.x,y:d.y});sfx.click();return}
     S.base.queue=null;S.base.dest={x:d.x,y:d.y};if(!d.ok)note('The Rig can’t walk out onto the rift — heading as close as it can. Look for the corridor round.');return;
   }
@@ -16302,7 +16303,7 @@ setInterval(()=>{if(!VOX.on||typeof S==='undefined'||!S||!S.base)return;
   if(S!==VOXQ.sRef){VOXQ.sRef=S;VOXQ.over=S.over;VOXQ.hull=0;if(!tutorial)VOXQ.tutStep=-1}
   if(S.over!==VOXQ.over){VOXQ.over=S.over;if(S.over==='win'||S.over==='lose'){VOXQ.q=[];voxHalt();voxSay(S.over)}return}
   if(menuOpen||S.over)return;voxSeamTick();voxSpillTick();const f=S.base.hp/S.base.maxHp;
-  if(f>0.7)VOXQ.hull=0;else if(f<=0.25&&VOXQ.hull<2){VOXQ.hull=2;voxSay('hullLow')}else if(f<=0.5&&VOXQ.hull<1){VOXQ.hull=1;voxSay('hullHalf')}},500);
+  if(f>0.7)VOXQ.hull=0;else if(f<=0.25&&VOXQ.hull<2){VOXQ.hull=2;if(!squadRigOn())voxSay('hullLow')}else if(f<=0.5&&VOXQ.hull<1){VOXQ.hull=1;if(!squadRigOn())voxSay('hullHalf')}},500); // (the Rig says these itself when unit voices are on)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)voxStopAll()});
 if(VOX.on)voxLoadPack();
 // Settings rows, built here so the page's HTML stays untouched
@@ -16338,15 +16339,16 @@ if(VOX.on)voxLoadPack();
 const SQUAD_KEY='astroscraper.squad';
 let SQUAD={on:true,vol:0.8,chat:2};try{Object.assign(SQUAD,JSON.parse(localStorage.getItem(SQUAD_KEY)||'{}'))}catch(e){}
 function squadSave(){try{localStorage.setItem(SQUAD_KEY,JSON.stringify(SQUAD))}catch(e){}}
-const SQUAD_PACK_V=1; // bump whenever vox/squad.json is re-packed
+const SQUAD_PACK_V=2; // bump whenever vox/squad.json is re-packed
 const SQP={state:'none',clips:null,ids:{},bufs:{},nodes:null,cur:null,gapT:0,last:{},lastId:{},sel:new Set(),hp:new Map(),sRef:null};
-const SQUAD_CLS={troop:'trooper',brawler:'paladin',marksman:'marksman',grenadier:'grenadier',rocket:'rocketeer',mech:'mech',artillery:'artillery'};
+const SQUAD_CLS={troop:'trooper',brawler:'paladin',marksman:'marksman',grenadier:'grenadier',rocket:'rocketeer',mech:'mech',artillery:'artillery',rig:'rig'};
 // per bark: [chattiness that allows it (the Unit chatter setting: 1 Essential … 3 Chatty), cooldown per class (s),
 // feedback for something you just did (1: plays wherever the unit is) or a call from the field (0: only
 // when it's in view or selected), the recorded category it uses (if not its own name)]
 const SQUAD_CAT={select:[2,2.5,1],move:[2,3,1],attack:[2,3,1],hold:[2,3,1],big:[2,3,1],small:[2,3,1],
   cut:[1,4,0],down:[1,6,0],fire:[2,15,0],paint:[2,12,0],launch:[3,12,0],kill:[2,20,0],special:[2,14,0],
-  crowd:[2,15,0,'special'],volley:[3,15,0,'attack'],shell:[3,16,0,'special']};
+  crowd:[2,15,0,'special'],volley:[3,15,0,'attack'],shell:[3,16,0,'special'],
+  locked:[2,3,1],nopath:[2,3,1],hit:[2,12,1],half:[1,0,1],crit:[1,0,1]}; // (the last five are the Rig's)
 const SQUAD_ALIAS={'paladin:hold':['paladin:special']}; // the Paladin has two ways of saying it holds
 function squadLoad(){if(SQP.state!=='none'||!SQUAD.on)return;SQP.state='loading';
   fetch('vox/squad.json?v='+SQUAD_PACK_V).then(r=>r.ok?r.json():Promise.reject(r.status)).then(j=>{SQP.clips=j.clips;SQP.ids={};
@@ -16393,6 +16395,12 @@ function squadPlay(id,g,pan,rate){const b=audioBus();if(!b||!SQP.clips||!SQP.cli
   else try{const bin=atob(SQP.clips[id]),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
     b.ac.decodeAudioData(u8.buffer).then(buf=>{SQP.bufs[id]=buf;play(buf)},()=>squadDone(it))}catch(e){squadDone(it);return false}
   return true}
+// the Rig's operator talks too: the Rig stands in as a "unit" of kind 'rig'
+const squadRig=()=>({kind:'rig',x:S.base.x,y:S.base.y,id:'__rig'});
+const squadRigOn=()=>SQUAD.on&&SQP.state==='ready'&&!!SQP.ids['rig:half'];
+// hull warnings matter more than chatter: cut a bark short, and if Vesper's mid-line, try again shortly
+function squadUrgent(what,tries=20){if(!squadRigOn()||!S||!S.base)return;if(SQP.cur)squadHalt();SQP.gapT=0;
+  if(!squadSay(squadRig(),what)&&tries>0)setTimeout(()=>squadUrgent(what,tries-1),300)}
 // who answers for a group: the class with the most units in it
 function squadSpeaker(us){us=us.filter(t=>t&&SQUAD_CLS[t.kind||'troop']);if(!us.length)return null;const n={};us.forEach(t=>{const k=t.kind||'troop';n[k]=(n[k]||0)+1});
   const k=Object.keys(n).sort((a,b)=>n[b]-n[a])[0];return us.find(t=>(t.kind||'troop')===k)}
@@ -16407,12 +16415,17 @@ function squadBigKill(dead,n){if(!dead.length)return;let best=null,bd=1e9;
   S.troops.forEach(t=>{if(t.kind==='rocket'&&t.hp>0){const d=dist(t,{x:n.tx,y:n.ty});if(d<bd){bd=d;best=t}}});if(best)squadSay(best,'kill')}
 // watched rather than hooked: who just got selected, and who's taking hits
 setInterval(()=>{if(!SQUAD.on||SQP.state!=='ready'||typeof S==='undefined'||!S||!S.sel)return;
-  if(S!==SQP.sRef){SQP.sRef=S;SQP.sel=new Set(S.sel.troops);SQP.hp=new Map();return}
+  if(S!==SQP.sRef){SQP.sRef=S;SQP.sel=new Set(S.sel.troops);SQP.hp=new Map();SQP.base=!!S.sel.base;SQP.rigHp=null;SQP.hull=0;return}
   const fresh=[];S.sel.troops.forEach(id=>{if(!SQP.sel.has(id))fresh.push(id)});SQP.sel=new Set(S.sel.troops);
-  if(fresh.length){const u=squadSpeaker(fresh.map(id=>S.troops.find(t=>t.id===id)));if(u)squadSay(u,'select')}},150);
+  const rigNew=S.sel.base&&!SQP.base;SQP.base=!!S.sel.base;
+  if(fresh.length){const u=squadSpeaker(fresh.map(id=>S.troops.find(t=>t.id===id)));if(u)squadSay(u,'select')}else if(rigNew&&S.base)squadSay(squadRig(),'select')},150);
 setInterval(()=>{if(!SQUAD.on||SQP.state!=='ready'||typeof S==='undefined'||!S||!S.troops||S!==SQP.sRef)return;let hit=null;
   S.troops.forEach(t=>{const p=SQP.hp.get(t.id);if(p!=null&&t.hp<p-1&&t.lastHitBy==='enemy'&&!hit)hit=t;SQP.hp.set(t.id,t.hp)});
-  if(hit)squadSay(hit,'fire')},400);
+  if(hit)squadSay(hit,'fire');
+  // the Rig: half and critical hull (instead of Vesper's warnings), and a grumble when it's hit
+  const B=S.base;if(!B||!(B.maxHp>0))return;const f=B.hp/B.maxHp,p=SQP.rigHp;SQP.rigHp=B.hp;
+  if(f>0.7)SQP.hull=0;else if(f<=0.25&&(SQP.hull||0)<2){SQP.hull=2;squadUrgent('crit');return}else if(f<=0.5&&(SQP.hull||0)<1){SQP.hull=1;squadUrgent('half');return}
+  if(p!=null&&B.hp<p-1)squadSay(squadRig(),'hit')},400);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)squadHalt()});
 if(SQUAD.on)squadLoad();
 // Settings rows, under the announcer's
