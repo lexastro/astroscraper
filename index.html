@@ -8900,6 +8900,7 @@ cv.addEventListener('pointerdown',e=>{
       pinch={dist:Math.hypot(a.x-b.x,a.y-b.y),z:cam.z,mid:{x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
       return;
     }
+    if(sqAbMode!=null){sqAbFire(w);return}
     if(lanceMode){fireLance(w);return}
     if(heartMode){fireHeart(w);return}
     if(callMode){fireCall(w);return}
@@ -8928,6 +8929,7 @@ cv.addEventListener('pointerdown',e=>{
     return;
   }
   if(e.button===1||(e.button===0&&e.altKey)){mouse.panning=true;mouse.x=e.clientX;mouse.y=e.clientY;return} // Alt+drag = middle-button pan, for trackpads
+  if(e.button===2&&sqAbMode!=null){sqAbCancel();sfx.click();return} // right-click: drop the squad ability being aimed
   if(e.button===2&&buildMode==='wall'){mouse.wallDraw=null;setBuild(null);sfx.click();return} // right-click: drop the wall being drawn and leave wall mode
   if(e.button===2){
     // with combat units selected, a right-drag lays out a formation (see formationSlots); a plain
@@ -8935,6 +8937,7 @@ cv.addEventListener('pointerdown',e=>{
     if(S.sel.troops.size&&!buildMode&&!probeMode&&!pingMode&&!callMode){mouse.form={x0:w.x,y0:w.y,x1:w.x,y1:w.y,sx:e.clientX,sy:e.clientY,moved:false,queue:e.shiftKey};try{cv.setPointerCapture(e.pointerId)}catch(_){};return}
     rightClick(w,e.shiftKey);return}
   if(e.button===0){
+    if(sqAbMode!=null){sqAbFire(w);return}
     if(lanceMode){fireLance(w);return}
     if(heartMode){fireHeart(w);return}
     if(callMode){fireCall(w);return}
@@ -9185,7 +9188,7 @@ document.addEventListener('selectstart',e=>{const t=e.target;if(!(t&&t.closest&&
 document.getElementById('selBaseBtn2').onclick=()=>selectAllUnitsOfKind('base');
 // ---- on-screen controls (they fill the gaps keys leave on a phone, and work with a mouse too)
 const anySelected=()=>S.sel.troops.size>0||S.sel.harv.size>0||S.sel.bu.size>0||S.sel.base;
-function cancelMode(){mouse.wallDraw=null;mouse.form=null;if(lanceMode)setLanceMode(false);if(heartMode)setHeartMode(false);if(callMode)setCallMode(null);if(buildMode)setBuild(null);if(probeMode)setProbeMode(false);if(pingMode)setPingMode(false)}
+function cancelMode(){sqAbCancel();mouse.wallDraw=null;mouse.form=null;if(lanceMode)setLanceMode(false);if(heartMode)setHeartMode(false);if(callMode)setCallMode(null);if(buildMode)setBuild(null);if(probeMode)setProbeMode(false);if(pingMode)setPingMode(false)}
 document.getElementById('cancelBtn').onclick=()=>{cancelMode();sfx.click()};
 document.getElementById('tacBtn').onclick=()=>toggleTacPause();
 document.getElementById('camBtn').onclick=()=>{cam.x=S.base.x;cam.y=S.base.y;clampCam();sfx.click()};
@@ -9198,7 +9201,7 @@ document.getElementById('bGroup').onclick=()=>{const sel=S.troops.filter(t=>S.se
   assignGroup(n);note(`Saved as group ${n}`)};
 let grpSig='';
 function updateTouchCtrls(){
-  const busy=!!(lanceMode||heartMode||buildMode||probeMode||pingMode||callMode||mouse.wallDraw||mouse.form);
+  const busy=!!(sqAbMode!=null||lanceMode||heartMode||buildMode||probeMode||pingMode||callMode||mouse.wallDraw||mouse.form);
   document.getElementById('cancelBtn')._hd=!busy;
   const tb=document.getElementById('tacBtn');tb.classList.toggle('on',!!S.tacPause);tb._tc=S.tacPause?'▶':'⏸';
   document.getElementById('bDeselect')._hd=!anySelected();
@@ -9396,7 +9399,89 @@ const SQ_CARDS=[
   {id:'sqRetrain',name:'Retrain',desc:'Swap one perk on a squad of your choice for the other perk it could have picked at that rank.',has:()=>!S.sqs.some(SQ_PEND.retrain.ok),apply:()=>sqPendAdd('retrain')}];
 // a grade's cards: the Squads test adds its own to the Common ones
 const tierCards=t=>t==='Common'&&S&&S.sqm?UPGRADES[t].concat(SQ_CARDS):UPGRADES[t];
-function sqTick(dt){if(!S.sqm)return;sqPerkTick(dt);
+// ---------- Squad abilities (Squads test) ----------
+// Each squad has one ability, set by its unit type (SQ_AB_OF), used from the button on its card in the squad bar.
+// It costs nothing and recharges on a timer (q.abCd). Shockwave and Sprint work at once; Power shot and Bombard ask
+// for a click on the map, Salvo line for two (the line's start and end): sqAbMode is the squad being aimed, Esc or a
+// right-click drops it. Sprint and Bombard run for a while (q.abT). They are hidden in Training.
+const SQ_SHOCK_R=150, SQ_SHOCK_KB=900, SQ_SHOCK_STUN=1.5, SQ_SHOCK_DMG=15,
+  SQ_POWER_RANGE=620, SQ_POWER_K=2, SQ_POWER_FUSE=3, SQ_POWER_BLAST=60, SQ_POWER_BLAST_R=60,
+  SQ_SPRINT_K=1.8, SQ_BOMB_RATE=4, SQ_BOMB_R=85, SQ_BOMB_RANGE=300,
+  SQ_SALVO_N=5, SQ_SALVO_LEN=280, SQ_SALVO_RANGE=420, SQ_SALVO_GAP=0.12, SQ_SALVO_RELOAD=2;
+const sqBombs=()=>S.sqBombs||(S.sqBombs=[]);
+function sqFx(x,y,r,life,col){(S.sqFx||(S.sqFx=[])).push({x,y,r,life,col,t:0})}
+const sqLineEnd=(a,w)=>{const d=Math.hypot(w.x-a.x,w.y-a.y);if(d<1)return {x:a.x+SQ_SALVO_LEN,y:a.y};const k=Math.min(SQ_SALVO_LEN,Math.max(60,d))/d;return {x:a.x+(w.x-a.x)*k,y:a.y+(w.y-a.y)*k}};
+const SQ_AB={
+  shock:{name:'Shockwave',tag:'SHOCK',icon:'✹',cd:30,desc:'The Paladins slam the ground: everything near them is thrown far back and stunned.',
+    go(q){const m=sqMembers(q),k0=S._sqCred;S._sqCred=q.id;
+      try{S.enemies.forEach(e=>{if(e.hp<=0||e.kind==='nest'||e.kind==='quaker'||e.kind==='burrower'||e.boss||e.mega||e.megaGlass)return;
+        let near=null,nd=1e9;m.forEach(t=>{const d=dist(t,e);if(d<nd){nd=d;near=t}});if(!near||nd>SQ_SHOCK_R+(e.r||0))return;
+        const a=Math.atan2(e.y-near.y,e.x-near.x),k=(e.kind==='brute'?0.4:1)*SQ_SHOCK_KB*(1-0.35*Math.min(1,nd/SQ_SHOCK_R));
+        e.kbx=Math.cos(a)*k;e.kby=Math.sin(a)*k;e.stunT=Math.max(e.stunT||0,SQ_SHOCK_STUN);damageEnemy(e,SQ_SHOCK_DMG)})}finally{S._sqCred=k0}
+      m.forEach(t=>{sqFx(t.x,t.y,SQ_SHOCK_R,0.45,'#f2b63c');t.bashT=S.t;burst(t.x,t.y,'#f2b63c',10,220,0.4)});
+      sndAt(m[0].x,m[0].y,()=>{sfx.shieldBash();tone(70,0.5,'sine',0.12,0,35)})}},
+  power:{name:'Power shot',tag:'SHOT',icon:'➤',cd:25,aim:'point',ask:'Power shot: click where to aim',desc:'Each Marksman fires a heavy bolt along the line you aim. It goes through everything, and every enemy it went through explodes 3 seconds later.',
+    go(q,w){const m=sqMembers(q),got=new Set();
+      m.forEach(t=>{const a=Math.atan2(w.y-t.y,w.x-t.x),ux=Math.cos(a),uy=Math.sin(a);t.ang=a;t.chargeT=0;t.chargeTgt=null;
+        S.enemies.filter(e=>{if(e.hp<=0)return false;const rx=e.x-t.x,ry=e.y-t.y,al=rx*ux+ry*uy;return al>=0&&al<=SQ_POWER_RANGE+(e.r||0)&&Math.abs(rx*uy-ry*ux)<(e.r||8)+5})
+          .forEach(e=>{damageEnemy(e,MARK_DMG*SQ_POWER_K*S.mods.troopDmgMult,t);if(e.kind!=='nest'&&!got.has(e)){got.add(e);sqBombs().push({e,x:e.x,y:e.y,t:SQ_POWER_FUSE,sq:q.id})}});
+        tracer(gunMuzzle(t,16),{x:t.x+ux*SQ_POWER_RANGE,y:t.y+uy*SQ_POWER_RANGE},'#ffe6ad',7);t.shotT=S.t;t.cd=Math.max(t.cd,0.8)});
+      sndAt(m[0].x,m[0].y,()=>{sfx.rail();tone(110,0.4,'sawtooth',0.07,0,40)})}},
+  sprint:{name:'Sprint',tag:'SPRINT',icon:'»',cd:25,dur:6,desc:'The squad runs much faster for 6 seconds, and mud, caltrops and slime do not slow it.',
+    go(q){sqMembers(q).forEach(t=>burst(t.x,t.y,'#5ec8ff',8,140,0.35));tone(520,0.1,'triangle',0.05);tone(780,0.16,'triangle',0.05,0.08)}},
+  bombard:{name:'Bombard',tag:'BOMB',icon:'⁂',cd:40,dur:12,aim:'point',range:SQ_BOMB_RANGE,ask:'Bombard: click the area to shell',desc:'For 12 seconds the Grenadiers reload four times as fast and pour missiles on the area you click.',
+    go(q,w){q.abAt={x:w.x,y:w.y};tone(240,0.25,'sawtooth',0.05,0,480)}},
+  salvo:{name:'Salvo line',tag:'SALVO',icon:'☰',cd:35,aim:'line',range:SQ_SALVO_RANGE,ask:'Salvo line: click where the line starts, then where it ends',desc:'The Rocketeers empty every tube along a line you draw with two clicks, then take twice as long to reload.',
+    go(q,w,s){const e=sqLineEnd(s,w),m=sqMembers(q);q.abQ=[];
+      m.forEach((t,i)=>{for(let j=0;j<SQ_SALVO_N;j++){const f=(j+0.5+(i%2?0.25:-0.25))/SQ_SALVO_N;q.abQ.push({id:t.id,t:j*SQ_SALVO_GAP+i*SQ_SALVO_GAP/2,x:s.x+(e.x-s.x)*f+rnd(-10,10),y:s.y+(e.y-s.y)*f+rnd(-10,10)})}
+        t.paintT=0;t.paintTgt=null;t.cd=ROCKET_CD*SQ_SALVO_RELOAD+SQ_SALVO_N*SQ_SALVO_GAP})}}};
+const SQ_AB_OF={brawler:'shock',marksman:'power',troop:'sprint',grenadier:'bombard',rocket:'salvo'};
+const sqAbOf=q=>SQ_AB_OF[q.kind]||null;
+const sqSprinting=t=>{if(t.sq==null||!S.sqm)return false;const q=sqOf(t);return !!q&&q.abT>0&&sqAbOf(q)==='sprint'};
+const sqBombAt=t=>{if(t.sq==null||!S.sqm)return null;const q=sqOf(t);return q&&q.abT>0&&q.abAt&&sqAbOf(q)==='bombard'&&dist(t,q.abAt)<=SQ_BOMB_RANGE+60?q.abAt:null};
+const sqAbReach=(m,w,r)=>m.some(t=>dist(t,w)<=r);
+let sqAbMode=null,sqAbStart=null;
+function sqAbCancel(){if(sqAbMode!=null){sqAbMode=null;sqAbStart=null;sqUiSig=''}}
+function sqAbUse(id){const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf(q),A=k&&SQ_AB[k];if(!A||S.over||tutorial)return;
+  if(q.abCd>0){note(`${A.name}: ready in ${Math.ceil(q.abCd)}s`);return}
+  if(!sqMembers(q).length)return;
+  if(A.aim){if(sqAbMode===id){sqAbCancel();return}cancelMode();sqAbMode=id;sqAbStart=null;sqUiSig='';sfx.click();note(A.ask);return}
+  sqAbCancel();A.go(q);sqAbSpent(q,A)}
+function sqAbSpent(q,A){q.abCd=A.cd;q.abT=A.dur||0;sqUiSig=''}
+// a click on the map while a squad's ability is being aimed
+function sqAbFire(w){const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf(q),A=k&&SQ_AB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
+  if(A.range&&!sqAbStart&&!sqAbReach(m,w,A.range)){note(`${A.name}: too far from ${sqTitle(q)}`);return}
+  if(A.aim==='line'&&!sqAbStart){sqAbStart={x:w.x,y:w.y};sfx.click();return}
+  A.go(q,w,sqAbStart);sqAbSpent(q,A);sqAbMode=null;sqAbStart=null}
+function sqAbTick(dt){
+  S.sqs.forEach(q=>{if(q.abCd>0)q.abCd=Math.max(0,q.abCd-dt);
+    if(q.abT>0){q.abT=Math.max(0,q.abT-dt);if(q.abT<=0)q.abAt=null;else if(sqAbOf(q)==='sprint')sqMembers(q).forEach(t=>{if(Math.random()<dt*14)spark(t.x,t.y,'#5ec8ff',1)})}
+    if(q.abQ&&q.abQ.length){const m=sqMembers(q);q.abQ=m.length?q.abQ.filter(r=>{r.t-=dt;if(r.t>0)return true;const t=m.find(u=>u.id===r.id)||m[0];
+        t.ang=Math.atan2(r.y-t.y,r.x-t.x);t.shotT=S.t;
+        launchProjectile(Object.assign(gunMuzzle(t,10),{sq:q.id}),{x:r.x,y:r.y},{speed:ROCKET_PROJ_SPEED*1.3,minDur:0.5,dmg:ROCKET_DMG*S.mods.troopDmgMult,splashR:ROCKET_SPLASH_R*1.3,color:ROCKET_COLOR,big:true,vsBig:2,style:'javelin'});
+        if(sfxReady('jav',0.08)){noiseCrack(0.12,0.07,700);tone(180,0.4,'sawtooth',0.04,0.1,520)}return false}):[]}});
+  if(S.sqBombs&&S.sqBombs.length)S.sqBombs=S.sqBombs.filter(b=>{if(b.e&&b.e.hp>0&&S.enemies.includes(b.e)){b.x=b.e.x;b.y=b.e.y}else b.e=null;b.t-=dt;if(b.t>0)return true;
+    const k0=S._sqCred;S._sqCred=b.sq;try{S.enemies.forEach(e=>{if(e.hp>0&&Math.hypot(e.x-b.x,e.y-b.y)<SQ_POWER_BLAST_R+(e.r||0))damageEnemy(e,SQ_POWER_BLAST*S.mods.troopDmgMult)})}finally{S._sqCred=k0}
+    sqFx(b.x,b.y,SQ_POWER_BLAST_R,0.3,'#ffe6ad');burst(b.x,b.y,'#ffd27a',12,200,0.35);if(sfxReady('sqBomb',0.05))sndAt(b.x,b.y,()=>{noiseCrack(0.14,0.08,600);tone(140,0.25,'sawtooth',0.05,0,50)});return false});
+  if(S.sqFx)S.sqFx=S.sqFx.filter(f=>(f.t+=dt)<f.life);
+  if(sqAbMode!=null&&!S.sqs.some(q=>q.id===sqAbMode))sqAbCancel()}
+function sqAbDraw(){if(!S||!S.sqm)return;const z=cam.z;ctx.save();
+  (S.sqFx||[]).forEach(f=>{const k=f.t/f.life;ctx.globalAlpha=0.8*(1-k);ctx.strokeStyle=f.col;ctx.lineWidth=(5-4*k)/z+2*(1-k);ctx.beginPath();ctx.arc(f.x,f.y,f.r*(0.25+0.75*k),0,Math.PI*2);ctx.stroke();ctx.globalAlpha=0.12*(1-k);ctx.fillStyle=f.col;ctx.fill()});
+  (S.sqBombs||[]).forEach(b=>{const k=1-b.t/SQ_POWER_FUSE,on=Math.sin(S.t*(8+k*26))>0;ctx.globalAlpha=on?0.95:0.4;ctx.strokeStyle='#ffd27a';ctx.lineWidth=2/z;ctx.beginPath();ctx.arc(b.x,b.y,(b.e?(b.e.r||8):6)+4+3*k,0,Math.PI*2);ctx.stroke();
+    ctx.beginPath();ctx.arc(b.x,b.y,(b.e?(b.e.r||8):6)+4+3*k,-Math.PI/2,-Math.PI/2+Math.PI*2*(1-k));ctx.lineWidth=4/z;ctx.stroke()});
+  S.sqs.forEach(q=>{if(q.abT>0&&q.abAt){ctx.globalAlpha=0.5+0.2*Math.sin(S.t*9);ctx.strokeStyle='#ff8a4c';ctx.lineWidth=1.5/z;ctx.setLineDash([7/z,6/z]);ctx.beginPath();ctx.arc(q.abAt.x,q.abAt.y,SQ_BOMB_R+20,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+      ctx.globalAlpha=0.07;ctx.fillStyle='#ff8a4c';ctx.fill()}});
+  const q=sqAbMode!=null?S.sqs.find(x=>x.id===sqAbMode):null,k=q&&sqAbOf(q),A=k&&SQ_AB[k];
+  if(A){const m=sqMembers(q),w={x:mouse.wx,y:mouse.wy},col=SQ_COL[q.kind]||C.accent,ok=!A.range||sqAbStart||sqAbReach(m,w,A.range);ctx.lineWidth=1.5/z;
+    if(A.range&&!sqAbStart){ctx.globalAlpha=0.3;ctx.strokeStyle=col;ctx.setLineDash([8/z,8/z]);m.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,A.range,0,Math.PI*2);ctx.stroke()});ctx.setLineDash([])}
+    ctx.globalAlpha=0.85;ctx.strokeStyle=ok?col:C.enemy;
+    if(k==='power')m.forEach(t=>{const a=Math.atan2(w.y-t.y,w.x-t.x);ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(t.x+Math.cos(a)*SQ_POWER_RANGE,t.y+Math.sin(a)*SQ_POWER_RANGE);ctx.stroke()});
+    else if(k==='bombard'){ctx.beginPath();ctx.arc(w.x,w.y,SQ_BOMB_R+20,0,Math.PI*2);ctx.stroke()}
+    else if(k==='salvo'){if(sqAbStart){const e=sqLineEnd(sqAbStart,w);ctx.lineWidth=ROCKET_SPLASH_R*2.2;ctx.globalAlpha=0.16;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();
+        ctx.lineWidth=1.5/z;ctx.globalAlpha=0.9;ctx.setLineDash([6/z,6/z]);ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();ctx.setLineDash([])}
+      else{ctx.beginPath();ctx.arc(w.x,w.y,14/z,0,Math.PI*2);ctx.moveTo(w.x-20/z,w.y);ctx.lineTo(w.x+20/z,w.y);ctx.moveTo(w.x,w.y-20/z);ctx.lineTo(w.x,w.y+20/z);ctx.stroke()}}}
+  ctx.restore()}
+function sqTick(dt){if(!S.sqm)return;sqPerkTick(dt);sqAbTick(dt);
   S.troops.forEach(t=>{if(t.sq!=null&&t.sqR==null){const q=sqOf(t);if(q)t.sqR=q.rank;else t.sq=null}}); // (carried from the last stop: its health already has its rank in it)
   // loose units (the starting ones, free gifts), type by type: they fill squads that are short; then enough of them
   // to make whole squads do; a few left over make existing squads one bigger each (up to SQ_OVER over their size);
@@ -9446,7 +9531,7 @@ function sqTipHtml(q){const m=sqMembers(q),n=m.length,col=SQ_COL[q.kind]||'#cfe9
   let h=`<div class="tH"><b style="color:${col}">${SQ_ICON[q.kind]||'●'} ${sqTitle(q)}</b><span class="tR">${'▲'.repeat(q.rank)} ${SQ_RANK[q.rank]}</span></div>`+
     `<div class="tB${q.rank?'':' none'}">${q.rank?buff(q.rank):'No rank bonus yet'}</div>`+
     `<div class="tX"><span class="bar"><i style="width:${pc(Math.min(1,nx))}%"></i></span><span>${top?xp+' XP · max':xp+'/'+SQ_XP[q.rank+1]+' XP'}</span></div>`+
-    sqPerks(q).map(id=>`<div class="tP"><i>${SQ_PERKS[id].icon}</i>${SQ_PERKS[id].name}${sqTipMore?': '+SQ_PERKS[id].desc:''}</div>`).join('')+(sqOwed(q)?`<div class="tP"><i>▲</i>Perk to pick: click ▲ PERK</div>`:'');
+    sqPerks(q).map(id=>`<div class="tP"><i>${SQ_PERKS[id].icon}</i>${SQ_PERKS[id].name}${sqTipMore?': '+SQ_PERKS[id].desc:''}</div>`).join('')+(sqOwed(q)?`<div class="tP"><i>▲</i>Perk to pick: click ▲ PERK</div>`:'')+(!tutorial&&sqAbOf(q)?(A=>`<div class="tP"><i>${A.icon}</i>${A.name}${sqTipMore?': '+A.desc+' Recharges in '+A.cd+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`)(SQ_AB[sqAbOf(q)]):'');
   if(!sqTipMore)return h+`<div class="tF">⇧ more</div>`;
   const hp=m.reduce((a,t)=>a+t.hp,0),mhp=m.reduce((a,t)=>a+t.maxHp,0),st=sqStatus(m);
   return h+`<div class="tM">`+
@@ -9473,7 +9558,7 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
   if(!el){if(!on)return;el=document.createElement('div');el.id='sqBar';document.body.appendChild(el);
     const st=document.createElement('style');st.textContent=
       '#sqBar{position:absolute;left:262px;right:190px;bottom:max(10px,env(safe-area-inset-bottom,0px));z-index:6;display:flex;flex-wrap:wrap-reverse;justify-content:center;gap:5px;pointer-events:none;font-family:var(--mono)}#sqBar[hidden]{display:none}'+
-      '.sqCard{pointer-events:auto;position:relative;box-sizing:border-box;width:60px;height:68px;background:linear-gradient(#18202a,#0d1217);border:1px solid #2c3742;border-top:3px solid var(--kc);border-radius:4px;cursor:pointer;display:flex;flex-direction:column;align-items:center;padding:2px 4px 4px;gap:2px;color:var(--fg);transition:transform .1s,border-color .1s;user-select:none}'+
+      '.sqCard{pointer-events:auto;position:relative;box-sizing:border-box;width:60px;height:86px;background:linear-gradient(#18202a,#0d1217);border:1px solid #2c3742;border-top:3px solid var(--kc);border-radius:4px;cursor:pointer;display:flex;flex-direction:column;align-items:center;padding:2px 4px 4px;gap:2px;color:var(--fg);transition:transform .1s,border-color .1s;user-select:none}'+
       '.sqCard:hover{border-color:var(--kc)}.sqCard.sel{transform:translateY(-5px);border-color:#fff;box-shadow:0 0 0 1px #fff,0 4px 12px rgba(0,0,0,.6);background:linear-gradient(#263444,#131b24)}'+
       '.sqCard.hit{animation:sqHit .5s ease-in-out infinite}@keyframes sqHit{50%{border-color:#ff4a3d;box-shadow:0 0 10px rgba(255,74,61,.7)}}@media (prefers-reduced-motion:reduce){.sqCard.hit{animation:none;border-color:#ff4a3d}}'+
       '.sqCard .ic{font-size:19px;line-height:22px;color:var(--kc)}.sqCard .nm{font-size:8.5px;letter-spacing:.06em;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:uppercase}'+
@@ -9481,7 +9566,10 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       '.sqCard .hp,.sqCard .xp{width:100%;background:#1c232c;border-radius:2px;overflow:hidden;flex:none}.sqCard .hp{height:4px}.sqCard .xp{height:2px}.sqCard .hp i,.sqCard .xp i{display:block;height:100%}.sqCard .xp i{background:#ffd27a}'+
       '.sqRf{pointer-events:auto;position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);white-space:nowrap;background:#1d3a2a;border:1px solid #3f8a5c;color:#bff0cf;border-radius:3px;font:inherit;font-size:9.5px;padding:1px 5px;cursor:pointer}.sqRf.far{opacity:.5}'+
       '.sqPk{pointer-events:auto;position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);white-space:nowrap;background:#3a2d10;border:1px solid #ffd27a;color:#ffe6ad;border-radius:3px;font:inherit;font-size:9.5px;font-weight:700;padding:1px 5px;cursor:pointer;animation:sqPk 1.1s ease-in-out infinite}.sqPk.up{bottom:calc(100% + 22px)}'+
-      '@keyframes sqPk{50%{box-shadow:0 0 9px rgba(255,210,122,.8)}}@media (prefers-reduced-motion:reduce){.sqPk{animation:none}}.sqCard .pk{position:absolute;bottom:14px;right:2px;font-size:7.5px;line-height:8px;color:#ffd27a;display:flex;flex-direction:column;align-items:center}'+
+      '@keyframes sqPk{50%{box-shadow:0 0 9px rgba(255,210,122,.8)}}@media (prefers-reduced-motion:reduce){.sqPk{animation:none}}.sqCard .pk{position:absolute;bottom:32px;right:2px;font-size:7.5px;line-height:8px;color:#ffd27a;display:flex;flex-direction:column;align-items:center}'+
+      '.sqAb{pointer-events:auto;position:relative;overflow:hidden;box-sizing:border-box;width:100%;height:16px;margin-top:auto;flex:none;padding:0;background:#0f2331;border:1px solid var(--kc);border-radius:3px;color:#fff;font:inherit;font-size:8px;font-weight:700;letter-spacing:.04em;line-height:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:2px}'+
+      '.sqAb:hover,.sqAb:focus-visible{background:#1b3a50;outline:none}.sqAb b{color:var(--kc);font-size:9px}.sqAb b,.sqAb span{position:relative}.sqAb i{position:absolute;left:0;top:0;bottom:0;background:#3a4653}'+
+      '.sqAb.cd{border-color:#3a4653;color:#9aa7b3;background:#12181e;cursor:default}.sqAb.cd b{color:#7b8894}.sqAb.act{border-color:#fff;background:#24506b}.sqAb.act i{background:var(--kc);opacity:.55}.sqAb.aim{background:var(--kc);color:#0b0f13;border-color:#fff}.sqAb.aim b{color:#0b0f13}'+
       '#sqPick{position:fixed;z-index:31;box-sizing:border-box;width:250px;padding:6px 7px 7px;background:#10151b;border:1px solid #ffd27a;border-radius:5px;box-shadow:0 8px 20px rgba(0,0,0,.6);font:10.5px/1.35 var(--mono);color:var(--fg)}#sqPick[hidden]{display:none}#sqPick .pH{color:#ffd27a;font-weight:700;margin-bottom:5px}'+
       '#sqPick button{display:block;width:100%;text-align:left;background:#18202a;border:1px solid #2c3742;border-radius:4px;color:var(--fg);font:inherit;padding:5px 7px;margin-top:4px;cursor:pointer}#sqPick button:hover,#sqPick button:focus-visible{border-color:#ffd27a;background:#232c38;outline:none}#sqPick button b{color:#ffd27a}#sqPick button span{display:block;color:var(--muted);white-space:normal}'+
       '#sqTip .tP{color:#ffe6ad;white-space:normal;max-width:230px}#sqTip .tP i{font-style:normal;color:#ffd27a;margin-right:3px}'+
@@ -9494,15 +9582,17 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       '#sqTip .tH{display:flex;justify-content:space-between;gap:10px;font-size:10.5px}#sqTip .tR{color:#ffd27a;font-weight:700;letter-spacing:-.02em}#sqTip .tB{color:#ffd27a}#sqTip .tB.none{color:var(--muted)}'+
       '#sqTip .tX{display:flex;align-items:center;gap:6px;color:var(--muted)}#sqTip .tX .bar{flex:1;height:3px;background:#1c232c;border-radius:2px;overflow:hidden}#sqTip .tX i{display:block;height:100%;background:#ffd27a}'+
       '#sqTip .tF{color:#5d6b78;font-size:9px;text-align:right;margin-top:1px}#sqTip .tM{margin-top:3px;padding-top:3px;border-top:1px solid #222b34}#sqTip .tM span{color:var(--muted);display:inline-block;min-width:40px}#sqTip .tM i{font-style:normal;margin-right:2px}'+
-      '@media (max-width:720px){#sqBar{left:8px;right:84px;bottom:calc(84px + env(safe-area-inset-bottom,0px));justify-content:flex-start}.sqCard{width:50px;height:60px}.sqCard .ic{font-size:16px;line-height:18px}}';
+      '@media (max-width:720px){#sqBar{left:8px;right:84px;bottom:calc(84px + env(safe-area-inset-bottom,0px));justify-content:flex-start}.sqCard{width:50px;height:80px}.sqAb{height:18px}.sqCard .ic{font-size:16px;line-height:18px}}';
     document.head.appendChild(st);
-    el.addEventListener('click',e=>{const pb=e.target.closest('.sqPk');if(pb){e.stopPropagation();sqPickMode='perk';sqPickId=sqPickId===+pb.dataset.id?null:+pb.dataset.id;sqTipId=null;sqTipShow();sqPickShow();return}const gl=e.target.closest('.sqGL');if(gl){recallGroup(+gl.dataset.g);sqUiSig='';return}const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}if(e.target.closest('#sqAsk')){sqAskOn=!sqAskOn;sqUiSig='';return}const r=e.target.closest('.sqCard');if(r&&sqPendClick(+r.dataset.id)){sqUiSig='';return}if(r){sqSelect(+r.dataset.id,false,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}});
+    el.addEventListener('pointerdown',e=>{const ab=e.target.closest('.sqAb');if(ab&&(e.button||0)===0){e.preventDefault();sqAbUse(+ab.dataset.id);sqUiSig=''}}); // (on the press, not the click: the bar is redrawn often in a fight, and a click that straddles a redraw is lost)
+    el.addEventListener('keydown',e=>{const ab=(e.key==='Enter'||e.key===' ')&&e.target.closest('.sqAb');if(ab){e.preventDefault();sqAbUse(+ab.dataset.id);sqUiSig=''}});
+    el.addEventListener('click',e=>{if(e.target.closest('.sqAb')){e.stopPropagation();return}const pb=e.target.closest('.sqPk');if(pb){e.stopPropagation();sqPickMode='perk';sqPickId=sqPickId===+pb.dataset.id?null:+pb.dataset.id;sqTipId=null;sqTipShow();sqPickShow();return}const gl=e.target.closest('.sqGL');if(gl){recallGroup(+gl.dataset.g);sqUiSig='';return}const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}if(e.target.closest('#sqAsk')){sqAskOn=!sqAskOn;sqUiSig='';return}const r=e.target.closest('.sqCard');if(r&&sqPendClick(+r.dataset.id)){sqUiSig='';return}if(r){sqSelect(+r.dataset.id,false,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}});
     el.addEventListener('contextmenu',e=>{if(sqPend().length&&sqAskOn){e.preventDefault();sqAskOn=false;sqUiSig=''}});
-    el.addEventListener('dblclick',e=>{const r=e.target.closest('.sqCard');if(r&&!(sqPend().length&&sqAskOn)&&!e.target.closest('.sqRf'))sqSelect(+r.dataset.id,true)});
+    el.addEventListener('dblclick',e=>{const r=e.target.closest('.sqCard');if(r&&!(sqPend().length&&sqAskOn)&&!e.target.closest('.sqRf')&&!e.target.closest('.sqAb'))sqSelect(+r.dataset.id,true)});
     {const pk=document.createElement('div');pk.id='sqPick';pk.hidden=true;pk.setAttribute('role','dialog');pk.setAttribute('aria-label','Pick a perk');document.body.appendChild(pk);
      pk.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(!b)return;const id=sqPickId;if(sqPickMode==='retrain'){sqRetrain(id,+b.dataset.i);sqPickId=null;sqPickShow();return}sqTakePerk(id,+b.dataset.i);const q=S.sqs.find(x=>x.id===id);if(!q||!sqOwed(q))sqPickId=null;sqPickShow()});
      addEventListener('pointerdown',e=>{if(sqPickId!=null&&!e.target.closest('#sqPick')&&!e.target.closest('.sqPk')){sqPickId=null;sqPickShow()}},true);
-     addEventListener('keydown',e=>{if(e.key!=='Escape'||menuOpen)return;if(sqPickId!=null){sqPickId=null;sqPickShow();e.stopImmediatePropagation()}else if(S&&S.sqm&&sqPend().length&&sqAskOn){sqAskOn=false;sqUiSig='';e.stopImmediatePropagation()}},true)} // (taken before the game's own Esc, so it doesn't also open the pause menu)
+     addEventListener('keydown',e=>{if(e.key!=='Escape'||menuOpen)return;if(sqAbMode!=null){sqAbCancel();e.stopImmediatePropagation()}else if(sqPickId!=null){sqPickId=null;sqPickShow();e.stopImmediatePropagation()}else if(S&&S.sqm&&sqPend().length&&sqAskOn){sqAskOn=false;sqUiSig='';e.stopImmediatePropagation()}},true)} // (taken before the game's own Esc, so it doesn't also open the pause menu)
     const tip=document.createElement('div');tip.id='sqTip';tip.hidden=true;tip.setAttribute('role','tooltip');document.body.appendChild(tip);
     el.addEventListener('mouseover',e=>{const r=e.target.closest('.sqCard'),id=r&&!e.target.closest('.sqRf')&&!e.target.closest('.sqPk')&&sqPickId==null?+r.dataset.id:null;if(id!==sqTipId){sqTipId=id;sqTipShow()}});
     el.addEventListener('mouseleave',()=>{sqTipId=null;sqTipShow()});
@@ -9512,12 +9602,14 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
   const rows=S.sqs.map(q=>{const m=sqMembers(q),n=m.length,sel=m.some(t=>S.sel.troops.has(t.id)),near=n<q.size&&sqNearRig(q),cost=n<q.size?sqReinfCost(q):0,
       hp=n?m.reduce((a,t)=>a+t.hp/t.maxHp,0)/n:0,hit=m.some(t=>t.flashT>0),nx=q.rank<SQ_XP.length-1?(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]):1;return {q,n,sel,near,cost,hp,hit,nx,st:sqStatus(m),g:sqGroup(m)}});
   const pd=sqPend(),pk0=pd.length?SQ_PEND[pd[0]]:null,aim=!!pk0&&sqAskOn;
-  const sig=pd.join('')+(sqAskOn?'A':'a')+'#'+rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,r.q.size,pk0&&pk0.ok(r.q)?1:0,sqOwed(r.q),sqPerks(r.q).join(''),Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0,r.st.map(x=>x[0]+x[1]).join(''),r.g==null?'':r.g].join(',')).join('|');
+  const sig=pd.join('')+(sqAskOn?'A':'a')+'#'+rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,r.q.size,pk0&&pk0.ok(r.q)?1:0,sqOwed(r.q),sqAbMode===r.q.id?1:0,Math.ceil(r.q.abCd||0),r.q.abT>0?Math.ceil(r.q.abT):0,tutorial?1:0,sqPerks(r.q).join(''),Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0,r.st.map(x=>x[0]+x[1]).join(''),r.g==null?'':r.g].join(',')).join('|');
   if(sig!==sqUiSig){sqUiSig=sig;
     const card=({q,n,sel,near,cost,hp,hit,nx,st})=>{let pips='';for(let i=0;i<q.size;i++)pips+=i<n?'<i class="on"></i>':'<i></i>';
+      const ak=!tutorial&&sqAbOf(q),A=ak&&SQ_AB[ak],act=A&&q.abT>0,cd=A&&q.abCd>0&&!act; // the ability button: the bar drains while it runs and fills back as it recharges
+      const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id?' aim':''}" data-id="${q.id}" title="${A.name}: ${A.desc} Recharges in ${A.cd} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/A.cd)*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
       return `<div class="sqCard${sel?' sel':''}${n<q.size?' low':''}${hit?' hit':''}${aim?(pk0.ok(q)?' tg':' ntg'):''}" data-id="${q.id}" style="--kc:${SQ_COL[q.kind]||'#cfe9ff'}" >`+
       `<span class="st">${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>`).join('')}</span><span class="rk">${'▲'.repeat(q.rank)}</span><span class="pk">${sqPerks(q).map(id=>`<i>${SQ_PERKS[id].icon}</i>`).join('')}</span><span class="ic">${SQ_ICON[q.kind]||'●'}</span><span class="nm">${q.name}</span><span class="pips">${pips}</span>`+
-      `<span class="hp"><i style="width:${Math.round(hp*100)}%;background:${hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a'}"></i></span><span class="xp"><i style="width:${Math.round(nx*100)}%"></i></span>`+
+      `<span class="hp"><i style="width:${Math.round(hp*100)}%;background:${hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a'}"></i></span><span class="xp"><i style="width:${Math.round(nx*100)}%"></i></span>`+abBtn+
       (sqOwed(q)?`<button class="sqPk${n<q.size?' up':''}" data-id="${q.id}" title="Promoted: pick a perk for this squad">▲ PERK</button>`:'')+
       (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the heal ring round the Rig to reinforce'}">+◆${cost}</button>`:'')+`</div>`};
     // squads saved as a control group stand together under its label; the rest follow
@@ -9697,7 +9789,7 @@ function alignFolder(row,btn){
   if(row._ml!==ml){row._ml=ml;row.style.marginLeft=ml+'px'}}
 function setFolder(f){buildFolder=f;if(f&&callMenuOpen){callMenuOpen=false;callMode=null}updateBuildBar()}
 document.querySelectorAll('#buildMain .folderBtn').forEach(b=>b.addEventListener('click',()=>{setFolder(buildFolder===b.dataset.folder?null:b.dataset.folder);sfx.click()}));
-function setBuild(m){buildMode=m;mouse.wallDraw=null;if(m){pingMode=false;probeMode=false;callMode=null;lanceMode=false;heartMode=false}closeProdMenu();updateBuildBar()}
+function setBuild(m){buildMode=m;mouse.wallDraw=null;if(m){sqAbCancel();pingMode=false;probeMode=false;callMode=null;lanceMode=false;heartMode=false}closeProdMenu();updateBuildBar()}
 function updateBuildBar(){
   document.querySelectorAll('#buildBar button[data-mode]').forEach(b=>{
     b.classList.toggle('on',b.dataset.mode===buildMode);
@@ -9973,7 +10065,7 @@ function callAnchors(){const A=[S.base];S.relays.forEach(r=>{if(r.built&&r.hp>0&
 // v4: a call-down can land near the network, or anywhere you can see right now (units, probes, pings)
 function inCallRange(w){return callAnchors().some(a=>dist(a,w)<=BUILD_R)||debugNoFog||visibleNow(w)}
 function grantCall(id,n){if(!CALLDOWNS[id])return;S.calls[id]=(S.calls[id]||0)+(n||1);updateBuildBar()}
-function setCallMode(id){callMode=id;S.callStart=null;if(id){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}updateBuildBar()}
+function setCallMode(id){callMode=id;S.callStart=null;if(id){sqAbCancel();S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}updateBuildBar()}
 function tryCall(id){
   if(callMode===id){setCallMode(null);return}
   if(!((S.calls[id]||0)>0)&&S.dat<callPrice(id)){note(`${CALLDOWNS[id].name} costs ◆${callPrice(id)}`);return}
@@ -9996,7 +10088,7 @@ function fireCall(w){const id=callMode,K=CALLDOWNS[id];if(!K){setCallMode(null);
     else{const a=rnd(0,Math.PI*2),d=rnd(0.6,1.1)*c.r;S.callsIn.push({...c,x:c.x+Math.cos(a)*d,y:c.y+Math.sin(a)*d,T:c.T+0.6,echo:true})}}
   setCallMode(null);callMenuOpen=false;updateBuildBar();sfx.click()}
 function updateCalls(dt){if(!S.callsIn.length)return;S.callsIn=S.callsIn.filter(c=>{c.t+=dt;if(c.t<c.T)return true;const K=CALLDOWNS[c.id];if(K)K.land(c.x,c.y,c);return false})}
-function drawCalls(){
+function drawCalls(){sqAbDraw();
   S.callsIn.forEach(c=>{const f=Math.min(1,c.t/c.T),K=CALLDOWNS[c.id];ctx.save();ctx.strokeStyle=C.accent;ctx.lineWidth=2/cam.z;ctx.setLineDash([10/cam.z,7/cam.z]);ctx.globalAlpha=0.45+0.5*f;
     if(!c.quiet){ctx.beginPath();ctx.arc(c.x,c.y,c.r*(1.6-0.6*f),0,Math.PI*2);ctx.stroke()}ctx.setLineDash([]);ctx.globalAlpha=0.25+0.5*f;ctx.beginPath();ctx.arc(c.x,c.y,c.r,0,Math.PI*2);ctx.stroke();ctx.restore();
     if(K&&K.drawFall)K.drawFall(c,f)});
@@ -14660,7 +14752,8 @@ function update(dt){
     if(mech&&!kit){if(S.t-(t.gatShotT??-9)>0.6)t.spin=Math.max(0,(t.spin||0)-dt/GAT_SPINDOWN);t.barrel=(t.barrel||0)+dt*(2+(t.spin||0)*34)}
     const px0=t.x,py0=t.y;
     if(t.pace&&t.state==='move')speed=Math.min(speed,t.pace); // v4: a group move keeps to its slowest unit's pace
-    const factor=roughFactor(t.x,t.y);
+    const sprint=sqSprinting(t);if(sprint)speed*=SQ_SPRINT_K; // (Squads: the Sprint ability, which also ignores slowing ground)
+    const factor=sprint?1:roughFactor(t.x,t.y);
     if(t.hold&&!t.dest&&t.state!=='attack'){if(!t.post)t.post={x:t.x,y:t.y};t.x=t.post.x;t.y=t.post.y} // planted: no moving, no chasing (an order to move or attack still goes through, and it plants again after)
     else if(t.following){followMove(t,speed,dt);if(mech||brawl)t.post={x:t.x,y:t.y}}
     else if(t.state==='move'&&t.dest){
@@ -14682,14 +14775,15 @@ function update(dt){
     // fires on an enemy the player has actually revealed (visible()) — its map-spanning range
     // isn't omniscient, same restriction as the Big Guns reward card.
     // Grenadier pod: cells reload one by one; a full pod fires its burst, one missile every GREN_POD_GAP
-    if(gren){if(t.pods==null)t.pods=GREN_PODS;
-      if(!t.volley&&t.pods<GREN_PODS){t.podT=(t.podT||0)+dt*S.mods.grenFireRateMult;if(t.podT>=GREN_POD_RELOAD){t.podT=0;t.pods++;t.podGrewT=S.t}}
+    if(gren){if(t.pods==null)t.pods=GREN_PODS;const bom=sqBombAt(t); // (Squads: the Bombard ability: fast reloads, every burst on the chosen area)
+      if(!t.volley&&t.pods<GREN_PODS){t.podT=(t.podT||0)+dt*S.mods.grenFireRateMult*(bom?SQ_BOMB_RATE:1);if(t.podT>=GREN_POD_RELOAD){t.podT=0;t.pods++;t.podGrewT=S.t}}
+      if(bom&&!t.volley&&t.pods>=GREN_PODS){t.volley=true;t.volT=0;t.volTgt=null;t.volAt={x:bom.x,y:bom.y};t.volR=SQ_BOMB_R}
       if(t.volley){t.volT-=dt;if(t.volT<=0){const c=t.volTgt&&t.volTgt.hp>0&&S.enemies.includes(t.volTgt)?t.volTgt:null;
           if(t.pods>0&&(c||t.volAt)){const at=c?{x:c.x,y:c.y}:t.volAt;t.volAt=at;t.ang=Math.atan2(at.y-t.y,at.x-t.x);
-            const a=rnd(0,Math.PI*2),r=Math.sqrt(Math.random())*GREN_POD_SPREAD,cell=GREN_PODS-t.pods,back=podCellPos(t,cell);
+            const a=rnd(0,Math.PI*2),r=Math.sqrt(Math.random())*(t.volR||GREN_POD_SPREAD),cell=GREN_PODS-t.pods,back=podCellPos(t,cell);
             launchProjectile(back,{x:at.x+Math.cos(a)*r,y:at.y+Math.sin(a)*r},{speed:GREN_PROJ_SPEED*0.8,minDur:0.55,dmg:GREN_POD_DMG*S.mods.troopDmgMult,splashR:GREN_POD_SPLASH*S.mods.grenSplashMult,color:kit==='cryo'?'#8fe3ff':ROCKET_COLOR,style:'pod',kit});
             t.pods--;t.podShotT=S.t;t.volT=GREN_POD_GAP;if(sfxReady('podShot',0.05)){noiseCrack(0.09,0.06,900);tone(320,0.12,'sawtooth',0.035,0,640)}}
-          if(t.pods<=0||!(c||t.volAt)){t.volley=false;t.volTgt=null;t.volAt=null;t.podT=0}}}}
+          if(t.pods<=0||!(c||t.volAt)){t.volley=false;t.volTgt=null;t.volAt=null;t.volR=0;t.podT=0}}}}
     // Rocketeer: paint the target with the laser; when the paint holds for ROCKET_PAINT, fire the Javelin
     if(rock&&t.paintT>0){const c=t.paintTgt;
       if(!c||c.hp<=0||!(S.enemies.includes(c)||c.megaGlass)||dist(t,c)-(c.mega?c.r:0)>range*(kit==='flak'&&S.mods.relayDef==='radar'?2.5:1.25)){t.paintT=0;t.paintTgt=null;t.cd=Math.min(t.cd,0.4)}
