@@ -8087,6 +8087,7 @@ function note(s){if(menuOpen)return;voxHear(s)/*VOX*/;const el=document.getEleme
   clearTimeout(noteTimer);noteTimer=setTimeout(()=>{el.style.opacity=0;noteTimer=setTimeout(()=>{el._hd=true},260)},1600)}
 
 // ---------- terrain & pathfinding ----------
+const ROCK_MORE=2;
 function genTerrain(){
   terrain=new Uint8Array(TGX*TGY);
   function blob(type,count,rmin,rmax,prob){
@@ -8105,7 +8106,9 @@ function genTerrain(){
   }
   const T=mapType;
   blob(1,Math.round(T.mud[0]*MS*MS),T.mud[1],T.mud[2],0.85); // mud patches (count scaled to the map's area)
-  blob(2,Math.round(T.rock[0]*MS*MS),T.rock[1],T.rock[2],0.85); // rock outcrops (override mud), so picking a route through is a real puzzle
+  // rock outcrops (override mud), so picking a route through is a real puzzle. v4: twice as many as before, and more again on the
+  // bigger maps (the count used to be the same whatever the map's size, which left the Dense Field and the Core nearly bare)
+  blob(2,Math.round(T.rock[0]*MS*MS*ROCK_MORE*Math.max(1,TGX*TGY/1444)),T.rock[1],T.rock[2],0.85);
   placeRifts();
   fillDenseRift();
   // Ridges go down last: painted any earlier, the Dense Field's rift fill paints straight over
@@ -8142,10 +8145,11 @@ function paintLine(x0,y0,x1,y1,w,type,keep){
   }
 }
 function clearDisk(x,y,r){paintDisk(x,y,r,0)}
-function paintDisk(x,y,r,type){
+function paintDisk(x,y,r,type,keepRock){ // (keepRock: rock already standing there is left alone)
   const cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL),cr=Math.ceil(r/TCELL);
   for(let gy=cy-cr;gy<=cy+cr;gy++)for(let gx=cx-cr;gx<=cx+cr;gx++){
     if(gx<0||gy<0||gx>=TGX||gy>=TGY)continue;
+    if(keepRock&&terrain[gy*TGX+gx]===2)continue;
     if(Math.hypot(gx-cx,gy-cy)*TCELL<=r)terrain[gy*TGX+gx]=type;
   }
 }
@@ -8172,7 +8176,7 @@ function placeRifts(){
     paintDisk(p.x,p.y,RIFT_CORE_R*k,RIFT);
     for(let i=0;i<RIFT_LOBES;i++){
       const ang=rnd(0,Math.PI*2), off=rnd(RIFT_LOBE_OFFSET*0.3,RIFT_LOBE_OFFSET)*k;
-      paintDisk(p.x+Math.cos(ang)*off,p.y+Math.sin(ang)*off,rnd(RIFT_LOBE_MIN_R,RIFT_LOBE_MAX_R)*k,RIFT);
+      paintDisk(p.x+Math.cos(ang)*off,p.y+Math.sin(ang)*off,rnd(RIFT_LOBE_MIN_R,RIFT_LOBE_MAX_R)*k,RIFT,true); // v4: rock stands in the rift (the heart above is still cleared: the deposits sit there)
     }
   });
 }
@@ -8186,7 +8190,7 @@ function fillDenseRift(){
   if(STOP_BAND)return; // stop maps get extra rift pockets instead (see placeRifts)
   for(let gy=0;gy<TGY;gy++)for(let gx=0;gx<TGX;gx++){
     const d=epiDist(gx*TCELL+TCELL/2,gy*TCELL+TCELL/2);
-    if(d>=CORE_R&&d<=DENSE_R&&rand()<DENSE_RIFT_PROB)terrain[gy*TGX+gx]=RIFT;
+    if(d>=CORE_R&&d<=DENSE_R&&rand()<DENSE_RIFT_PROB&&terrain[gy*TGX+gx]!==2)terrain[gy*TGX+gx]=RIFT;
   }
   // A Central epicenter's Dense Field is a full ring with more ground to cross, so it gets an extra corridor.
   const n=DENSE_CORRIDORS+(mapLayout.id==='centre'?1:0);
@@ -8220,11 +8224,14 @@ function denseMaze(){
     const x=gx*TCELL+TCELL/2,y=gy*TCELL+TCELL/2;
     let c=1+6*n*n+(gx<2||gy<2||gx>=TGX-2||gy>=TGY-2?20:0);
     if(STOP_SPLIT&&splitRim(x,y))c=terrain[id]===2?40:terrain[id]===RIFT?8:0.6; // the Rim half stays as it is: corridors keep to its open ground
+    if(terrain[id]===2)c+=30; // v4: rock now stands in the rift: corridors go round it where they can
     for(const o of avoid){const d=Math.hypot(o.x-x,o.y-y);if(d<MAZE_AVOID)c+=260*(1-d/MAZE_AVOID)+80}  // v4: corridors steer well clear of nests, wrecks and beacons
     cost[id]=c;
   }
-  // everything but the crystal wall becomes rift; the rooms and corridors are opened back up
-  for(let id=0;id<N;id++)if(!B.mask[id]&&!(STOP_SPLIT&&splitRim((id%TGX)*TCELL+TCELL/2,Math.floor(id/TGX)*TCELL+TCELL/2)))terrain[id]=RIFT;
+  // everything but the crystal wall and the rock becomes rift (v4: rock used to be wiped out here, which left Dense Field maps with none);
+  // the rooms and corridors are opened back up. Nests, wrecks and beacons get clear ground round them so rock can't wall them in.
+  avoid.forEach(o=>{const cx=Math.floor(o.x/TCELL),cy=Math.floor(o.y/TCELL);for(let gy=cy-3;gy<=cy+3;gy++)for(let gx=cx-3;gx<=cx+3;gx++)if(gx>=0&&gy>=0&&gx<TGX&&gy<TGY&&!B.mask[gy*TGX+gx]&&terrain[gy*TGX+gx]===2&&Math.hypot(gx-cx,gy-cy)<=3)terrain[gy*TGX+gx]=RIFT});
+  for(let id=0;id<N;id++)if(!B.mask[id]&&terrain[id]!==2&&!(STOP_SPLIT&&splitRim((id%TGX)*TCELL+TCELL/2,Math.floor(id/TGX)*TCELL+TCELL/2)))terrain[id]=RIFT;
   const net=new Uint8Array(N);
   const room=(p,r)=>{clearDisk(p.x,p.y,r);const cx=Math.floor(p.x/TCELL),cy=Math.floor(p.y/TCELL),cr=Math.ceil(r/TCELL);
     for(let gy=cy-cr;gy<=cy+cr;gy++)for(let gx=cx-cr;gx<=cx+cr;gx++)if(gx>=0&&gy>=0&&gx<TGX&&gy<TGY&&Math.hypot(gx-cx,gy-cy)*TCELL<=r){net[gy*TGX+gx]=1;cost[gy*TGX+gx]=Math.min(cost[gy*TGX+gx],0.3)}};
