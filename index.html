@@ -712,6 +712,7 @@ const PAL=[ // rim, dense, core
 const TIER_W=[7,4,11,5,3.5,9,4,6,3,8,4,7],WALL_W=[6,9,5,10,7,12,6,9],RIFT_W=[5,8,4,10,6,7];
 function tierOf(d,maxLv,W){let lv=0,acc=0;while(lv<maxLv){acc+=W[lv%W.length];if(d<acc)break;lv++}return lv}
 const Lx=-0.62,Ly=-0.62,Lz=0.48,HS=36,TS=256,VR=82,WARP=32;
+const HPX=18,MAXUP=70,MAXDN=42; // New art: how many pixels one unit of height stands up on screen, and how far up/down anything can reach
 
 async function run(d){
   const id=d.id,W=d.W,H=d.H,TC=d.TC,GX=d.GX,GY=d.GY,K=d.kind,NP=W*H;
@@ -824,7 +825,7 @@ async function run(d){
   {const BK=new Map(),CB=40,placed=(x,y,R)=>{const bx=Math.floor(x/CB),by=Math.floor(y/CB);for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const L=BK.get((bx+i)+','+(by+j));if(L)for(const c of L)if(Math.hypot(c.x-x,c.y-y)<(c.R+R)*0.42)return true}return false};
     for(let y=0;y<H;y+=5)for(let x=0;x<W;x+=5){const xx=x+((rand()*5)|0),yy=y+((rand()*5)|0);if(xx>=W||yy>=H)continue;const i=yy*W+xx;if(mat[i]!==WALL||rand()>0.35)continue;
       const inn=Math.min(1,DT[i]/4/45),R=7+inn*14+Math.pow(rand(),1.5)*12*(0.4+inn);if(placed(xx,yy,R))continue;
-      chunk(xx,yy,R,LV[i]*5+inn*10,pal(bandAt(xx,yy)).wall);const c=items[items.length-1],key=Math.floor(xx/CB)+','+Math.floor(yy/CB);(BK.get(key)||BK.set(key,[]).get(key)).push(c);
+      chunk(xx,yy,R,LV[i]*5+inn*10,pal(bandAt(xx,yy)).wall);const c=items[items.length-1];c.wi=i;const key=Math.floor(xx/CB)+','+Math.floor(yy/CB);(BK.get(key)||BK.set(key,[]).get(key)).push(c);
       if(DT[i]<24&&rand()<0.5){const a=rand()*6.283,rr=R+rand()*14;items.push({t:2,x:xx+Math.cos(a)*rr,y:yy+Math.sin(a)*rr,L:1.5+rand()*4,a:rand()*6.283,w:0.5+rand()*1.2,col:pal(bandAt(xx,yy)).wall})}}}
   // stones: heaped at the foot of the rock, thin elsewhere
   {const n=Math.round(NP/190);for(let k=0;k<n;k++){const x=rand()*W,y=rand()*H,i=(y|0)*W+(x|0),m=mat[i];if(m!==G&&m!==MUD)continue;
@@ -832,6 +833,7 @@ async function run(d){
     if(!near&&rand()>0.3)continue;const R=near?1+rand()*3.6:0.8+rand()*1.8,tone=(near?0.8:0.65)+rand()*0.3,nn=6+(rand()*3|0),rot=rand()*6.3,P=[];
     for(let j=0;j<nn;j++){const a=rot+j/nn*6.283,rr=R*(0.72+rand()*0.4);P.push(x+Math.cos(a)*rr,y+Math.sin(a)*rr*0.85)}
     items.push({t:0,x,y,R,P,tone,col:pal(bandAt(x,y)).rock})}}
+  if(d.iso)items.forEach(c=>{if(c.wi==null)return;const up=Math.max(0,Hh[c.wi]*HPX);c.y-=up;for(let j=1;j<c.P.length;j+=2)c.P[j]-=up;c.front=1});
   items.sort((p,q)=>p.y-q.y);
   postMessage({type:'meta',id,items,lights});
   // ---- tiles, nearest the camera first
@@ -839,8 +841,8 @@ async function run(d){
   const tiles=[];for(let ty=0;ty<H;ty+=TS)for(let tx=0;tx<W;tx+=TS)tiles.push({x:tx,y:ty,w:Math.min(TS,W-tx),h:Math.min(TS,H-ty)});
   const VC2=13,vor=(x,y)=>{const cx=Math.floor(x/VC2),cy=Math.floor(y/VC2);let d1=1e9,d2=1e9;for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const px=(cx+i+hash(cx+i,cy+j))*VC2,py=(cy+j+hash(cy+j+91,cx+i-37))*VC2,dd=Math.hypot(x-px,y-py);if(dd<d1){d2=d1;d1=dd}else if(dd<d2)d2=dd}return d2-d1};
   const flat=0.35+0.85*(Lz/0.9);
-  const shadeTile=T=>{const buf=new Uint8ClampedArray(T.w*T.h*4);
-    for(let yy=0;yy<T.h;yy++)for(let xx=0;xx<T.w;xx++){const x=T.x+xx,y=T.y+yy,i=y*W+x,o=(yy*T.w+xx)*4,m=mat[i],h=Hh[i],P=PAL[bandAt(x,y)];
+  let SR=0,SG=0,SB=0;
+  const shadeAt=(x,y)=>{const i=y*W+x,m=mat[i],h=Hh[i],P=PAL[bandAt(x,y)];
       const xl=x>0?i-1:i,xr=x<W-1?i+1:i,yu=y>0?i-W:i,yd=y<H-1?i+W:i;
       const dx=(Hh[xr]-Hh[xl])*HS*0.5,dy=(Hh[yd]-Hh[yu])*HS*0.5,nl=Math.hypot(dx,dy,1),nx=-dx/nl,ny=-dy/nl,nz=1/nl;
       let lit=0.35+0.85*Math.max(0,nx*Lx+ny*Ly+nz*Lz)/0.9;
@@ -863,11 +865,29 @@ async function run(d){
         const rz=2*nz*(nx*Lx+ny*Ly+nz*Lz)-Lz,spec=Math.pow(Math.max(0,rz),60);er=220*spec*0.7;eg=240*spec*0.7;eb=255*spec*0.7;const steep=1-nz;er+=6+20*steep;eg+=14+35*steep;eb+=22+45*steep}
       if(SH[i])lit*=0.62;
       const cdk=CK[i]?1-0.55*(CK[i]/255)*(CD[i]/255):1;
-      buf[o]=(r*lit+er)*cdk;buf[o+1]=(g*lit+eg)*cdk;buf[o+2]=(b*lit+eb)*cdk;buf[o+3]=255}
+      SR=(r*lit+er)*cdk;SG=(g*lit+eg)*cdk;SB=(b*lit+eb)*cdk};
+  const shadeTile=T=>{const buf=new Uint8ClampedArray(T.w*T.h*4);
+    for(let yy=0;yy<T.h;yy++)for(let xx=0;xx<T.w;xx++){shadeAt(T.x+xx,T.y+yy);const o=(yy*T.w+xx)*4;buf[o]=SR;buf[o+1]=SG;buf[o+2]=SB;buf[o+3]=255}
     return buf};
+  // New art: the same height map, stood up. Every point is drawn as many pixels up the screen as it is high, each column from
+  // the front to the back, so rock hides what is behind it and shows its near face as a cliff. Also sends back, for every pixel,
+  // how far forward the thing shown there really stands (0 on flat ground): the game uses it to hide units behind the rock.
+  const projectTile=T=>{const buf=new Uint8ClampedArray(T.w*T.h*4),occ=new Uint8Array(T.w*T.h),yA=Math.max(0,T.y-MAXDN),yB=Math.min(H-1,T.y+T.h-1+MAXUP),bot=T.y+T.h;
+    for(let xx=0;xx<T.w;xx++){const x=T.x+xx;let yb=bot,lr=0,lg=0,lb=0;
+      for(let y=yB;y>=yA&&yb>T.y;y--){const i=y*W+x,hp=Hh[i]*HPX,top=Math.ceil(y-hp);if(top>=yb)continue;
+        const r1=yb<bot?yb:bot,r0=top>T.y?top:T.y;yb=top;if(r1<=r0)continue;
+        shadeAt(x,y);const tr=SR,tg=SG,tb=SB,m=mat[i],hf=(y+1<H?Hh[i+W]:Hh[i])*HPX,cliff=hp-hf>2.5,rock=m===ROCK||m===WALL;
+        const f=Math.max(-1,Math.min(1,((x<W-2?Hh[i+2]:Hh[i])-(x>1?Hh[i-2]:Hh[i]))*HPX/12)),fl=rock?0.66+0.2*f:0.55,band=7.3+LV[i]*3.1+Math.floor(x/90)*5.7;
+        for(let row=r0;row<r1;row++){const z=y-row,o=((row-T.y)*T.w+xx)*4;let cr=tr,cg=tg,cb=tb;
+          if(cliff&&row!==top&&z<hp-1.3){const k=fl*(rock?0.84+0.3*N.val(band,z/5.5):1)*(0.72+0.28*Math.min(1,(z-hf)/Math.max(6,(hp-hf)*0.6)));cr*=k;cg*=k;cb*=k*1.03}
+          else if(cliff&&rock&&row===top){cr*=1.2;cg*=1.2;cb*=1.22}
+          buf[o]=cr;buf[o+1]=cg;buf[o+2]=cb;buf[o+3]=255;occ[(row-T.y)*T.w+xx]=z>0?(z<255?z:255):0;lr=cr;lg=cg;lb=cb}}
+      for(let row=T.y;row<yb&&row<bot;row++){const o=((row-T.y)*T.w+xx)*4;buf[o]=lr;buf[o+1]=lg;buf[o+2]=lb;buf[o+3]=255}}
+    return {buf,occ}};
   const step=()=>{if(id!==JOB)return;if(!tiles.length){postMessage({type:'done',id});return}
     let bi=0,bd=1e18;for(let k=0;k<tiles.length;k++){const t=tiles[k],dx=t.x+t.w/2-FOCUS.x,dy=t.y+t.h/2-FOCUS.y,dd=dx*dx+dy*dy;if(dd<bd){bd=dd;bi=k}}
-    const T=tiles.splice(bi,1)[0],buf=shadeTile(T);postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:buf.buffer},[buf.buffer]);setTimeout(step,0)};
+    const T=tiles.splice(bi,1)[0];if(d.iso){const R=projectTile(T);postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:R.buf.buffer,occ:R.occ.buffer},[R.buf.buffer,R.occ.buffer])}
+    else{const buf=shadeTile(T);postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:buf.buffer},[buf.buffer])}setTimeout(step,0)};
   step();
 }
 
@@ -4231,7 +4251,8 @@ const dbgSwarmBtn=dbgButton('Swarm test: '+(swarmTest?'on':'off'),()=>setSwarmTe
 // New art (debug toggle, kept between sessions, works with Squads mode or without): units and glass
 // enemies stood up in the Rig's camera, They Are Billions style. Only how they look changes.
 const NART_KEY='datascraper_newart';let NEWART=false;try{NEWART=localStorage.getItem(NART_KEY)==='1'}catch(e){}
-function setNewArt(on){NEWART=on;try{localStorage.setItem(NART_KEY,on?'1':'0')}catch(e){}dbgArtBtn.textContent='New art: '+(on?'on':'off');msg(on?'New art on: units and enemies stand up':'New art off')}
+function setNewArt(on){NEWART=on;try{localStorage.setItem(NART_KEY,on?'1':'0')}catch(e){}dbgArtBtn.textContent='New art: '+(on?'on':'off');msg(on?'New art on: units, enemies and the rocks stand up':'New art off');
+  try{if(S&&S.crackNet&&terrainWorker)startTerrainPaint()}catch(e){}} // (the ground is repainted: stood up with New art on, flat with it off)
 const dbgArtBtn=dbgButton('New art: '+(NEWART?'on':'off'),()=>setNewArt(!NEWART));
 const dbgGodBtn=dbgButton('God mode: off',()=>setGod(!dbgGod)),dbgInvBtn=dbgButton('Invincible units: off',()=>setInvuln(!dbgInvuln));
 // v4: Give card — a searchable list of every reward card in every tier; click one to apply it right
@@ -6283,7 +6304,11 @@ function drawLancerStand(e){glUse();const k=Math.min(1,e.charge/LANCE_CHARGE),t=
   const keep=GL_ZK;GL_ZK=ZST;glSpires(glCluster(e.x,e.y+1,e.ang,{n:4,r:4,h:7,lean:0.55,w:5,seed:53,off:0.4}),{col});GL_ZK=keep;
   const f0=glPJ([e.x,e.y,7*ZST]),c0=glPJ([e.x,e.y,z]);ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle=`rgba(255,70,50,${0.35+0.5*k})`;ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(f0[0],f0[1]);ctx.lineTo(c0[0],c0[1]);ctx.stroke();ctx.restore();
   const sp=haloShards(e.x,e.y,z,e.ang||0,R,e.shards||0,e.spin||0,8.5,2.6,false,k);glassCore(e.x,e.y,z,3.8,red,e.flashT>0,0.45+0.5*k,sp,col)}
-function glUp(fn,e){GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}}
+function glUp(fn,e){GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}if(TPAINT.depth&&e)isoHide(e.x,e.y,(e.r||8)*1.7,(e.r||8)*4.5)}
+// New art: hide whatever part of something standing at (x,y) is behind rock that stands in front of it, by drawing that rock
+// back over it. TPAINT.depth says, for each pixel of the painted ground, how far forward the thing shown there really stands.
+function isoHide(x,y,hw,hh){const D=TPAINT.depth;if(!D||!NEWART)return;const yu=Math.round(y);if(yu<2||yu>=H)return;const ts=terrainCv.width/W,xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw));
+  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&D[(yu-n)*W+sx]>n+2)n++;if(n>0)ctx.drawImage(terrainCv,sx*ts,(yu-n+1)*ts,2*ts,n*ts,sx,yu-n+1,2,n)}}
 function drawMiteStand(e){const c=miteStand(e);glBlit(e.flashT>0?glTint(c,'#fff'):c,c,e.x,e.y)}
 function drawSabStand(e){const c=sabStand(e);glBlit(c,c,e.x,e.y);if(e.flashT>0){ctx.globalAlpha=0.85;glBlit(glTint(c,'#fff'),c,e.x,e.y);ctx.globalAlpha=1}}
 function drawSplinter(e){
@@ -14072,7 +14097,7 @@ function renderUnit(t,ang,sc,shadow){const S2=Math.ceil(USPR_E*2*sc),c=document.
   return c}
 function blitUnit(c,t,a){let da=t.ang-a;da=Math.atan2(Math.sin(da),Math.cos(da));ctx.save();ctx.translate(t.x,t.y);ctx.rotate(da);ctx.drawImage(c,-USPR_E,-USPR_E,USPR_E*2,USPR_E*2);ctx.restore()}
 function drawUnitBody(t){
-  if(NEWART&&NART.has(t.kind||'troop'))return drawUnitNew(t);
+  if(NEWART&&NART.has(t.kind||'troop')){drawUnitNew(t);isoHide(t.x,t.y,13,36);return}
   const sc=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),step=Math.PI*2/USPR_ANG,ai=((Math.round(t.ang/step)%USPR_ANG)+USPR_ANG)%USPR_ANG,a=ai*step,kind=t.kind||'troop';
   // the cast shadow, down-right
   const sk=kind+(kitOf(t)||'')+'@'+sc+'#'+ai;let sh=cacheGet(USHD,sk);if(!sh){sh=renderUnit(t,a,sc,true);cachePut(USHD,sk,sh,USHD_CAP)}
@@ -16419,7 +16444,7 @@ function terrainKinds(){const K=new Uint8Array(TGX*TGY),B=S.barrier;
 function startTerrainPaint(loading){
   if(!terrainWorker||!S.crackNet)return;
   loading=loading||TPAINT.loading; // (a repaint while the loading screen is up, e.g. a resumed save cutting its breach again, keeps the loading screen tracking it)
-  const id=++TPAINT.id;TPAINT.items=null;TPAINT.buckets=null;TPAINT.got=0;TPAINT.done=new Set();TPAINT.on=true;TPAINT.NTX=Math.ceil(W/TP_TS);TPAINT.todo=TPAINT.NTX*Math.ceil(H/TP_TS);
+  const id=++TPAINT.id;TPAINT.depth=NEWART?new Uint8Array(W*H):null;TPAINT.items=null;TPAINT.buckets=null;TPAINT.got=0;TPAINT.done=new Set();TPAINT.on=true;TPAINT.NTX=Math.ceil(W/TP_TS);TPAINT.todo=TPAINT.NTX*Math.ceil(H/TP_TS);
   const sites=(S.crackSites||[]).filter(Boolean).map(st=>({x:st.x,y:st.y,ang:st.knotAng||[]}));
   const shards=(S.glassShards||[]).map(sh=>({x:sh.x,y:sh.y,r:sh.r}));
   terrainWorker.postMessage({type:'focus',x:S.base.x,y:S.base.y});TPAINT.focusT=S.t+1;
@@ -16428,7 +16453,7 @@ function startTerrainPaint(loading){
   if(loading&&!menuOpen){const R=Math.max(innerWidth,innerHeight)*0.75+TP_TS,need=new Set();
     for(let ty=0;ty<Math.ceil(H/TP_TS);ty++)for(let tx=0;tx<TPAINT.NTX;tx++){const cx=Math.max(tx*TP_TS,Math.min(S.base.x,(tx+1)*TP_TS)),cy=Math.max(ty*TP_TS,Math.min(S.base.y,(ty+1)*TP_TS));if(Math.hypot(cx-S.base.x,cy-S.base.y)<R)need.add(ty*TPAINT.NTX+tx)}
     TPAINT.need=need;TPAINT.needN=need.size;TPAINT.loading=true;TPAINT.loadT0=performance.now();showLoading(true)}
-  terrainWorker.postMessage({type:'job',id,W,H,TC:TCELL,GX:TGX,GY:TGY,kind:terrainKinds(),seed:mapSeed,band:STOP_BAND&&!STOP_SPLIT?{rim:0,dense:1,core:2}[STOP_BAND]:null,
+  terrainWorker.postMessage({type:'job',id,iso:NEWART,W,H,TC:TCELL,GX:TGX,GY:TGY,kind:terrainKinds(),seed:mapSeed,band:STOP_BAND&&!STOP_SPLIT?{rim:0,dense:1,core:2}[STOP_BAND]:null,
     epi:{x:EPI.x,y:EPI.y},coreR:CORE_R,denseR:DENSE_R,net:S.crackNet,dep:S.crackDepth,cid:S.crackId,sites,shards});
 }
 function showLoading(on){TPAINT.loading=on;const el=document.getElementById('loadOverlay');el._hd=!on;if(on)document.getElementById('loadFill').style.width='0%'}
@@ -16446,8 +16471,15 @@ if(terrainWorker)terrainWorker.onmessage=e=>{const d=e.data;if(d.id!==TPAINT.id)
       st._light={x:L.x,y:L.y,size:L.size,sharp:c,blur:b,tint:{}}});
     return}
   if(d.type==='tile'){const tc=terrainCv.getContext('2d');tc.putImageData(new ImageData(new Uint8ClampedArray(d.buf),d.w,d.h),d.x,d.y);
-    if(TPAINT.buckets)drawTerrainItems(tc,d.x,d.y,d.w,d.h);
-    paintOldCables(tc,d.x,d.y,d.w,d.h);
+    if(d.occ){ // New art: stones and old cables lie on the ground, so anything standing in front of them hides them
+      const oc=new Uint8Array(d.occ),D=TPAINT.depth;if(D)for(let r=0;r<d.h;r++)D.set(oc.subarray(r*d.w,(r+1)*d.w),(d.y+r)*W+d.x);
+      const sc=TPAINT.scr||(TPAINT.scr=document.createElement('canvas')),mk=TPAINT.msk||(TPAINT.msk=document.createElement('canvas'));sc.width=mk.width=d.w;sc.height=mk.height=d.h;
+      const sx=sc.getContext('2d'),mx=mk.getContext('2d'),im=mx.createImageData(d.w,d.h);for(let k=0;k<oc.length;k++)if(oc[k]>3)im.data[k*4+3]=255;mx.putImageData(im,0,0);
+      sx.save();sx.translate(-d.x,-d.y);if(TPAINT.buckets)drawTerrainItems(sx,d.x,d.y,d.w,d.h,0);paintOldCables(sx,d.x,d.y,d.w,d.h);sx.restore();
+      sx.globalCompositeOperation='destination-out';sx.drawImage(mk,0,0);sx.globalCompositeOperation='source-over';tc.drawImage(sc,d.x,d.y);
+      if(TPAINT.buckets)drawTerrainItems(tc,d.x,d.y,d.w,d.h,1)}
+    else{if(TPAINT.buckets)drawTerrainItems(tc,d.x,d.y,d.w,d.h);
+      paintOldCables(tc,d.x,d.y,d.w,d.h)}
     TPAINT.got++;if(TPAINT.done)TPAINT.done.add(Math.floor(d.y/TP_TS)*TPAINT.NTX+Math.floor(d.x/TP_TS));
     if(TPAINT.loading&&TPAINT.need){TPAINT.need.delete(Math.floor(d.y/TP_TS)*TPAINT.NTX+Math.floor(d.x/TP_TS));const f=1-TPAINT.need.size/Math.max(1,TPAINT.needN);document.getElementById('loadFill').style.width=(f*100).toFixed(0)+'%';
       if(!TPAINT.need.size){buildTerrainBlur();showLoading(false);return}}
@@ -16481,7 +16513,8 @@ function drawGlassSplinter(c,it){const ca=Math.cos(it.a),sa=Math.sin(it.a),T=[it
 function drawStone(c,it){const R=it.R,sc=it.col,tone=it.tone;c.fillStyle='rgba(0,0,0,0.45)';chunkPath(c,it.P,R*0.5,R*0.5);c.fill();
   const g=c.createLinearGradient(it.x-R,it.y-R,it.x+R,it.y+R);g.addColorStop(0,`rgb(${sc[0]*tone*1.25|0},${sc[1]*tone*1.25|0},${sc[2]*tone*1.25|0})`);g.addColorStop(1,`rgb(${sc[0]*tone*0.5|0},${sc[1]*tone*0.5|0},${sc[2]*tone*0.5|0})`);
   c.fillStyle=g;chunkPath(c,it.P);c.fill();c.strokeStyle='rgba(8,10,12,0.6)';c.lineWidth=0.6;c.stroke()}
-function drawTerrainItems(c,x,y,w,h){const L=TPAINT.buckets[Math.floor(y/TP_TS)*TPAINT.NTX+Math.floor(x/TP_TS)];if(!L)return;
+// (pass 0: only what lies on the ground; pass 1: only what stands on the crystal wall; left out: everything)
+function drawTerrainItems(c,x,y,w,h,pass){let L=TPAINT.buckets[Math.floor(y/TP_TS)*TPAINT.NTX+Math.floor(x/TP_TS)];if(!L)return;if(pass!=null)L=L.filter(it=>!!it.front===(pass===1));
   c.save();c.beginPath();c.rect(x,y,w,h);c.clip();
   L.forEach(it=>{if(it.t===1)drawChunkShadow(c,it)});L.forEach(it=>{if(it.t===1)drawChunkBody(c,it)});
   L.forEach(it=>{if(it.t===2)drawGlassSplinter(c,it)});L.forEach(it=>{if(it.t===0)drawStone(c,it)});
