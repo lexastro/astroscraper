@@ -2635,7 +2635,7 @@ function overdrillChoice(go){const v=S.activeVein,m=v&&v.meter;if(!m||m.over!=='
   m.over='run';m.overT=0;sfx.wave();shakeScreen(5,0.4);spawnVeinWave(v,{hulks:tutorial||tutorialMap?0:HULK_OVER[v.band]||0});
   banner(`OVERDRILL — stay out of the red for ${OVER_T}s. A rupture loses everything.`,'danger')}
 function beginStrike(v){v.meter={phase:'strike',strip:buildStrip(v),p:rnd(0,1),dir:rnd(0,1)<0.5?1:-1,t:0};updateMeterUI()}
-function strikeReady(){const v=S.activeVein;return !!(v&&v.meter&&v.meter.phase==='strike'&&!S.paused&&!S.tacPause&&!S.rewardChoice&&!S.over)}
+function strikeReady(){const v=S.activeVein;return !!(v&&v.meter&&v.meter.phase==='strike'&&!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike())&&!S.paused&&!S.tacPause&&!S.rewardChoice&&!S.over)}
 function doStrike(){
   const v=S.activeVein; if(!strikeReady())return;
   const m=v.meter, hit=stripAt(m.strip,m.p);
@@ -2808,7 +2808,7 @@ function updateMeterUI(){
   {const sb=document.getElementById('sqBar'),lift=sb&&!sb.hidden&&sb.offsetHeight?Math.round(innerHeight-sb.getBoundingClientRect().top+10):0;
     if(el._lift!==lift){el._lift=lift;el.style.bottom='';if(lift&&lift>parseFloat(getComputedStyle(el).bottom))el.style.bottom=lift+'px'}}
   const m=v.meter, title=document.getElementById('dmTitle'), yieldEl=document.getElementById('dmYield'), hint=document.getElementById('dmHint');
-  document.getElementById('dmStrike')._hd=m.phase!=='strike';
+  document.getElementById('dmStrike')._hd=m.phase!=='strike'||!!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike());
   const nStab=veinStabs(v).length;
   el.classList.toggle('alarm',!!m.inRed);el.classList.toggle('drift',m.phase==='drill'&&!!m.drift&&!m.inRed);el.classList.toggle('seam',!!m.seam);el.classList.toggle('steering',m.phase!=='strike');
   document.getElementById('dmBank')._hd=document.getElementById('dmOver')._hd=m.over!=='offer';
@@ -5171,7 +5171,8 @@ const TUT_LEVELS=[
  {id:'mine',name:'First Light',topic:'Mining Resources',
   blurb:'Learn the basics of operating the Rig and mining for resources.',
   outro:`Vein banked. That's the whole job, Commander: find a vein, pin it, strike it, steer it, bank it. Everything else out here is about keeping that drill running.`,
-  noSel:true,cap:()=>tutorial.step<tutIdx('Ride it out')?0.9:1, // (the drill holds at 90% until the groove lesson is over, so the vein can't run out first)
+  noSel:true,cap:()=>tutorial.step<tutIdx('Ride it out')?0.9:1,noStrike:()=>tutorial.step<tutIdx('Strike the vein'), // (no striking before the lesson has shown you the meter)
+  // (the drill holds at 90% until the groove lesson is over, so the vein can't run out first)
   groove:()=>tutorial.step>tutIdx('More from every vein')||(tutorial.step===tutIdx('More from every vein')&&!!tutorial.grooveGo), // (no groove until the lesson has finished telling you about it)
   map:{start:[-760,40],open:[[-760,40,330],[-760,40,-150,250,4],[-150,250,640,-40,4],[640,-40,430]],rock:[[210,120,95]],mud:[[-420,190,130]],veins:[[640,-40,24,'peak']]},
   setup:()=>{tutorial.vein=S.veins[0];S.sel.base=false},
@@ -5207,10 +5208,24 @@ const TUT_LEVELS=[
     target:()=>{const v=tutVein();return {x:v.mine.x,y:v.mine.y,r:40,label:'MINING POINT'}},
     done:()=>canLockdown()===tutVein()||S.base.locked},
    {title:'Begin drilling',
-    ui:()=>S.base.locked?[tutUiEl('dmCanvas','DRILL METER',{fx:0.3,over:'drillMeter'}),tutUiEl('dmStrike','STRIKE  F',{over:'drillMeter'})]:null,
-    text:()=>S.base.locked?`A needle sweeps the strip of bands. <b>Each band is a reward grade</b> (${tutGrades()}): the band you strike on is the grade the vein pays out at, so the brighter the better. Press <kbd>F</kbd> to <b>strike</b>. <b>Keep off the red.</b>`:`Press <kbd>F</kbd> to <b>begin drilling</b>. The Rig plants its legs and the drill meter opens.`,
-    vox:"Press F to begin drilling. Then F again to strike. Stop the needle on a bright band, and keep off the red.",
-    done:()=>{const m=tutVein().meter;return S.base.locked&&!!m&&(m.phase==='zoom'||m.phase==='drill')}},
+    text:()=>`Parked. Press <kbd>F</kbd> to <b>begin drilling</b>. The Rig plants its legs and the drill panel opens.`,
+    vox:"Parked. Press F to begin drilling.",
+    done:()=>S.base.locked&&!!tutVein().meter},
+   {title:'The drill panel',
+    ui:()=>[tutUiEl('dmCanvas','DRILL METER',{fx:0.3,over:'drillMeter'}),tutUiEl('dmStabs','STABILIZERS',{fx:0.85,over:'drillMeter'})],
+    text:()=>`This is the <b>drill panel</b>. Along the top runs the <b>drill meter</b>: a needle sweeping a strip of coloured bands. Underneath are your three <b>Stabilizers</b>, each showing how well it's holding. Keep them standing: they're what lets you steer the drill.`,
+    vox:"This is the drill panel. Up top, the drill meter, with its needle sweeping the bands. Below it, your three Stabilizers. Keep them standing, they're what let you steer the drill.",
+    done:()=>true},
+   {title:'Read the bands',
+    ui:()=>tutUiEl('dmCanvas','REWARD BANDS',{fx:0.3,over:'drillMeter'}),
+    text:()=>`<b>Each band is a reward grade</b> (${tutGrades()}). When you strike, the band under the needle is the grade the vein pays out at, so <b>the brighter the better</b>. A thin sliver pays a grade higher. <b>Red ruptures the vein.</b>`,
+    vox:"Each band is a reward grade. Wherever the needle is when you strike, that's what the vein pays out. Brighter is better, and red ruptures the vein.",
+    done:()=>true},
+   {title:'Strike the vein',
+    ui:()=>tutUiEl('dmStrike','STRIKE  F',{over:'drillMeter'}),
+    text:()=>`Watch the needle. When it's over a <b>bright band</b>, press <kbd>F</kbd> to <b>strike</b>. <b>Keep off the red.</b>`,
+    vox:"Now, wait for a bright band, and press F to strike.",
+    done:()=>{const m=tutVein().meter;return !!m&&(m.phase==='zoom'||m.phase==='drill')}},
    {title:'Steer the needle',
     ui:()=>tutUiEl('dmPad','STEERING PAD'),
     text:()=>`The drill is running. Your three Stabilizers make the <b>steering pad</b> beside the meter. <b>Drag the gold weight</b> to move the needle and keep it on a good band.`,
