@@ -12688,18 +12688,24 @@ function drawPaladinWall(){
 }
 // New art: the standing Paladins' wall is a pane of hard light hung between neighbouring shields: from the ground
 // up to shield height, a little in front of each Paladin, brightest along its top edge (same pairing rules as above)
-const PALW_FWD=7, PALW_H=0.72; // how far in front of a Paladin the pane hangs (world px), and how high (share of its height)
+const PALW_FWD=7, PALW_H=0.72, PALW_LEVEL=10; // how far in front of a Paladin the pane hangs (world px), and how high (share of its height)
 function drawPaladinWallNew(){
-  const w=S.troops.filter(t=>t.kind==='brawler'&&t.wall&&!t.dest&&t.state!=='attack'&&!(t.jabT>0)&&t._pal);
+  const w=S.troops.filter(t=>t.kind==='brawler'&&t.wall&&!t.dest&&t.state!=='attack'&&!(t.jabT>0)&&t._pal&&!t.hidden);
   if(w.length<2)return;ctx.save();ctx.lineCap='round';
-  for(let i=0;i<w.length;i++)for(let j=i+1;j<w.length;j++){const a=w[i],b=w[j];if(dist(a,b)>BRAWL_WALL_GAP*1.5)continue;
-    let da=a.ang-b.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)>0.45)continue;
+  // (a pane only joins side-by-side neighbours: each Paladin links to the nearest one on its left and on its right, never
+  // one standing in front or behind, so a ragged or two-deep line draws as clean strips instead of a criss-cross mesh)
+  const ok=(a,b)=>{if(a===b||dist(a,b)>BRAWL_WALL_GAP*1.5)return false;let da=a.ang-b.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)>0.45)return false;
+    return Math.abs((b.x-a.x)*Math.cos(a.ang)+(b.y-a.y)*Math.sin(a.ang))<PALW_LEVEL}; // (level with each other: not one a step ahead of the other)
+  const side=(a,b)=>Math.sign((b.x-a.x)*-Math.sin(a.ang)+(b.y-a.y)*Math.cos(a.ang)),links=new Set(),pairs=[];
+  w.forEach(a=>[-1,1].forEach(sd=>{let best=null,bd=1e9;w.forEach(b=>{if(ok(a,b)&&side(a,b)===sd){const d=dist(a,b);if(d<bd){bd=d;best=b}}});
+    if(best){const i=w.indexOf(a),j=w.indexOf(best),k=Math.min(i,j)+','+Math.max(i,j);if(!links.has(k)){links.add(k);pairs.push([a,best])}}}));
+  pairs.forEach(([a,b],i)=>{
     const F=t=>({x:t.x+Math.cos(t.ang)*PALW_FWD,y:t.y+Math.sin(t.ang)*PALW_FWD}),p=F(a),q=F(b),hp=unitTop(a)*PALW_H,hq=unitTop(b)*PALW_H;
     const flick=(a._pal.flare>0||b._pal.flare>0)?0.5+0.5*Math.random():1,pulse=0.5+0.5*Math.sin(S.t*6+i);
     const g=ctx.createLinearGradient(0,Math.min(p.y,q.y)-Math.max(hp,hq),0,Math.max(p.y,q.y));g.addColorStop(0,'rgba(94,200,255,0.34)');g.addColorStop(1,'rgba(94,200,255,0.06)');
     ctx.globalAlpha=flick;ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.lineTo(q.x,q.y-hq);ctx.lineTo(p.x,p.y-hp);ctx.closePath();ctx.fill();
     ctx.strokeStyle=C.ally;ctx.globalAlpha=(0.55+0.3*pulse)*flick;ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(p.x,p.y-hp);ctx.lineTo(q.x,q.y-hq);ctx.stroke();
-    ctx.globalAlpha=0.25*flick;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke()}
+    ctx.globalAlpha=0.25*flick;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke()});
   ctx.restore();ctx.globalAlpha=1;
 }
 // Role colours for the ranged units' gear, so they read apart in a fight: Troopers plain blue and
@@ -15670,18 +15676,19 @@ function draw(){
     drawUnitBody(t);const ut=unitTop(t);
     if(t.hp<t.maxHp)hpbar(t.x,t.y-ut,16,t.hp/t.maxHp);
     if(sel&&t.grp!=null){ctx.fillStyle='#bfe6ff';ctx.font='bold 9px monospace';ctx.textAlign='center';ctx.fillText(t.grp,t.x,t.y-ut-6);ctx.textAlign='start'}
-    if(t.sanity<SANITY_MAX)sanityBar(t.x,t.y-10,16,t.sanity/SANITY_MAX);
+    const up=ut-14; // (a standing New art unit is taller: everything over its head moves up with its health bar)
+    if(t.sanity<SANITY_MAX)sanityBar(t.x,t.y-10-up,16,t.sanity/SANITY_MAX);
     const manIc=t.manning&&!t.dest,pipIc=holdTier(t)>0;
-    drawHoldPips(t,t.y-(sel&&t.grp!=null?26:17),manIc?7:0);
-    if(!t.tetherOk)drawCutGlyph(t.x,t.y); if(t.following)drawFollowGlyph(t.x,t.y);
+    drawHoldPips(t,t.y-up-(sel&&t.grp!=null?26:17),manIc?7:0);
+    if(!t.tetherOk)drawCutGlyph(t.x,t.y-up); if(t.following)drawFollowGlyph(t.x,t.y-up);
     if(t.state==='guard'&&t.guard){
-      drawGuardGlyph(t.x,t.y);
+      drawGuardGlyph(t.x,t.y-up);
       // selected guards show who they're watching: a dashed tether and a ring on the ward
       if(sel){const g=t.guard;ctx.strokeStyle='rgba(94,200,255,0.4)';ctx.lineWidth=1.2;ctx.setLineDash([4,5]);
         ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(g.x,g.y);ctx.stroke();
         ctx.beginPath();ctx.arc(g.x,g.y,guardRadius(g)+9,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])}
     }
-    if(manIc){const y=t.y-(t.r||7)-9,x=t.x-(pipIc?6:0);ctx.fillStyle=C.accent;ctx.globalAlpha=0.9;ctx.fillRect(x-6,y+2,12,2.5);ctx.fillRect(x-6,y-1,3,3);ctx.fillRect(x-1.5,y-1,3,3);ctx.fillRect(x+3,y-1,3,3);ctx.globalAlpha=1}
+    if(manIc){const y=t.y-up-(t.r||7)-9,x=t.x-(pipIc?6:0);ctx.fillStyle=C.accent;ctx.globalAlpha=0.9;ctx.fillRect(x-6,y+2,12,2.5);ctx.fillRect(x-6,y-1,3,3);ctx.fillRect(x-1.5,y-1,3,3);ctx.fillRect(x+3,y-1,3,3);ctx.globalAlpha=1}
     if(sel&&t.dest)drawRoute(t,'rgba(94,200,255,0.35)')});
   drawPaladinWall();
   // grenades/artillery shells in flight — a Mech pellet instead draws as a short tracer line
