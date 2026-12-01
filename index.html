@@ -11662,7 +11662,49 @@ function wallSprite(T,db,vi,ai,sc,half){const k=T+db+'|'+vi+'|'+ai+'|'+sc+'|'+Ma
   const a=-ai*Math.PI*2/WS_ANG,sx=U_SUN.x,sy=U_SUN.y;U_SUN.x=sx*Math.cos(a)-sy*Math.sin(a);U_SUN.y=sx*Math.sin(a)+sy*Math.cos(a);
   const keep=ctx;ctx=x;try{WALL_DRAW[T].draw({h:half*WALL_TYPES[T].cover,seg:half*2,d:WS_DB[db],i:vi})}finally{ctx=keep;U_SUN.x=sx;U_SUN.y=sy}
   cachePut(WSPR,k,c,WSPR_CAP);return c}
-function drawWallLines(){
+// ---- New art: walls and turrets stood up. Shadows go straight onto the ground; bodies go in wallQ, which the
+// units' back-to-front pass draws in among them (WQ_ON while it's collecting) ----
+let wallQ=[],WQ_ON=false;
+function wqPush(y,d){if(WQ_ON)wallQ.push({y,d});else d()}
+function nwStamp(b,x,y,sy,alpha){if(alpha!=null)ctx.globalAlpha=alpha;if(sy!=null&&sy<1){ctx.save();ctx.translate(x,y);ctx.scale(1,sy);ctx.drawImage(b.c,b.ox,b.oy,b.w,b.h);ctx.restore()}else ctx.drawImage(b.c,x+b.ox,y+b.oy,b.w,b.h);ctx.globalAlpha=1}
+// the fence's arcs and the shield's pane, live, between a slat's ends
+function nwSlatFx(T,x,y,ang,half,t,i,o){if(T!=='elec'&&T!=='shield')return;if(!o.powered||o.down)return;const c=Math.cos(ang),s=Math.sin(ang),A=[x-c*(half-1.8),y-s*(half-1.8)],B=[x+c*(half-1.8),y+s*(half-1.8)],pj=(u,z)=>[A[0]+(B[0]-A[0])*u,A[1]+(B[1]-A[1])*u-z*0.5];
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';ctx.globalAlpha=o.up;
+  if(T==='elec')[8,14,20].forEach((z,k)=>{const P=[];for(let q=0;q<=6;q++){const j=q&&q<6?(glHash(i*3+k,q,Math.floor(t*12))-0.5)*2.4:0;P.push(pj(q/6,z+j))}
+    [[1.6,'rgba(143,227,255,0.3)'],[0.4,'rgba(223,247,255,0.95)']].forEach(([w,col])=>{ctx.strokeStyle=col;ctx.lineWidth=w;ctx.beginPath();P.forEach((p,m)=>m?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke()})});
+  else{const Q=[pj(0,2),pj(1,2),pj(1,24),pj(0,24)],fl=o.d>0.5?(Math.sin(t*30+i*3)>-0.2?1:0.3):1,g=ctx.createLinearGradient(0,Q[0][1],0,Q[3][1]);ctx.globalAlpha=o.up*fl;
+    g.addColorStop(0,'rgba(94,200,255,0.12)');g.addColorStop(0.5,'rgba(94,200,255,0.38)');g.addColorStop(1,'rgba(94,200,255,0.12)');ctx.fillStyle=g;ctx.beginPath();Q.forEach((p,m)=>m?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fill();
+    ctx.strokeStyle='rgba(200,240,255,0.7)';ctx.lineWidth=0.5;ctx.beginPath();ctx.moveTo(...Q[0]);ctx.lineTo(...Q[1]);ctx.moveTo(...Q[2]);ctx.lineTo(...Q[3]);ctx.stroke();
+    ctx.strokeStyle='rgba(160,225,255,0.35)';ctx.lineWidth=0.3;for(let k=1;k<6;k++){const p0=pj(k/6,2),p1=pj(k/6,24);ctx.beginPath();ctx.moveTo(...p0);ctx.lineTo(...p1);ctx.stroke()}
+    if(o.hit>0){const m=pj(0.5,13);ctx.strokeStyle=`rgba(220,245,255,${o.hit})`;ctx.lineWidth=0.6;ctx.beginPath();ctx.ellipse(m[0],m[1],(1-o.hit)*7+0.5,6,0,0,Math.PI*2);ctx.stroke()}}
+  ctx.restore()}
+function drawWallLinesNew(){const W2=NART_KIT.walls,pix=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),posts=[];
+  (S.wallLines||[]).forEach(L=>{if(L.trench||L.crater)return;const T=L.type||'std',ai=((Math.round(L.ang/(Math.PI*2)*32)%32)+32)%32;
+    L.slats.forEach((sl,idx)=>{if(sl.dead||sl.up<=0||!inView(sl.x,sl.y,60))return;const vi=(sl.vi??idx)%3,db=wsDb(sl,T),half=sl.half,up=sl.up<1?0.3+0.7*sl.up:1,dim=L.powered===false?0.55:1;
+      nwStamp(W2.slat(T,ai,db,vi,half,pix,'shadow'),sl.x,sl.y,null,up*dim);
+      wqPush(sl.y,()=>{const b=W2.slat(T,ai,db,vi,half,pix,'body');nwStamp(b,sl.x,sl.y,up,dim);if(sl.flashT>0){ctx.globalAlpha=0.6;ctx.drawImage(W2.white(b),sl.x+b.ox,sl.y+b.oy,b.w,b.h);ctx.globalAlpha=1}
+        nwSlatFx(T,sl.x,sl.y,L.ang,half,S.t,idx,{powered:L.powered!==false,down:sl.downT>0,up:sl.up,d:sl.maxHp?1-sl.hp/sl.maxHp:0,hit:Math.max(0,1-(S.t-(sl.hitT??-9))/0.35)})})});
+    [[L.x0,L.y0,0],[L.x1,L.y1,1]].forEach(([x,y,i])=>{if(L.relayRing||!L.posts[i]||posts.some(q=>Math.hypot(q.x-x,q.y-y)<3)||S.turrets.some(t=>t.built&&dist(t,{x,y})<4))return;
+      posts.push({x,y,a:i?L.ang+Math.PI:L.ang,T,powered:L.powered})})});
+  posts.forEach(q=>{if(!inView(q.x,q.y,60))return;const ai=((Math.round(q.a/(Math.PI*2)*32)%32)+32)%32;nwStamp(W2.post(q.T,ai,pix,'shadow'),q.x,q.y);
+    wqPush(q.y,()=>{nwStamp(W2.post(q.T,ai,pix,'body'),q.x,q.y);if(WALL_POST[q.T]&&WALL_POST[q.T].glow&&q.powered!==false){const g=WALL_POST[q.T].glow;ctx.save();ctx.translate(0,-26);g({...q,powered:true});ctx.restore()}})});
+  if(S.zaps&&S.zaps.length){ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';
+    S.zaps.forEach(z=>{const a=1-z.t/0.18,pts=wsJag(z.x0,z.y0-10,z.x1,z.y1-10,z.seed+Math.floor(z.t*60),5,5);ctx.globalAlpha=a*0.5;ctx.strokeStyle='#8fe3ff';ctx.lineWidth=3;wsStroke(pts);ctx.globalAlpha=a;ctx.strokeStyle='#fff';ctx.lineWidth=1;wsStroke(pts)});
+    ctx.restore()}}
+// the walls meeting at a turret: their directions out from it and the wall type, or null on open ground
+function turretWalls(t){const dirs=[];let T=null;(S.wallLines||[]).forEach(L=>{if(L.relayRing||L.trench||L.crater||L.slats.every(sl=>sl.dead))return;
+    if(Math.hypot(L.x0-t.x,L.y0-t.y)<4){dirs.push(L.ang);T=T||L.type||'std'}else if(Math.hypot(L.x1-t.x,L.y1-t.y)<4){dirs.push(L.ang+Math.PI);T=T||L.type||'std'}});
+  return T?{T,dirs}:null}
+function drawTurretNew(t){const W2=NART_KIT.walls,pix=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),pod=t.kind==='podturret',tw=turretWalls(t),ai=((Math.round((t.ang||0)/(Math.PI*2)*32)%32)+32)%32;
+  const since=S.t-(t.shotT??-9),kick=pod?0:since<0.15?(since<0.05?1:0.5):0,side=t.side?1:0;
+  if(pod){const d=t._aimD??PODT_RANGE*0.6,want=1-Math.max(0,Math.min(1,(d-40)/(PODT_RANGE-40)));t._elev=(t._elev??want)+(want-(t._elev??want))*0.08}
+  const o={kind:pod?'pod':'gun',ai,kick,side,pods:pod?(t.pods??PODT_CELLS):8,elev:pod?Math.round((t._elev??0.6)*4)/4:0.6,T:tw&&tw.T,dirs:tw?tw.dirs:[]},top=W2.top(tw&&tw.T);
+  nwStamp(W2.turret(o,pix,'shadow'),t.x,t.y);
+  wqPush(t.y,()=>{const b=W2.turret(o,pix,'body');nwStamp(b,t.x,t.y,null,t.powered===false?0.7:1);if(t.flashT>0){ctx.globalAlpha=0.6;ctx.drawImage(W2.white(b),t.x+b.ox,t.y+b.oy,b.w,b.h);ctx.globalAlpha=1}
+    if(!pod&&since<0.07){const a=t.ang,lx=side?-4.6:4.6,z=(tw?top-5:0)+12.4,mx=t.x+Math.cos(a)*24-Math.sin(a)*lx,my=t.y+Math.sin(a)*24+Math.cos(a)*lx-z*0.5,k=1-since/0.07;
+      ctx.save();ctx.translate(mx,my);ctx.rotate(a);ctx.globalCompositeOperation='lighter';ctx.globalAlpha=k;ctx.fillStyle=C.accent;ctx.beginPath();ctx.moveTo(8,0);ctx.lineTo(0,-2.6);ctx.lineTo(-1,0);ctx.lineTo(0,2.6);ctx.closePath();ctx.fill();ctx.restore()}
+    const hy=t.y-(tw?top*0.5:0)-30;if(!t.powered)drawCutGlyph(t.x,hy+8);hpbar(t.x,hy,22,t.hp/t.maxHp)})}
+function drawWallLines(){if(NEWART)return drawWallLinesNew();
   const sc=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),scW=Math.min(5,Math.ceil(sc*WALL_FAT*2)/2),step=Math.PI*2/WS_ANG,posts=[]; // (the sprite is drawn finer, since it's stretched WALL_FAT across)
   (S.wallLines||[]).forEach(L=>{if(L.trench||L.crater)return;const T=L.type||'std',W=WALL_TYPES[T],D=WALL_DRAW[T],ai=((Math.round(L.ang/step)%WS_ANG)+WS_ANG)%WS_ANG;
     L.slats.forEach((sl,idx)=>{if(sl.dead||sl.up<=0)return;
@@ -14309,7 +14351,174 @@ function wreckBake(build,pix){let b;FLAT=true;const keep=ctx,ks=[SKO.x,SKO.y,SKO
   let c=document.createElement('canvas');c.width=Math.ceil((x1-x0)*pix);c.height=Math.ceil((y1-y0)*pix);const g=c.getContext('2d');g.setTransform(pix,0,0,pix,-x0*pix,-y0*pix);ctx=g;
   try{skRender(P)}finally{ctx=keep;[SKO.x,SKO.y,SKO.s]=ks;FLAT=false}c=outlineCanvas(c,pix);b={c,ox:x0,oy:y0,w:x1-x0,h:y1-y0};return b}
 return {bake(rec,kind,seed,cx,cy,ground,dust,pix){WGROUND=ground;WDUST=dust;return wreckBake(()=>wreckSolids(rec,kind,seed,cx,cy),pix)}}})();
-return {wreck:NART_WRECK.bake,
+// ---- New art: walls and turrets stood up (from concepts/walls-turrets.html). Each slat, end post and turret is a
+// model baked once per type, facing, damage and zoom, as two images: its shadow (laid on the ground under
+// everything) and its body (drawn back to front with the units). A turret on a wall corner stands on a
+// Pylon, the corner post built up in that wall's armour, and leaves its legs off ----
+const NART_WALL=(()=>{
+const TAU2=Math.PI*2,hh=(a,b,c)=>{let h=((a*131+7)*73856093)^((b*17+3)*19349663)^(c*83492791);h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return (h>>>0)/4294967296};
+const WC={hull:'#7c8084',hull2:'#62666c',dark:'#24262a',rust:'#80543a',teal:'#466e70',olive:'#60684a',slate:'#56606e',glass:'#18242e',crate:'#8a6a3e',amber:'#f2b63c',open:'#3a3530',inside:'#101113',char:'#2c2826',solar:'#22304a',boom:'#9a7a3c',cream:'#b2aa96'};
+let WGROUND=[30,30,30],WDUST=0.3;
+// a colour dusted toward the ground under it (old wrecks more so)
+function wd(col,k){const c=parseCol(col),g=WGROUND,d=(k==null?WDUST:k);return `rgb(${c[0]+(g[0]-c[0])*d|0},${c[1]+(g[1]-c[1])*d|0},${c[2]+(g[2]-c[2])*d|0})`}
+const each_=S0=>{S0.grp='each';return S0};
+// ---- primitives, in a vessel's own frame (x forward, y side, z up) ----
+function solid(F,pts){return each_({F,pts})}
+function faceSet(quads,col,c,o){return quads.map(q=>skFace(q,col,c,o))}
+function box3(cx,cy,cz,hx,hy,hz,col,o){const C=[];for(const X of[-1,1])for(const Y of[-1,1])for(const Z of[-1,1])C.push([cx+X*hx,cy+Y*hy,cz+Z*hz]);
+  const q=(i,j,k,l)=>[C[i],C[j],C[k],C[l]],c=[cx,cy,cz];return solid(faceSet([q(0,1,3,2),q(4,5,7,6),q(0,1,5,4),q(2,3,7,6),q(0,2,6,4),q(1,3,7,5)],col,c,o),C)}
+// a box from x0..x1, y0..y1, z0..z1
+const blk=(x0,x1,y0,y1,z0,z1,col,o)=>box3((x0+x1)/2,(y0+y1)/2,(z0+z1)/2,Math.abs(x1-x0)/2,Math.abs(y1-y0)/2,Math.abs(z1-z0)/2,col,o);
+// a loft through cross-sections [x, [[y,z]...]] (each the same number of points), capped at both ends
+function loft(st,col,o,caps=[true,true]){const P=st.map(([x,poly])=>poly.map(([y,z])=>[x,y,z])),n=P[0].length,all=P.flat(),c=[0,0,0];all.forEach(p=>{c[0]+=p[0]/all.length;c[1]+=p[1]/all.length;c[2]+=p[2]/all.length});
+  const F=[];for(let i=0;i<P.length-1;i++)for(let k=0;k<n;k++){const k2=(k+1)%n;F.push(skFace([P[i][k],P[i][k2],P[i+1][k2],P[i+1][k]],col,c,o))}
+  if(caps[0])F.push(skFace(P[0].slice(),col,c,o));if(caps[1])F.push(skFace(P[P.length-1].slice(),col,c,o));return solid(F,all)}
+// an extruded floor plan (x,y polygon) from z0 to z1
+function extrude(poly,z0,z1,col,o){const A=poly.map(([x,y])=>[x,y,z0]),B=poly.map(([x,y])=>[x,y,z1]),n=poly.length,all=[...A,...B],c=[0,0,(z0+z1)/2];poly.forEach(([x,y])=>{c[0]+=x/n;c[1]+=y/n});
+  const F=[skFace(A.slice(),col,c,o),skFace(B.slice(),col,c,o)];for(let k=0;k<n;k++){const k2=(k+1)%n;F.push(skFace([A[k],A[k2],B[k2],B[k]],col,c,o))}return solid(F,all)}
+const rect=(w,h,z0)=>[[-w/2,z0],[w/2,z0],[w/2,z0+h],[-w/2,z0+h]];
+const ring=(r,n,zc,ry=r,y0=0)=>Array.from({length:n},(_,i)=>{const a=i/n*TAU2+Math.PI/n;return [y0+Math.cos(a)*ry,zc+Math.sin(a)*r]});
+const ngon2=(cx,cy,r,n,rot=0)=>Array.from({length:n},(_,i)=>{const a=rot+i/n*TAU2;return [cx+Math.cos(a)*r,cy+Math.sin(a)*r]});
+// a cylinder along x from x0 to x1, radius r, centred at (y,z)
+const cylX=(x0,x1,y,z,r,col,n=8,o)=>loft([[x0,ring(r,n,z,r,y)],[x1,ring(r,n,z,r,y)]],col,o);
+// a pointed shard from b to p (crystal)
+function shard3(b,p,w,col,o){const d=[p[0]-b[0],p[1]-b[1],p[2]-b[2]],len=Math.hypot(...d)||1,u=d.map(x=>x/len);let s=[u[1],-u[0],0];const sl=Math.hypot(...s);s=sl<0.2?[0,1,0]:s.map(x=>x/sl);
+  const n=[s[1]*u[2]-s[2]*u[1],s[2]*u[0]-s[0]*u[2],s[0]*u[1]-s[1]*u[0]],m=b.map((x,i)=>x+d[i]*0.2),X=[[s,w],[n,w*0.7],[s,-w],[n,-w*0.7]].map(([v,k])=>m.map((x,i)=>x+v[i]*k)),c=m,F=[];
+  for(let i=0;i<4;i++){const j=(i+1)%4;F.push(skFace([X[i],X[j],p],col,c,o),skFace([X[j],X[i],b],col,c,o))}return solid(F,[...X,p,b])}
+// torn hull: a dark opening with a few ribs across it and a hot glint
+function torn(x0,x1,y0,y1,z,col){const P=[blk(x0,x1,y0,y1,z-0.2,z+0.6,WC.inside)];for(let x=x0+3;x<x1-1;x+=4.5)P.push(each_(skBeam([x,y0,z+0.9],[x+0.8,y1,z+0.9],0.9,wd(col||WC.hull2))));return P}
+// ---- placing: a rigid turn (roll about x, pitch about y, yaw), scale, a lift; nothing pokes below ground ----
+function placeP(P,{x,y,a=0,pitch=0,roll=0,z=0,s=1,zs=1}){const cr=Math.cos(roll),sr=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch),ca=Math.cos(a),sa=Math.sin(a),seen=new Set();
+  const rot=v=>{const y1=v[1]*cr-v[2]*sr,z1=v[1]*sr+v[2]*cr,x2=v[0]*cp+z1*sp,z2=-v[0]*sp+z1*cp;return [x2*ca-y1*sa,x2*sa+y1*ca,z2]};
+  const mv=q=>{if(seen.has(q))return;seen.add(q);const r=rot([q[0]*s,q[1]*s,q[2]*s*zs]);q[0]=x+r[0];q[1]=y+r[1];q[2]=Math.max(0,z+r[2])};
+  P.forEach(S0=>{S0.pts.forEach(mv);S0.F.forEach(f=>{f.pts.forEach(mv);const n=rot([f.n[0],f.n[1],f.n[2]/zs]),l=Math.hypot(...n)||1;f.n=n.map(v=>v/l)})});return P}
+const SLAT=18,AMB='#f2b63c',CYAN='#8fe3ff',BLUE='#3f8fc4',ORANGE='#e0883a';
+const sh3=(b,p,w,col,e)=>{const S0=shard3(b,p,w,col);return e?emit(S0,e):S0};
+// ---- one slat of each type, centred, x along the wall, +y its near face (toward the camera); d: damage 0..1 ----
+function swapYZ(P){const seen=new Set(),sw=q=>{if(seen.has(q))return;seen.add(q);const t=q[1];q[1]=q[2];q[2]=t};P.forEach(S0=>{S0.pts.forEach(sw);S0.F.forEach(f=>{f.pts.forEach(sw);f.n=[f.n[0],f.n[2],f.n[1]]})});return P}
+const SLATS={
+ std(h,d,i){const H=d>0.5?15+hh(i,1,3)*4:22,P=[blk(-h,h,-4.6,4.6,0,3.4,'#5d6a77'),blk(-h*0.98,h*0.98,-3,3,3.4,H,'#a9b6c4'),blk(-h,h,-2.4,2.4,H,H+1.2,'#c1cbd6')];
+   [-1,1].forEach(s=>P.push(blk(s*h-1,s*h+1,-3.4,3.4,3.4,H+0.6,'#6a7887')));P.push(blk(-h+2.8,h-2.8,2.9,3.3,8,H-4,'#5d6a77'));
+   [-1,1].forEach(sx=>[8,H-3].forEach(z=>P.push(blk(sx*(h-3.3)-0.6,sx*(h-3.3)+0.6,3,3.4,z-0.6,z+0.6,'#dfe6ee'))));
+   if(d>0.2)for(let k=0;k<(d>0.6?3:1);k++){const x=(hh(i,k,4)-0.5)*h*1.4;P.push(each(skBeam([x,3.4,H-1],[x+(hh(i,k,5)-0.5)*4,3.4,H-7],0.35,'#20242a')))}
+   if(d>0.5)for(let k=0;k<3;k++)P.push(blk(0,2.4,0,1.8,0,1.6,'#8a96a2'));return P},
+ heavy(h,d,i){const P=[blk(-h,h,-8.5,8.5,0,5,'#56616d'),loft([[-h,[[-7.5,5],[7.5,5],[5.5,23],[-5.5,23]]],[h,[[-7.5,5],[7.5,5],[5.5,23],[-5.5,23]]]],'#6f7c89')];
+   for(let k=-1;k<=1;k++){const x=k*h*0.55;P.push(emit(blk(x-1.4,x+1.4,6.4,7.3,12,15,'#e0a040'),0.25))}
+   if(d<0.85){const cap=[blk(-h+0.5,h-0.5,-6.2,6.2,23,25.5,'#c3ccd6')];for(let k=-1;k<=1;k++)cap.push(blk(k*(h-2.2)-0.7,k*(h-2.2)+0.7,-0.7,0.7,25.5,26.3,'#e6e6e6'));
+     P.push(...(d>0.5?placeP(cap,{x:0,y:0,roll:0.18,pitch:(hh(i,2,1)-0.5)*0.2,z:-1.5}):cap))}
+   if(d>0.35)P.push(each(skBeam([-2,7,20],[1,7,10],0.4,'#20242a')));return P},
+ elec(h,d,i,S2){const P=[blk(-S2,S2,-0.8,0.8,0,2.5,'#4d4d4d')];[8,14,20].forEach(z=>P.push(each(skBeam([-S2,0,z],[S2,0,z],0.3,'#2e343a'))));
+   [-1,1].forEach(s=>{P.push(blk(s*S2-1.8,s*S2+1.8,-1.8,1.8,0,22,'#56616d'));[8,14,20].forEach(z=>P.push(emit(blk(s*S2-1.2,s*S2+1.2,-2.4,2.4,z-0.8,z+0.8,CYAN),0.5)))});return P},
+ razor(h,d,i){const H=d>0.5?15:19,yf=z=>6.5-(z-3)*5.5/(H-3),sec=(e=0)=>[[-4-e,3],[6.5+e,3],[1+e,H],[-4-e,H]],P=[blk(-h,h,-6,8,0,3,'#4a4f56')];
+   P.push(loft([[-h*0.98,sec()],[h*0.98,sec()]],'#7e848c'),blk(-h,h,-4.6,1.6,H,H+1.2,'#9aa1a8'));
+   [-1,1].forEach(s=>P.push(loft([[s*h-0.9,sec(0.3)],[s*h+0.9,sec(0.3)]],'#5d636b')));
+   // razor blades set into the slanted face, pointing out and down at the enemy
+   [[6,4],[11,4],[Math.min(16,H-2),4]].forEach(([z,n],row)=>{for(let k=0;k<n;k++){if(d>0.3&&hh(i,k+row*7,9)<d-0.1)continue;const x=-h+1.8+(k+(row%2?0:0.5))*(h*2-3.6)/n,bend=d>0.5?(hh(i,k,11)-0.5)*3:0,y=yf(z);
+     P.push(blk(x-1.1,x+1.1,y-0.2,y+0.6,z-0.8,z+0.8,'#3c4148'),sh3([x,y+0.3,z],[x+bend,y+7.5+hh(i,k+row*5,10)*2.5,z-2.4],1.1,'#d4dade'))}});
+   if(d>0.3)P.push(each(skBeam([-2,yf(H-1)+0.1,H-1],[1,yf(H-6)+0.1,H-6],0.35,'#20242a')));return P},
+ glass(h,d,i,S2){const P=[blk(-S2,S2,-5,5,0,2.2,'#2e2240')];
+   // slabs of broken glass standing on edge along the line, each leaning a little, with jagged tops
+   for(let k=0;k<3;k++){if(hh(i,k,12)<d*0.7)continue;const cx=-S2+3+k*(S2*2-6)/2+(hh(i,k,13)-0.5)*2,w=7+hh(i,k,14)*3,H=20+hh(i,k,15)*9-d*6;
+     const top=[];for(let q=0;q<=4;q++){const u=q/4;top.push([cx-w/2+u*w,H*(0.75+hh(i,k*7+q,16)*0.25)+(q===2?3:0)])}
+     const poly=[[cx-w/2,0],[cx+w/2,0],...top.reverse()],col=['#9a66e6','#7448b8','#b48af0'][k%3];
+     const pane=swapYZ([extrude(poly,-0.9,0.9,col)])[0];P.push(...placeP([emit(pane,0.18)],{x:0,y:(hh(i,k,17)-0.5)*3,roll:(hh(i,k,18)-0.5)*0.35,a:(hh(i,k,19)-0.5)*0.25}))}
+   return P},
+ shield(h,d,i,S2){const P=[];[-1,1].forEach(s=>{P.push(blk(s*S2-1.8,s*S2+1.8,-3.2,3.2,0,24,'#999'),blk(s*S2-1.5,s*S2+1.5,-2.8,2.8,24,25.5,'#bdbdbd'));
+   [7,18].forEach(z=>P.push(emit(blk(s*S2-1,s*S2+1,3.2,3.8,z-1.2,z+1.2,BLUE),0.6)))});return P},
+};
+// ---- the end posts (+x runs into the wall) ----
+const POSTS={
+ std(){return [blk(-4.4,4.4,-4.4,4.4,0,26,'#6a7887'),blk(-3.2,3.2,-3.2,3.2,26,27.5,'#a9b6c4'),emit(blk(-1.2,1.2,-1.2,1.2,27.5,29,AMB),0.6)]},
+ heavy(){return [extrude(ngon2(0,0,8.4,8,Math.PI/8),0,27,'#6f7c89'),extrude(ngon2(0,0,6.2,8,Math.PI/8),27,29.5,'#c3ccd6'),emit(blk(-1.6,1.6,7.4,8.2,15,19,'#e0a040'),0.3)]},
+ elec(){const P=[blk(-5,5,-5,5,0,2,'#56616d')],c=[[-1,-1],[1,-1],[1,1],[-1,1]];c.forEach(([x,y],k)=>{P.push(each(skBeam([x*4.6,y*4.6,1],[x*2.4,y*2.4,30],1.1,'#3b4652')));P.push(emit(blk(x*2.4-0.9,x*2.4+0.9,y*2.4-0.9,y*2.4+0.9,30,32,CYAN),0.6));
+   const [x2,y2]=c[(k+1)%4];[8,18].forEach(z=>P.push(each(skBeam([x*(4.6-z*0.075),y*(4.6-z*0.075),z],[x2*(4.6-(z+8)*0.075),y2*(4.6-(z+8)*0.075),z+8],0.6,'#3b4652'))))});return P},
+ razor(){const P=[blk(-4.4,4.4,-4.4,4.4,0,13,'#8a8f96'),blk(-3,3,-3,3,13,14,'#6d7278')];for(let k=0;k<7;k++){const a=0.75+k/6*(Math.PI*2-1.5);P.push(sh3([Math.cos(a)*4,Math.sin(a)*4,8],[Math.cos(a)*11,Math.sin(a)*11,12+(k%2)*4],1,'#cfd6dd'))}return P},
+ glass(){const P=[extrude(ngon2(0,0,7.4,7,0.3),0,3,'#4a3a5e')];[[0,0,28,-0.2],[1.9,3,20,0.4],[2.9,-3,22,-0.5],[3.8,2,16,0.6],[5.5,-2,18,-0.3]].forEach(([a,o,L,lean],k)=>P.push(sh3([Math.cos(a)*o,Math.sin(a)*o,2],[Math.cos(a)*o+Math.cos(a+1)*L*lean,Math.sin(a)*o+Math.sin(a+1)*L*lean,L],2.6,'#8a5ad0',0.25)));return P},
+ shield(){return [extrude(ngon2(0,0,7.4,6,Math.PI/6),0,22,'#999'),extrude(ngon2(0,0,5,6,Math.PI/6),22,24,'#e6e6e6'),emit(blk(-2.4,2.4,-2.4,2.4,24,25,BLUE),0.7),blk(2.4,8.4,-1.4,1.4,8,20,'#999')]},
+};
+const SPARSE={elec:1,glass:1,shield:1}; // these fill a slat's whole length (posts at each end), the others leave gaps
+// ---- the turrets. Both stand on four splayed armour plates (their legs, left off on a wall post) ----
+const bev=(w,h,z0,b)=>[[-w/2+b,z0],[w/2-b,z0],[w/2,z0+b],[w/2,z0+h-b],[w/2-b,z0+h],[-w/2+b,z0+h],[-w/2,z0+h-b],[-w/2,z0+b]];
+function swapXY(P){const seen=new Set(),sw=q=>{if(seen.has(q))return;seen.add(q);const t=q[0];q[0]=q[1];q[1]=t};P.forEach(S0=>{S0.pts.forEach(sw);S0.F.forEach(f=>{f.pts.forEach(sw);f.n=[f.n[1],f.n[0],f.n[2]]})});return P}
+const cylY=(y0,y1,x,z,r,col,n=8)=>swapXY([cylX(y0,y1,x,z,r,col,n)])[0];
+// the legs: four sloped armour plates splayed out in an X, an amber light near each tip
+function turretLegs(col){const P=[];for(let k=0;k<4;k++){const a=Math.PI/4+k*Math.PI/2;
+    P.push(...placeP([loft([[4,bev(10,6,0,1.4)],[10,bev(8.5,3.6,0,1.1)],[14,bev(6,1.6,0,0.5)]],col),emit(blk(9.6,11.2,-0.9,0.9,3.1,3.9,AMB),0.55)],{x:0,y:0,a}))}return P}
+// Turret: a chunky bevelled armour head with a blue top plate and twin gatlings, on a low octagonal plinth
+function turretHead(kick=0,side=0){const G='#9aa0a6',P=[loft([[-9.5,bev(14,9,8,2.2)],[-3,bev(17.5,13,7.5,3.2)],[4,bev(16.5,11.5,8,3)],[10,bev(12,6.5,9,2.2)]],G),
+    blk(-7,2,-1.7,1.7,20.3,21.2,BLUE),blk(6,9,-3.6,3.6,16.4,17.2,'#2b3036'),emit(blk(-10.2,-9.4,-1.2,1.2,12,14.5,AMB),0.6)];
+  [-1,1].forEach(s=>P.push(blk(-6,3,s*8.6,s*9,10.5,17.5,BLUE),blk(-8,-1,s*7.4,s*8.7,8,9.4,'#6c7177')));
+  [-1,1].forEach(s=>{const k=kick*2.6*((s>0)===!!side?1:0.15),y=s*4.6,z=12.4;P.push(cylX(8,12-k*0.3,y,z,2.8,'#4a4e54',8));
+    for(let q=0;q<6;q++){const b=q/6*TAU2+0.3;P.push(cylX(11.5-k,23-k,y+Math.cos(b)*1.4,z+Math.sin(b)*1.4,0.52,'#80868d',5))}
+    P.push(cylX(19.6-k,20.8-k,y,z,2.2,'#4a4e54',8),cylX(22.4-k,23.2-k,y,z,2,'#3a3e44',8))});return P}
+function turretPlinth(post){return post?[extrude(ngon2(0,0,7.5,8,Math.PI/8),0,3,'#6c7177')]:[extrude(ngon2(0,0,8.6,8,Math.PI/8),0,7,'#8a8f95'),extrude(ngon2(0,0,7,8,Math.PI/8),7,8.6,'#6c7177')]}
+// Pod Turret: a yoke on a drum holding two six-tube launcher boxes angled up in a V; teal plate, orange stripes;
+// the tubes are lit while loaded and go dark as it fires
+const TEAL='#4a6264',TEAL2='#33454a',ORG='#e07a2a';
+function podBox(lit){const L0=-9,L1=14,P=[loft([[L0,bev(9.5,9.5,-4.75,1.6)],[L1,bev(9.5,9.5,-4.75,1.6)]],TEAL),blk(L0+2,L1-2,-2.4,2.4,4.75,5.2,TEAL2)];
+  [-1,1].forEach(s=>P.push(blk(L0+2,L1-1.5,s*4.75,s*5.05,-2.4,-1.4,ORG),blk(L0+3,L0+9,s*4.75,s*5,1,3.2,TEAL2)));
+  for(let r=0;r<3;r++)for(let c=0;c<2;c++){const y=(c-0.5)*4,z=(r-1)*2.9,on=lit[r*2+c];P.push(blk(L1,L1+0.6,y-1.5,y+1.5,z-1.3,z+1.3,'#1c2224'));
+    P.push(on?emit(blk(L1+0.3,L1+0.8,y-0.85,y+0.85,z-0.8,z+0.8,'#ff8a3a'),0.55):blk(L1+0.3,L1+0.7,y-0.85,y+0.85,z-0.8,z+0.8,'#0e1011'))}return P}
+function podHead(pods=8,elev=0.6){const n=Math.round(pods/8*12),P=[blk(-5,5,-4,4,7,25,TEAL),blk(5,5.3,-0.9,0.9,9,23,ORG),blk(-5.3,-5,-2.8,2.8,10,20,TEAL2),cylY(-9.6,9.6,0,24,3,TEAL2)];
+  [-1,1].forEach((s,i)=>{const lit=Array.from({length:6},(_,j)=>i*6+j>=12-n);P.push(...placeP(podBox(lit),{x:-1,y:s*9.4,z:24,pitch:-(0.6+elev*0.88)}))});return P}
+function podPlinth(post){return post?[skPrism(0,0,0,3,7,7,12,0,TEAL2)]:[skPrism(0,0,0,7,8.6,8.6,12,0,TEAL2),skPrism(0,0,7,8,7.6,7.6,12,0,'#5a7376')]}
+function turret(kind,a,o={}){const pod=kind==='pod',P=o.post?[]:turretLegs(pod?TEAL2:'#7d8288');P.push(...(pod?podPlinth(o.post):turretPlinth(o.post)));
+  const head=pod?podHead(o.pods??8,o.elev??0.6):turretHead(o.kick||0,o.side);if(o.post)placeP(head,{x:0,y:0,z:-5});P.push(...placeP(head,{x:0,y:0,a}));
+  if(o.z)placeP(P,{x:0,y:0,z:o.z});return P}
+// ---- turret stands for a wall corner: the turret brings its own, and the walls' corner post is left out ----
+const TACC={std:AMB,heavy:'#e0a040',elec:CYAN,razor:'#cfd6dd',glass:'#8a5ad0',shield:BLUE};
+const STANDS={
+ // A · Pylon: its own armoured column where the post was, with a clamp gripping the end of each wall
+ pylon:{name:'A · PYLON',text:'the corner post itself, built up into a tower in the wall’s own armour and flush with it; the turret on a ring mount on top (on the Glass Ridge it nests low in a cradle of broken glass)',top:31,
+  build(T,dirs){const rz=T==='glass'?18:29.5,ring=[skPrism(0,0,rz,rz+1.5,6.2,6.2,10,0,'#5d636b')],P=[];
+   if(T==='heavy'){P.push(blk(-9.5,9.5,-9.5,9.5,0,5,'#56616d'),extrude(ngon2(0,0,9.6,8,Math.PI/8),5,28,'#6f7c89'),extrude(ngon2(0,0,8.2,8,Math.PI/8),28,30,'#c3ccd6'));
+     for(let k=0;k<8;k++){const a=k/8*TAU2+Math.PI/8;if(dirs.some(d=>Math.abs(Math.atan2(Math.sin(a-d),Math.cos(a-d)))<0.6))continue;P.push(...placeP([emit(blk(8.6,9.2,-1.4,1.4,15,18,'#e0a040'),0.3),blk(7.4,8,-0.7,0.7,30,30.8,'#e6e6e6')],{x:0,y:0,a}))}}
+   else if(T==='elec'){P.push(blk(-6.5,6.5,-6.5,6.5,0,2.5,'#56616d'),blk(-4.6,4.6,-4.6,4.6,2.5,28,'#4a535d'));
+     [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([x,y])=>P.push(each(skBeam([x*6,y*6,1],[x*4.8,y*4.8,29],1,'#3b4652'))));
+     dirs.forEach(d=>P.push(...placeP([8,14,20].map(z=>emit(blk(4.6,5.6,-1.5,1.5,z-1,z+1,CYAN),0.55)),{x:0,y:0,a:d})));P.push(blk(-6,6,-6,6,28,29.5,'#6a7380'))}
+   else if(T==='glass'){P.push(extrude(ngon2(0,0,9,7,0.3),0,2.5,'#2e2240'),blk(-6,6,-6,6,2.5,16.5,'#3e2f52'),blk(-7,7,-7,7,16.5,18,'#4a3a5e'));
+     // a cradle of broken glass round the turret: tall shards behind it rising past its head, low ones in front at its foot
+     [[Math.PI,36,7],[-Math.PI*0.75,46,8],[-Math.PI*0.25,42,7.5],[Math.PI*0.75,22,7],[Math.PI/2,15,8],[Math.PI*0.25,18,6.5]].forEach(([a,Hb,w],m)=>{
+       if(dirs.some(d=>Math.abs(Math.atan2(Math.sin(a-d),Math.cos(a-d)))<0.3))return;const H=Hb+hh(m,1,4)*5,top=[];for(let q=0;q<=4;q++)top.push([-w/2+q/4*w,H*(0.8+hh(m,q,5)*0.2)+(q===2?3:0)]);
+       const pane=swapYZ([extrude([[-w/2,0],[w/2,0],...top.reverse()],-0.9,0.9,['#9a66e6','#7448b8','#b48af0'][m%3])])[0];
+       P.push(...placeP(placeP([emit(pane,0.2)],{x:0,y:0,a:Math.PI/2,roll:0.14}),{x:0,y:0,a}).map(S0=>{S0.front=Math.sin(a)>0.5;const seen=new Set();const mv=q=>{if(seen.has(q))return;seen.add(q);q[0]+=Math.cos(a)*8.5;q[1]+=Math.sin(a)*8.5};S0.pts.forEach(mv);S0.F.forEach(f=>f.pts.forEach(mv));return S0}))});}
+   else if(T==='razor'){P.push(blk(-8.5,8.5,-8.5,8.5,0,3,'#4a4f56'),blk(-7,7,-7,7,3,28,'#7e848c'),blk(-7.6,7.6,-7.6,7.6,28,29.5,'#9aa1a8'));
+     [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([x,y])=>P.push(blk(x*7-0.9,x*7+0.9,y*7-0.9,y*7+0.9,3,28.4,'#5d636b')));
+     for(let k=0;k<4;k++){const a=k*Math.PI/2;if(dirs.some(d=>Math.abs(Math.atan2(Math.sin(a-d),Math.cos(a-d)))<0.3))continue;
+       P.push(...placeP([8,15,22].flatMap(z=>[-1,1].flatMap(sd=>[blk(7,7.6,sd*3-1,sd*3+1,z-0.8,z+0.8,'#3c4148'),sh3([7.3,sd*3,z],[14.5,sd*3.6,z-3],1.1,'#d4dade')])),{x:0,y:0,a}))}}
+   else{P.push(blk(-6.6,6.6,-6.6,6.6,0,3.4,'#5d6a77'),blk(-5.8,5.8,-5.8,5.8,3.4,28,'#a9b6c4'),blk(-6.4,6.4,-6.4,6.4,28,29.5,'#c1cbd6'));
+     [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([x,y])=>P.push(blk(x*5.8-0.9,x*5.8+0.9,y*5.8-0.9,y*5.8+0.9,3.4,28.4,'#6a7887'),emit(blk(x*5.2-0.7,x*5.2+0.7,y*5.2-0.7,y*5.2+0.7,29.5,30.3,AMB),0.55)));
+     for(let k=0;k<4;k++){const a=k*Math.PI/2;if(dirs.some(d=>Math.abs(Math.atan2(Math.sin(a-d),Math.cos(a-d)))<0.3))continue;P.push(...placeP([blk(5.8,6.2,-3.6,3.6,8,24,'#5d6a77')],{x:0,y:0,a}))}}
+   return [...P,...ring]}},
+ // B · Gantry: four legs straddle the corner, a platform over the walls' ends
+ gantry:{name:'B · GANTRY',text:'four legs straddle the corner and a platform spans the walls’ ends; the turret rides above the line',top:27,
+  build(T,dirs){const acc=TACC[T],P=[];[[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([x,y])=>{P.push(each(skBeam([x*12,y*12,0],[x*8,y*8,25],2.2,'#7d8288')),blk(x*12-2.4,x*12+2.4,y*12-2.4,y*12+2.4,0,1.6,'#5d636b'))});
+   [[1,1,1,-1],[1,-1,-1,-1],[-1,-1,-1,1],[-1,1,1,1]].forEach(([a,b,c,d])=>P.push(each(skBeam([a*11,b*11,6],[c*9.5,d*9.5,18],0.9,'#5d636b'))));
+   P.push(blk(-11,11,-11,11,24.5,27,'#6c7177'));[[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([x,y])=>P.push(emit(blk(x*10-1,x*10+1,y*10-1,y*10+1,27,27.6,acc),0.55)));return P}},
+ // C · Bastion: a squat armoured drum the walls butt into, the turret on its roof
+ bastion:{name:'C · BASTION',text:'a squat armoured drum the walls butt into, firing slits round it, the turret on its roof',top:22,
+  build(T,dirs){const acc=TACC[T],P=[extrude(ngon2(0,0,15,8,Math.PI/8),0,4,'#4f565e'),skPrism(0,0,4,20,13.6,11.6,8,Math.PI/8,'#8a929b'),skPrism(0,0,20,22,12,12,8,Math.PI/8,'#6c7177'),emit(skPrism(0,0,8,9.2,13.2,13.1,8,Math.PI/8,acc),0.4)];
+   for(let k=0;k<8;k++){const a=k/8*TAU2;if(dirs.some(d=>Math.abs(Math.atan2(Math.sin(a-d),Math.cos(a-d)))<0.5))continue;P.push(...placeP([blk(11.2,12.6,-2.2,2.2,13,15,'#1e2226')],{x:0,y:0,a}))}return P}},
+};
+
+function bakeMode(build,pix,mode){FLAT=true;const keep=ctx,ks=[SKO.x,SKO.y,SKO.s];SKO.x=0;SKO.y=0;SKO.s=1;SKO.lean=[0,0];SKO.shk=[0,0];
+  const P=build();let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;P.forEach(S0=>{S0.grp='each';S0.pts.forEach(q=>{for(const p of [skPJ(q),skGJ(q)]){x0=Math.min(x0,p[0]);y0=Math.min(y0,p[1]);x1=Math.max(x1,p[0]);y1=Math.max(y1,p[1])}})});x0-=2;y0-=2;x1+=2;y1+=2;
+  let c=document.createElement('canvas');c.width=Math.max(1,Math.ceil((x1-x0)*pix));c.height=Math.max(1,Math.ceil((y1-y0)*pix));const g=c.getContext('2d');g.setTransform(pix,0,0,pix,-x0*pix,-y0*pix);ctx=g;
+  try{if(mode==='shadow')skRender(P.map(S0=>({pts:S0.pts,grp:S0.grp,F:[]})));else{skShadowOn=false;skRender(P)}}finally{ctx=keep;[SKO.x,SKO.y,SKO.s]=ks;FLAT=false;skShadowOn=true}
+  if(mode!=='shadow')c=outlineCanvas(c,pix);return {c,ox:x0,oy:y0,w:x1-x0,h:y1-y0}}
+const CK=new Map(),WH=new Map(),DB=[0,0.35,0.65,0.9],COVER={std:0.86,heavy:0.96,razor:0.94};
+function cached(key,build,pix,mode){key+='|'+pix+'|'+mode;let b=CK.get(key);if(b)return b;if(CK.size>1600){CK.clear();WH.clear()}b=bakeMode(build,pix,mode);CK.set(key,b);return b}
+return {
+  // one slat: type, facing (0..31), damage band (0..3), variant, half its length
+  slat(T,ai,db,vi,half,pix,mode){return cached(`s|${T}|${ai}|${db}|${vi}|${Math.round(half*4)}`,()=>placeP(SLATS[T](half*(COVER[T]||1),DB[db],vi*7+db,half),{x:0,y:0,a:ai/32*TAU2}),pix,mode)},
+  post(T,ai,pix,mode){return cached(`p|${T}|${ai}`,()=>placeP(POSTS[T](),{x:0,y:0,a:ai/32*TAU2}),pix,mode)},
+  // a turret: kind 'gun' | 'pod', facing (0..31), kick/side (gun), pods/elev (pod); T and dirs when it stands on a wall corner
+  turret(o,pix,mode){const a=o.ai/32*TAU2,dk=o.T?o.T+':'+o.dirs.map(d=>Math.round(d/TAU2*16)).join(','):'';
+    return cached(`t|${o.kind}|${o.ai}|${o.kick||0}|${o.side||0}|${o.pods??8}|${o.elev??0.6}|${dk}`,()=>o.T?[...STANDS.pylon.build(o.T,o.dirs),...turret(o.kind,a,{z:o.T==='glass'?19.5:31,post:true,kick:o.kick,side:o.side,pods:o.pods,elev:o.elev})]
+      :turret(o.kind,a,{kick:o.kick,side:o.side,pods:o.pods,elev:o.elev}),pix,mode)},
+  top:T=>T==='glass'?19.5:T?31:0,
+  white(b){let w=WH.get(b);if(w)return w;w=document.createElement('canvas');w.width=b.c.width;w.height=b.c.height;const x=w.getContext('2d');x.drawImage(b.c,0,0);x.globalCompositeOperation='source-in';x.fillStyle='#fff';x.fillRect(0,0,w.width,w.height);WH.set(b,w);return w}}})();
+return {wreck:NART_WRECK.bake,walls:NART_WALL,
   // kit 'shock' | 'lmg', rank 0..3, member 0..3 (0 leads), kneel (Line Holders set up), facing a, step f, pix, unit
   bake(kit,r,m,kneel,a,f,pix,unit){const ab=((Math.round(a/TAU*16)%16)+16)%16,fb=kneel?0:Math.floor(((f%1)+1)%1*4);if(BK.size>2400){BK.clear();WHITE.clear()}
     const tk=(kit==='shock'?KIT_TAKES.shock:kneel?KIT_TAKES.lmgK:KIT_TAKES.lmg)[r][m];
@@ -14484,12 +14693,12 @@ function podTurretStep(tu,dt){
   if(tu.pods==null)tu.pods=PODT_CELLS;
   if(!tu.volley&&tu.pods<PODT_CELLS){tu.podT=(tu.podT||0)+dt;if(tu.podT>=PODT_RELOAD){tu.podT=0;tu.pods++;tu.podGrewT=S.t}}
   if(!tu.volley){let best=null,bd=PODT_RANGE;S.enemies.forEach(e=>{const d=dist(e,tu);if(d<bd){bd=d;best=e}});
-    if(best){const want=Math.atan2(best.y-tu.y,best.x-tu.x);tu.ang+=Math.atan2(Math.sin(want-tu.ang),Math.cos(want-tu.ang))*Math.min(1,dt*8);
+    tu._aimD=best?bd:tu._aimD;if(best){const want=Math.atan2(best.y-tu.y,best.x-tu.x);tu.ang+=Math.atan2(Math.sin(want-tu.ang),Math.cos(want-tu.ang))*Math.min(1,dt*8);
       if(tu.pods>=PODT_CELLS){tu.volley=true;tu.volT=0;tu.volTgt=best;tu.volAt=null}}
     return}
   tu.volT-=dt;if(tu.volT>0)return;
   const c=tu.volTgt&&tu.volTgt.hp>0&&S.enemies.includes(tu.volTgt)?tu.volTgt:null;
-  if(tu.pods>0&&(c||tu.volAt)){const at=c?{x:c.x,y:c.y}:tu.volAt;tu.volAt=at;tu.ang=Math.atan2(at.y-tu.y,at.x-tu.x);
+  if(tu.pods>0&&(c||tu.volAt)){const at=c?{x:c.x,y:c.y}:tu.volAt;tu.volAt=at;tu._aimD=Math.hypot(at.x-tu.x,at.y-tu.y);tu.ang=Math.atan2(at.y-tu.y,at.x-tu.x);
     const a=rnd(0,Math.PI*2),r=Math.sqrt(Math.random())*PODT_SPREAD,back=podCellT(tu,PODT_CELLS-tu.pods);
     launchProjectile(back,{x:at.x+Math.cos(a)*r,y:at.y+Math.sin(a)*r},{speed:GREN_PROJ_SPEED*0.8,minDur:0.7,dmg:PODT_DMG,splashR:PODT_SPLASH,color:ROCKET_COLOR,style:'pod'});
     tu.pods--;tu.podShotT=S.t;tu.volT=PODT_GAP;if(sfxReady('podShot',0.05)){noiseCrack(0.09,0.07,800);tone(280,0.12,'sawtooth',0.04,0,600)}}
@@ -17369,7 +17578,7 @@ function draw(){
   // walls
   drawManHover();
   drawLanceScars();
-  drawWallLines();drawWallWear();drawBracedWalls();
+  wallQ=[];WQ_ON=NEWART;drawWallLines();drawWallWear();drawBracedWalls();
   drawThralls();drawMawFx();drawChoirFx();
   S.walls.forEach(w=>{
     if(!w.built){
@@ -17397,6 +17606,7 @@ function draw(){
       return;
     }
     if(!inView(t.x,t.y,40))return; // v4 (performance): off screen
+    if(NEWART)return drawTurretNew(t);
     if(t.kind==='podturret')return drawPodTurret(t);
     drawAnchoredTurret(t);
     if(!t.powered)drawCutGlyph(t.x,t.y);
@@ -17481,7 +17691,8 @@ function draw(){
    ctx.stroke();ctx.restore()}
   (S.shoves||[]).forEach(f=>{const k=f.t/0.3;ctx.save();ctx.globalAlpha=0.5*(1-k);ctx.fillStyle=BRAWL_COLOR;ctx.beginPath();ctx.moveTo(f.x,f.y);ctx.arc(f.x,f.y,BRAWL_KB_R*(0.5+0.5*k),f.a-BRAWL_KB_ARC/2,f.a+BRAWL_KB_ARC/2);ctx.closePath();ctx.fill();ctx.restore()});
   // troops (New art: back to front, since standing units overlap the ones behind them)
-  (NEWART?S.troops.slice().sort((p,q)=>p.y-q.y):S.troops).forEach(t=>{if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
+  WQ_ON=false;const WQ=NEWART?wallQ.sort((a,b)=>a.y-b.y):[];let wqi=0;const wqFlush=y=>{while(wqi<WQ.length&&WQ[wqi].y<=y)WQ[wqi++].d()}; // (New art: walls and turrets go in among the units, back to front)
+  (NEWART?S.troops.slice().sort((p,q)=>p.y-q.y):S.troops).forEach(t=>{wqFlush(t.y);if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
     drawUnitBody(t);const ut=unitTop(t);
     if(t.hp<t.maxHp)hpbar(t.x,t.y-ut,16,t.hp/t.maxHp);
     if(sel&&t.grp!=null){ctx.fillStyle='#bfe6ff';ctx.font='bold 9px monospace';ctx.textAlign='center';ctx.fillText(t.grp,t.x,t.y-ut-6);ctx.textAlign='start'}
@@ -17499,7 +17710,7 @@ function draw(){
     }
     if(manIc){const y=t.y-up-(t.r||7)-9,x=t.x-(pipIc?6:0);ctx.fillStyle=C.accent;ctx.globalAlpha=0.9;ctx.fillRect(x-6,y+2,12,2.5);ctx.fillRect(x-6,y-1,3,3);ctx.fillRect(x-1.5,y-1,3,3);ctx.fillRect(x+3,y-1,3,3);ctx.globalAlpha=1}
     if(sel&&t.dest)drawRoute(t,'rgba(94,200,255,0.35)')});
-  drawPaladinWall();
+  wqFlush(1e9);drawPaladinWall();
   // grenades/artillery shells in flight — a Mech pellet instead draws as a short tracer line
   // trailing back along its flight path, not a dot, so the shotgun spread actually reads as a
   // spray of fired rounds rather than only flashing on whatever each one happens to hit.
