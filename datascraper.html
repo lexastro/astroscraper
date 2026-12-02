@@ -9678,6 +9678,7 @@ addEventListener('keydown',e=>{
     // v4: and while the Units folder is open (U), they deploy the unit with that number
     if(buildFolder==='units'&&!e.ctrlKey&&!e.metaKey){const k=unitFoldKeys()[(n+9)%10];if(k&&!e.repeat)fabUnit(k);return}
     if(e.ctrlKey||e.metaKey)assignGroup(n);else if(!e.repeat)recallGroup(n);return}
+  if(S&&S.sqm&&e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&/^[qe]$/i.test(e.key)){e.preventDefault();if(!e.repeat)sqAbKey(e.key.toLowerCase()==='q'?0:1);return} // squad mode: Shift+Q / Shift+E, the selected squads' abilities
   if(e.key.toLowerCase()==='q')setBuild(buildMode==='wall'?null:'wall'); else if(e.key.toLowerCase()==='t')setBuild(buildMode==='turret'?null:'turret'); else if(e.key.toLowerCase()==='v')setBuild(buildMode==='relay'?null:'relay'); else if(e.key.toLowerCase()==='e')setBuild(buildMode==='stabilizer'?null:'stabilizer'); else if(e.key.toLowerCase()==='m'&&fabUnlocked('podturret'))setBuild(buildMode==='podturret'?null:'podturret');
   else if(e.key==='Escape'&&lanceMode){setLanceMode(false)}
   else if(e.key==='Escape'&&heartMode){setHeartMode(false)}
@@ -10055,6 +10056,17 @@ function sqAbUse(id){const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf(q),A=k&&SQ_AB[
   if(!sqMembers(q).length)return;
   if(A.aim){if(sqAbMode===id){sqAbCancel();return}cancelMode();sqAbMode=id;sqAbStart=null;sqUiSig='';sfx.click();note(A.ask);return}
   sqAbCancel();A.go(q);sqAbSpent(q,A)}
+// Shift+Q fires the first ability of every selected squad (slot 0); Shift+E the second (slot 1: no squad has one yet,
+// so sqAbOf2 is always null for now). Abilities that need no aim go off at once for all of them; one that's aimed
+// arms for one squad at a time (pressing again moves on to the next selected squad with it, then lets go).
+const sqAbOf2=q=>null;
+function sqAbKey(slot){if(tutorial||!S.sqs)return;const qs=S.sqs.filter(q=>sqMembers(q).some(t=>S.sel.troops.has(t.id)));if(!qs.length)return;
+  if(slot===1){if(!qs.some(sqAbOf2))note('No second ability yet');return}
+  const has=qs.filter(q=>sqAbOf(q)&&SQ_AB[sqAbOf(q)]);if(!has.length){note('No ability for this squad');return}
+  has.filter(q=>!SQ_AB[sqAbOf(q)].aim).forEach(q=>sqAbUse(q.id));
+  const aim=has.filter(q=>SQ_AB[sqAbOf(q)].aim);if(!aim.length){sqUiSig='';return}
+  const i=aim.findIndex(q=>q.id===sqAbMode),next=aim.slice(i+1).find(q=>!(q.abCd>0))||(i<0?aim[0]:null);
+  if(next)sqAbUse(next.id);else sqAbCancel();sqUiSig=''}
 function sqAbSpent(q,A){q.abCd=dbgGod?0:A.cd; // (debug mode: abilities don't recharge)
   q.abT=A.dur||0;sqUiSig=''}
 // a click on the map while a squad's ability is being aimed
@@ -10141,7 +10153,7 @@ function sqTipHtml(q){const m=sqMembers(q),n=m.length,col=SQ_COL[q.kind]||'#cfe9
   let h=`<div class="tH"><b style="color:${col}">${SQ_ICON[q.kind]||'●'} ${sqTitle(q)}</b><span class="tR">${'▲'.repeat(q.rank)} ${SQ_RANK[q.rank]}</span></div>`+
     `<div class="tB${q.rank?'':' none'}">${q.rank?buff(q.rank):'No rank bonus yet'}</div>`+
     `<div class="tX"><span class="bar"><i style="width:${pc(Math.min(1,nx))}%"></i></span><span>${top?xp+' XP · max':xp+'/'+SQ_XP[q.rank+1]+' XP'}</span></div>`+
-    sqPerks(q).map(id=>`<div class="tP"><i>${SQ_PERKS[id].icon}</i>${SQ_PERKS[id].name}${sqTipMore?': '+SQ_PERKS[id].desc:''}</div>`).join('')+(sqOwed(q)?`<div class="tP"><i>▲</i>Perk to pick: click ▲ PERK</div>`:'')+(!tutorial&&sqAbOf(q)?(A=>`<div class="tP"><i>${A.icon}</i>${A.name}${sqTipMore?': '+A.desc+' Recharges in '+A.cd+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`)(SQ_AB[sqAbOf(q)]):'');
+    sqPerks(q).map(id=>`<div class="tP"><i>${SQ_PERKS[id].icon}</i>${SQ_PERKS[id].name}${sqTipMore?': '+SQ_PERKS[id].desc:''}</div>`).join('')+(sqOwed(q)?`<div class="tP"><i>▲</i>Perk to pick: click ▲ PERK</div>`:'')+(!tutorial&&sqAbOf(q)?(A=>`<div class="tP"><i>${A.icon}</i>${A.name} <kbd>Shift+Q</kbd>${sqTipMore?': '+A.desc+' Recharges in '+A.cd+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`)(SQ_AB[sqAbOf(q)]):'');
   if(!sqTipMore)return h+`<div class="tF">⇧ more</div>`;
   const hp=m.reduce((a,t)=>a+t.hp,0),mhp=m.reduce((a,t)=>a+t.maxHp,0),st=sqStatus(m);
   return h+`<div class="tM">`+
@@ -10216,7 +10228,7 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
   if(sig!==sqUiSig){sqUiSig=sig;
     const card=({q,n,sel,near,cost,hp,hit,nx,st})=>{let pips='';for(let i=0;i<q.size;i++)pips+=i<n?'<i class="on"></i>':'<i></i>';
       const ak=!tutorial&&sqAbOf(q),A=ak&&SQ_AB[ak],act=A&&q.abT>0,cd=A&&q.abCd>0&&!act; // the ability button: the bar drains while it runs and fills back as it recharges
-      const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id?' aim':''}" data-id="${q.id}" title="${A.name}: ${A.desc} Recharges in ${A.cd} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/A.cd)*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
+      const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id?' aim':''}" data-id="${q.id}" title="${A.name} (Shift+Q): ${A.desc} Recharges in ${A.cd} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/A.cd)*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
       return `<div class="sqCard${sel?' sel':''}${n<q.size?' low':''}${hit?' hit':''}${aim?(pk0.ok(q)?' tg':' ntg'):''}" data-id="${q.id}" style="--kc:${SQ_COL[q.kind]||'#cfe9ff'}" >`+
       `<span class="st">${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>`).join('')}</span><span class="rk">${'▲'.repeat(q.rank)}</span><span class="pk">${sqPerks(q).map(id=>`<i>${SQ_PERKS[id].icon}</i>`).join('')}</span><span class="ic">${SQ_ICON[q.kind]||'●'}</span><span class="nm">${q.name}</span><span class="pips">${pips}</span>`+
       `<span class="hp"><i style="width:${Math.round(hp*100)}%;background:${hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a'}"></i></span><span class="xp"><i style="width:${Math.round(nx*100)}%"></i></span>`+abBtn+
