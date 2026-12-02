@@ -1769,8 +1769,12 @@ function lureStep(e,dt){const near=u=>dist(u,e)<LURE_R;
   e.faceT-=dt;if(e.faceT<=0){e.ang+=rnd(-0.8,0.8);e.faceT=rnd(0.6,2)}return true}
 function strandCost(units){return Math.max(15,Math.round(units.reduce((a,u)=>a+unitPrice(u.kind),0)*STRAND_FRAC/5)*5)}
 function strandLabel(units){const c={};units.forEach(u=>{const n=u.kind==='troop'?'Trooper':FABS[u.kind].name;c[n]=(c[n]||0)+1});return Object.entries(c).map(([n,k])=>`${k} ${n}${k>1?'s':''}`).join(', ')}
-function makeStrand(){
-  S.strand=null;if(tutorialMap||Math.random()>STRAND_CHANCE)return;
+// The stranded squad is rolled on a stream of its own, seeded from the map. It used to flip an unseeded coin and then
+// draw a varying number of the map's own seeded rolls, so everything built after it (the Dense maze, wrecks, glass) came
+// out differently each time the same seed was built: a resumed save got different ground under its saved glass.
+function makeStrand(){const keep=rand;rand=seededRng((Math.imul(mapSeed|0,40503)+977)>>>0);try{makeStrand0()}finally{rand=keep}}
+function makeStrand0(){
+  S.strand=null;if(tutorialMap||rand()>STRAND_CHANCE)return;
   const xmax=W*BARRIER_X-BARRIER_HALF-250,m=NEST_DENSE_EDGE*0.6;let at=null;
   for(let k=0;k<60&&!at;k++){const a=rnd(0,Math.PI*2),d=rnd(900,2100),x=S.base.x+Math.cos(a)*d,y=S.base.y+Math.sin(a)*d;
     if(x<m||y<m||x>W-m||y>H-m||frameAB(x,y).a>xmax||terrainAt(x,y)===2||glassHit(x,y,90))continue;
@@ -1779,13 +1783,13 @@ function makeStrand(){
   if(!at)return;
   const band=bandAt(at.x,at.y),[lo,hi]=STRAND_SIZE[band]||STRAND_SIZE.rim,n=Math.round(rnd(lo,hi)),tot=STRAND_KINDS.reduce((a,k)=>a+k[1],0);
   const units=[];
-  for(let i=0;i<n;i++){let r=Math.random()*tot,kind='troop';for(const [k,w] of STRAND_KINDS){if((r-=w)<=0){kind=k;break}}
-    const u=mkTroop(Date.now()+5000+i*7+Math.floor(Math.random()*1000),kind),a=i/n*Math.PI*2,rr=n>1?22:0,q=nearestPlain(at.x+Math.cos(a)*rr,at.y+Math.sin(a)*rr);
+  for(let i=0;i<n;i++){let r=rand()*tot,kind='troop';for(const [k,w] of STRAND_KINDS){if((r-=w)<=0){kind=k;break}}
+    const u=mkTroop(Date.now()+5000+i*7+Math.floor(rand()*1000),kind),a=i/n*Math.PI*2,rr=n>1?22:0,q=nearestPlain(at.x+Math.cos(a)*rr,at.y+Math.sin(a)*rr);
     u.x=q.x;u.y=q.y;u.ang=a;u.hp=Math.round(u.maxHp*rnd(0.4,0.75));u.aimV=0.8;units.push(u)}
-  S.strand={x:at.x,y:at.y,units,cost:strandCost(units),seen:false,done:false,pingT:40,pingFlash:-99,fuzz:{x:rnd(-200,200),y:rnd(-200,200)},gid:Math.floor(Math.random()*1e9)};
-  {const g=S.strand,r=Math.random();
+  S.strand={x:at.x,y:at.y,units,cost:strandCost(units),seen:false,done:false,pingT:40,pingFlash:-99,fuzz:{x:rnd(-200,200),y:rnd(-200,200)},gid:Math.floor(rand()*1e9)};
+  {const g=S.strand,r=rand();
     if(r<STRAND_TURNED_P){g.variant='turned';g.cache=Math.max(40,Math.round(g.cost/STRAND_FRAC*STRAND_CACHE/5)*5);
-      const extra=mkTroop(Date.now()+9000,STRAND_KINDS[Math.floor(Math.random()*3)][0]),a=rnd(0,Math.PI*2),q=nearestPlain(at.x+Math.cos(a)*30,at.y+Math.sin(a)*30);extra.x=q.x;extra.y=q.y;
+      const extra=mkTroop(Date.now()+9000,STRAND_KINDS[Math.floor(rand()*3)][0]),a=rnd(0,Math.PI*2),q=nearestPlain(at.x+Math.cos(a)*30,at.y+Math.sin(a)*30);extra.x=q.x;extra.y=q.y;
       units.concat([extra]).forEach(u=>strandCorrupt(u,g,true));g.units=[];g.cost=0}
 }
   const g=Math.round(rnd(STRAND_GUARDS[0],STRAND_GUARDS[1])*(S.strand.variant==='turned'?0.5:1));
@@ -3848,7 +3852,7 @@ function liveSave(){if(!RUN||tutorialMap||!S||S.over||S.rewardChoice||(S.landing
   try{const top={};for(const k of Object.keys(S)){if(k[0]==='_'||SNAP_SKIP.has(k))continue;top[k]=S[k]}
     let fog=null;try{fog=fogC.toDataURL()}catch(e){}
     const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm},carry:RUN.stopCarry||null,
-      live:{mapSeed,spawn:S._spawn,entry:ENTRY_EDGE,exitDir:EXIT_DIR,cam:{x:cam.x,y:cam.y,z:cam.z},fog,snap:snapEncode(top)}};
+      live:{mapSeed,spawn:S._spawn,entry:ENTRY_EDGE,exitDir:EXIT_DIR,cam:{x:cam.x,y:cam.y,z:cam.z},fog,terrain:b64enc(terrain),tg:[TGX,TGY],snap:snapEncode(top)}};
     localStorage.setItem(RUN_SAVE_KEY,JSON.stringify(d));liveSaveAt=performance.now()}catch(e){console.warn('live save failed',e)}}
 function liveSaveTick(){if(performance.now()-liveSaveAt>LIVE_SAVE_T*1000)liveSave()}
 addEventListener('pagehide',liveSave);addEventListener('beforeunload',liveSave);
@@ -3864,9 +3868,14 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   mapSeed=L.mapSeed;reset();reset(L.spawn);S._spawn=L.spawn;
   const freshB=S.barrier,freshG=S.glassShards;for(const k in top)S[k]=top[k];
   // the glass shards are the saved ones: index them afresh (and repaint the ground under them) rather than keep the rebuilt map's
-  const reGlass=S.glassShards!==freshG&&!!S.glassShards&&S.glassShards.length>0;if(reGlass){S.glass=null;indexGlass();[S.base,...S.troops,...S.enemies].forEach(u=>{if(u){u._pg=null;u._path=null;u._blocked=false}})}
+  // the ground is the saved ground when the save has it (the rebuilt map only matches while map building hasn't changed
+  // since the save was made). A save from before that: glass that has ended up on open ground or rock in the rebuilt
+  // map is dropped, so it can't seal a corridor.
+  let tOk=false;if(L.terrain&&L.tg&&L.tg[0]===TGX&&L.tg[1]===TGY){try{const u=b64dec(L.terrain);if(u.length===terrain.length){terrain.set(u);tOk=true}}catch(e){}}
+  if(!tOk&&S.glassShards&&S.glassShards!==freshG&&S.glassShards.length){const n0=S.glassShards.length;S.glassShards=S.glassShards.filter(g=>terrainAt(g.x,g.y)===RIFT);if(S.glassShards.length<n0)console.info('resume: dropped',n0-S.glassShards.length,'glass shards off the rift')}
+  const reGlass=tOk||(S.glassShards!==freshG&&!!S.glassShards&&S.glassShards.length>0);if(reGlass){S.glass=null;indexGlass();[S.base,...S.troops,...S.enemies].forEach(u=>{if(u){u._pg=null;u._path=null;u._blocked=false}})}
   // the map came back from its seed with the barrier whole: if it had been breached, cut the gap again
-  if(S.barrier&&S.barrier.open&&freshB&&freshB.mask)carveBreach(S.barrier,freshB.mask);
+  if(!tOk&&S.barrier&&S.barrier.open&&freshB&&freshB.mask)carveBreach(S.barrier,freshB.mask);
   else if(reGlass){if(terrainWorker)startTerrainPaint();else{const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
   // nothing of yours should come back inside rock or a barrier
   {const inBar=u=>{const cx=Math.floor(u.x/TCELL),cy=Math.floor(u.y/TCELL);if(cx<0||cy<0||cx>=TGX||cy>=TGY)return false;const id=cy*TGX+cx;return terrain[id]===2/*rock*/||(!!S.barrier&&!!S.barrier.mask&&!!S.barrier.mask[id])};
