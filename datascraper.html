@@ -7495,7 +7495,7 @@ function phalanxEscort(e,tgt,dt){const p=e.phx;if(!p)return false;if(!(e.phxT>S.
   const fx=Math.cos(p.ang),fy=Math.sin(p.ang),sx=p.x-fx*e.phxB-fy*e.phxL,sy=p.y-fy*e.phxB+fx*e.phxL,d=Math.hypot(sx-e.x,sy-e.y);
   e._sT=null;e.ang=p.ang;if(d<1.5)return true;
   const sp=Math.min(d,e.speed*(d>40?1.25:0.9)*dt),nx=e.x+(sx-e.x)/d*sp,ny=e.y+(sy-e.y)/d*sp;
-  if(!hordeBlocked(nx,ny)||hordeBlocked(e.x,e.y)){e.x=nx;e.y=ny}else if(!hordeBlocked(nx,e.y))e.x=nx;else if(!hordeBlocked(e.x,ny))e.y=ny;
+  if(!hordeBlocked(nx,ny)){e.x=nx;e.y=ny}else if(!hordeBlocked(nx,e.y))e.x=nx;else if(!hordeBlocked(e.x,ny))e.y=ny;
   return true}
 function phalanxGuard(e,src){if(S._phxT!==S.t){S._phxT=S.t;S._phx=S.enemies.filter(p=>p.kind==='phalanx'&&p.hp>0&&p.open<0.5)}
   const L=S._phx;if(!L.length)return 1;
@@ -12886,8 +12886,9 @@ function sepPair(a,b){const dx=b.x-a.x,dy=b.y-a.y,m=a.r+b.r,lim=m+JAM_GAP,d2=dx*
     if(an&&bn)return;
     const p=(m-d)/2*(an||bn?2:1);
     const anx=an?a.x:a.x-fx*p,any=an?a.y:a.y-fy*p,bnx=bn?b.x:b.x+fx*p,bny=bn?b.y:b.y+fy*p;
-    if(!an&&!wallAt(anx,any,true)&&!wallAt((a.x+anx)/2,(a.y+any)/2,true)){a.x=anx;a.y=any}
-    if(!bn&&!wallAt(bnx,bny,true)&&!wallAt((b.x+bnx)/2,(b.y+bny)/2,true)){b.x=bnx;b.y=bny}}}
+    // (v4: nor into solid rock: the crowd used to squeeze swarmers into a mountain, and once inside they walked on through it)
+    if(!an&&!wallAt(anx,any,true)&&!wallAt((a.x+anx)/2,(a.y+any)/2,true)&&(terrainAt(anx,any)!==2||terrainAt(a.x,a.y)===2)){a.x=anx;a.y=any}
+    if(!bn&&!wallAt(bnx,bny,true)&&!wallAt((b.x+bnx)/2,(b.y+bny)/2,true)&&(terrainAt(bnx,bny)!==2||terrainAt(b.x,b.y)===2)){b.x=bnx;b.y=bny}}}
 function enemySepPass(){const es=S.enemies,C=SEP_CELL,g=new Map(),big=[];let rs=0;
   for(let i=0;i<es.length;i++){const e=es[i];e._si=i;if(e.fly||e.noSep)continue;if(e.r>SEP_BIG_R){big.push(e);continue}if(e.r>rs)rs=e.r;
     const k=gKey(Math.floor(e.x/C),Math.floor(e.y/C));let c=g.get(k);if(!c)g.set(k,c=[]);c.push(e)}
@@ -12905,6 +12906,10 @@ function enemiesNear(x,y,Rr,fn){if(!EG||Rr>1500){S.enemies.forEach(fn);return}
 function jamPass(a,b){const da=jamDepth(a);if(da<JAM_DEPTH){const nd=da+1;if(!(b.qJamT===S.t&&b.qD<=nd)){b.qJamT=S.t;b.qD=nd;b.qU=onUnitJam(a)}}
   if(onUnitJam(a)&&da>=JAM_DEPTH&&da<99&&!jammed(b)){b.flowT=S.t;b.flowFrom=a.flowFrom&&a.qD>=JAM_DEPTH?a.flowFrom:(a.target||b.flowFrom)}}
 function hordeStep(e,tgt,dt){
+  // (v4: inside solid rock or glass? make for the nearest open ground rather than walking on through it)
+  const inB=hordeBlocked(e.x,e.y);
+  if(inB){if(!e._out||S.t>e._outT){e._out=nearestPlain(e.x,e.y);e._outT=S.t+1.5}
+    const o=e._out,d=Math.hypot(o.x-e.x,o.y-e.y);if(d>0.5){const sp=Math.min(d,e.speed*dt);e.ang=Math.atan2(o.y-e.y,o.x-e.x);e.x+=(o.x-e.x)/d*sp;e.y+=(o.y-e.y)/d*sp;return}}
   if(e.phx&&phalanxEscort(e,tgt,dt))return;
   const B=S.base,db=dist(e,B);
   // v4 (performance): one that's been stuck against rock — not HORDE_STUCK_GAIN closer to what it's after in
@@ -12924,8 +12929,8 @@ function hordeStep(e,tgt,dt){
   const w=wallAt(e.x+ux*(e.r+6),e.y+uy*(e.r+6),true);
   if(w){e.jamT=e.wjT=S.t;if(e.cd<=0){damageWall(w,e.dmg*1.5);spark(w.x,w.y,C.enemy,1);e.cd=0.8;wallTouch(w,e)}return}
   e.ang=Math.atan2(uy,ux);const sp=e.speed*enemyPace(e)*jamSlow(e)*dt,nx=e.x+ux*sp,ny=e.y+uy*sp;
-  // (one already inside blocked ground — solid glass — walks out rather than freezing there)
-  if(!hordeBlocked(nx,ny)||hordeBlocked(e.x,e.y)){e.x=nx;e.y=ny}else if(!hordeBlocked(nx,e.y))e.x=nx;else if(!hordeBlocked(e.x,ny))e.y=ny;
+  // (one in blocked ground with no open ground found nearby still walks on, rather than freezing there)
+  if(!hordeBlocked(nx,ny)||inB){e.x=nx;e.y=ny}else if(!hordeBlocked(nx,e.y))e.x=nx;else if(!hordeBlocked(e.x,ny))e.y=ny;
   e.ang=Math.atan2(uy,ux);
 }
 // v4: a wave moves as a pack instead of trickling in. It musters first: everything that spawned
