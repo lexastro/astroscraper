@@ -1579,7 +1579,8 @@ const WALL_HP=220;
 // A new line's ends snap to an existing line's end within WALL_SNAP. Only enemies are stopped by
 // walls; your own units pass through them.
 // Man the walls: right-click a wall with units selected and they line up along it on the Rig's
-// side in a single rank, MAN_OFFSET behind it, facing out, up to manCap(wall) of them. Once in place, a unit
+// side in a single rank, MAN_OFFSET behind it, facing out, up to manCap(wall) of them (right-drag along the wall to
+// choose where; Squads: whole squads, in ranks: see manPlan). Once in place, a unit
 // manning a wall that's still standing takes MAN_DMG_RED less damage.
 const MAN_RANGE_BONUS=0.15; // ranged units manning a standing wall shoot 15% further
 const MAN_OFFSET=22, MAN_DMG_RED=0.25, MAN_PICK_R=16, MAN_GAP=27.5, MAN_END_PAD=34; // one rank only: a wall holds as many as fit MAN_GAP apart, keeping MAN_END_PAD clear at each end // (close enough that a Paladin at the wall reaches what's chewing on it)
@@ -1623,7 +1624,7 @@ const MAN_AT_R=34;
 function wallManned(L){if(!L)return 0;if(L._mT===S.t)return L._mOn;L._mT=S.t;
   const ring=L.relayRing&&L.relay?L.relay:null;let n=0;
   S.troops.forEach(t=>{const M=t.manning;if(!M||t.hp<=0)return;if(M!==L&&!(ring&&M.relayRing&&M.relay===ring))return;
-    if(pointSegDist(t,{x:M.x0,y:M.y0},{x:M.x1,y:M.y1})<MAN_AT_R)n++});
+    if(pointSegDist(t,{x:M.x0,y:M.y0},{x:M.x1,y:M.y1})<MAN_AT_R+(S.sqm?3*MAN_ROW:0))n++}); // (Squads: the ranks behind the front one count too)
   const cap=ring?(ring.manCap||RING_MAN_CAP):manCap(L);
   return L._mOn=Math.min(1,n/Math.max(1,cap))}
 // what a hit on this wall is divided by: 1 unmanned, the full card bonus with every place filled
@@ -4945,7 +4946,7 @@ const COMBAT=[
      for(let i=0;i<9;i++){const f=(t*0.32+i/9)%1,a=i*0.8,x=caLerp(206,126,f),y=66+Math.sin(a)*42*(1-f);if(f<0.9)htFoe(o,'w'+i,{kind:'swarm',r:3,horde:true,seed:i*7},drawSwarm,x,y);else caGlow(124,66+Math.sin(a)*4,6,'#ffd0c8',(1-f)*8)}
      htKey('X',16,16,(t*0.5)%1<0.1)})},
   {title:'Man the walls',
-   text:'Select units and <b>right-click a wall</b>: they line up behind it, facing out. Units manning a standing wall take <b>25% less damage</b>, gunners shoot <b>15% further</b>, and they back each other up like held units. Draw walls across the way waves come, then man them.',
+   text:'Select units and <b>right-click a wall</b>: they line up behind it, facing out. <b>Right-drag along the wall</b> to choose where on it they stand. Units manning a standing wall take <b>25% less damage</b>, gunners shoot <b>15% further</b>, and they back each other up like held units. Draw walls across the way waves come, then man them.',
    art:htLive(function(t,o){htWall(o,'w',140,14,140,108);const f=htEase(((t*0.28)%1)/0.4);
      [26,48,70,92].forEach((y,i)=>{const done=f>=1,fp=(t*1.8+i*0.25)%1;htUnit(o,'t'+i,'troop',caLerp(44+i*8,126,f),caLerp(62,y,f),0,{shotT:done&&fp<0.1?t:-9});if(done)htShot(132,y,210,y,fp)});
      if(f>=1){caTxt('−25% damage',62,14,'#9ad36a',7);caTxt('+15% range',62,114,'#9ad36a',7)}
@@ -9671,7 +9672,7 @@ cv.addEventListener('pointerdown',e=>{
   }
 });
 // v4: a formation drag can't get stuck following the cursor: losing the pointer (alt-tab, a cancelled touch) drops it
-cv.addEventListener('pointercancel',()=>{mouse.form=null});cv.addEventListener('lostpointercapture',()=>{if(mouse.form&&!mouse.form.touch){const f=mouse.form;mouse.form=null;if(f.moved)orderFormation(f)}});
+cv.addEventListener('pointercancel',()=>{mouse.form=null});cv.addEventListener('lostpointercapture',()=>{if(mouse.form&&!mouse.form.touch){const f=mouse.form;mouse.form=null;if(f.moved)formOrder(f)}});
 cv.addEventListener('pointermove',e=>{
   const w=toWorld(e.clientX,e.clientY);mouse.wx=w.x;mouse.wy=w.y;
   // click-and-drag wall building: each new grid cell the pointer crosses while held down gets its
@@ -9704,7 +9705,7 @@ cv.addEventListener('pointerup',e=>{
     // a click (no drag) on a wall end or Turret starts the wall there: it follows the cursor until the next click
     if(!d.sticky&&d.s0&&Math.hypot(d.x1-d.x0,d.y1-d.y0)<WALL_MIN_LEN){d.sticky=true}else finishWallDraw();
     if(e.pointerType==='touch')touchPts.delete(e.pointerId);return}
-  if(mouse.form){const f=mouse.form;mouse.form=null;if(e.pointerType==='touch')touchPts.delete(e.pointerId);if(f.moved)orderFormation(f);else rightClick({x:f.x0,y:f.y0},f.queue);return}
+  if(mouse.form){const f=mouse.form;mouse.form=null;if(e.pointerType==='touch')touchPts.delete(e.pointerId);if(f.moved)formOrder(f);else rightClick({x:f.x0,y:f.y0},f.queue);return}
   if(mouse.wallDragging){
     mouse.wallDragging=false;
     if(e.pointerType==='touch'){
@@ -11180,28 +11181,58 @@ function manRing(r,units){
   note(left>0?`${join.length} in the ring · ${left} still selected`:`${n} in cover round the ${r.crater?'crater':'relay'}`);
   sfx.click();
 }
-function manWall(L,units){
-  if(L.trench)return;
-  if(L.relayRing&&L.relay)return manRing(L.relay,units);
+// Where everyone stands on a wall (manPlan). The front rank is MAN_OFFSET behind the wall on the Rig's side.
+// A plain right-click spreads everyone on the wall evenly along all of it. A right-drag that starts on the wall
+// (drag) places just the selected units along the dragged stretch, starting where the drag began: a short drag
+// packs them MAN_GAP apart from there toward where it points, a long one spreads them over it.
+// Squads: a wall holds squads, not units (manCapG: one for every two front places), each squad on its own stretch
+// of the wall. Members that don't fit its front places stand in ranks behind, MAN_ROW apart, each rank in the gaps
+// of the one in front like bricks. They all count as manning the wall.
+const MAN_ROW=20;
+function manGroups(us){if(!S.sqm)return us.map(t=>[t]);const m=new Map();us.forEach(t=>{const k=t.sq!=null?'s'+t.sq:'u'+t.id;if(!m.has(k))m.set(k,[]);m.get(k).push(t)});return [...m.values()]}
+const manCapG=L=>S.sqm?Math.max(1,Math.floor(manCap(L)/2)):manCap(L);
+const manDragLine=f=>{if(f._wl===undefined){const L=wallLineAt({x:f.x0,y:f.y0});f._wl=L&&!L.trench&&!(L.relayRing&&L.relay)?L:null}return f._wl};
+function manPlan(L,units,drag){
   const mx=(L.x0+L.x1)/2,my=(L.y0+L.y1)/2;let nx=-L.uy,ny=L.ux;
   // n: toward the Rig's side, or for a ring of walls (a Bulwark Drop, the Siege Ring) toward the ring's inside, wherever the Rig is
   const ref=L.ringC||S.base;if((ref.x-mx)*nx+(ref.y-my)*ny<0){nx=-nx;ny=-ny}
-  const face=Math.atan2(-ny,-nx),cap=manCap(L);
-  const keep=manners(L).filter(t=>!units.includes(t)),room=Math.max(0,cap-keep.length);
-  const mid={x:mx,y:my},join=units.slice().sort((a,b)=>dist(a,mid)-dist(b,mid)).slice(0,room);
-  const left=units.length-join.length;
-  if(!join.length){note(`Wall full (${keep.length}/${cap})`);return}
-  const all=keep.concat(join),len=Math.hypot(L.x1-L.x0,L.y1-L.y0),span=Math.max(0,len-2*MAN_END_PAD),n=all.length;
-  // spread the rank evenly over the padded stretch, units taking the slots in the order they stand along it
-  const ux=L.ux,uy=L.uy,ord=all.slice().sort((a,b)=>(a.x*ux+a.y*uy)-(b.x*ux+b.y*uy));
-  ord.forEach((t,k)=>{const o=n>1?-span/2+span*k/(n-1):0;
-    t.following=false;t.guard=null;t.pace=null;t.target=null;t.wallHome=null;t.state='move';
-    t.dest={x:mx+ux*o+nx*MAN_OFFSET,y:my+uy*o+ny*MAN_OFFSET};t.formAng=face;t.manning=L;t.wall=t.kind==='brawler';t.wallAng=face});
+  const ux=L.ux,uy=L.uy,face=Math.atan2(-ny,-nx),half=Math.max(0,Math.hypot(L.x1-L.x0,L.y1-L.y0)-2*MAN_END_PAD)/2,
+    cl=o=>Math.max(-half,Math.min(half,o)),pr=t=>(t.x-mx)*ux+(t.y-my)*uy,pp=t=>Math.abs((t.x-mx)*nx+(t.y-my)*ny);
+  const keepG=manGroups(manners(L).filter(t=>!units.includes(t))),capG=manCapG(L);
+  let a=-half,b=half;
+  if(drag){a=cl(pr({x:drag.x0,y:drag.y0}));b=cl(pr({x:drag.x1,y:drag.y1}));const need=(units.length-1)*MAN_GAP;if(Math.abs(b-a)<need){const d=b<a?-1:1;b=cl(a+d*need);if(Math.abs(b-a)<need)a=cl(b-d*need)}} // (no room left toward that end: the line backs up from the end instead)
+  const dir=b<a?-1:1,front=Math.floor(Math.abs(b-a)/MAN_GAP+1e-6)+1; // (front: the places in the front rank of this stretch)
+  const from=drag?{x:mx+ux*a,y:my+uy*a}:{x:mx,y:my},near=g=>Math.min(...g.map(t=>dist(t,from)));
+  const room=Math.max(0,Math.min(capG-keepG.length,front));
+  const joinG=manGroups(units).sort((g,h)=>near(g)-near(h)).slice(0,room),join=joinG.flat();
+  const out={slots:[],face,join,left:units.length-join.length,keepN:keepG.length,capG};
+  if(!joinG.length)return out;
+  // the groups take their stretches in the order they stand along the wall, so nobody crosses
+  const gs=drag?joinG:keepG.concat(joinG),mean=g=>g.reduce((v,t)=>v+pr(t),0)/g.length*dir;gs.sort((g,h)=>mean(g)-mean(h));
+  // front places: one each to start with, then the rest to whichever group has most members waiting behind
+  const w=gs.map(()=>1);let W=gs.length;
+  while(W<front){let bi=-1,bk=1;gs.forEach((g,i)=>{const k=g.length/w[i];if(k>bk){bk=k;bi=i}});if(bi<0)break;w[bi]++;W++}
+  const step=W>1?(b-a)/(W-1):0,at=k=>W>1?a+step*k:drag?a:0;let k0=0;
+  gs.forEach((g,i)=>{const wi=w[i],P=[];for(let j=0;j<wi;j++)P.push(at(k0+j));k0+=wi;
+    const ms=g.slice().sort((x,y)=>pp(x)-pp(y));let r=0,i0=0; // (whoever is nearest the wall takes the front)
+    while(i0<ms.length){const odd=r%2===1,c=odd?Math.max(1,wi-1):wi,row=ms.slice(i0,i0+c).sort((x,y)=>(pr(x)-pr(y))*dir),j0=Math.floor((c-row.length)/2),dp=MAN_OFFSET+r*MAN_ROW;
+      row.forEach((t,j)=>{const q=j+j0,o=odd&&wi>1?(P[q]+P[q+1])/2:P[Math.min(q,wi-1)];out.slots.push({t,x:mx+ux*o+nx*dp,y:my+uy*o+ny*dp})});i0+=c;r++}});
+  return out}
+function manWall(L,units,drag){
+  if(L.trench)return;
+  if(L.relayRing&&L.relay)return manRing(L.relay,units);
+  const P=manPlan(L,units,drag),sq=S.sqm?' squads':'';
+  if(!P.join.length){note(`Wall full (${P.keepN}/${P.capG}${sq})`);return}
+  P.slots.forEach(({t,x,y})=>{
+    t.following=false;t.guard=null;t.pace=null;t.target=null;t.wallHome=null;t.queue=null;t.state='move';
+    t.dest={x,y};t.formAng=P.face;t.manning=L;t.wall=t.kind==='brawler';t.wallAng=P.face});
   // the ones now on this wall drop out of the selection; whoever didn't fit stays selected for the next wall
-  join.forEach(t=>S.sel.troops.delete(t.id));
-  if(left>0)note(`${join.length} on the wall · ${left} still selected`);
+  P.join.forEach(t=>S.sel.troops.delete(t.id));
+  if(P.left>0)note(`${P.join.length} on the wall · ${P.left} still selected`);
   sfx.click();
 }
+// a finished right-drag: along a wall it places the selected units on it, anywhere else it is a formation
+function formOrder(f){const L=manDragLine(f),us=L?formationUnits():[];if(L&&us.length)manWall(L,us,f);else orderFormation(f)}
 // damage an enemy deals to one of your units: less if it's manning a standing wall
 // v4: a Breaker brawls in the thick of the crowd, so it takes only BREAKER_TAKE of every hit (about 4.5x as tough)
 const BREAKER_TAKE=0.22;
@@ -11480,7 +11511,7 @@ function drawManHover(){
   const L=wallLineAt({x:mouse.wx,y:mouse.wy});if(!L)return;
   ctx.save();ctx.strokeStyle=C.accent;ctx.globalAlpha=0.55+0.25*Math.sin(S.t*6);ctx.lineWidth=WALL_THICK+6;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(L.x0,L.y0);ctx.lineTo(L.x1,L.y1);ctx.stroke();
-  const f=12/cam.z;ctx.globalAlpha=1;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.fillStyle=C.accent;ctx.textAlign='left';const nm=manners(L).length,cap=manCap(L);ctx.fillStyle=nm>=cap?C.enemy:C.accent;ctx.fillText(`Man the wall  ${nm}/${cap}`,mouse.wx+14/cam.z,mouse.wy-12/cam.z);
+  const f=12/cam.z;ctx.globalAlpha=1;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.fillStyle=C.accent;ctx.textAlign='left';const nm=manGroups(manners(L)).length,cap=manCapG(L);ctx.fillStyle=nm>=cap?C.enemy:C.accent;ctx.fillText(`Man the wall  ${nm}/${cap}${S.sqm?' squads':''}`,mouse.wx+14/cam.z,mouse.wy-12/cam.z);
   ctx.restore();
 }
 // Attack orders: the clicked enemy pulses with a red ring that snaps in tight (in real time, so it
@@ -11503,6 +11534,12 @@ function drawAttackMarks(){
 }
 function drawFormationPreview(){
   const f=mouse.form;
+  if(f&&f.moved&&manDragLine(f)){const L=manDragLine(f),{face,slots}=manPlan(L,formationUnits(),f);
+    ctx.save();ctx.strokeStyle=C.accent;ctx.globalAlpha=0.5;ctx.lineWidth=WALL_THICK+6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(L.x0,L.y0);ctx.lineTo(L.x1,L.y1);ctx.stroke();
+    ctx.lineWidth=1.5/cam.z;ctx.lineCap='butt';
+    slots.forEach(({t,x,y})=>{const r=(t.r||7);ctx.globalAlpha=0.8;ctx.strokeStyle=t.kind==='brawler'?BRAWL_COLOR:C.ally;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(x+Math.cos(face)*(r+2),y+Math.sin(face)*(r+2));ctx.lineTo(x+Math.cos(face)*(r+7),y+Math.sin(face)*(r+7));ctx.stroke()});
+    ctx.restore();return}
   if(f&&f.moved){
     const units=formationUnits(),{face,slots}=formationSlots(f,units),cx=(f.x0+f.x1)/2,cy=(f.y0+f.y1)/2;
     ctx.save();ctx.lineWidth=1.5/cam.z;ctx.strokeStyle=C.ally;ctx.globalAlpha=0.5;ctx.setLineDash([6/cam.z,5/cam.z]);
