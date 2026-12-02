@@ -6619,7 +6619,7 @@ function drawLancerStand(e){glUse();const k=Math.min(1,e.charge/LANCE_CHARGE),t=
   const keep=GL_ZK;GL_ZK=ZST;glSpires(glCluster(e.x,e.y+1,e.ang,{n:4,r:4,h:7,lean:0.55,w:5,seed:53,off:0.4}),{col});GL_ZK=keep;
   const f0=glPJ([e.x,e.y,7*ZST]),c0=glPJ([e.x,e.y,z]);ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle=`rgba(255,70,50,${0.35+0.5*k})`;ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(f0[0],f0[1]);ctx.lineTo(c0[0],c0[1]);ctx.stroke();ctx.restore();
   const sp=haloShards(e.x,e.y,z,e.ang||0,R,e.shards||0,e.spin||0,8.5,2.6,false,k);glassCore(e.x,e.y,z,3.8,red,e.flashT>0,0.45+0.5*k,sp,col)}
-function glUp(fn,e){GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}if(TPAINT.depth&&e)isoGhost(e.x,e.y,(e.r||8)*1.7,(e.r||8)*4.5,C.enemy,()=>{GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}})}
+function glUp(fn,e){GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}if(TPAINT.depth&&e)isoGhost(e.x,e.y,(e.r||8)*1.7,(e.r||8)*4.5,C.enemy,()=>{GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}},e)}
 // New art: hide whatever part of something standing at (x,y) is behind rock that stands in front of it, by drawing that rock
 // back over it. TPAINT.depth says, for each pixel of the painted ground, how far forward the thing shown there really stands.
 function isoHide(x,y,hw,hh){const D=TPAINT.depth;if(!D||!NEWART)return;const yu=Math.round(y);if(yu<2||yu>=H)return;const ts=terrainCv.width/W,xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw));
@@ -6627,17 +6627,31 @@ function isoHide(x,y,hw,hh){const D=TPAINT.depth;if(!D||!NEWART)return;const yu=
 // New art: like isoHide, but what is hidden still shows as a faint flat fill of colour on the rock, so a squad (or an enemy) behind a
 // cliff isn't lost. The thing is drawn once more onto a scratch canvas, flattened to one colour, and laid over only the part the rock covers.
 const ISO_GH=document.createElement('canvas'),ISO_GX=ISO_GH.getContext('2d');let isoGhosting=false;
-function isoGhost(x,y,hw,hh,col,draw){const D=TPAINT.depth;if(!D||!NEWART||isoGhosting)return;const yu=Math.round(y);if(yu<2||yu>=H)return;
-  const ts=terrainCv.width/W,xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw)),st=[];
-  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&D[(yu-n)*W+sx]>n+2)n++;if(n>0)st.push(sx,yu-n+1,n)}
+// v4 (performance): this was the biggest single cost of a New art frame. Three things keep it down: nothing off screen is
+// checked at all; the covered columns are merged into runs, and the ghost is cut to them on the scratch canvas (it used to be
+// clipped on the main one, strip by strip); and a thing that hasn't moved since the last frame (pass it as o) keeps its
+// finished ghost on a small canvas of its own for a moment (ISO_GC), so only things on the move are drawn twice.
+const ISO_GC=new WeakMap();
+function isoGhost(x,y,hw,hh,col,draw,o){const D=TPAINT.depth;if(!D||!NEWART||isoGhosting)return;const yu=Math.round(y);if(yu<2||yu>=H)return;
+  if(!inView(x,y-hh/2,Math.max(hw,hh/2)+24))return;
+  const ts=terrainCv.width/W,k=Math.max(1,Math.min(3,Math.ceil(cam.z*gDpr()*2)/2)),x0=x-hw-4,y0=y-hh-4,w=Math.ceil((hw*2+8)*k),h=Math.ceil((hh+14)*k);
+  const lay=(st,cv)=>{for(let j=0;j<st.length;j+=4)ctx.drawImage(terrainCv,st[j]*ts,st[j+1]*ts,st[j+2]*ts,st[j+3]*ts,st[j],st[j+1],st[j+2],st[j+3]);
+    const a=ctx.globalAlpha;ctx.globalAlpha=ISO_GHOST_A;ctx.drawImage(cv,0,0,w,h,x0,y0,w/k,h/k);ctx.globalAlpha=a};
+  let c=o?ISO_GC.get(o):null;
+  if(c&&c.ok&&c.x===x&&c.y===y&&c.k===k&&c.col===col&&c.hw===hw&&c.hh===hh&&c.D===D&&S.t>=c.t&&S.t-c.t<c.life){if(c.st.length)lay(c.st,c.cv);return}
+  const xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw)),st=[];let pn=0;
+  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&D[(yu-n)*W+sx]>n+2)n++;if(n>0&&n===pn)st[st.length-2]+=2;else if(n>0)st.push(sx,yu-n+1,2,n);pn=n}
+  const still=!!(c&&c.x===x&&c.y===y);
+  if(o){if(!c){c={cv:null,gx:null};ISO_GC.set(o,c)}c.x=x;c.y=y;c.k=k;c.col=col;c.hw=hw;c.hh=hh;c.D=D;c.t=S.t;c.life=0.3+Math.random()*0.2;c.st=st;c.ok=still||!st.length}
   if(!st.length)return;
-  const k=Math.max(1,Math.min(3,cam.z*gDpr())),x0=x-hw-4,y0=y-hh-4,w=Math.ceil((hw*2+8)*k),h=Math.ceil((hh+14)*k),G=ISO_GX;
-  if(ISO_GH.width<w)ISO_GH.width=w;if(ISO_GH.height<h)ISO_GH.height=h;
-  G.setTransform(1,0,0,1,0,0);G.globalCompositeOperation='source-over';G.globalAlpha=1;G.clearRect(0,0,ISO_GH.width,ISO_GH.height);G.setTransform(k,0,0,k,-x0*k,-y0*k);
+  let cv=ISO_GH,G=ISO_GX;
+  if(c&&still){if(!c.cv){c.cv=document.createElement('canvas');c.gx=c.cv.getContext('2d')}cv=c.cv;G=c.gx}
+  if(cv.width<w)cv.width=w;if(cv.height<h)cv.height=h;
+  G.setTransform(1,0,0,1,0,0);G.globalCompositeOperation='source-over';G.globalAlpha=1;G.clearRect(0,0,w,h);G.setTransform(k,0,0,k,-x0*k,-y0*k);
   const main=ctx;ctx=G;isoGhosting=true;try{draw()}catch(e){}finally{ctx=main;isoGhosting=false}
-  G.setTransform(1,0,0,1,0,0);G.globalAlpha=1;G.globalCompositeOperation='source-in';G.fillStyle=col;G.fillRect(0,0,w,h);G.globalCompositeOperation='source-over';
-  for(let j=0;j<st.length;j+=3)ctx.drawImage(terrainCv,st[j]*ts,st[j+1]*ts,2*ts,st[j+2]*ts,st[j],st[j+1],2,st[j+2]);
-  ctx.save();ctx.beginPath();for(let j=0;j<st.length;j+=3)ctx.rect(st[j],st[j+1],2,st[j+2]);ctx.clip();ctx.globalAlpha=ISO_GHOST_A;ctx.drawImage(ISO_GH,0,0,w,h,x0,y0,w/k,h/k);ctx.restore()}
+  G.globalAlpha=1;G.globalCompositeOperation='destination-in';G.fillStyle='#000';G.beginPath();for(let j=0;j<st.length;j+=4)G.rect(st[j],st[j+1],st[j+2],st[j+3]);G.fill();
+  G.setTransform(1,0,0,1,0,0);G.globalCompositeOperation='source-in';G.fillStyle=col;G.fillRect(0,0,w,h);G.globalCompositeOperation='source-over';
+  lay(st,cv)}
 const ISO_GHOST_A=0.45;
 function drawMiteStand(e){const c=miteStand(e);glBlit(e.flashT>0?glTint(c,'#fff'):c,c,e.x,e.y)}
 function drawSabStand(e){const c=sabStand(e);glBlit(c,c,e.x,e.y);if(e.flashT>0){ctx.globalAlpha=0.85;glBlit(glTint(c,'#fff'),c,e.x,e.y);ctx.globalAlpha=1}}
@@ -9112,7 +9126,11 @@ function indexGlass(){const N=TGX*TGY,shards=S.glassShards||[];
 // waypoints (already straightened), or null if there's no way through in the window.
 function fineBlocked(fx,fy){const F=S.glassFine;if(fx<0||fy<0||fx>=F.FX||fy>=F.FY)return true;if(F.a[fy*F.FX+fx])return true;
   return terrain[Math.floor(fy*GF/TCELL)*TGX+Math.floor(fx*GF/TCELL)]===2}
-let fineBudget=0, fineFrame=-1;
+// v4 (performance): ninety enemies closing through Dense glass ran four of these a frame at 2.5 ms each, most of them finding
+// no way through and asking again 0.4s later. The searches a frame are now limited by the work they do (fineIt: squares
+// visited, so it plays the same on any machine) and not just counted, and an enemy whose search fails waits longer.
+let fineBudget=0, fineFrame=-1, fineIt=0, fineCapped=false;const FINE_IT=5000,FINE_IT_OWN=12000,FINE_FAIL_WAIT=0.8,FINE_POCKET=600,FINE_WIDE_KEEP=4;
+function fineRoom(u){if(fineFrame!==S.t){fineFrame=S.t;fineBudget=6;fineIt=0}return fineIt<(u&&u._enemy?FINE_IT:FINE_IT_OWN)}
 function fineAstar(x0,y0,x1,y1,win){
   const F=S.glassFine;if(!F)return null;const WIN=win||GF_WIN;
   const wx0=Math.max(0,Math.floor((Math.min(x0,x1)-WIN)/GF)),wy0=Math.max(0,Math.floor((Math.min(y0,y1)-WIN)/GF));
@@ -9125,9 +9143,17 @@ function fineAstar(x0,y0,x1,y1,win){
   const s0=nearOpen(sx,sy),g0=nearOpen(gx,gy);if(!s0||!g0)return null;[sx,sy]=s0;[gx,gy]=g0;
   const gS=new Float32Array(n).fill(Infinity),came=new Int32Array(n).fill(-1),closed=new Uint8Array(n),h=new MinHeap();
   const st=sy*ww+sx,goal=gy*ww+gx;gS[st]=0;h.push(st,0);let it=0;
+  // v4 (performance): a goal walled into a pocket of crystal used to cost the whole search (every square the mover can reach,
+  // up to 35 ms on the wide one, again each time it was asked). The pocket is flooded from the goal's side first: if it
+  // closes within FINE_POCKET squares without reaching the mover or the window's edge, there is no way in.
+  if(goal!==st){const seen=closed,q=new Int32Array(FINE_POCKET+9);let qh=0,qt=0,open=false;q[qt++]=goal;seen[goal]=1;
+    while(qh<qt){const c=q[qh++],cx=c%ww,cy=(c-cx)/ww;if(c===st||cx===0||cy===0||cx===ww-1||cy===wh-1||qt>FINE_POCKET){open=true;break}
+      for(const [dx,dy] of NBR){const nx=cx+dx,ny=cy+dy;if(blk(nx,ny))continue;if(dx&&dy&&(blk(cx+dx,cy)||blk(cx,cy+dy)))continue;const id=ny*ww+nx;if(!seen[id]){seen[id]=1;q[qt++]=id}}}
+    fineIt+=qh;if(!open)return null;closed.fill(0)}
   while(!h.empty()&&it++<(win?80000:20000)){const c=h.pop();if(closed[c])continue;closed[c]=1;if(c===goal)break;const cx=c%ww,cy=(c-cx)/ww;
     for(const [dx,dy,base] of NBR){const nx=cx+dx,ny=cy+dy;if(blk(nx,ny))continue;if(dx&&dy&&(blk(cx+dx,cy)||blk(cx,cy+dy)))continue;
       const id=ny*ww+nx;if(closed[id])continue;const ng=gS[c]+base;if(ng<gS[id]){gS[id]=ng;came[id]=c;h.push(id,ng+octileXY(nx,ny,gx,gy))}}}
+  fineIt+=it;fineCapped=it>(win?80000:20000); // (ran out of search, not out of window: a wider window would only run out again)
   if(came[goal]===-1&&goal!==st)return null;
   const raw=[];for(let c=goal;c!==-1&&c!==st;c=came[c]){const cx=c%ww,cy=(c-cx)/ww;raw.push({x:(cx+wx0+0.5)*GF,y:(cy+wy0+0.5)*GF})}
   raw.reverse();raw.push({x:x1,y:y1});
@@ -9437,20 +9463,21 @@ function enemyApproachPoint(e,tgt){
   return e._flOk?p:waypointFor(e,tgt.x,tgt.y);
 }
 function glassLineHit(x0,y0,x1,y1){const d=Math.hypot(x1-x0,y1-y0),n=Math.max(1,Math.ceil(d/12));for(let i=1;i<n;i++){const t=i/n;if(glassHit(x0+(x1-x0)*t,y0+(y1-y0)*t,6))return true}return false}
-let wideFrame=-1,wideBudget=0;
-function enemyWideOk(u){if(!u._enemy)return true;if(wideFrame!==S.t){wideFrame=S.t;wideBudget=2}return wideBudget-->0}
+// (v4 performance: one enemy's wide search every WIDE_GAP seconds at most. Each can take 20-35 ms, and one a frame was a run of dropped frames)
+let wideAt=-9;const WIDE_GAP=0.25;
+function enemyWideOk(u){if(!u._enemy)return true;if(S.t<wideAt)wideAt=-9;if(S.t-wideAt<WIDE_GAP||!fineRoom(u))return false;wideAt=S.t;return true}
 function waypointFor(u,tx,ty){
   if(!S.glassFine||u===S.base)return coarseWaypoint(u,tx,ty);
   // hung up (barely moved for a moment while still short of the goal)? search wider, straight to the goal
   // (v4: enemies too — one pinned against crystal used to stay there for good; a couple of them a frame at most)
   if(!u._sk||S.t-u._sk.t>0.8){
     u._nearDone=!!(u._sk&&Math.hypot(u.x-u._sk.x,u.y-u._sk.y)<5&&Math.hypot(u.x-tx,u.y-ty)<44); // pressed up against crystal right by the spot: close enough
-    if(u._sk&&Math.hypot(u.x-u._sk.x,u.y-u._sk.y)<5&&Math.hypot(u.x-tx,u.y-ty)>26&&!(u._fwFail&&Math.hypot(u._fwFail.x-tx,u._fwFail.y-ty)<30)&&enemyWideOk(u)){u._wideT=S.t+8;u._fw=null}
+    if(u._sk&&Math.hypot(u.x-u._sk.x,u.y-u._sk.y)<5&&Math.hypot(u.x-tx,u.y-ty)>26&&!(u._fwFail&&Math.hypot(u._fwFail.x-tx,u._fwFail.y-ty)<30)&&enemyWideOk(u)){u._wideT=S.t+8;if(!(u._fw&&u._fw.length&&u._fwI<u._fw.length&&u._fwG&&Math.hypot(u._fwG.x-tx,u._fwG.y-ty)<=30&&S.t-u._fwT<FINE_WIDE_KEEP&&S.t>=u._fwT))u._fw=null}
     u._sk={x:u.x,y:u.y,t:S.t};
   }
   if(u._wideT>S.t){
     // (v4: a way round that loops out past the first search's window gets a second, wider search before giving up)
-    if(!u._fw||Math.hypot(u._fwG.x-tx,u._fwG.y-ty)>30){u._fw=fineAstar(u.x,u.y,tx,ty,700)||fineAstar(u.x,u.y,tx,ty,1500)||[];u._fwG={x:tx,y:ty};u._fwI=0;if(!u._fw.length){u._fwFail={x:tx,y:ty};u._wideT=0}} // no way through at all: stop searching for this spot
+    if(!u._fw||Math.hypot(u._fwG.x-tx,u._fwG.y-ty)>30){u._fw=fineAstar(u.x,u.y,tx,ty,700)||(fineCapped?null:fineAstar(u.x,u.y,tx,ty,1500))||[];u._fwG={x:tx,y:ty};u._fwI=0;u._fwT=S.t;if(!u._fw.length){u._fwFail={x:tx,y:ty};u._wideT=0}} // no way through at all: stop searching for this spot
     while(u._fwI<u._fw.length&&Math.hypot(u.x-u._fw[u._fwI].x,u.y-u._fw[u._fwI].y)<10)u._fwI++;
     if(u._fwI<u._fw.length)return u._fw[u._fwI];
   }
@@ -9464,11 +9491,11 @@ function waypointFor(u,tx,ty){
   u._fp=null;
   if(localClear(u,wp))return wp;
   // a frame budget, and each mover re-plans at most a few times a second
-  if(fineFrame!==S.t){fineFrame=S.t;fineBudget=6}
-  if(fineBudget<=0||(u._fpT&&S.t-u._fpT<0.4))return wp;
+  if(!fineRoom(u)||fineBudget<=0||(u._fpT&&S.t-u._fpT<0.4))return wp;
   fineBudget--;u._fpT=S.t;
   const r=fineAstar(u.x,u.y,wp.x,wp.y);
   if(r&&r.length){u._fp=r;u._fpG={x:wp.x,y:wp.y};u._fpI=0;return r[0]}
+  if(u._enemy)u._fpT=S.t+FINE_FAIL_WAIT;
   return wp;
 }
 function coarseWaypoint(u,tx,ty){
@@ -15528,7 +15555,7 @@ function renderUnit(t,ang,sc,shadow){const S2=Math.ceil(USPR_E*2*sc),c=document.
   return c}
 function blitUnit(c,t,a){let da=t.ang-a;da=Math.atan2(Math.sin(da),Math.cos(da));ctx.save();ctx.translate(t.x,t.y);ctx.rotate(da);ctx.drawImage(c,-USPR_E,-USPR_E,USPR_E*2,USPR_E*2);ctx.restore()}
 function drawUnitBody(t){
-  if(NEWART&&NART.has(t.kind||'troop')){drawUnitNew(t);isoGhost(t.x,t.y,13,36,C.ally,()=>drawUnitNew(t));return}
+  if(NEWART&&NART.has(t.kind||'troop')){drawUnitNew(t);isoGhost(t.x,t.y,13,36,C.ally,()=>drawUnitNew(t),t);return}
   const sc=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),step=Math.PI*2/USPR_ANG,ai=((Math.round(t.ang/step)%USPR_ANG)+USPR_ANG)%USPR_ANG,a=ai*step,kind=t.kind||'troop';
   // the cast shadow, down-right
   const sk=kind+(kitOf(t)||'')+'@'+sc+'#'+ai;let sh=cacheGet(USHD,sk);if(!sh){sh=renderUnit(t,a,sc,true);cachePut(USHD,sk,sh,USHD_CAP)}
@@ -18408,7 +18435,7 @@ function riftPuffSprite(){
 // a few per cell, more toward the Core, fewer when zoomed out. They all share one hiccup: every
 // GL_HIC_T seconds the whole rift skips a beat together. Only when you're zoomed right in on the rift does
 // the hiccup also tint the screen (GL_FLASH_Z and up, scaled by how much of the view is rift).
-const GL_HIC_T=3.7,GL_FLASH_Z=1.6,GL_MOTES=0.8,GL_BRIGHT=0.75,GL_DENS=0.6,GL_BAND={rim:0.5,dense:1,core:1.25};
+const GL_HIC_T=3.7,GL_FLASH_Z=1.6,GL_MOTES=0.8,GL_BRIGHT=0.75,GL_DENS=0.6,GL_CELLS=220,GL_CELL_UP=1.8,GL_BAND={rim:0.5,dense:1,core:1.25};
 function glh(a,b,c){let h=(a*73856093)^(b*19349663)^((c||0)*83492791);h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return (h>>>0)/4294967296}
 const riftHiccup=t=>{const p=t%GL_HIC_T;return p<0.09?1:p>1.9&&p<1.94?0.6:0};
 let glEmberC=null;function glEmberSprite(){if(glEmberC)return glEmberC;const c=document.createElement('canvas');c.width=c.height=32;const x=c.getContext('2d'),g=x.createRadialGradient(16,16,0,16,16,16);
@@ -18420,9 +18447,14 @@ function drawRiftGlitch(x0,y0,x1,y1){
   const gx0=Math.max(0,Math.floor(x0/TCELL)),gx1=Math.min(TGX-1,Math.floor(x1/TCELL)),gy0=Math.max(0,Math.floor(y0/TCELL)),gy1=Math.min(TGY-1,Math.floor(y1/TCELL));
   const riftAt=(x,y)=>{const gx=Math.floor(x/TCELL),gy=Math.floor(y/TCELL);return gx>=0&&gy>=0&&gx<TGX&&gy<TGY&&terrain[gy*TGX+gx]===RIFT};
   const ember=glEmberSprite(),ts=terrainCv?terrainCv.width/W:1;let riftN=0,cells=0;
+  // v4 (performance): the cost grew with every rift square in view (17 ms a frame zoomed right out over a Dense field). Past
+  // GL_CELLS of them only that many take part: always the same ones (a fixed roll per square, so none blink on and off as
+  // the view moves), each a little busier (GL_CELL_UP at most) so the field doesn't look thinned.
+  let inV=0;for(let gy=gy0;gy<=gy1;gy++)for(let gx=gx0;gx<=gx1;gx++)if(terrain[gy*TGX+gx]===RIFT)inV++;
+  const keep=inV>GL_CELLS?GL_CELLS/inV:1,up=Math.min(GL_CELL_UP,1/keep);
   ctx.save();ctx.globalAlpha=GL_BRIGHT;
-  for(let gy=gy0;gy<=gy1;gy++)for(let gx=gx0;gx<=gx1;gx++){cells++;const id=gy*TGX+gx;if(terrain[id]!==RIFT)continue;riftN++;
-    const cx=gx*TCELL,cy=gy*TCELL,bk=(GL_BAND[bandAt(cx+TCELL/2,cy+TCELL/2)]||1)*zk;
+  for(let gy=gy0;gy<=gy1;gy++)for(let gx=gx0;gx<=gx1;gx++){cells++;const id=gy*TGX+gx;if(terrain[id]!==RIFT)continue;riftN++;if(keep<1&&glh(id,7,99)>=keep)continue;
+    const cx=gx*TCELL,cy=gy*TCELL,bk=(GL_BAND[bandAt(cx+TCELL/2,cy+TCELL/2)]||1)*zk*up;
     // a spot in this cell for particle i in its k-th life (kept off the cell's outer rim on the rift's edge)
     const spot=(i,k,s)=>[cx+TCELL*(0.08+0.84*glh(id,i*7+k,s)),cy+TCELL*(0.08+0.84*glh(i*7+k,id,s+1))];
     const n=(base,salt)=>{const f=base*bk;return Math.floor(f)+(glh(id,salt,9)<f%1?1:0)};
@@ -18615,7 +18647,7 @@ function draw(){
     if(de.hp<de.maxHp)hpbar(de.x,de.y-20,22,de.hp/de.maxHp);
   });
   if(NEWART&&TPAINT.depth){ // New art: structures behind rock are hidden by it, and show there as a faint fill of your colour (one still being built is just hidden)
-    const gh=(o,hw,hh,draw)=>{if(o.built===false)isoHide(o.x,o.y,hw,hh);else isoGhost(o.x,o.y,hw,hh,C.ally,draw)};
+    const gh=(o,hw,hh,draw)=>{if(o.built===false)isoHide(o.x,o.y,hw,hh);else isoGhost(o.x,o.y,hw,hh,C.ally,draw,o)};
     S.turrets.forEach(t=>gh(t,(t.r||12)*1.8,50,()=>{if(t.kind==='podturret')drawPodTurret(t);else drawAnchoredTurret(t)}));
     S.relays.forEach(r=>gh(r,(r.r||12)*1.6,58,()=>drawRelayMast(r)));
     S.stabs.forEach(st=>gh(st,(st.r||12)*1.8,50,()=>drawStabilizer(st)));
@@ -18651,7 +18683,9 @@ function draw(){
   (S.shoves||[]).forEach(f=>{const k=f.t/0.3;ctx.save();ctx.globalAlpha=0.5*(1-k);ctx.fillStyle=BRAWL_COLOR;ctx.beginPath();ctx.moveTo(f.x,f.y);ctx.arc(f.x,f.y,BRAWL_KB_R*(0.5+0.5*k),f.a-BRAWL_KB_ARC/2,f.a+BRAWL_KB_ARC/2);ctx.closePath();ctx.fill();ctx.restore()});
   // troops (New art: back to front, since standing units overlap the ones behind them)
   WQ_ON=false;const WQ=(NEWART?wallQ:[]).concat([{y:B.y,d:rigPass}]).sort((a,b)=>a.y-b.y);let wqi=0;const wqFlush=y=>{while(wqi<WQ.length&&WQ[wqi].y<=y)WQ[wqi++].d()}; // (New art: walls and turrets go in among the units, back to front)
-  S.troops.slice().sort((p,q)=>p.y-q.y).forEach(t=>{wqFlush(t.y);if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
+  S.troops.slice().sort((p,q)=>p.y-q.y).forEach(t=>{wqFlush(t.y);if(t.hidden)return;
+    if(!inView(t.x,t.y,NEWART&&NART.has(t.kind||'troop')?110:420)){if(S.sel.troops.has(t.id)&&t.dest)drawRoute(t,'rgba(94,200,255,0.35)');return} // v4 (performance): off screen (old art reaches further: its beams are drawn with the body)
+    const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
     drawUnitBody(t);const ut=unitTop(t);
     if(t.hp<t.maxHp&&(sel||!S.sqm||t.sq==null))hpbar(t.x,t.y-ut,16,t.hp/t.maxHp); // (squad mode: only while its squad is selected)
     const up=ut-14; // (a standing New art unit is taller: everything over its head moves up with its health bar)
@@ -18659,7 +18693,7 @@ function draw(){
     if(!S.sqm||t.sq==null)unitIcons(t,sel,ut); // (squad mode: one set for the whole squad, over it, only while it's selected: sqIcons)
     if(sel&&t.dest)drawRoute(t,'rgba(94,200,255,0.35)')});
   wqFlush(1e9);sqIcons();drawPaladinWall();
-  if(!S.landing)hpbar(B.x,B.y-RIG_TOP-(B._hov||0)*0.5-8,B.r*2,B.hp/B.maxHp);drawRiftMeter(B);if(NEWART&&TPAINT.depth)isoGhost(B.x,B.y,46,RIG_H+12,C.accent,()=>{drawRigTower(B);drawRigTop(B)}); // New art: the Rig behind rock
+  if(!S.landing)hpbar(B.x,B.y-RIG_TOP-(B._hov||0)*0.5-8,B.r*2,B.hp/B.maxHp);drawRiftMeter(B);if(NEWART&&TPAINT.depth)isoGhost(B.x,B.y,46,RIG_H+12,C.accent,()=>{drawRigTower(B);drawRigTop(B)},B); // New art: the Rig behind rock
 
   // grenades/artillery shells in flight — a Mech pellet instead draws as a short tracer line
   // trailing back along its flight path, not a dot, so the shotgun spread actually reads as a
@@ -18681,7 +18715,7 @@ function draw(){
     if(h.sanity<SANITY_MAX)sanityBar(h.x,h.y-10,16,h.sanity/SANITY_MAX);
     if(!h.tetherOk)drawCutGlyph(h.x,h.y); if(h.following)drawFollowGlyph(h.x,h.y);
     if(sel&&h.dest)drawRoute(h,'rgba(232,147,92,0.35)')});
-  if(NEWART&&TPAINT.depth)S.harvesters.forEach(h=>{if(!h.hidden)isoGhost(h.x,h.y,(h.r||8)*1.7,(h.r||8)*4,C.harv,()=>{ctx.fillStyle='#fff';ctx.fillRect(h.x-h.r,h.y-h.r,h.r*2,h.r*2)})}); // New art: a harvester behind rock shows as a faint fill
+  if(NEWART&&TPAINT.depth)S.harvesters.forEach(h=>{if(!h.hidden)isoGhost(h.x,h.y,(h.r||8)*1.7,(h.r||8)*4,C.harv,()=>{ctx.fillStyle='#fff';ctx.fillRect(h.x-h.r,h.y-h.r,h.r*2,h.r*2)},h)}); // New art: a harvester behind rock shows as a faint fill
   // builders
   S.builders.forEach(bu=>{if(bu.hidden)return;const sel=S.sel.bu.has(bu.id);if(sel){ctx.strokeStyle=C.builder;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(bu.x,bu.y,bu.r+5,0,Math.PI*2);ctx.stroke()}
     ctx.fillStyle=bu.flashT>0?'#fff':C.builder;ctx.beginPath();ctx.moveTo(bu.x,bu.y-bu.r);ctx.lineTo(bu.x+bu.r,bu.y+bu.r*0.7);ctx.lineTo(bu.x-bu.r,bu.y+bu.r*0.7);ctx.closePath();ctx.fill();
@@ -18690,7 +18724,7 @@ function draw(){
     if(bu.sanity<SANITY_MAX)sanityBar(bu.x,bu.y-10,16,bu.sanity/SANITY_MAX);
     if(!bu.tetherOk)drawCutGlyph(bu.x,bu.y); if(bu.following)drawFollowGlyph(bu.x,bu.y);
     if(sel&&bu.dest)drawRoute(bu,'rgba(79,209,197,0.35)')});
-  if(NEWART&&TPAINT.depth)S.builders.forEach(b=>{if(!b.hidden)isoGhost(b.x,b.y,(b.r||8)*1.7,(b.r||8)*4,C.builder,()=>{ctx.fillStyle='#fff';ctx.beginPath();ctx.moveTo(b.x,b.y-b.r);ctx.lineTo(b.x+b.r,b.y+b.r*0.7);ctx.lineTo(b.x-b.r,b.y+b.r*0.7);ctx.closePath();ctx.fill()})}); // New art: a builder behind rock shows as a faint fill
+  if(NEWART&&TPAINT.depth)S.builders.forEach(b=>{if(!b.hidden)isoGhost(b.x,b.y,(b.r||8)*1.7,(b.r||8)*4,C.builder,()=>{ctx.fillStyle='#fff';ctx.beginPath();ctx.moveTo(b.x,b.y-b.r);ctx.lineTo(b.x+b.r,b.y+b.r*0.7);ctx.lineTo(b.x-b.r,b.y+b.r*0.7);ctx.closePath();ctx.fill()},b)}); // New art: a builder behind rock shows as a faint fill
   // fallen units mid-reanimation: a grey husk, with a violet ring closing in on it and the husk
   // flushing violet as the moment it rises gets closer
   S.reanim.forEach(c=>{const p=1-Math.max(0,c.t)/REANIMATE_T, fl=0.75+0.25*Math.sin(performance.now()/45);
@@ -18702,7 +18736,7 @@ function draw(){
   drawRig();drawStrand();positionPoiBtns();
   // enemies (only visible)
     drawSmears();drawChoirThreads();
-  S.enemies.forEach(e=>{if(e.kind==='nest'){if(!e.mega&&(debugNoFog||e.seen)){drawNest(e);if(NEWART&&TPAINT.depth)isoGhost(e.x,e.y,e.r*1.5,e.r*2.6,C.enemy,()=>drawNest(e))}return}
+  S.enemies.forEach(e=>{if(e.kind==='nest'){if(!e.mega&&(debugNoFog||e.seen)){drawNest(e);if(NEWART&&TPAINT.depth)isoGhost(e.x,e.y,e.r*1.5,e.r*2.6,C.enemy,()=>drawNest(e),e)}return}
     if(e.kind==='quaker'){if(debugNoFog||visible(e)){if(NEWART)glUp(drawQuaker,e);else drawQuaker(e)}return}
     if(e.horde){if(e.x<x0-10||e.x>x1+10||e.y<y0-10||e.y>y1+10||(!debugNoFog&&!visible(e)))return; // horde: one baked glass splinter each
       if(NEWART)drawMiteStand(e);else drawSwarm(e);return}
