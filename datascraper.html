@@ -1541,7 +1541,7 @@ const TESLA_FENCE_JUMPS=3;
 const teslaFence=()=>S&&S.mods&&S.mods.wallType==='elec';
 const teslaPair=()=>{const on=teslaFence();return `<span class="rcPair${on?' on':''}">Pairs with Electric Fence walls${on?' ✓':' (you don’t have them)'}: the bolt jumps ${TESLA_FENCE_JUMPS} more times.</span>`};
 const RELAY_ARMOR_MULT=3, TESLA_R=170, TESLA_JUMP_R=95, TESLA_DMG=24, TESLA_FALLOFF=0.75, TESLA_STUN=0.45;
-const RELAY_RING_R=44, RELAY_RADAR_VISION=420, CRADLE_RANGE=170, CRADLE_SPEED=150, CRADLE_HPS=10;
+const RELAY_RING_R=44, RELAY_RADAR_VISION=420, RELAY_VISION=150, CRADLE_RANGE=170, CRADLE_SPEED=150, CRADLE_HPS=10;
 const relayMaxHp=()=>Math.round(RELAY_HP*(S.mods.relayOff==='armored'?RELAY_ARMOR_MULT:1));
 const RELAY_CARD_NAMES={sonic:'Sonic Deterrent',tesla:'Electric Surge',armored:'Fortified Relay',walled:'Walled Relay',radar:'Radar Mast',repair:'Repair Cradle'};
 function relaySlotNote(slot,id){const cur=S&&S.mods?S.mods[slot==='off'?'relayOff':'relayDef']:null;
@@ -3286,7 +3286,7 @@ function sightAt(p){
   S.troops.forEach(t=>src(t.x,t.y,TROOP_VISION*vm*S.mods.squadRangeMult));
   S.harvesters.forEach(h=>src(h.x,h.y,HARV_VISION*vm));
   S.builders.forEach(bu=>src(bu.x,bu.y,BUILDER_VISION*vm));
-  radarRelays().forEach(r=>src(r.x,r.y,RELAY_RADAR_VISION*vm));
+  S.relays.forEach(r=>{if(r.built&&r.hp>0)src(r.x,r.y,relaySight(r)*vm)});
   return best;
 }
 function drawStrayPockets(vx0,vy0,vx1,vy1){
@@ -12250,7 +12250,10 @@ function visible(p){if(p._vt===S.t&&p._vS===S)return p._vv;const v=visibleNow(p)
 // v4 (performance): is a point within m of what's on screen (S._view, set at the top of draw)
 function inView(x,y,m){const V=S._view;return !V||(x>V.x0-m&&x<V.x1+m&&y>V.y0-m&&y<V.y1+m)}
 function radarRelays(){return S.mods.relayDef==='radar'?S.relays.filter(r=>r.built&&r.tetherOk):[]}
-function visibleNow(p){const vm=S.mods.visionMult;if(dist(p,S.base)<BASE_VISION*vm)return true;if(S.mods.relayDef==='radar'&&radarRelays().some(r=>dist(r,p)<RELAY_RADAR_VISION*vm))return true;if(S.pings.length&&inActivePing(p))return true;if(troopSees(p))return true;if(S.harvesters.some(h=>dist(h,p)<HARV_VISION*vm))return true;return S.builders.some(b=>dist(b,p)<BUILDER_VISION*vm)}
+// every standing Relay sees a little way round itself (RELAY_VISION), so you can tell when one is under attack; a Radar Relay on the network sees out to RELAY_RADAR_VISION
+function relaySight(r){return S.mods.relayDef==='radar'&&r.tetherOk?RELAY_RADAR_VISION:RELAY_VISION}
+function relaySees(p,vm,extra){for(const r of S.relays){if(!r.built||r.hp<=0)continue;const R=relaySight(r)*vm+(extra||0);if((r.x-p.x)**2+(r.y-p.y)**2<R*R)return true}return false}
+function visibleNow(p){const vm=S.mods.visionMult;if(dist(p,S.base)<BASE_VISION*vm)return true;if(S.relays.length&&relaySees(p,vm))return true;if(S.pings.length&&inActivePing(p))return true;if(troopSees(p))return true;if(S.harvesters.some(h=>dist(h,p)<HARV_VISION*vm))return true;return S.builders.some(b=>dist(b,p)<BUILDER_VISION*vm)}
 const ROAM_HOME_R=34;
 const ENEMY_OWN_FACING={quaker:1,lancer:1,choir:1,splinter:1,burrower:1,huskcore:1,dart:1,caller:1,phalanx:1};
 function moveToward(o,d,sp,dt){const dx=d.x-o.x,dy=d.y-o.y,L=Math.hypot(dx,dy);if(L<1)return 0;const s=Math.min(L,sp*dt);o.x+=dx/L*s;o.y+=dy/L*s;return L-s}
@@ -16659,7 +16662,7 @@ function update(dt){
   // A vein is SEEN once any of your units' sight reaches into its zone; its mining point is FOUND
   // once sight reaches the point itself. The contract vein is never found by sight — only by
   // triangulating it (see takeBearing).
-  {const sees=(p,extra)=>dist(p,B)<BASE_VISION*vm+extra||S.troops.some(t=>dist(p,t)<TROOP_VISION*vm*S.mods.squadRangeMult+extra)||S.harvesters.some(h=>dist(p,h)<HARV_VISION*vm+extra)||S.builders.some(bu=>dist(p,bu)<BUILDER_VISION*vm+extra)||radarRelays().some(r=>dist(p,r)<RELAY_RADAR_VISION*vm+extra);
+  {const sees=(p,extra)=>dist(p,B)<BASE_VISION*vm+extra||S.troops.some(t=>dist(p,t)<TROOP_VISION*vm*S.mods.squadRangeMult+extra)||S.harvesters.some(h=>dist(p,h)<HARV_VISION*vm+extra)||S.builders.some(bu=>dist(p,bu)<BUILDER_VISION*vm+extra)||relaySees(p,vm,extra);
   S.veins.forEach(v=>{if(v.contract||!veinAlive(v))return;
     if(!v.seen&&sees(v,v.r*0.6))v.seen=true;
     if(!v.mine.found&&sees(v.mine,0)){v.mine.found=true;v.seen=true}});}}
@@ -17008,7 +17011,7 @@ function rebuildFog(){const B=S.base;
     fogX.fillStyle=g;fogX.beginPath();fogX.arc(x/FOG_S,y/FOG_S,r*FOG_EDGE_OUT/FOG_S,0,Math.PI*2);fogX.fill()}; // remembered as explored
   {const vm=S.mods.visionMult;
   unveil(B.x,B.y,BASE_VISION*vm);S.pings.forEach(pg=>unveil(pg.x,pg.y,pg.probe?pg.r*Math.min(1,pg.t/2):pg.r));{const r=TROOP_VISION*vm*S.mods.squadRangeMult,q=r*0.09,done=new Map(); // units bunched within q of one already drawn cut practically the same hole: skip them
-   S.troops.forEach(t=>{const k=Math.floor(t.x/q)*65536+Math.floor(t.y/q);if(done.has(k))return;done.set(k,1);unveil(t.x,t.y,r)})}S.harvesters.forEach(h=>unveil(h.x,h.y,HARV_VISION*vm));S.builders.forEach(bu=>unveil(bu.x,bu.y,BUILDER_VISION*vm));radarRelays().forEach(r=>unveil(r.x,r.y,RELAY_RADAR_VISION*vm));}
+   S.troops.forEach(t=>{const k=Math.floor(t.x/q)*65536+Math.floor(t.y/q);if(done.has(k))return;done.set(k,1);unveil(t.x,t.y,r)})}S.harvesters.forEach(h=>unveil(h.x,h.y,HARV_VISION*vm));S.builders.forEach(bu=>unveil(bu.x,bu.y,BUILDER_VISION*vm));S.relays.forEach(r=>{if(r.built&&r.hp>0)unveil(r.x,r.y,relaySight(r)*vm)});}
   softenFogLayers();
 }
 // Blurred copies of the fog veil and vision mask — what actually gets drawn/used each frame.
