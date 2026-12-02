@@ -1388,7 +1388,7 @@ let mapType=MAP_TYPES[0], mapLayout=LAYOUTS[0];
 // Set while building/playing the guided tutorial's map: a fixed seed and layout, no roaming
 // packs, a bigger starting Dat stockpile and a shorter drill warm-up, so the first vein is a calm
 // place to learn the loop. Cleared again as soon as the tutorial ends.
-let tutorialMap=false;
+let tutorialMap=false,tutSqm=false; // (tutSqm: the lesson being started fights in squads)
 const TUTORIAL_SEED=4242, TUTORIAL_START_DAT=200, TUTORIAL_PREP_TIME=20;
 // v4: Dat a run starts with (was 60; the 'lean' Pressure keeps about a third of it, as before)
 const RUN_START_DAT=200, RUN_START_DAT_LEAN=70;
@@ -3578,7 +3578,7 @@ function reset(landing){
     fab:{},fabShots:[],drones:[],droneNoDatMsgT:-99,runUnlock:{},nestSproutT:NEST_SPROUT_T};
   Object.keys(FABS).forEach(k=>{S.fab[k]={n:FABS[k].charges,rt:0}});
   S.exped=!tutorialMap&&!!(RUN&&RUN.exped);S.frScanCd=0;
-  S.sqm=!tutorialMap&&!!(RUN&&RUN.sqm);S.sqs=[];S.sqSeq=0;S.sqMax=SQ_MAX;
+  S.sqm=tutorialMap?tutSqm:!!(RUN&&RUN.sqm);S.sqs=[];S.sqSeq=0;S.sqMax=SQ_MAX;
   addDrones(tutorialMap?TUT_DRONES:DRONE_COUNT);
   for(let i=0;i<(S.sqm?SQ_START*SQ_SIZE.troop:pressureOn('lean')?4:SQUAD_START_N);i++){const u=mkTroop(i);S.troops.push(u);guardBastion(u)}
   if(!pressureOn('lean'))for(let i=0;i<(S.sqm?SQ_START*SQ_SIZE.brawler:tutorialMap?4:BRAWL_START_N);i++){ /* the tutorial gets a few Paladins to show the shield wall */const u=mkTroop(100+i,'brawler');S.troops.push(u);guardBastion(u)}
@@ -5684,7 +5684,90 @@ const TUT_LEVELS=[
     vox:"Keep going. Pick your third stop, then travel on to the contract.",
     done:()=>tutorial.landed>=4},
   ]},
+ {id:'squads',name:'Ranks and Files',topic:'Squads, Ranks & Abilities',sqm:true,
+  blurb:'Fight with named squads: earn ranks and use each squad\'s ability.',
+  outro:`The flats are clear. Good work, Commander! You led named squads, watched one earn its first rank, pinned a Ram with Suppressing fire, ran a Power shot through a column and threw a crowd back with a Shockwave. Keep your veteran squads alive: a squad that reaches Elite is worth far more than a fresh one.`,
+  map:{start:[0,920],open:[[0,880,360],[0,880,0,300,4],[0,300,560],[0,300,0,-450,4],[0,-450,400],[0,-450,0,-1080,3],[0,-1080,330]],
+       rock:[[-260,240,70],[270,120,60],[-180,-470,55]],veins:[]},
+  marks:{a:[0,430],line:[[-80,-330],[80,-330]],camp:[0,-1080]},
+  setup:()=>{S.troops=S.troops.filter(t=>t.kind==='troop'||(t.kind==='brawler'&&t.id<100+SQ_SIZE.brawler)); // (two Trooper squads, one Paladin squad, one Marksman squad)
+    for(let i=0;i<SQ_SIZE.marksman;i++){const u=mkTroop(200+i,'marksman');S.troops.push(u);guardBastion(u)}
+    tutorial.n0=S.troops.length;const p=TP(...tutorial.lvl.marks.camp);makeNest(p.x,p.y,'small');tutorial.nest=S.enemies.find(e=>e.kind==='nest')},
+  medals:[{id:'home',name:'Everyone home',desc:'Lose no units',fail:()=>S.troops.filter(t=>t.hp>0).length<tutorial.n0},
+          {id:'quick',name:'On the clock',desc:'Clear the camp within 10 minutes',fail:()=>S.t-tutorial.t0>600}],
+  steps:[
+   {title:'Named squads',
+    text:()=>`<i>The Dusk Flats.</i> Out here your units fight as <b>squads</b>: small named teams that move, fight and grow together. You have two squads of <b>Troopers</b>, one of <b>Paladins</b> and one of <b>Marksmen</b>.`,
+    vox:"Out here your units fight as squads. Small named teams that move, fight and grow together."},
+   {title:'The squad bar',
+    ui:()=>tutUiEl('sqBar','SQUAD CARDS'),
+    text:()=>`Every squad has a <b>card</b> at the bottom of the screen: its name, a pip for each member, a green <b>health</b> bar and a gold <b>experience</b> bar. <b>Click a card</b> to select that squad. Double-click it to jump the camera there.`,
+    vox:"Every squad has a card at the bottom of the screen. Click a card to select that squad.",
+    done:()=>tutSqSel()},
+   {title:'Move out together',
+    text:()=>`Press <kbd>Ctrl</kbd>+<kbd>A</kbd> to select every squad, then <b>right-click</b> the marker. Each squad keeps its own tight cluster, and the group moves at the pace of its slowest unit.`,
+    vox:"Select everyone with Control A, then right-click the marker. Each squad keeps together.",
+    target:()=>{const p=TP(...tutorial.lvl.marks.a);return {x:p.x,y:p.y,r:110,label:'MOVE HERE'}},
+    done:()=>{const p=TP(...tutorial.lvl.marks.a),L=S.troops.filter(t=>t.hp>0);return L.filter(t=>tutNear(t,p,220)).length>=L.length*0.6}},
+   {title:'Lay a front line',
+    enter:()=>{S.formDragged=false},
+    text:()=>`With every squad selected, <b>right-click and drag</b> along the marked line. The Paladins lock shields at the front; the Troopers and Marksmen form up behind them.`,
+    vox:"Right-click and drag along the line. Paladins up front, the guns behind.",
+    target:()=>{const [a,b]=tutorial.lvl.marks.line.map(q=>TP(...q));return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,r:30,line:[a,b],label:'DRAG YOUR LINE HERE'}},
+    done:()=>!!S.formDragged&&S.troops.some(t=>t.kind==='brawler'&&t.wall)},
+   {title:'Experience',
+    enter:()=>{S.sqs.forEach(q=>{q.xp=Math.max(q.xp,SQ_XP[1]-0.3)});sqUiSig='';tutSend('raid',tutSpawn(8,0,-760,'wave',80))}, // (every squad is a few hits short of its first rank)
+    text:()=>`Contacts ahead: hold the line. Squads earn <b>experience</b> for the damage they deal, and Paladins also earn it for what their shields block. Watch the <b>gold bar</b> on each card: when it fills, the squad is <b>promoted</b>.`,
+    vox:"Contacts ahead. Hold the line. Squads earn experience for the damage they deal. Watch the gold bars fill.",
+    target:()=>{const m=tutMid(tutorial.raid&&tutorial.raid.es);return m?{x:m.x,y:m.y,r:60}:null},
+    done:()=>{if(!tutCleared('raid'))return false;if(!S.sqs.some(q=>q.rank>0)&&S.sqs.length)sqGain(S.sqs.slice().sort((a,b)=>b.xp-a.xp)[0],1);return true}},
+   {title:'Ranks',
+    ui:()=>{const q=S.sqs.find(x=>x.rank>0);return q?tutUiEl(document.querySelector(`#sqBar .sqCard[data-id="${q.id}"]`),'HOVER FOR STATS'):null},
+    text:()=>`A squad has been promoted: look for the gold <b>▲</b> on its card. There are four ranks: <b>Green</b>, <b>Seasoned</b>, <b>Veteran</b> and <b>Elite</b>. Every rank gives the whole squad more <b>damage</b>, <b>health</b>, <b>fire rate</b> and <b>accuracy</b>, and its ability recharges sooner. <b>Hover a card</b> to see its stats; hold <kbd>Shift</kbd> for more.`,
+    vox:"A squad has been promoted. Every rank gives it more damage, health, fire rate and accuracy. Hover a card to see its stats."},
+   {title:'Losses',
+    text:()=>`Rank belongs to the <b>squad</b>, not its members. A squad that loses members keeps its rank, but its health bar drops and it fights weaker. Bring it back inside the <b>Rig's heal ring</b> and press the <b>+◆</b> button on its card to refill it at its rank. A squad with nobody left is gone, and its rank with it.`,
+    vox:"Rank belongs to the squad, not its members. Refill a hurt squad at the Rig and it keeps its rank. Lose the whole squad and the rank is gone."},
+   {title:'Suppressing fire',
+    enter:()=>{const p=nearestPlain(...Object.values(TP(0,-820)));spawnRam(p.x,p.y,false);const r=S.enemies[S.enemies.length-1];r.seen=true;tutorial.ram=r;tutSend('raid2',[r].concat(tutSpawn(5,0,-860,'wave',60)))},
+    ui:()=>tutSqAbUi('troop','SUPPRESS'),
+    text:()=>tutSqUsed('troop')?`Good. Enemies in the lane <b>crawl at half speed</b> and <b>can't charge</b>, so your line can cut them down. Finish them off.`
+      :`Every squad type has an <b>ability</b>: the button at the bottom of its card. A <b>Ram</b> is coming to charge your line. Press a Trooper squad's <b>≋</b> button, then <b>click twice</b> to draw a lane across its path. For 5 seconds the Troopers spray that lane: everything in it is slowed, and a Ram winding up breaks off.`,
+    vox:"Every squad has an ability. A Ram is coming. Press a Trooper squad's ability button, then click twice to draw a lane across its path.",
+    target:()=>{const b=tutorial.ram;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:34,label:'RAM'}:null},
+    done:()=>tutSqUsed('troop')&&tutCleared('raid2')},
+   {title:'Power shot',
+    enter:()=>{const big=tutBig(3,0,-800,24);big.forEach(e=>{e.seen=true});tutorial.col=big;tutSend('raid3',big.concat(tutSpawn(6,0,-740,'wave',50)))},
+    ui:()=>tutSqAbUi('marksman','POWER SHOT'),
+    text:()=>tutSqUsed('marksman')?`Every enemy the bolt went through <b>flashes, then explodes</b>. The bolt passes over small swarming enemies, so it is a tool for the big ones. Finish them off.`
+      :`<b>Big Echoes</b> are marching in behind a screen of small ones. Press the Marksmen's <b>➤</b> button, then <b>click on the Big Echoes</b>. Each Marksman fires a heavy bolt along that line: it goes through every <b>medium or larger</b> enemy, and passes over the small ones.`,
+    vox:"Big Echoes, marching in behind a screen of small ones. Press the Marksmen's ability button, then click on the big ones. The bolt goes through everything medium or larger.",
+    target:()=>{const m=tutMid(tutorial.col);return m?{x:m.x,y:m.y,r:50,label:'AIM HERE'}:null},
+    done:()=>tutSqUsed('marksman')&&tutCleared('raid3')},
+   {title:'Shockwave',
+    enter:()=>tutSend('raid4',tutSpawn(14,0,-740,'wave',110)),
+    ui:()=>tutSqAbUi('brawler','SHOCKWAVE'),
+    text:()=>tutSqUsed('brawler')?`Thrown back and <b>stunned</b>: a few free seconds for your guns. Finish them off.`
+      :`A crowd is rushing your line. Let them reach the Paladins, then press the Paladins' <b>✹</b> button: everything near them is <b>thrown back and stunned</b>. It needs no aiming.`,
+    vox:"A crowd is rushing your line. Let them reach the Paladins, then hit the Paladins' ability. Everything near them is thrown back and stunned.",
+    target:()=>{const m=tutMid(tutorial.raid4&&tutorial.raid4.es);return m?{x:m.x,y:m.y,r:70}:null},
+    done:()=>tutSqUsed('brawler')&&tutCleared('raid4')},
+   {title:'Recharge',
+    text:()=>`Abilities cost nothing, but each one <b>recharges</b> on its own timer: the button fills back up as it does. Higher ranks recharge sooner. With squads selected, <kbd>Shift</kbd>+<kbd>Q</kbd> uses their ability without reaching for the card. Grenadiers and Rocketeers have abilities of their own when you field them.`,
+    vox:"Abilities cost nothing, but each one recharges on a timer. With squads selected, Shift Q uses their ability."},
+   {title:'Clear the camp',
+    enter:()=>{const n=tutorial.nest;if(n){n.seen=true;S.pings.push({x:n.x,y:n.y,r:380,t:1e9,probe:true})}},
+    text:()=>`A <b>nest</b> to the north is where they came from. Destroy it: Paladins in first, then the rest. Use your abilities as they come back, and finish off the brood it spills when it dies.`,
+    vox:"There's a nest to the north. Paladins in first, then the rest. Use your abilities as they come back.",
+    target:()=>{const n=tutorial.nest;return n&&n.hp>0?{x:n.x,y:n.y,r:(n.r||40)+30,label:'NEST'}:null},
+    done:()=>(!tutorial.nest||tutorial.nest.hp<=0||!S.enemies.includes(tutorial.nest))&&!S.enemies.some(e=>e.hp>0)},
+  ]},
 ];
+// the Squads lesson: a click on a card has selected exactly one squad; a squad type has used its ability this step
+// (it is recharging or running); and a pointer at the ability button of the first squad of a type.
+const tutSqSel=()=>S.sqs.some(q=>{const m=sqMembers(q);return m.length>0&&S.sel.troops.size===m.length&&m.every(t=>S.sel.troops.has(t.id))});
+function tutSqUsed(k){const u=tutorial.used,key='ab'+tutorial.step+k;if(!u[key]&&S.sqs.some(q=>q.kind===k&&(q.abCd>0||q.abT>0)&&q.abAtStep===tutorial.step))u[key]=true;return !!u[key]}
+function tutSqAbUi(k,label){if(tutSqUsed(k))return null;const q=S.sqs.find(x=>x.kind===k&&!(x.abCd>0))||S.sqs.find(x=>x.kind===k);return q?tutUiEl(document.querySelector(`#sqBar .sqCard[data-id="${q.id}"] .sqAb`),label):null}
 // the Dense Field lesson: the live Relay furthest east, whether the chain of Relays reaches the wreck, and the cut.
 // tutDenseCut blows away the Relays your units are plugged into (failing that, the one furthest from the Rig), so
 // they lose their line and the player sees Sanity drain. Sanity drains at TUT_SANITY_K of its speed in a lesson.
@@ -5721,7 +5804,7 @@ const TUT_HIDE=['mainMenuOverlay','prepOverlay','unlocksOverlay','loadoutOverlay
 function startTutLevel(id){
   const L=TUT_LEVELS.find(l=>l.id===id);if(!L)return;
   if(tutorial)endTutorialState();
-  tutLast=id;RUN=null;STOP_BAND=null;STOP_SPLIT=false;tutorialMap=true;mapSeed=TUTORIAL_SEED;
+  tutLast=id;RUN=null;STOP_BAND=null;STOP_SPLIT=false;tutorialMap=true;tutSqm=!!L.sqm;mapSeed=TUTORIAL_SEED;
   menuOpen=false;TUT_HIDE.forEach(k=>{const el=document.getElementById(k);if(el)el._hd=true});
   setMapSize(1);reset(TP(...L.map.start));
   tutBuildMap(L.map);
@@ -5867,6 +5950,7 @@ const TUT_ART={
   <g fill="#0b0f14" stroke-width="2"><circle cx="28" cy="34" r="7" stroke="#5ec8ff"/><circle cx="28" cy="78" r="7" stroke="#5ec8ff"/><circle cx="82" cy="22" r="7" stroke="#8fa8ff"/><circle cx="82" cy="55" r="7" stroke="#8fa8ff"/><circle cx="82" cy="88" r="7" stroke="#8fa8ff"/><circle cx="137" cy="22" r="7" stroke="#e0284a"/><circle cx="137" cy="55" r="7" stroke="#ff6fd8"/><circle cx="137" cy="88" r="7" stroke="#b48bff"/></g>
   <polygon points="${[0,1,2,3,4,5].map(i=>{const a=i*Math.PI/3;return `${(192+Math.cos(a)*11).toFixed(1)},${(55+Math.sin(a)*11).toFixed(1)}`}).join(' ')}" fill="#0b0f14" stroke="#f2b63c" stroke-width="2.5"/><circle cx="192" cy="55" r="4" fill="#f2b63c"/></svg>`};
 // a medal: a star, hollow until it's won (struck through once it's missed in the lesson being played), and its name
+TUT_ART.squads=TUT_ART.troops;
 const tutMedalHtml=(m,won,lost)=>`<span class="tutMedal${won?' won':''}${lost?' lost':''}" title="${m.desc}"><span class="st">${won?'★':'☆'}</span><span class="nm">${m.name}</span></span>`;
 // The training menu: one card per lesson (its topic, what it teaches, its medals and what it still pays)
 function openTutMenu(){
@@ -10170,11 +10254,12 @@ const SQ_AB={
         t.paintT=0;t.paintTgt=null;t.cd=ROCKET_CD*SQ_SALVO_RELOAD+SQ_SALVO_N*SQ_SALVO_GAP})}}};
 const SQ_AB_OF={brawler:'shock',marksman:'power',troop:'suppress',grenadier:'bombard',rocket:'salvo'};
 const sqAbOf=q=>SQ_AB_OF[q.kind]||null;
+const tutNoAb=()=>!!tutorial&&!tutorial.lvl.sqm; // (abilities only show in the lesson that teaches them)
 const sqBombAt=t=>{if(t.sq==null||!S.sqm)return null;const q=sqOf(t);return q&&q.abT>0&&q.abAt&&sqAbOf(q)==='bombard'&&dist(t,q.abAt)<=SQ_BOMB_RANGE+60?q.abAt:null};
 const sqAbReach=(m,w,r)=>m.some(t=>dist(t,w)<=r);
 let sqAbMode=null,sqAbStart=null;
 function sqAbCancel(){if(sqAbMode!=null){sqAbMode=null;sqAbStart=null;sqUiSig=''}}
-function sqAbUse(id){const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf(q),A=k&&SQ_AB[k];if(!A||S.over||tutorial)return;
+function sqAbUse(id){const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf(q),A=k&&SQ_AB[k];if(!A||S.over||tutNoAb())return;
   if(q.abCd>0&&dbgGod)q.abCd=0;if(q.abCd>0){note(`${A.name}: ready in ${Math.ceil(q.abCd)}s`);return}
   if(!sqMembers(q).length)return;
   if(A.aim){if(sqAbMode===id){sqAbCancel();return}cancelMode();sqAbMode=id;sqAbStart=null;sqUiSig='';sfx.click();note(A.ask);return}
@@ -10183,14 +10268,14 @@ function sqAbUse(id){const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf(q),A=k&&SQ_AB[
 // so sqAbOf2 is always null for now). Abilities that need no aim go off at once for all of them; one that's aimed
 // arms for one squad at a time (pressing again moves on to the next selected squad with it, then lets go).
 const sqAbOf2=q=>null;
-function sqAbKey(slot){if(tutorial||!S.sqs)return;const qs=S.sqs.filter(q=>sqMembers(q).some(t=>S.sel.troops.has(t.id)));if(!qs.length)return;
+function sqAbKey(slot){if(tutNoAb()||!S.sqs)return;const qs=S.sqs.filter(q=>sqMembers(q).some(t=>S.sel.troops.has(t.id)));if(!qs.length)return;
   if(slot===1){if(!qs.some(sqAbOf2))note('No second ability yet');return}
   const has=qs.filter(q=>sqAbOf(q)&&SQ_AB[sqAbOf(q)]);if(!has.length){note('No ability for this squad');return}
   has.filter(q=>!SQ_AB[sqAbOf(q)].aim).forEach(q=>sqAbUse(q.id));
   const aim=has.filter(q=>SQ_AB[sqAbOf(q)].aim);if(!aim.length){sqUiSig='';return}
   const i=aim.findIndex(q=>q.id===sqAbMode),next=aim.slice(i+1).find(q=>!(q.abCd>0))||(i<0?aim[0]:null);
   if(next)sqAbUse(next.id);else sqAbCancel();sqUiSig=''}
-function sqAbSpent(q,A){q.abCd=dbgGod?0:sqAbCd(q,A); // (debug mode: abilities don't recharge)
+function sqAbSpent(q,A){if(tutorial)q.abAtStep=tutorial.step;q.abCd=dbgGod?0:sqAbCd(q,A); // (debug mode: abilities don't recharge)
   q.abT=A.dur||0;sqUiSig=''}
 // a click on the map while a squad's ability is being aimed
 function sqAbFire(w){const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf(q),A=k&&SQ_AB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
@@ -10273,17 +10358,24 @@ const sqGroup=m=>m.length&&m[0].grp!=null&&m.every(t=>t.grp===m[0].grp)?m[0].grp
 // health and group, what it has going right now, and the reinforce price. It follows the squad live.
 let sqTipId=null,sqTipMore=false;
 const SQ_XP_HOW={troop:'damage ×0.6',brawler:'damage, blocks, ½ hits taken'};
-function sqTipHtml(q){const m=sqMembers(q),n=m.length,col=SQ_COL[q.kind]||'#cfe9ff',top=q.rank>=SQ_XP.length-1,g=sqGroup(m),pc=k=>Math.round(k*100),
-    buff=r=>`+${pc(SQ_DMG*r)}% dmg · +${pc(SQ_HP*r)}% hp · +${pc(SQ_RATE*r)}% rate`,ab0=sqAccBase(q.kind,m[0]?kitOf(m[0]):null),
-    more=r=>(ab0!=null?`${q.kind==='grenadier'?'Volley accuracy':'Accuracy'} ${pc(Math.min(1,ab0+SQ_ACC*r))}%`:'')+(r&&!tutorial&&sqAbOf(q)?(ab0!=null?' · ':'')+`ability recharges ${pc(SQ_CDR*r)}% sooner`:''),xp=Math.floor(q.xp),nx=top?1:(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]);
+function sqTipHtml(q){const m=sqMembers(q),n=m.length,col=SQ_COL[q.kind]||'#cfe9ff',R=SQ_XP.length-1,top=q.rank>=R,g=sqGroup(m),pc=k=>Math.round(k*100),r=q.rank,
+    ab0=sqAccBase(q.kind,m[0]?kitOf(m[0]):null),A=!tutNoAb()&&sqAbOf(q)?SQ_AB[sqAbOf(q)]:null,xp=Math.floor(q.xp),nx=top?1:(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]);
+  // a stat as a bar: the part the unit starts with (its colour), what its ranks have added (gold) and, with Shift, what
+  // the next rank adds (faint). A bonus stat's bar is full at Elite and starts half full; accuracy is its true percentage.
+  const bar=(name,b,now,nxt,val)=>`<span>${name}</span><span class="bar"><i style="width:${(b*100).toFixed(1)}%;background:${col};opacity:.75"></i><i style="width:${(Math.max(0,now-b)*100).toFixed(1)}%;background:#ffd27a"></i>`+
+      (sqTipMore&&nxt>now?`<i style="width:${((nxt-now)*100).toFixed(1)}%;background:#ffd27a;opacity:.3"></i>`:'')+`</span><b${now>b?' class="up"':''}>${val}</b>`,
+    bon=(name,per)=>bar(name,0.5,0.5+0.5*r/R,0.5+0.5*Math.min(R,r+1)/R,r?'+'+pc(per*r)+'%':'base'),
+    acc=k=>Math.min(1,ab0+SQ_ACC*k);
   let h=`<div class="tH"><b style="color:${col}">${SQ_ICON[q.kind]||'●'} ${sqTitle(q)}</b><span class="tR">${'▲'.repeat(q.rank)} ${SQ_RANK[q.rank]}</span></div>`+
-    `<div class="tB${q.rank?'':' none'}">${q.rank?buff(q.rank):'No rank bonus yet'}</div>`+(more(q.rank)?`<div class="tB${q.rank?'':' none'}">${more(q.rank)}</div>`:'')+
+    `<div class="tS">`+bon('Damage',SQ_DMG)+bon('Health',SQ_HP)+bon('Fire rate',SQ_RATE)+
+      (ab0!=null?bar(q.kind==='grenadier'?'Volley acc.':'Accuracy',acc(0),acc(r),acc(Math.min(R,r+1)),pc(acc(r))+'%'):'')+
+      (A?bar('Recharge',0.5,0.5+0.5*r/R,0.5+0.5*Math.min(R,r+1)/R,Math.round(sqAbCd(q,A))+'s'):'')+`</div>`+
     `<div class="tX"><span class="bar"><i style="width:${pc(Math.min(1,nx))}%"></i></span><span>${top?xp+' XP · max':xp+'/'+SQ_XP[q.rank+1]+' XP'}</span></div>`+
-    (!tutorial&&sqAbOf(q)?(A=>`<div class="tP"><i>${A.icon}</i>${A.name} <kbd>Shift+Q</kbd>${sqTipMore?': '+A.desc+' Recharges in '+Math.round(sqAbCd(q,A))+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`)(SQ_AB[sqAbOf(q)]):'');
+    (A?`<div class="tP"><i>${A.icon}</i>${A.name} <kbd>Shift+Q</kbd>${sqTipMore?': '+A.desc+' Recharges in '+Math.round(sqAbCd(q,A))+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`:'');
   if(!sqTipMore)return h+`<div class="tF">⇧ more</div>`;
   const hp=m.reduce((a,t)=>a+t.hp,0),mhp=n?Math.round(m.reduce((a,t)=>a+t.maxHp,0)/n*Math.max(q.size,n)):0,st=sqStatus(m); // (health is out of the squad at full strength: a lost member is lost health)
   return h+`<div class="tM">`+
-    (top?'':`<div><span>Next</span> ${SQ_RANK[q.rank+1]} ${buff(q.rank+1)}</div>`+(more(q.rank+1)?`<div><span></span> ${more(q.rank+1)}</div>`:''))+
+    (top?'':`<div><span>Next</span> ${SQ_RANK[q.rank+1]} at ${SQ_XP[q.rank+1]} XP <i style="color:#ffd27a;opacity:.5">▬</i>faint bars</div>`)+
     `<div><span>XP from</span> ${SQ_XP_HOW[q.kind]||'damage'}</div>`+
     `<div><span>Squad</span> ${n}/${q.size} · ${Math.ceil(hp)}/${mhp} hp${g!=null?' · grp '+g:''}</div>`+
     (st.length?`<div><span>Now</span> ${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>${x[2].split(':')[0].replace(/ near the Rig| at a Field Relay/,'')}`).join(' · ')}</div>`:'')+
@@ -10316,6 +10408,7 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       '.sqGL:hover{color:#fff;border-color:#5ec8ff}.sqGL.sel{background:#263444;color:#fff}.sqGC{display:flex;gap:5px;border:1px solid #3d5266;border-top:0;border-radius:0 0 4px 4px;padding:6px 3px 3px;background:rgba(14,19,24,.55)}'+
       '#sqTip{position:fixed;z-index:30;box-sizing:border-box;padding:4px 7px 5px;background:#10151b;border:1px solid #2c3742;border-radius:4px;box-shadow:0 6px 16px rgba(0,0,0,.55);font:10px/1.35 var(--mono);color:var(--fg);pointer-events:none;white-space:nowrap}#sqTip[hidden]{display:none}'+
       '#sqTip .tH{display:flex;justify-content:space-between;gap:10px;font-size:10.5px}#sqTip .tR{color:#ffd27a;font-weight:700;letter-spacing:-.02em}#sqTip .tB{color:#ffd27a}#sqTip .tB.none{color:var(--muted)}'+
+      '#sqTip .tS{display:grid;grid-template-columns:auto 96px auto;gap:2px 7px;align-items:center;margin:3px 0}#sqTip .tS>span:first-child,#sqTip .tS>span:nth-child(3n+1){color:var(--muted)}#sqTip .tS .bar{display:flex;height:5px;background:#1c232c;border-radius:2px;overflow:hidden}#sqTip .tS .bar i{display:block;height:100%}#sqTip .tS b{font-weight:400;color:var(--muted);text-align:right}#sqTip .tS b.up{color:#ffd27a;font-weight:700}'+
       '#sqTip .tX{display:flex;align-items:center;gap:6px;color:var(--muted)}#sqTip .tX .bar{flex:1;height:3px;background:#1c232c;border-radius:2px;overflow:hidden}#sqTip .tX i{display:block;height:100%;background:#ffd27a}'+
       '#sqTip .tF{color:#5d6b78;font-size:9px;text-align:right;margin-top:1px}#sqTip .tM{margin-top:3px;padding-top:3px;border-top:1px solid #222b34}#sqTip .tM span{color:var(--muted);display:inline-block;min-width:40px}#sqTip .tM i{font-style:normal;margin-right:2px}'+
       '@media (max-width:720px){#sqBar{left:8px;right:84px;bottom:calc(84px + env(safe-area-inset-bottom,0px));justify-content:flex-start}.sqCard{width:50px;height:80px}.sqAb{height:18px}.sqCard .ic{font-size:16px;line-height:18px}}';
@@ -10338,7 +10431,7 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
   const sig=pd.join('')+(sqAskOn?'A':'a')+'#'+rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,r.q.size,pk0&&pk0.ok(r.q)?1:0,sqAbMode===r.q.id?1:0,Math.ceil(r.q.abCd||0),r.q.abT>0?Math.ceil(r.q.abT):0,tutorial?1:0,Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0,r.st.map(x=>x[0]+x[1]).join(''),r.g==null?'':r.g].join(',')).join('|');
   if(sig!==sqUiSig){sqUiSig=sig;
     const card=({q,n,sel,near,cost,hp,hit,nx,st})=>{let pips='';for(let i=0;i<q.size;i++)pips+=i<n?'<i class="on"></i>':'<i></i>';
-      const ak=!tutorial&&sqAbOf(q),A=ak&&SQ_AB[ak],act=A&&q.abT>0,cd=A&&q.abCd>0&&!act; // the ability button: the bar drains while it runs and fills back as it recharges
+      const ak=!tutNoAb()&&sqAbOf(q),A=ak&&SQ_AB[ak],act=A&&q.abT>0,cd=A&&q.abCd>0&&!act; // the ability button: the bar drains while it runs and fills back as it recharges
       const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id?' aim':''}" data-id="${q.id}" title="${A.name} (Shift+Q): ${A.desc} Recharges in ${Math.round(sqAbCd(q,A))} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/sqAbCd(q,A))*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
       return `<div class="sqCard${sel?' sel':''}${n<q.size?' low':''}${hit?' hit':''}${aim?(pk0.ok(q)?' tg':' ntg'):''}" data-id="${q.id}" style="--kc:${SQ_COL[q.kind]||'#cfe9ff'}" >`+
       `<span class="st">${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>`).join('')}</span><span class="rk">${'▲'.repeat(q.rank)}</span><span class="ic">${SQ_ICON[q.kind]||'●'}</span><span class="nm">${q.name}</span><span class="pips">${pips}</span>`+
