@@ -13588,9 +13588,19 @@ return {has:k=>!!BUILD[k],
   white(b){let w=WHITE.get(b);if(w)return w;w=document.createElement('canvas');w.width=b.c.width;w.height=b.c.height;const x=w.getContext('2d');x.drawImage(b.c,0,0);x.globalCompositeOperation='source-in';x.fillStyle='#fff';x.fillRect(0,0,w.width,w.height);WHITE.set(b,w);return w}}})();
 const NART_UNIT=2.025, NART_STEP=2.2; // (1.35 at first; half as big again since)
 const unitTop=t=>NEWART&&NART.has(t.kind||'troop')?(t.kind==='mech'?69:40):14; // how far above its feet a unit's health bar sits // world px per model unit; walking steps a second
+// Set-up gunners (Line Holders, Anti-Materiel Marksmen) swivel at the waist, like the 2D Mech's gun: the kneeling legs
+// stay planted facing one way (base) and only the torso and gun turn to aim, up to TW_LIM either side. A target past
+// that makes the legs shuffle round, slowly (TW_TURN), until it is back near the middle of the arc (TW_BACK);
+// meanwhile the gun holds at the edge of its swing. (A Mortar Team kneels beside its tube and doesn't aim.)
+const TW_LIM=0.8,TW_TURN=0.9,TW_BACK=0.25;
+function unitTwist(t){const aim=t.ang||0,wr=x=>Math.atan2(Math.sin(x),Math.cos(x));let st=t._tw;
+  if(!st||S.t-st.at>0.6||S.t<st.at)st=t._tw={base:aim,tw:0,at:S.t,turning:false};
+  const dt=Math.min(0.1,S.t-st.at);st.at=S.t;let d=wr(aim-st.base);if(Math.abs(d)>TW_LIM)st.turning=true;
+  if(st.turning){st.base=wr(st.base+Math.sign(d)*Math.min(Math.abs(d),TW_TURN*dt));d=wr(aim-st.base);if(Math.abs(d)<TW_BACK)st.turning=false}
+  st.tw=Math.max(-TW_LIM,Math.min(TW_LIM,d));return st}
 function drawUnitNew(t){const sc=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),kind=t.kind||'troop',f=t.moving?S.t*(kind==='brawler'?1.8:NART_STEP)+((t.id||0)*0.37)%1:0;
-  const kl=kitLook(t),rl=kl?null:rankLook(t),
-    b=kl&&kl.unit?NART_KIT.bakeUnitKit(kl.k,kl.r,kl.m,kl.kneel,t.ang||0,f,sc,NART_UNIT):kl?NART_KIT.bake(kl.k,kl.r,kl.m,kl.kneel,t.ang||0,f,sc,NART_UNIT):rl?NART_KIT.bakeRank(rl.kind,rl.r,rl.m,t.ang||0,f,sc,NART_UNIT):NART.bake(kind,t.ang||0,f,sc,NART_UNIT);ctx.drawImage(b.c,t.x+b.ox,t.y+b.oy,b.w,b.h);
+  const kl=kitLook(t),rl=kl?null:rankLook(t),sw=kl&&kl.kneel&&kl.k!=='mortar'?unitTwist(t):(t._tw=null),ua=sw?sw.base:t.ang||0,utw=sw?sw.tw:null,
+    b=kl&&kl.unit?NART_KIT.bakeUnitKit(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw):kl?NART_KIT.bake(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw):rl?NART_KIT.bakeRank(rl.kind,rl.r,rl.m,t.ang||0,f,sc,NART_UNIT):NART.bake(kind,t.ang||0,f,sc,NART_UNIT);ctx.drawImage(b.c,t.x+b.ox,t.y+b.oy,b.w,b.h);
   if(t.flashT>0){ctx.globalAlpha=0.8;ctx.drawImage((kl||rl?NART_KIT:NART).white(b),t.x+b.ox,t.y+b.oy,b.w,b.h);ctx.globalAlpha=1}
   if(kind==='brawler')t._pal=palState(t)} // the shield wall reads each Paladin's pose
 // ---------- New art: kit Troopers by squad rank (Shock Rounds and Line Holders) ----------
@@ -14280,9 +14290,9 @@ function trooperK(o){return (a,f,tw=0)=>{const a0=a,L=frame(a),P=[],kn=o.kneel||
   const sh=k=>L(0,k*(ch/2+0.4),tz1-0.7);let elR=L(0.4,ch/2+0.5,tz0+o.torso*0.35),hR=L(1.5,1.1,tz0+o.torso*0.45),elL=L(1.4,-ch/2,tz0+o.torso*0.45),hL=L(o.reach,0.3,tz0+o.torso*0.58);
   // aiming: the right hand on the grip with the elbow out, the left arm reaching across under the barrel to the foregrip
   if(aim){elR=L(-0.4,ch/2+1.5,zg-1.5);hR=Lg(0.7,0.9,zg-0.9);elL=L(3.2,-(ch/2+1.5),zg-1.6);hL=Lg(6.6,0.55,zg-0.7)}
-  [[sh(1),elR,hR],[sh(-1),elL,hL]].forEach(([s,e,h])=>{P.push(each(skBeam(s,e,o.arm,SUIT)));P.push(each(skBeam(e,h,o.arm*0.9,SUIT)));P.push(each(plateBeam(e,h,0.2,0.9,o.arm*1.35,WA)))});
+  [[sh(1),elR,hR],[sh(-1),elL,hL]].forEach(([s,e,h])=>{const AC=o.armCol||SUIT;P.push(each(skBeam(s,e,o.arm,AC)));P.push(each(skBeam(e,h,o.arm*0.9,AC)));if(!o.bareArms)P.push(each(plateBeam(e,h,0.2,0.9,o.arm*1.35,WA)))});
   P.push(...o.gun(Lg,a,aim?zg-o.torso*0.6:tz0,o.torso,q));
-  [-1,1].forEach(k=>{const c=L(0,k*(ch/2+0.45),0),b=k<0&&o.bellL?o.bellL:o.bell;P.push(skPrism(c[0],c[1],tz1-1.9-(b-o.bell)*0.8,tz1+0.2+(b-o.bell)*0.3,b*1.25,b*0.8,8,a,WA,{top:WA2}))});
+  if(!o.noBells)[-1,1].forEach(k=>{const c=L(0,k*(ch/2+0.45),0),b=k<0&&o.bellL?o.bellL:o.bell;P.push(skPrism(c[0],c[1],tz1-1.9-(b-o.bell)*0.8,tz1+0.2+(b-o.bell)*0.3,b*1.25,b*0.8,8,a,WA,{top:WA2}))});
   if(o.extra)P.push(...o.extra(q));
   P.push(skPrism(0,0,tz1-0.2,neck,1.1,1,8,0,SUIT));
   P.push(...o.helmet(L,a,neck));
@@ -14537,7 +14547,7 @@ function lhTrooper(r,m,kneel){const b=rk2Plan(r,m),[wa,wa2]=RK_ARMOUR[r],KL=TK.K
     finally{SB=ks}return P};
   const base=TK.trooperK({hip:7.8,torso:5.8,chest:3.8,depth:2.5,legW:1,leg:1.05,arm:0.95,stride:1.5,bell:r>=2?1.4:1.15,bellL:1.7,thigh:true,reach:3.2,kneePad:r>=1,kneel:kneel?1:0,
     helmet:p.head||TK.helmGunner,gun:TK.gunLMG({shield:p.shield}),pack:TK.packAmmo,extra:q=>[...TK.sash(KL)(q),...TK.beltFeed(q),...TK.bigPad(q),...rankX(q)],recol:{[ACC]:KL}});
-  return (a,f)=>{const k=[WA,WA2];WA=wa;WA2=wa2;try{return base(a,f,0)}finally{[WA,WA2]=k}}}
+  return (a,f,tw)=>{const k=[WA,WA2];WA=wa;WA2=wa2;try{return base(a,f,tw||0)}finally{[WA,WA2]=k}}}
 const KIT_TAKES={};KIT_TAKES.shock=RANKS.map((n,r)=>[0,1,2,3].map(m=>({id:`shockr${r}m${m}`,build:kitTrooper('shock',r,m,false)})));
 KIT_TAKES.lmg=RANKS.map((n,r)=>[0,1,2,3].map(m=>({id:`bfr${r}m${m}`,build:lhTrooper(r,m,false)})));
 KIT_TAKES.lmgK=RANKS.map((n,r)=>[0,1,2,3].map(m=>({id:`bfK${r}m${m}`,build:lhTrooper(r,m,true)})));
@@ -14759,16 +14769,24 @@ function kitRank(K,r,m){const D=K.def,own='pack' in K,
     o0={...D.o,...(K.o||{})};if(own)o0.pack=K.pack?packQ(K.pack,o0):null;
   const d={...D,o:o0,recol:{...D.recol,[ACC]:K.col,...(K.recol||{})},plan},b=unitRank(d,r,m),o={...o0,...(plan(r,m).o||{})};
   return (a,f)=>{const P=b(a,f);if(K.extra)P.push(...K.extra(kq(o,frame(a),a)));return D===PAL_DEF?palWalkPose(P,a,f):P}}
-// the same crew set up, down on one knee beside its weapon (the Mortar Team): its rank shows in its armour's wear only
-function kitRankSet(K,r){const D=K.def,[wa,wa2]=D.pal[r];
-  return kitTake({...D.o,...K.set,pack:K.pack||null,wa,wa2,extra:K.extra,recol:{...D.recol,[ACC]:K.col,...(K.recol||{})}})}
+// the same crew set up, down on one knee beside its weapon (the Mortar Team), in the same rank look: heads, bare arms,
+// bands, wear and trophies. Only what hangs to the ground when standing (the kama) is left off.
+function kitRankSet(K,r,m){const D=K.def,[wa,wa2]=D.pal[r],p0=D.plan(r,m),drop=['kama','faulds',...(K.strip||[])],p={...p0,extra:(p0.extra||[]).filter(x=>!drop.includes(x))},po={...(p0.o||{})};delete po.pack;
+  const o={...D.o,...po,...K.set,pack:K.pack||null,wa,wa2,recol:{...D.recol,[ACC]:K.col,...(K.recol||{}),...(p.recol||{})}};if(p.head)o.helmet=p.head;if(p.bare){o.bareArms=true;o.armCol=p.skin||RK2_SKIN[m%4]}
+  o.extra=q=>{const P=K.extra?K.extra(q):[],n0=P.length,ks=SB;SB={hip:q.hip,tz0:q.tz0,tz1:q.tz1,neck:q.neck,ch:q.ch,dp:q.dp,hr:D.hr};try{deco(q.L,q.a,P,p,r,m,D)}finally{SB=ks}
+    for(let i=n0;i<P.length;i++)P[i].F.forEach(fc=>{if(fc.col===ACC)fc.col=HL}); // (a member's own blue band stays blue: only the body's trim takes the kit's colour)
+    return P};
+  return kitTake(o)}
 // a Marksman of rank r, member m, in kit K (set: kneeling behind the rifle)
 function kitMark(K,r,m,set){const p=MARK_DEF.plan(r,m),[wa,wa2]=MARK_DEF.pal[r],k=set?{...K,...K.set}:K;
-  const base=marksmanNew({wa,wa2,trim:AMBER,visor:K.col,tatter:[0,1,2,2][r],capeLen:p.capeLen||2.2,gun:14,range:!!p.range,hood:p.hood,nvg:p.nvg,rig:p.rig,mask:p.mask,thigh:r>=2,gunFn:k.gunFn,extra:k.extra,kneel:k.kneel||0});
-  return (a,f)=>{const P=base(a,f);if(set||!p.scuffs)return P;const ks=SB;SB={hip:7.6,tz0:8.1,tz1:13.3,neck:13.8,ch:3.6,dp:2.4,hr:2.15};try{P.push(...marks(frame(a),a,m+r*5+40,p.scuffs,SCUFF))}finally{SB=ks}return P}}
+  const extra=q=>{const P=k.extra?k.extra(q):[];if(p.scuffs){const ks=SB;SB={hip:q.hip,tz0:q.tz0,tz1:q.tz1,neck:q.neck,ch:3.6,dp:2.4,hr:2.15};try{P.push(...marks(q.L,q.a,m+r*5+40,p.scuffs,SCUFF))}finally{SB=ks}}return P};
+  const base=marksmanNew({wa,wa2,trim:AMBER,visor:K.col,tatter:[0,1,2,2][r],capeLen:p.capeLen||2.2,gun:14,range:!!p.range,hood:p.hood,nvg:p.nvg,rig:p.rig,mask:p.mask,thigh:r>=2,gunFn:k.gunFn,extra,kneel:k.kneel||0});
+  return (a,f,tw)=>base(a,f,tw||0)}
 Object.entries(UNIT_KIT).forEach(([id,K])=>{const n=K.kind==='marksman'?MARK_DEF.size:K.def.size,mk=(set)=>RANKS.map((_,r)=>Array.from({length:n},(_,m)=>({id:`uk${id}${set?'s':''}r${r}m${m}`,
-    build:K.kind==='marksman'?kitMark(K,r,m,set):set?kitRankSet(K,r):kitRank(K,r,m)})));
+    build:K.kind==='marksman'?kitMark(K,r,m,set):set?kitRankSet(K,r,m):kitRank(K,r,m)})));
   K.n=n;K.move=mk(false);K.setT=K.set?mk(true):null});
+function bakeTwist(tk,bb,aim,pix,unit){const t32=((Math.round(aim/TAU*32)%32)+32)%32,b0=bb/16*TAU,t0=Math.atan2(Math.sin(t32/32*TAU-b0),Math.cos(t32/32*TAU-b0));
+  return bakeModel(`tw|${tk.id}|${bb}|${t32}|${pix}|${unit}`,()=>tk.build(b0,0,t0),pix,unit,true)}
 const RANK_TAKES={troop:RK2,brawler:PAL_DEF.takes,marksman:MARK_DEF.takes,rocket:ROCK_DEF.takes,grenadier:GREN_DEF.takes};
 const WHITE=new Map();
 // ---- New art: the wrecks stood up (from concepts/wrecks.html). The wreck painter still paints the ground;
@@ -15266,13 +15284,16 @@ CORE_GLOW.staticF=[[1.6,0,22.2,5,0.5]];
 return {bake:coreBake,glows:(kind,f)=>{if(kind==='hulk'){const w=hulkW(Math.floor(((f%1)+1)%1*12+1e-6)/12),cn=hulkCen(w,7);return [[cn[0],cn[1],cn[2],14,0.35],[cn[0]+7.6,cn[1],cn[2]+1,6,0.45]]}return CORE_GLOW[kind]||[]}}})();
 return {wreck:NART_WRECK.bake,walls:NART_WALL,core:NART_CORE,
   // kit 'shock' | 'lmg', rank 0..3, member 0..3 (0 leads), kneel (Line Holders set up), facing a, step f, pix, unit
-  bake(kit,r,m,kneel,a,f,pix,unit){const ab=((Math.round(a/TAU*16)%16)+16)%16,fb=kneel?0:Math.floor(((f%1)+1)%1*4);if(BK.size>2400){BK.clear();WHITE.clear()}
+  // tw (set-up gunners only): how far the torso and gun are swung round from the legs' facing a
+  bake(kit,r,m,kneel,a,f,pix,unit,tw){const ab=((Math.round(a/TAU*16)%16)+16)%16,fb=kneel?0:Math.floor(((f%1)+1)%1*4);if(BK.size>2400){BK.clear();WHITE.clear()}
     const tk=(kit==='shock'?KIT_TAKES.shock:kneel?KIT_TAKES.lmgK:KIT_TAKES.lmg)[r][m];
+    if(kneel&&tw!=null)return bakeTwist(tk,ab,a+tw,pix,unit);
     return bakeModel(`${tk.id}|${ab}|${fb}|${pix}|${unit}`,()=>tk.build(ab/16*TAU,fb/4),pix,unit,true)},
   // another unit's kit look: kit id, rank 0..3, member m, set (kneeling, set up), facing a, step f
   unitKit:(kind,kit)=>{const K=UNIT_KIT[kit];return K&&K.kind===kind?K:null},
-  bakeUnitKit(kit,r,m,set,a,f,pix,unit){const K=UNIT_KIT[kit],st=set&&K.setT,ab=((Math.round(a/TAU*16)%16)+16)%16,ns=K.kind==='brawler'?PAL_WALK.steps:4,fb=st?0:Math.floor(((f%1)+1)%1*ns);if(BK.size>2400){BK.clear();WHITE.clear()}
+  bakeUnitKit(kit,r,m,set,a,f,pix,unit,tw){const K=UNIT_KIT[kit],st=set&&K.setT,ab=((Math.round(a/TAU*16)%16)+16)%16,ns=K.kind==='brawler'?PAL_WALK.steps:4,fb=st?0:Math.floor(((f%1)+1)%1*ns);if(BK.size>2400){BK.clear();WHITE.clear()}
     const tk=(st?K.setT:K.move)[r][m%K.n];
+    if(st&&tw!=null)return bakeTwist(tk,ab,a+tw,pix,unit);
     return bakeModel(`${tk.id}|${ab}|${fb}|${pix}|${unit}`,()=>tk.build(ab/16*TAU,fb/ns),pix,unit,true)},
   // a unit's look by squad rank (no kit look): kind 'troop' | 'brawler' | 'marksman' | 'rocket' | 'grenadier', rank 0..3, member m
   hasRank:k=>!!RANK_TAKES[k],rankSize:k=>RANK_TAKES[k]?RANK_TAKES[k][0].length:0,
