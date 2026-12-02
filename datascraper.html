@@ -5744,13 +5744,19 @@ const TUT_LEVELS=[
     text:()=>`Rank belongs to the <b>squad</b>, not its members. A squad that loses members keeps its rank, but its health bar drops and it fights weaker. Bring it back inside the <b>Rig's heal ring</b> and press the <b>+◆</b> button on its card to refill it at its rank. A squad with nobody left is gone, and its rank with it.`,
     vox:"Rank belongs to the squad, not its members. Refill a hurt squad at the Rig and it keeps its rank. Lose the whole squad and the rank is gone."},
    {title:'Suppressing fire',
-    enter:()=>{const p=nearestPlain(...Object.values(TP(0,-820)));spawnRam(p.x,p.y,false);const r=S.enemies[S.enemies.length-1];r.seen=true;tutorial.ram=r;tutSend('raid2',[r].concat(tutSpawn(5,0,-860,'wave',60)))},
+    enter:()=>{const p=nearestPlain(...Object.values(TP(0,-820)));spawnRam(p.x,p.y,false);const r=S.enemies[S.enemies.length-1];r.seen=true;r.tutHold=true;tutorial.ram=r;tutorial.ramHit=false;tutorial.ramMiss=0;tutSend('raid2',[r].concat(tutSpawn(5,0,-860,'wave',60)))},
     ui:()=>tutSqAbUi('troop','SUPPRESS'),
-    text:()=>tutSqUsed('troop')?`Good. Enemies in the lane <b>crawl at half speed</b> and <b>can't charge</b>, so your line can cut them down. Finish them off.`
+    tick:()=>{const r=tutorial.ram;if(tutorial.ramHit||!r||r.hp<=0||!S.enemies.includes(r))return; // (the lane ran out without catching the Ram: the Troopers get another go)
+      if(!S.sqs.some(q=>q.kind==='troop'&&q.abAtStep===tutorial.step&&q.abCd>0&&!(q.abT>0)))return;
+      S.sqs.forEach(q=>{if(q.kind==='troop'&&q.abAtStep===tutorial.step){q.abCd=0;q.abT=0;q.abLane=null;q.abAtStep=null}});delete tutorial.used['ab'+tutorial.step+'troop'];tutorial.ramMiss++;sqUiSig='';
+      note('Missed the Ram. Suppressing fire is ready again.');
+      if(VOX.on){VOXQ.q=VOXQ.q.filter(x=>x.key!=='tut');if(VOXQ.cur&&VOXQ.cur.key==='tut')voxHalt();voxQueue({key:'tut',p:2,id:'tutRamMiss'+tutorial.ramMiss,text:"Missed it. Your Troopers are ready again. Draw the lane right across the Ram.",t:performance.now()/1000})}},
+    text:()=>tutorial.ramHit?`Good. Enemies in the lane <b>crawl at half speed</b> and <b>can't charge</b>, so your line can cut them down. Finish them off.`
+      :tutorial.ramMiss?`The lane <b>missed the Ram</b>. It's still winding up, and your Troopers' <b>≋</b> button is ready again. Press it, then <b>click twice</b> to draw the lane <b>right across the Ram</b>.`
       :`Every squad type has an <b>ability</b>: the button at the bottom of its card. A <b>Ram</b> is coming to charge your line. Press a Trooper squad's <b>≋</b> button, then <b>click twice</b> to draw a lane across its path. For 5 seconds the Troopers spray that lane: everything in it is slowed, and a Ram winding up breaks off.`,
     vox:"Every squad has an ability. A Ram is coming. Press a Trooper squad's ability button, then click twice to draw a lane across its path.",
     target:()=>{const b=tutorial.ram;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:34,label:'RAM'}:null},
-    done:()=>tutSqUsed('troop')&&tutCleared('raid2')},
+    done:()=>{const r=tutorial.ram;return (tutorial.ramHit||((tutorial.ramMiss||tutSqUsed('troop'))&&!(r&&r.hp>0&&S.enemies.includes(r))))&&tutCleared('raid2')}},
    {title:'Power shot',
     enter:()=>{const big=tutBig(3,0,-800,24);big.forEach(e=>{e.seen=true});tutorial.col=big;tutSend('raid3',big.concat(tutSpawn(6,0,-740,'wave',50)))},
     ui:()=>tutSqAbUi('marksman','POWER SHOT'),
@@ -5868,7 +5874,7 @@ function tutTick(){
   // the wait after the job is done.
   const now=performance.now()/1000;if(tutorial.shown!==tutorial.step){tutorial.shown=tutorial.step;tutorial.shownT=now;tutorial.ok=false;tutorial.okT=0;tutorial.talkT=now;tutorial.readT=st.read??tutReadT(st)} // (read: a step's own reading time)
   {const tx=st.text();if(tutorial.tx!==tx){tutorial.tx=tx;document.getElementById('tutText')._ih=tx}} // (a step's text can change while it's up)
-  tutUiTick(st);
+  tutUiTick(st);if(st.tick)st.tick();
   if(st.alt)document.getElementById('tutAlt')._hd=!(!st.alt.show||st.alt.show()); // (a step's own button can come and go)
   if(L.rigFixed){S.base.dest=null;S.base.queue=null;if(S.sel.base)S.sel.base=false} // (the Rig stays put this lesson)
   if(L.noSel&&S.sel.troops.size)S.sel.troops.clear(); // (the crew is on guard duty: not yours to order this time)
@@ -7563,6 +7569,7 @@ function ramStep(e,dt){
   if(e.rs!=='walk'&&S.t-(e.rAt??S.t)>0.25){e.rs='walk';e.rT=RAM_CD*0.6}
   e.noSep=e.rs==='wind'||e.rs==='run'; // (winding up and charging, the crowd doesn't jostle it: it goes through its own kind) // (it was stunned mid-move: the charge is off)
   e.rAt=S.t;
+  if(e.tutHold&&e.sqSupT>0){e.tutHold=false;if(tutorial)tutorial.ramHit=true} // (Training: the Ram that waits to be pinned)
   if(e.rs==='walk'){e.wind=Math.max(0,e.wind-dt*1.5);e.rT-=dt;const tg=e.target;
     if(e.sqSupT>0)e.rT=Math.max(e.rT,1); // (pinned by Suppressing fire: no charge)
     if(e.rT<=0&&tg&&tg.hp>0){
@@ -7571,7 +7578,7 @@ function ramStep(e,dt){
         if(sfxReady('ramWind',0.3))sndAt(e.x,e.y,()=>tone(90,RAM_WIND,'sawtooth',0.04,0,260))}}
     return false}
   if(e.rs==='wind'&&e.sqSupT>0){e.rs='walk';e.rT=1.5;burst(e.x,e.y,'#5ec8ff',6,110,0.3);return false} // (Suppressing fire breaks the wind-up off)
-  if(e.rs==='wind'){e.rT-=dt;e.wind=Math.min(1,e.wind+dt/(RAM_WIND*0.7));e.ang=e.ca;if(e.rT<=0){e.rs='run';e.run=0;e.hit=[];e.wind=1}return true}
+  if(e.rs==='wind'){e.rT-=dt;if(e.tutHold)e.rT=Math.max(e.rT,0.3);e.wind=Math.min(1,e.wind+dt/(RAM_WIND*0.7));e.ang=e.ca;if(e.rT<=0){e.rs='run';e.run=0;e.hit=[];e.wind=1}return true}
   if(e.rs==='spent'){e.rT-=dt;e.wind=Math.max(0,e.wind-dt*1.2);if(e.rT<=0){e.rs='walk';e.rT=RAM_CD}e.noSep=false;return true}
   const cx=Math.cos(e.ca),cy=Math.sin(e.ca);let left=RAM_RUN*dt;e.ang=e.ca;
   while(left>0){const st=Math.min(5,left);left-=st;const nx=e.x+cx*st,ny=e.y+cy*st;
@@ -12389,7 +12396,8 @@ function revealCircle(x,y,r){
 function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
   const cred=src&&src.sq!=null?src.sq:S._sqCred,h=e.hp;damageEnemy0(e,d,src);
   if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}}
-function damageEnemy0(e,d,src){if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
+function damageEnemy0(e,d,src){if(e.tutHold)d=Math.min(d,Math.max(0,e.hp-e.maxHp*0.4)); // (Training: the Ram waiting to be pinned can't be shot down first)
+  if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
   const lmg=!!src&&src.kind==='troop'&&src.hp!=null&&hasKit(src,'lmg'); // (a Line Holder's rounds bite a little into armour)
   if(lmg&&e.kind!=='nest'&&amrArmoured(e))d*=LMG_AP;
   if(S.sqm){if(src&&src.x!=null){const g=phalanxGuard(e,src);d*=lmg?1-(1-g)*LMG_AP_PLATE:g}if(e.kind==='ram'&&e.rs==='spent')d*=RAM_SPENT_TAKE}
