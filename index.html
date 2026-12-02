@@ -4319,15 +4319,15 @@ document.getElementById('stopBtn').onclick=advanceStop;
 const DBG_DAT=99999;let dbgGod=false,dbgInvuln=false,dbgDatSave=null;
 const dbgBar=document.createElement('div');dbgBar.hidden=true;
 dbgBar.style.cssText='position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:50;display:flex;gap:6px';
-// ---- Swarm test (debug toggle, kept between sessions): a "They Are Billions" feel. Every regular
-// enemy that spawns comes with a twin (so twice the spawns; nests' and the Mega Nest's brood caps
-// double with them), and every enemy hits for SWT_DMG of its damage with SWT_HP of its health.
-// Elites (Lancers, Choirs, Burrowers, Quakers, bosses) aren't twinned but still get the damage and
-// health change. Applied once to each enemy as it appears (e.sw marks it; saved with the run).
-const SWT_KEY='datascraper_swarmtest', SWT_DMG=0.5, SWT_HP=0.8;
-let swarmTest=true;try{swarmTest=localStorage.getItem(SWT_KEY)!=='0'}catch(e){} // v4: on by default (switched off only if you turned it off)
-const swarmMult=()=>swarmTest?2:1;
+// ---- The swarm: how the game plays (it began as a debug toggle, "Swarm test"; it is now always on). Every enemy of a
+// kind listed in SWT_TWIN arrives with a twin (so twice the spawns; nests' and the Mega Nest's brood caps double with
+// them). Every enemy hits for SWT_DMG of its written damage with SWT_HP of its written health, EXCEPT the kinds in
+// SWT_OWN: those are never twinned and their numbers are used exactly as written, so they can be balanced directly.
+// Everything not in SWT_TWIN stays singular. Applied once to each enemy as it appears (e.sw marks it; saved with the run).
+const SWT_DMG=0.5, SWT_HP=0.8, swarmTest=true;
+const swarmMult=()=>2;
 const SWT_TWIN=new Set(['wave','roam','swarm','saboteur','brute','splinter','fracture']);
+const SWT_OWN=new Set(['ram','phalanx']);
 const dbgBtnCss='padding:6px 12px;background:#2a1a12;color:#ff9a5a;border:1px solid #ff9a5a;border-radius:4px;font:12px var(--mono,monospace);cursor:pointer';
 function dbgButton(label,fn){const b=document.createElement('button');b.textContent=label;b.style.cssText=dbgBtnCss;b.addEventListener('click',e=>{e.stopPropagation();fn(b)});b.addEventListener('keydown',e=>e.preventDefault());dbgBar.appendChild(b);return b}
 function setGod(on){if(!S)return;dbgGod=on;
@@ -4347,7 +4347,7 @@ const dbgSkip=dbgButton('Next map',()=>{
 const dbgRestart=dbgButton('Restart stop',()=>{
   if(!RUN||!S||tutorialMap){msg('Debug: no stop to restart');return}
   if(dbgGod&&dbgDatSave)dbgDatSave.S=null;S.over=null;document.getElementById('overlay')._hd=true;buildStop(RUN.stopCarry||null)});
-const dbgSwarmBtn=dbgButton('Swarm test: '+(swarmTest?'on':'off'),()=>setSwarmTest(!swarmTest));
+
 // New art (debug toggle, kept between sessions, works with Squads mode or without): units and glass
 // enemies stood up in the Rig's camera, They Are Billions style. Only how they look changes.
 const NART_KEY='datascraper_newart';let NEWART=false;try{NEWART=localStorage.getItem(NART_KEY)==='1'}catch(e){}
@@ -5932,7 +5932,7 @@ function drawTutorialArrow(vw,vh){
 // opts (optional): {core:true} forces Core tier regardless of band; {hp} overrides max HP.
 function swarmSweep(){const E=S.enemies,n0=E.length;
   for(let i=0;i<n0;i++){const e=E[i];if(e.sw!=null)continue;
-    if(!swarmTest||e.kind==='nest'||e.kind==='corrupted'||e.megaGlass||e.hp<=0){e.sw=0;continue}
+    if(e.kind==='nest'||e.kind==='corrupted'||e.megaGlass||e.hp<=0||SWT_OWN.has(e.kind)){e.sw=0;continue}
     e.sw=1;if(e.kind!=='boss'){e.maxHp=Math.max(1,Math.round(e.maxHp*SWT_HP));e.hp=Math.min(e.hp,e.maxHp);if(e.lastHp!=null)e.lastHp=e.hp}
     if(e.dmg)e.dmg*=SWT_DMG;
     if(SWT_TWIN.has(e.kind)&&!e.boss&&!e.noTwin){const t={...e};for(const k in t){if(k[0]==='_')delete t[k];else if(Array.isArray(t[k]))t[k]=t[k].slice()}if(Array.isArray(t.links))t.links=[];t.sw=2;t.target=null;t.home={...e.home};
@@ -5947,8 +5947,6 @@ function strandSweep(){if(S.t-(S._strandT??-99)<STRAND_SWEEP_T)return;S._strandT
   if(st.length<=STRAND_CAP)return;
   const out=st.filter(e=>!visibleNow(e)).sort((a,b)=>dist(b,B)-dist(a,B)).slice(0,st.length-STRAND_CAP);
   if(out.length){const gone=new Set(out);S.enemies=S.enemies.filter(e=>!gone.has(e))}}
-function setSwarmTest(on){swarmTest=on;try{localStorage.setItem(SWT_KEY,on?'1':'0')}catch(e){}if(typeof dbgSwarmBtn!=='undefined')dbgSwarmBtn.textContent='Swarm test: '+(on?'on':'off');
-  msg(on?'Swarm test on: twice the enemies, half their damage, 80% health (for enemies that spawn from now on)':'Swarm test off')}
 // ---- v4 Blooded cards (see UPGRADES.Hive) ----
 const BLOODED_MAX=2;
 function bloodTaken(){S.mods.bloodN=(S.mods.bloodN||0)+1}
@@ -7352,8 +7350,8 @@ function drawDart(e){const z=e.z||0,a=e.ang,ca=Math.cos(a),sa=Math.sin(a),L=7,w=
 //  DART: a comet of glass with a trail. It holds a ring, then breaks off, loops up and over, and curves down onto its
 //    target, speeding up all the way from ring speed to about four and a half times that.
 //  LANCE SPLINTER: twice the size, nothing on the ground under it; it lets each shard go as it swings round to face the target.
-const RAM_HP=150,RAM_R=13,RAM_SPEED=44,RAM_DMG=12,RAM_WIND=1.5,RAM_RUN=520,RAM_LEN=340,RAM_SPENT=1.8,RAM_CD=5,RAM_SPENT_TAKE=1.5,RAM_UNIT=2,RAM_STRUCT=2.5,RAM_WALL=9;
-const PHX_HP=200,PHX_R=15,PHX_SPEED=50,PHX_HALF=26,PHX_FRONT=0.4,PHX_COVER=0.4,PHX_COVER_D=120,PHX_OPEN_AT=95,PHX_FROM=2,PHX_MAX={rim:1,dense:2,core:0},PHX_TURN=1.1,PHX_PACE=0.55;
+const RAM_HP=130,RAM_R=13,RAM_SPEED=44,RAM_DMG=6,RAM_WIND=1.5,RAM_RUN=520,RAM_LEN=340,RAM_SPENT=1.8,RAM_CD=5,RAM_SPENT_TAKE=1.5,RAM_UNIT=15,RAM_STRUCT=20,RAM_WALL=240,RAM_WALL_SIDE=90,RAM_WALL_R=26;
+const PHX_HP=160,PHX_R=15,PHX_SPEED=50,PHX_HALF=26,PHX_FRONT=0.4,PHX_COVER=0.4,PHX_COVER_D=120,PHX_OPEN_AT=95,PHX_FROM=2,PHX_MAX={rim:1,dense:2,core:0},PHX_TURN=1.1,PHX_PACE=0.55;
 const GNAW_STAB=2,GNAW_CD=[1.5,2.3],GNAW_GAP=0.2,GNAW_IN=0.1,GNAW_OUT=0.2;
 const DART_HK=0.95,DART_RING=0.5,DART_LOOP=28,DART_FAST=4.5,LANCE_BIG_Z=(lanceZ(1)*1.7+4)*2,LANCE_BIG_R=(lanceRing(1)+1)*2,LANCE_OM=16.4;
 // --- solid shapes for the glass renderer: convex chunks, faces turned away from the camera dropped, lit like the spires
@@ -7387,32 +7385,34 @@ function neUp(fn,e){GL_ZK=NEWART?ZST:1;try{fn(e)}finally{GL_ZK=1}}
 function spawnRam(x,y,core){const hp=Math.round(RAM_HP*(core?CORE_ENEMY_HP_MULT:1)*stopHpMult());
   S.enemies.push({x,y,r:RAM_R,hp,maxHp:hp,speed:RAM_SPEED*(RUN&&pressureOn('frenzy')?1.15:1),dmg:RAM_DMG,cd:0,kind:'ram',core,target:null,aggro:1e9,home:{x,y},ang:rnd(0,Math.PI*2),faceT:rnd(1,3),stunT:0,
     rs:'walk',rT:rnd(1,3),wind:0,seed:rnd(0,100)})}
-function ramClear(e,tg){const d=dist(e,tg)||1,ux=(tg.x-e.x)/d,uy=(tg.y-e.y)/d;for(let q=12;q<d-8;q+=12)if(terrainAt(e.x+ux*q,e.y+uy*q)===2)return false;return true}
+// is the way to its target open ground, and is there a wall in reach along it? (rock in the way: no charge)
+function ramLine(e,tg){const d=dist(e,tg)||1,ux=(tg.x-e.x)/d,uy=(tg.y-e.y)/d,n=Math.min(d-8,RAM_LEN*0.85);for(let q=12;q<n;q+=10){const x=e.x+ux*q,y=e.y+uy*q;if(terrainAt(x,y)===2)return 0;if(wallAt(x,y,true))return 2}return d<RAM_LEN*0.85?1:0}
 function ramStop(e){e.rs='spent';e.rT=RAM_SPENT;burst(e.x+Math.cos(e.ca)*e.r,e.y+Math.sin(e.ca)*e.r,'#ff8a70',10,150,0.4);shakeScreen(3,0.15);sndAt(e.x,e.y,()=>tone(110,0.22,'sawtooth',0.06,0,50))}
 function ramStruct(e){let hit=null;const chk=u=>{if(hit||u.hp<=0||u.built===false)return;if(dist(e,u)<e.r+(u===S.base?BASE_R:(u.r||12)))hit=u};
   S.stabs.forEach(chk);S.turrets.forEach(chk);S.relays.forEach(chk);S.depots.forEach(chk);chk(S.base);return hit}
 // true while the Ram is doing its own thing (winding up, charging, spent); walking, it behaves like an Echo
 function ramStep(e,dt){
-  if(e.rs!=='walk'&&S.t-(e.rAt??S.t)>0.25){e.rs='walk';e.rT=RAM_CD*0.6} // (it was stunned mid-move: the charge is off)
+  if(e.rs!=='walk'&&S.t-(e.rAt??S.t)>0.25){e.rs='walk';e.rT=RAM_CD*0.6}
+  e.noSep=e.rs==='wind'||e.rs==='run'; // (winding up and charging, the crowd doesn't jostle it: it goes through its own kind) // (it was stunned mid-move: the charge is off)
   e.rAt=S.t;
   if(e.rs==='walk'){e.wind=Math.max(0,e.wind-dt*1.5);e.rT-=dt;const tg=e.target;
-    if(e.rT<=0&&tg&&tg.hp>0){const d=dist(e,tg);
-      if(d<RAM_LEN*0.85&&ramClear(e,tg)){e.rs='wind';e.rT=RAM_WIND;e.ca=e.ang=Math.atan2(tg.y-e.y,tg.x-e.x);e.run=0;
+    if(e.rT<=0&&tg&&tg.hp>0){
+      if(ramLine(e,tg)){e.rs='wind';e.rT=RAM_WIND;e.ca=e.ang=Math.atan2(tg.y-e.y,tg.x-e.x);e.run=0;
         if(!S.ramMsg){S.ramMsg=true;banner('A Ram is winding up: get out of the red lane. It charges in a straight line and smashes into walls. After the charge it is spent and takes extra damage.','danger')}
         if(sfxReady('ramWind',0.3))sndAt(e.x,e.y,()=>tone(90,RAM_WIND,'sawtooth',0.04,0,260))}}
     return false}
   if(e.rs==='wind'){e.rT-=dt;e.wind=Math.min(1,e.wind+dt/(RAM_WIND*0.7));e.ang=e.ca;if(e.rT<=0){e.rs='run';e.run=0;e.hit=[];e.wind=1}return true}
-  if(e.rs==='spent'){e.rT-=dt;e.wind=Math.max(0,e.wind-dt*1.2);if(e.rT<=0){e.rs='walk';e.rT=RAM_CD}return true}
+  if(e.rs==='spent'){e.rT-=dt;e.wind=Math.max(0,e.wind-dt*1.2);if(e.rT<=0){e.rs='walk';e.rT=RAM_CD}e.noSep=false;return true}
   const cx=Math.cos(e.ca),cy=Math.sin(e.ca);let left=RAM_RUN*dt;e.ang=e.ca;
   while(left>0){const st=Math.min(5,left);left-=st;const nx=e.x+cx*st,ny=e.y+cy*st;
     if(nx<12||ny<12||nx>W-12||ny>H-12||terrainAt(nx,ny)===2){ramStop(e);return true}
     const w=wallAt(nx+cx*e.r*0.7,ny+cy*e.r*0.7,true);
-    if(w){damageWall(w,e.dmg*RAM_WALL);wallTouch(w,e);burst(w.x,w.y,'#cfd8e0',8,130,0.4);ramStop(e);return true}
+    if(w){const L=w.line;if(L&&L.slats)L.slats.forEach(sl=>{if(sl!==w&&!sl.dead&&dist(sl,w)<RAM_WALL_R)damageWall(sl,RAM_WALL_SIDE)});damageWall(w,RAM_WALL);wallTouch(w,e);burst(w.x,w.y,'#cfd8e0',16,170,0.5);shakeScreen(5,0.25);ramStop(e);return true}
     e.x=nx;e.y=ny;e.run+=st;
-    S.troops.forEach(t=>{if(t.hp<=0||e.hit.includes(t)||dist(e,t)>e.r+(t.r||7)+3)return;e.hit.push(t);t.hp-=allyHit(t,e.dmg*RAM_UNIT,e);t.lastHitBy='enemy';hitFlash(t);spark(t.x,t.y,C.enemy,3);
+    S.troops.forEach(t=>{if(t.hp<=0||e.hit.includes(t)||dist(e,t)>e.r+(t.r||7)+3)return;e.hit.push(t);t.hp-=allyHit(t,RAM_UNIT,e);t.lastHitBy='enemy';hitFlash(t);spark(t.x,t.y,C.enemy,3);
       const sd=((t.x-e.x)*-cy+(t.y-e.y)*cx)>=0?1:-1,px=t.x-cy*sd*12,py=t.y+cx*sd*12;if(px>8&&py>8&&px<W-8&&py<H-8&&terrainAt(px,py)!==2&&!wallAt(px,py)){t.x=px;t.y=py}});
     const u=ramStruct(e);
-    if(u){u.hp-=structHit(u,e.dmg*RAM_STRUCT,'melee',e);u.lastHitBy='enemy';hitFlash(u);if(u===S.base)sndAt(u.x,u.y,()=>sfx.damage());ramStop(e);return true}
+    if(u){u.hp-=structHit(u,RAM_STRUCT,'melee',e);u.lastHitBy='enemy';hitFlash(u);if(u===S.base)sndAt(u.x,u.y,()=>sfx.damage());ramStop(e);return true}
     if(e.run>=RAM_LEN){e.rs='spent';e.rT=RAM_SPENT;return true}}
   return true}
 // the lane it is about to charge down, on the ground
@@ -12831,11 +12831,11 @@ function sepPair(a,b){const dx=b.x-a.x,dy=b.y-a.y,m=a.r+b.r,lim=m+JAM_GAP,d2=dx*
     if(!an&&!wallAt(anx,any,true)&&!wallAt((a.x+anx)/2,(a.y+any)/2,true)){a.x=anx;a.y=any}
     if(!bn&&!wallAt(bnx,bny,true)&&!wallAt((b.x+bnx)/2,(b.y+bny)/2,true)){b.x=bnx;b.y=bny}}}
 function enemySepPass(){const es=S.enemies,C=SEP_CELL,g=new Map(),big=[];let rs=0;
-  for(let i=0;i<es.length;i++){const e=es[i];e._si=i;if(e.fly)continue;if(e.r>SEP_BIG_R){big.push(e);continue}if(e.r>rs)rs=e.r;
+  for(let i=0;i<es.length;i++){const e=es[i];e._si=i;if(e.fly||e.noSep)continue;if(e.r>SEP_BIG_R){big.push(e);continue}if(e.r>rs)rs=e.r;
     const k=gKey(Math.floor(e.x/C),Math.floor(e.y/C));let c=g.get(k);if(!c)g.set(k,c=[]);c.push(e)}
   const near=(a,Rr,fn)=>{const x0=Math.floor((a.x-Rr)/C),x1=Math.floor((a.x+Rr)/C),y0=Math.floor((a.y-Rr)/C),y1=Math.floor((a.y+Rr)/C);
     for(let cx=x0;cx<=x1;cx++)for(let cy=y0;cy<=y1;cy++){const c=g.get(gKey(cx,cy));if(c)for(let k=0;k<c.length;k++)fn(c[k])}};
-  for(let i=0;i<es.length;i++){const a=es[i];if(a.r>SEP_BIG_R||a.fly)continue;near(a,a.r+rs+JAM_GAP,b=>{if(b._si>i)sepPair(a,b)})}
+  for(let i=0;i<es.length;i++){const a=es[i];if(a.r>SEP_BIG_R||a.fly||a.noSep)continue;near(a,a.r+rs+JAM_GAP,b=>{if(b._si>i)sepPair(a,b)})}
   for(let i=0;i<big.length;i++){const a=big[i];near(a,a.r+rs+JAM_GAP,b=>sepPair(a,b));for(let j=i+1;j<big.length;j++)sepPair(a,big[j])}}
 let EG=null;
 function egBuild(){const m=new Map();for(const e of S.enemies){const k=gKey(Math.floor(e.x/EG_CELL),Math.floor(e.y/EG_CELL));let c=m.get(k);if(!c)m.set(k,c=[]);c.push(e)}EG=m}
