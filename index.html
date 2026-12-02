@@ -7101,6 +7101,11 @@ function drawDenseGround(x0,y0,x1,y1){const t=S.t;
 //   your units, slams both fists for a ring of damage, and loses a core (and some speed) at each third of its health.
 const SHARD={stalker:{hp:90,r:9,speed:50,dmg:10},static:{hp:22,r:6,speed:40,dmg:6},husk:{hp:110,r:10,speed:46,dmg:8},lantern:{hp:50,r:9,speed:40,dmg:22},colossus:{hp:1400,r:36,speed:22,dmg:30}}; // v4: the Colossus is 50% bigger (r was 24; drawn COL_DRAW_SC times its old size)
 const COL_DRAW_SC=1.5;
+// The new Core art stands much bigger than the spot an enemy walks on (r, which still decides how they crowd and
+// squeeze past things). What a shot, a bullet or a click has to touch is the drawn body: SHARD_HIT is its half-width
+// (hitR) and SHARD_TALL how high it stands above its feet (a click anywhere up it picks it).
+const SHARD_HIT={stalker:14,static:11,husk:14,lantern:14,colossus:42},SHARD_TALL={stalker:38,static:40,husk:34,lantern:54,colossus:110};
+const hitR=e=>NEWART&&e.shard&&SHARD_HIT[e.shard]||e.r||8, tallH=e=>e.kind==='caller'?36:NEWART&&e.shard&&SHARD_TALL[e.shard]||0;
 const SHARD_WAVE=[['stalker',0.14],['static',0.14],['husk',0.16],['lantern',0.07]],SHARD_ROAM=[['stalker',0.2],['husk',0.25],['static',0.1]];
 const STALK_REACH=30,STALK_LUNGE=0.5,STALK_CD=1.5,STATIC_HOP=46;
 const STATIC_TP_R=230,STATIC_STAND=150,STATIC_CHARGE=1.6,STATIC_LOCK=0.35,STATIC_REST=[2.6,4.2],STATIC_STAB=3,STATIC_LINGER=[0.5,1],STATIC_DODGE=0.6,STATIC_DODGE_CD=0.55,STATIC_SNIPE=2;
@@ -7340,7 +7345,7 @@ function fireBullet(from,tg,o){const sp=o.speed||BULLET_SPEED;let vx=0,vy=0;
 function updateBullets(dt){const L=S.bullets;if(!L||!L.length)return;
   S.bullets=L.filter(b=>{const st=Math.min(b.life,dt),x1=b.x+b.vx*st,y1=b.y+b.vy*st,dx=x1-b.x,dy=y1-b.y,len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len,hits=[];
     enemiesNear((b.x+x1)/2,(b.y+y1)/2,len/2+120,e=>{if(e.hp<=0||(b.hit&&b.hit.has(e)))return;if(e.kind==='nest'&&e!==b.tg)return;
-      const rx=e.x-b.x,ry=e.y-b.y,al=rx*ux+ry*uy,R=(e.kind==='nest'?e.r*0.6:(e.r||8))+2;if(al<-R||al>len+R)return;if(Math.abs(rx*uy-ry*ux)<R)hits.push([al,e])});
+      const rx=e.x-b.x,ry=e.y-b.y,al=rx*ux+ry*uy,R=(e.kind==='nest'?e.r*0.6:hitR(e))+2;if(al<-R||al>len+R)return;if(Math.abs(rx*uy-ry*ux)<R)hits.push([al,e])});
     if(hits.length){hits.sort((p,q)=>p[0]-q[0]);for(const [al,e] of hits){damageEnemy(e,b.dmg,b.src);if(b.onHit)b.onHit(e);(b.hit||(b.hit=new Set())).add(e);
       if(--b.pierce<=0)return false}}
     b.x=x1;b.y=y1;b.life-=st;return b.life>0})}
@@ -11609,8 +11614,8 @@ function rightClick(w,queue){
   // (a rim crystal's blades stand up above where it sits; a Mega Nest you've found takes an order anywhere on its
   // mountain even when nobody can see its middle; where shapes overlap, the one you clicked nearest the middle of wins)
   let en=null,enD=Infinity;S.enemies.forEach(e=>{if(!(visible(e)||e.mega&&e.seen))return;const d=dist(e,w0);
-    const tall=e.kind==='caller'&&Math.abs(w0.x-e.x)<12&&w0.y<=e.y&&w0.y>e.y-36; // (a Caller's body and core float well above the spot it stands on: a click anywhere up it counts)
-    if(d<e.r+10||tall||e.megaGlass&&dist(e,{x:w0.x,y:w0.y+45})<55){const k=tall?Math.abs(w0.x-e.x)/12:d/(e.r+10);if(k<enD){enD=k;en=e}}});
+    const th=tallH(e),hw=Math.max(12,hitR(e)),tall=th>0&&Math.abs(w0.x-e.x)<hw&&w0.y<=e.y&&w0.y>e.y-th; // (a Caller and the new Core art stand well above the spot they are on: a click anywhere up the body counts)
+    if(d<hitR(e)+10||tall||e.megaGlass&&dist(e,{x:w0.x,y:w0.y+45})<55){const k=Math.min(tall?Math.abs(w0.x-e.x)/hw:9,d/(hitR(e)+10));if(k<enD){enD=k;en=e}}});
   if(queue&&en){const hd=selT.filter(t=>t.hold);if(hd.length){hd.forEach(t=>{if(t.kind!=='brawler')t.focus=en});S.attackFx={e:en,t0:performance.now()};sfx.click();
     if(hd.length===selT.length)return;hd.forEach(t=>selT.splice(selT.indexOf(t),1))}} // (held Paladins keep the wall; units not on Hold take the order as usual)
   {const wl=!en&&selT.length?wallLineAt(w):null;/*VOX*/if(selT.length)squadOrder(selT,en,wl);if(wl){manWall(wl,selT);return}}
@@ -13046,7 +13051,7 @@ function troopPierce(t,best,range,dm,pierce){
   damageEnemy(best,dm,t);
   const dx=best.x-t.x,dy=best.y-t.y,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,hits=[];
   S.enemies.forEach(e=>{if(e===best||e.hp<=0||e.kind==='nest')return;const rx=e.x-t.x,ry=e.y-t.y,along=rx*ux+ry*uy;
-    if(along<=L-2||along>range)return;const off=Math.abs(rx*uy-ry*ux);if(off<(e.r||8)+2)hits.push({e,along})});
+    if(along<=L-2||along>range)return;const off=Math.abs(rx*uy-ry*ux);if(off<hitR(e)+2)hits.push({e,along})});
   hits.sort((a,b)=>a.along-b.along);
   const n=Math.min(pierce??TROOP_PIERCE,hits.length);for(let i=0;i<n;i++)damageEnemy(hits[i].e,dm,t);
   /*VOX*/if(t.kind==='marksman'&&n>=2)squadSay(t,'special');
