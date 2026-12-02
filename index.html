@@ -3862,9 +3862,12 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   menuOpen=false;['mainMenuOverlay','prepOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   STOP_BAND=RUN_STOPS[RUN.stop].band;STOP_SPLIT=!!RUN_STOPS[RUN.stop].split;ENTRY_EDGE=L.entry;EXIT_DIR=L.exitDir;
   mapSeed=L.mapSeed;reset();reset(L.spawn);S._spawn=L.spawn;
-  const freshB=S.barrier;for(const k in top)S[k]=top[k];
+  const freshB=S.barrier,freshG=S.glassShards;for(const k in top)S[k]=top[k];
+  // the glass shards are the saved ones: index them afresh (and repaint the ground under them) rather than keep the rebuilt map's
+  const reGlass=S.glassShards!==freshG&&!!S.glassShards&&S.glassShards.length>0;if(reGlass){S.glass=null;indexGlass();[S.base,...S.troops,...S.enemies].forEach(u=>{if(u){u._pg=null;u._path=null;u._blocked=false}})}
   // the map came back from its seed with the barrier whole: if it had been breached, cut the gap again
   if(S.barrier&&S.barrier.open&&freshB&&freshB.mask)carveBreach(S.barrier,freshB.mask);
+  else if(reGlass){if(terrainWorker)startTerrainPaint();else{const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
   // nothing of yours should come back inside rock or a barrier
   {const inBar=u=>{const cx=Math.floor(u.x/TCELL),cy=Math.floor(u.y/TCELL);if(cx<0||cy<0||cx>=TGX||cy>=TGY)return false;const id=cy*TGX+cx;return terrain[id]===2/*rock*/||(!!S.barrier&&!!S.barrier.mask&&!!S.barrier.mask[id])};
    [S.base,...S.troops].forEach(u=>{if(u&&inBar(u)){const p=nearestPlain(u.x,u.y);u.x=p.x;u.y=p.y;u.dest=null;u._path=null}})}
@@ -8975,8 +8978,14 @@ function placeGlass(){
     });
     made++;
   }
-  // a bucket per grid square of the shards that could touch something standing in it, and how much of
-  // each square the crystal fills
+  S.glass=g;indexGlass();return made>0;
+}
+// a bucket per grid square of the shards that could touch something standing in it, how much of each
+// square the crystal fills, and the fine steering grid: all worked out from S.glassShards, so a resumed
+// save rebuilds them from the shards it brought back (they used to keep the freshly rebuilt map's
+// shards, which needn't be the same: units then walked into invisible crystal and through drawn crystal)
+function indexGlass(){const N=TGX*TGY,shards=S.glassShards||[];
+  if(!S.glass){const g=new Uint8Array(N);shards.forEach(sh=>{const gx=Math.floor(sh.x/TCELL),gy=Math.floor(sh.y/TCELL);if(gx>=0&&gy>=0&&gx<TGX&&gy<TGY)g[gy*TGX+gx]=1});S.glass=g}
   const bk=new Array(N);
   shards.forEach((sh,i)=>{const e=sh.cr+GLASS_PAD;
     for(let gy=Math.max(0,Math.floor((sh.y-e)/TCELL));gy<=Math.min(TGY-1,Math.floor((sh.y+e)/TCELL));gy++)
@@ -8991,7 +9000,7 @@ function placeGlass(){
     for(let fy=Math.max(0,Math.floor((sh.y-e)/GF));fy<=Math.min(FY-1,Math.floor((sh.y+e)/GF));fy++)
       for(let fx=Math.max(0,Math.floor((sh.x-e)/GF));fx<=Math.min(FX-1,Math.floor((sh.x+e)/GF));fx++)
         if(Math.hypot((fx+0.5)*GF-sh.x,(fy+0.5)*GF-sh.y)<e)fine[fy*FX+fx]=1});
-  S.glass=g;S.glassB=bk;S.glassCov=cov;S.glassFine={a:fine,FX,FY};return made>0;
+  S.glassB=bk;S.glassCov=cov;S.glassFine={a:fine,FX,FY};
 }
 // Local route around the crystal on the fine grid, inside a window around start and goal. Returns
 // waypoints (already straightened), or null if there's no way through in the window.
