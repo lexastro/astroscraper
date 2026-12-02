@@ -10078,8 +10078,14 @@ function unitIcons(t,sel,ut){const up=ut-14;
 }
 // squad mode: a selected squad shows one set of icons, over the middle of the squad (a stand-in for its member nearest
 // the middle, with the cut and follow marks if any member has them)
-function sqIcons(){if(!S.sqm||!S.sqs)return;S.sqs.forEach(q=>{const L=sqMembers(q).filter(t=>t.hp>0&&!t.hidden);if(!L.length||!L.some(t=>S.sel.troops.has(t.id)))return;
+// Whether selected or not, a squad on Hold gets one set of corner brackets round the whole squad, and a squad with a
+// member off its line shows the cut mark over it.
+function sqIcons(){if(!S.sqm||!S.sqs)return;S.sqs.forEach(q=>{const L=sqMembers(q).filter(t=>t.hp>0&&!t.hidden);if(!L.length)return;
   const cx=L.reduce((a,t)=>a+t.x,0)/L.length,cy=L.reduce((a,t)=>a+t.y,0)/L.length,rep=L.slice().sort((p,r)=>Math.hypot(p.x-cx,p.y-cy)-Math.hypot(r.x-cx,r.y-cy))[0],ut=unitTop(rep),top=Math.min(...L.map(t=>t.y-unitTop(t)));
+  if(L.some(t=>t.hold)){const pad=13,x0=Math.min(...L.map(t=>t.x))-pad,x1=Math.max(...L.map(t=>t.x))+pad,y0=Math.min(...L.map(t=>t.y))-pad,y1=Math.max(...L.map(t=>t.y))+pad,k=Math.min(9,(x1-x0)/3,(y1-y0)/3);
+    ctx.save();ctx.strokeStyle=C.accent;ctx.lineWidth=1.5;ctx.globalAlpha=0.85;ctx.beginPath();
+    [[x0,y0,1,1],[x1,y0,-1,1],[x1,y1,-1,-1],[x0,y1,1,-1]].forEach(([x,y,sx,sy])=>{ctx.moveTo(x,y+sy*k);ctx.lineTo(x,y);ctx.lineTo(x+sx*k,y)});ctx.stroke();ctx.restore()}
+  if(!L.some(t=>S.sel.troops.has(t.id))){if(!L.every(t=>t.tetherOk))drawCutGlyph(cx,top+14);return}
   unitIcons(Object.assign(Object.create(Object.getPrototypeOf(rep)),rep,{x:cx,y:top+ut,tetherOk:L.every(t=>t.tetherOk),following:L.some(t=>t.following)}),true,ut)})}
 function drawSqTags(){if(!S.sqm||!S.sqs||cam.z<0.55)return;const z=1/cam.z;ctx.save();ctx.font=`700 ${9*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=2.5*z;ctx.strokeStyle='rgba(0,0,0,0.7)';
   S.sqs.forEach(q=>{const m=sqMembers(q).filter(t=>!t.hidden);if(!m.length)return;let x=0,y=1e9;m.forEach(t=>{x+=t.x;y=Math.min(y,t.y-unitTop(t)+14)});x/=m.length;
@@ -17749,7 +17755,7 @@ function draw(){
   if(B.dest){ctx.strokeStyle='rgba(94,200,255,0.5)';ctx.setLineDash([6,6]);ctx.beginPath();ctx.moveTo(B.x,B.y);ctx.lineTo(B.dest.x,B.dest.y);(B.queue||[]).forEach(p=>ctx.lineTo(p.x,p.y));ctx.stroke();ctx.setLineDash([]);
     if(B.queue&&B.queue.length){ctx.fillStyle='rgba(94,200,255,0.7)';[B.dest,...B.queue].forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fill()})}}
   // hold: a link line between held units backing each other up, and corner brackets on each
-  {const hd=S.troops.filter(isHeld);ctx.save();ctx.strokeStyle=C.accent;ctx.lineWidth=1.5;ctx.globalAlpha=0.45;ctx.setLineDash([3,4]);ctx.beginPath();
+  {const hd=S.troops.filter(t=>isHeld(t)&&!(S.sqm&&t.sq!=null));ctx.save();ctx.strokeStyle=C.accent;ctx.lineWidth=1.5;ctx.globalAlpha=0.45;ctx.setLineDash([3,4]);ctx.beginPath();
    for(let i=0;i<hd.length;i++)for(let j=i+1;j<hd.length;j++)if(dist(hd[i],hd[j])<HOLD_LINK_R){ctx.moveTo(hd[i].x,hd[i].y);ctx.lineTo(hd[j].x,hd[j].y)}
    ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=0.85;ctx.beginPath();
    hd.forEach(t=>{if(!t.hold)return;const r=(t.r||7)+6,q=4;[[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([sx,sy])=>{ctx.moveTo(t.x+sx*r,t.y+sy*(r-q));ctx.lineTo(t.x+sx*r,t.y+sy*r);ctx.lineTo(t.x+sx*(r-q),t.y+sy*r)})});
@@ -17759,7 +17765,7 @@ function draw(){
   WQ_ON=false;const WQ=NEWART?wallQ.sort((a,b)=>a.y-b.y):[];let wqi=0;const wqFlush=y=>{while(wqi<WQ.length&&WQ[wqi].y<=y)WQ[wqi++].d()}; // (New art: walls and turrets go in among the units, back to front)
   (NEWART?S.troops.slice().sort((p,q)=>p.y-q.y):S.troops).forEach(t=>{wqFlush(t.y);if(t.hidden)return;const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
     drawUnitBody(t);const ut=unitTop(t);
-    if(t.hp<t.maxHp)hpbar(t.x,t.y-ut,16,t.hp/t.maxHp);
+    if(t.hp<t.maxHp&&(sel||!S.sqm||t.sq==null))hpbar(t.x,t.y-ut,16,t.hp/t.maxHp); // (squad mode: only while its squad is selected)
     const up=ut-14; // (a standing New art unit is taller: everything over its head moves up with its health bar)
     if(t.sanity<SANITY_MAX)sanityBar(t.x,t.y-10-up,16,t.sanity/SANITY_MAX);
     if(!S.sqm||t.sq==null)unitIcons(t,sel,ut); // (squad mode: one set for the whole squad, over it, only while it's selected: sqIcons)
