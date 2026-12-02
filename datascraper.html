@@ -10039,12 +10039,15 @@ function sqGain(q,pts){q.xp+=pts;
     banner(`${sqTitle(q)} promoted: ${SQ_RANK[q.rank]}. They hit harder, shoot faster and last longer.`,'success');sqUiSig='';tone(523,0.12,'triangle',0.06);tone(659,0.12,'triangle',0.06,0.12);tone(784,0.3,'triangle',0.06,0.24)}}
 // What a rank gives (there are no perks to pick: a squad just gets better as it is promoted). Each rank is +SQ_DMG
 // damage and +SQ_HP health (above), +SQ_RATE rate of fire (sqRankTick: the wait between shots runs down faster),
-// +SQ_ACC accuracy for the guns that can miss (sqAcc: Troopers and the Mech's rotary cannon start at SQ_ACC0, Line
-// Holders at 1-LMG_MISS; a miss is a wild shot), and an ability that recharges SQ_CDR sooner (sqAbCd).
-const SQ_RATE=0.05, SQ_ACC=0.05, SQ_ACC0=0.85, SQ_CDR=0.05;
-const sqAccBase=(kind,kit)=>kind==='troop'?(kit==='lmg'?1-LMG_MISS:SQ_ACC0):kind==='mech'&&!kit?SQ_ACC0:null; // (null: this unit's weapon doesn't miss)
+// +SQ_ACC accuracy for the guns that can miss (sqAcc; where each starts is SQ_ACC0, and Line Holders start at
+// 1-LMG_MISS; a miss is a wild shot), and an ability that recharges SQ_CDR sooner (sqAbCd). Troopers miss a lot but
+// fire SQ_TROOP_RATE times as fast in a squad. A Grenadier's accuracy is how tight its volley lands (sqSpreadK).
+const SQ_RATE=0.05, SQ_ACC=0.05, SQ_ACC0={troop:0.65,mech:0.85,marksman:0.9,grenadier:0.7}, SQ_CDR=0.05, SQ_TROOP_RATE=1.3, SQ_SPREAD_EVEN=0.8, SQ_SPREAD_K=2;
+const sqAccBase=(kind,kit)=>kind==='troop'?(kit==='lmg'?1-LMG_MISS:SQ_ACC0.troop):kind==='mech'?(kit?null:SQ_ACC0.mech):kind==='marksman'?(kit==='amr'?null:SQ_ACC0.marksman):SQ_ACC0[kind]??null; // (null: this unit's weapon doesn't miss)
 // the chance this unit's shot goes where it was aimed (units that aren't in a squad shoot as they always did)
 function sqAcc(t){const kit=kitOf(t),q=S.sqm?sqOf(t):null;if(!q)return kit==='lmg'?1-LMG_MISS:1;const b=sqAccBase(t.kind,kit);return b==null?1:Math.min(1,b+SQ_ACC*q.rank)}
+// how wide a Grenadier's volley lands: wider than the old spread below SQ_SPREAD_EVEN accuracy, tighter above it
+const sqSpreadK=t=>S.sqm&&sqOf(t)?1+(SQ_SPREAD_EVEN-sqAcc(t))*SQ_SPREAD_K:1;
 const sqAbCd=(q,A)=>A.cd*(1-SQ_CDR*q.rank);
 function sqRankTick(dt){S.sqs.forEach(q=>{if(!q.rank)return;const k=dt*SQ_RATE*q.rank;sqMembers(q).forEach(t=>{if(t.cd>0)t.cd-=k})})}
 // Squad cards: four Common reward cards only the Squads test offers (SQ_CARDS; they aren't in UPGRADES, so the card
@@ -10225,7 +10228,7 @@ let sqTipId=null,sqTipMore=false;
 const SQ_XP_HOW={troop:'damage ×0.6',brawler:'damage, blocks, ½ hits taken'};
 function sqTipHtml(q){const m=sqMembers(q),n=m.length,col=SQ_COL[q.kind]||'#cfe9ff',top=q.rank>=SQ_XP.length-1,g=sqGroup(m),pc=k=>Math.round(k*100),
     buff=r=>`+${pc(SQ_DMG*r)}% dmg · +${pc(SQ_HP*r)}% hp · +${pc(SQ_RATE*r)}% rate`,ab0=sqAccBase(q.kind,m[0]?kitOf(m[0]):null),
-    more=r=>(ab0!=null?`Accuracy ${pc(Math.min(1,ab0+SQ_ACC*r))}%`:'')+(r&&!tutorial&&sqAbOf(q)?(ab0!=null?' · ':'')+`ability recharges ${pc(SQ_CDR*r)}% sooner`:''),xp=Math.floor(q.xp),nx=top?1:(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]);
+    more=r=>(ab0!=null?`${q.kind==='grenadier'?'Volley accuracy':'Accuracy'} ${pc(Math.min(1,ab0+SQ_ACC*r))}%`:'')+(r&&!tutorial&&sqAbOf(q)?(ab0!=null?' · ':'')+`ability recharges ${pc(SQ_CDR*r)}% sooner`:''),xp=Math.floor(q.xp),nx=top?1:(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]);
   let h=`<div class="tH"><b style="color:${col}">${SQ_ICON[q.kind]||'●'} ${sqTitle(q)}</b><span class="tR">${'▲'.repeat(q.rank)} ${SQ_RANK[q.rank]}</span></div>`+
     `<div class="tB${q.rank?'':' none'}">${q.rank?buff(q.rank):'No rank bonus yet'}</div>`+(more(q.rank)?`<div class="tB${q.rank?'':' none'}">${more(q.rank)}</div>`:'')+
     `<div class="tX"><span class="bar"><i style="width:${pc(Math.min(1,nx))}%"></i></span><span>${top?xp+' XP · max':xp+'/'+SQ_XP[q.rank+1]+' XP'}</span></div>`+
@@ -16321,7 +16324,7 @@ function update(dt){
       if(bom&&!t.volley&&t.pods>=GREN_PODS){t.volley=true;t.volT=0;t.volTgt=null;t.volAt={x:bom.x,y:bom.y};t.volR=SQ_BOMB_R}
       if(t.volley){t.volT-=dt;if(t.volT<=0){const c=t.volTgt&&t.volTgt.hp>0&&S.enemies.includes(t.volTgt)?t.volTgt:null;
           if(t.pods>0&&(c||t.volAt)){const at=c?{x:c.x,y:c.y}:t.volAt;t.volAt=at;t.ang=Math.atan2(at.y-t.y,at.x-t.x);
-            const a=rnd(0,Math.PI*2),r=Math.sqrt(Math.random())*(t.volR||GREN_POD_SPREAD),cell=GREN_PODS-t.pods,back=podCellPos(t,cell);
+            const a=rnd(0,Math.PI*2),r=Math.sqrt(Math.random())*(t.volR||GREN_POD_SPREAD*sqSpreadK(t)),cell=GREN_PODS-t.pods,back=podCellPos(t,cell);
             launchProjectile(back,{x:at.x+Math.cos(a)*r,y:at.y+Math.sin(a)*r},{speed:GREN_PROJ_SPEED*0.8,minDur:0.55,dmg:GREN_POD_DMG*S.mods.troopDmgMult,splashR:GREN_POD_SPLASH*S.mods.grenSplashMult,color:kit==='cryo'?'#8fe3ff':ROCKET_COLOR,style:'pod',kit});
             t.pods--;t.podShotT=S.t;t.volT=GREN_POD_GAP;if(sfxReady('podShot',0.05)){noiseCrack(0.09,0.06,900);tone(320,0.12,'sawtooth',0.035,0,640)}}
           if(t.pods<=0||!(c||t.volAt)){t.volley=false;t.volTgt=null;t.volAt=null;t.volR=0;t.podT=0}}}}
@@ -16345,7 +16348,7 @@ function update(dt){
     if(mark&&kit!=='amr'){
       if(t.chargeT>0){t.chargeT-=dt;const c=t.chargeTgt;if(c&&c.hp>0)t.ang=Math.atan2(c.y-t.y,c.x-t.x);
         if(t.chargeT<=0){t.chargeT=0;t.chargeTgt=null;
-          if(c&&c.hp>0&&dist(t,c)<=range+(c.r||0)){const pane=kit==='rail'&&crossesShield(t,c),end=troopPierce(t,c,range*1.15,MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1),kit==='rail'?99:MARK_PIERCE);tracer(gunMuzzle(t,16),end,pane?'#8fe3ff':'#bfefff',pane?5:3);t.shotT=S.t;if(kit==='spotter')c.markT=SPOT_T;
+          if(c&&c.hp>0&&dist(t,c)<=range+(c.r||0)){const hit=Math.random()<sqAcc(t),ma=t.ang+(Math.random()<0.5?-1:1)*rnd(0.05,0.14),pane=hit&&kit==='rail'&&crossesShield(t,c),end=hit?troopPierce(t,c,range*1.15,MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1),kit==='rail'?99:MARK_PIERCE):{x:t.x+Math.cos(ma)*range*1.15,y:t.y+Math.sin(ma)*range*1.15};tracer(gunMuzzle(t,16),end,pane?'#8fe3ff':'#bfefff',pane?5:3);t.shotT=S.t;if(kit==='spotter'&&hit)c.markT=SPOT_T;
             sndAt(t.x,t.y,()=>sfx.rail())}
           t.cd=MARK_CD/squadFireRateMult();if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0))}}
       else if(t.cd<=0){let best=null,bd=range;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d<bd){bd=d;best=e}});
@@ -16423,7 +16426,7 @@ function update(dt){
         else{t.ang=Math.atan2(best.y-t.y,best.x-t.x);const hit=Math.random()<sqAcc(t); // (a miss is a wild shot: a bullet may still find something else)
           if(dbgBullets){let first=true;fireBullet(gunMuzzle(t,11),best,{src:t,range:range*1.15,spread:hit?0:0.22,dmg:TROOP_DMG*S.mods.troopDmgMult,pierce:1+TROOP_PIERCE,col:kit==='shock'?'#8fe3ff':C.accent,onHit:kit==='shock'?e=>{if(first){first=false;e.stunT=Math.max(e.stunT||0,SHOCK_STUN)}}:null})}
           else if(!hit){const a=t.ang+(Math.random()<0.5?-1:1)*rnd(0.07,0.22);tracer(gunMuzzle(t,11),{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},kit==='shock'?'#8fe3ff':C.accent)}
-          else{const end=troopPierce(t,best,range,TROOP_DMG*S.mods.troopDmgMult);tracer(gunMuzzle(t,11),end,kit==='shock'?'#8fe3ff':C.accent)}t.shotT=S.t;sndAt(t.x,t.y,()=>sfx.rifle());t.cd=TROOP_CD/squadFireRateMult();
+          else{const end=troopPierce(t,best,range,TROOP_DMG*S.mods.troopDmgMult);tracer(gunMuzzle(t,11),end,kit==='shock'?'#8fe3ff':C.accent)}t.shotT=S.t;sndAt(t.x,t.y,()=>sfx.rifle());t.cd=TROOP_CD/squadFireRateMult()/(S.sqm&&t.sq!=null?SQ_TROOP_RATE:1);
           if(kit==='shock'&&!dbgBullets&&hit){best.stunT=Math.max(best.stunT||0,SHOCK_STUN);
             if(onWall&&t.manning.type==='elec'){let n2=null,nd2=SHOCK_CHAIN_R;S.enemies.forEach(e=>{if(e===best||e.hp<=0||e.kind==='nest')return;const d=dist(e,best);if(d<nd2){nd2=d;n2=e}});
               if(n2){damageEnemy(n2,TROOP_DMG*0.7*S.mods.troopDmgMult);n2.stunT=Math.max(n2.stunT||0,SHOCK_STUN);(S.zaps||(S.zaps=[])).push({x0:best.x,y0:best.y,x1:n2.x,y1:n2.y,t:0,seed:Math.floor(Math.random()*999)})}}}}
