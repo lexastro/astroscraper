@@ -5194,7 +5194,15 @@ const tutNear=(q,r,rad)=>Math.hypot(q.x-r.x,q.y-r.y)<=rad;
 // n enemies of a kind round a map point; returns them
 function tutSpawn(n,x,y,kind,jit,o){const out=[];
   for(let i=0;i<n;i++){const p=TP(x+rnd(-jit,jit),y+rnd(-jit,jit)),q=nearestPlain(p.x,p.y);
-    spawnEnemy(q.x,q.y,kind||'wave',Object.assign({bigP:0,noSplinter:true,plain:true},o||{}));const e=S.enemies[S.enemies.length-1];e.aggro=1e9;out.push(e)} // (a Brute only charges what's close by: these come for you)
+    spawnEnemy(q.x,q.y,kind||'wave',Object.assign({bigP:0,noSplinter:true,plain:true},o||{}));const e=S.enemies[S.enemies.length-1];e.aggro=1e9;out.push(e)} // (these come for you, however far)
+  sfx.wave();return out}
+// the lessons' heavy hitter: a Big Echo (horns, much tougher), marked so a step can point at it
+const tutBig=(n,x,y,jit)=>tutSpawn(n,x,y,'wave',jit,{bigP:1}).map(e=>{e.tutBig=true;return e});
+// a Splinter that stays where it's put (pinned: it never closes in), so your units have to go to it
+function tutSplinter(x,y){const p=nearestPlain(...Object.values(TP(x,y)));spawnSplinter(p.x,p.y,false);const e=S.enemies[S.enemies.length-1];e.pinned=true;return e}
+// a Phalanx marching for the Rig with its swarm sheltering behind the plates
+function tutPhalanx(x,y,n){const p=nearestPlain(...Object.values(TP(x,y)));spawnPhalanx(p.x,p.y,S.base);const ph=S.enemies[S.enemies.length-1],out=[ph];ph.vein=null;
+  for(let j=0;j<n;j++){const q=nearestPlain(p.x+rnd(-40,40),p.y-rnd(10,60));spawnEnemy(q.x,q.y,'swarm',{horde:true,hp:HORDE_HP});const e=S.enemies[S.enemies.length-1];e.aggro=1e9;out.push(e)}
   sfx.wave();return out}
 // an attack the lesson is waiting on: done once it's all dead (and has been out a few seconds)
 const tutCleared=k=>{const g=tutorial[k];return !!g&&S.t-g.t>3&&!tutAlive(g.es).length};
@@ -5402,12 +5410,12 @@ const TUT_LEVELS=[
     done:()=>tutCleared('raid')},
    {title:'Reinforce',
     ui:()=>tutUiEl(tutVis('bTurret')||'bFoldBuild',tutVis('bTurret')?'TURRET  T':'BUILD  B'),
-    text:()=>`Your <b>repair drones</b> fly out and mend damage by themselves. A bigger pack is next, with a <b>Brute</b> in it. Press <kbd>T</kbd> and place a <b>third Turret</b> at the marker, just <b>behind the wall</b>, where it can cover the whole pass.`,
-    vox:"Your repair drones will patch up the damage on their own. A bigger pack is coming, and there's a Brute with it. Press T, and put a third Turret at the marker, just behind the wall, where it can cover the whole pass.",
+    text:()=>`Your <b>repair drones</b> fly out and mend damage by themselves. A bigger pack is next, with a <b>Big Echo</b> in it. Press <kbd>T</kbd> and place a <b>third Turret</b> at the marker, just <b>behind the wall</b>, where it can cover the whole pass.`,
+    vox:"Your repair drones will patch up the damage on their own. A bigger pack is coming, and there's a Big Echo with it. Press T, and put a third Turret at the marker, just behind the wall, where it can cover the whole pass.",
     target:()=>{const p=TP(...tutorial.lvl.behind);return {x:p.x,y:p.y,r:26,label:'TURRET HERE'}},
     done:()=>S.turrets.some(t=>t.built&&tutNear(t,TP(...tutorial.lvl.behind),90))},
    {title:'Hold the pass',
-    enter:()=>tutSend('raid2',[...tutSpawn(8,1380,0,'wave',70),...tutSpawn(1,1420,0,'brute',20)]),
+    enter:()=>tutSend('raid2',[...tutSpawn(8,1380,0,'wave',70),...tutBig(1,1420,0,20)]),
     text:()=>`Here they come. Hold the pass.`,
     vox:"Here comes the big one. Hold the pass.",
     target:()=>{const m=tutMid(tutorial.raid2&&tutorial.raid2.es);return m?{x:m.x,y:m.y,r:70}:null},
@@ -5463,10 +5471,10 @@ const TUT_LEVELS=[
     target:()=>{const m=tutMid(tutorial.raid&&tutorial.raid.es);return m?{x:m.x,y:m.y,r:60}:null},
     done:()=>tutCleared('raid')},
    {title:'Pick your target',
-    enter:()=>{const b=tutSpawn(1,0,-760,'brute',10);tutorial.brute=b[0];tutSend('raid2',[...b,...tutSpawn(4,0,-740,'wave',70)])},
-    text:()=>`A <b>Brute</b> leads the next pack: it hits the hardest. Select your units and <b>right-click the Brute</b> to focus all their fire on it.`,
-    vox:"A Brute's leading this one. Right-click it to focus fire.",
-    target:()=>{const b=tutorial.brute;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:30,label:'FOCUS FIRE'}:null},
+    enter:()=>{const s=tutSplinter(0,-605);s.seen=true;S.pings.push({x:s.x,y:s.y,r:120,t:S.t+30,probe:true});tutorial.brute=s;tutSend('raid2',[s])}, // (just past your rifles' reach, and too short-ranged to reach you: neither side can shoot)
+    text:()=>`A <b>Splinter</b> has set up to the north, <b>just out of your rifles' range</b>, and it won't come any closer. Select your units and <b>right-click the Splinter</b>: they <b>move up</b> until it's in range, then open fire.`,
+    vox:"A Splinter's set up to the north, just out of range, and it isn't coming any closer. Select your units and right-click it. They'll move up until they can hit it.",
+    target:()=>{const b=tutorial.brute;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:30,label:'RIGHT-CLICK'}:null},
     done:()=>tutCleared('raid2')},
    {title:'Hold position',
     ui:()=>tutUiEl('bHold','HOLD  X'),
@@ -5474,9 +5482,9 @@ const TUT_LEVELS=[
     vox:"Press X to hold. Held units stay put. Side by side they fire faster, and the Paladins keep their shield wall locked.",
     done:()=>{const L=S.troops.filter(t=>t.hp>0);return L.filter(t=>t.hold).length>=L.length*0.6}},
    {title:'Pick a target, keep the line',
-    enter:()=>{const h=tutSpawn(1,0,-760,'wave',10,{bigP:1});tutorial.heavy=h[0];tutSend('raid3',[...h,...tutSpawn(5,0,-740,'wave',80)])},
-    text:()=>`A pack is coming, led by a <b>heavy</b>. Your squads are on Hold, so a plain right-click on it would pull them out of position. Instead, <b>Shift + right-click the heavy</b>: your held Troopers make it their target and shoot it whenever it's in range, without leaving their posts or their Hold.`,
-    vox:"Here comes a heavy. Shift and right-click it, and your held units will focus it without breaking the line.",
+    enter:()=>{const h=tutPhalanx(0,-820,10);tutorial.heavy=h[0];tutSend('raid3',h)},
+    text:()=>`A <b>Phalanx</b> is marching in: a wall of glass plates, with a <b>swarm</b> sheltering behind it. Your squads are on Hold, so a plain right-click on it would pull them out of line. Instead, <b>Shift + right-click the Phalanx</b>: your held Troopers make it their target and <b>open fire once it's in range</b>, without leaving their posts. Keep the line together for the swarm that pours out when it falls.`,
+    vox:"A Phalanx is marching in, with a swarm hiding behind it. Don't break the line to chase it. Shift and right-click it, and your held Troopers will open fire once it's in range. Then hold together for the swarm.",
     target:()=>{const b=tutorial.heavy;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:30,label:'SHIFT + RIGHT-CLICK'}:null},
     done:()=>tutCleared('raid3')},
    {title:'Clear the camp',
@@ -5529,10 +5537,10 @@ const TUT_LEVELS=[
     done:()=>!!tutorial.used.orbital||tutCalls()<tutorial.callN},
    {title:'Freeze them',
     ui:()=>{const b=document.querySelector('#callBar [data-call="stasis"]');return tutVis(b)?tutUiEl(b,'STASIS FIELD'):tutUiEl('bCall','CALL-DOWNS  C')},
-    enter:()=>{if(!(S.calls.stasis>0))grantCall('stasis',1);tutSend('w2',[...tutSpawn(10,1080,-880,'wave',80),...tutSpawn(2,1120,-920,'brute',30)])},
-    text:()=>`Another pack, with two Brutes. Press <kbd>C</kbd> and drop a <b>Stasis Field</b> on them as they reach the wall: everything inside freezes while your guns work.`,
-    vox:"Two Brutes in this one. Freeze them with a Stasis Field when they hit the wall.",
-    target:()=>{const bs=tutAlive(tutorial.w2&&tutorial.w2.es).filter(e=>e.kind==='brute');if(bs.length)return bs.map(e=>({x:e.x,y:e.y,r:34,label:'BRUTE'}));const m=tutMid(tutorial.w2&&tutorial.w2.es);return m?{x:m.x,y:m.y,r:70}:null},
+    enter:()=>{if(!(S.calls.stasis>0))grantCall('stasis',1);tutSend('w2',[...tutSpawn(10,1080,-880,'wave',80),...tutBig(2,1120,-920,30)])},
+    text:()=>`Another pack, with two <b>Big Echoes</b>. Press <kbd>C</kbd> and drop a <b>Stasis Field</b> on them as they reach the wall: everything inside freezes while your guns work.`,
+    vox:"Two Big Echoes in this one. Freeze them with a Stasis Field when they hit the wall.",
+    target:()=>{const bs=tutAlive(tutorial.w2&&tutorial.w2.es).filter(e=>e.tutBig);if(bs.length)return bs.map(e=>({x:e.x,y:e.y,r:34,label:'BIG ECHO'}));const m=tutMid(tutorial.w2&&tutorial.w2.es);return m?{x:m.x,y:m.y,r:70}:null},
     done:()=>tutCleared('w2')},
    {title:'Patch the ring',
     text:()=>`Walls take a beating. Repair drones mend them by themselves, and <b>redrawing a broken wall</b> end to end (<kbd>Q</kbd>) puts it straight back up. More Turrets (<kbd>T</kbd>) help where it's thin. Get ready for the rest.`,
@@ -5553,7 +5561,7 @@ const TUT_LEVELS=[
   ],
   tick:()=>{ // the waves while the last of the vein drills: every 18 s, from one pass then the other
     if(tutorial.step!==tutIdx('Hold till it\'s tapped')||S.t<tutorial.waveT)return;const k=tutorial.waveN++;tutorial.waveT=S.t+18;
-    const p=k%2?[1080,880]:[1080,-880];tutSpawn(6+k,p[0],p[1],'wave',80);if(k%2)tutSpawn(1,p[0],p[1],'brute',30);
+    const p=k%2?[1080,880]:[1080,-880];tutSpawn(6+k,p[0],p[1],'wave',80);if(k%2)tutBig(1,p[0],p[1],30);
     banner(`Wave incoming from the ${k%2?'south-east':'north-east'} pass!`,'danger')}},
  {id:'dense',name:'Into the Glass',topic:'The Dense Field',
   blurb:'Learn the Dense Field: cables, Relays, Sanity and the glass that hunts there.',
@@ -6329,7 +6337,7 @@ function splinterStep(e,tgt,dt){
         S.shardShots.push({src:e,x:e.x+Math.cos(a)*10,y:e.y+Math.sin(a)*10,vx:Math.cos(a)*SPL_SHOT_SPEED,vy:Math.sin(a)*SPL_SHOT_SPEED,life:SPL_RANGE*1.4/SPL_SHOT_SPEED,dmg:e.dmg,ang:a,spin:rnd(-12,12)});
         if(sfxReady('splshot',0.06))tone(900+Math.random()*300,0.05,'triangle',0.035,0,500)}
       else{e.volley=false;e.regrowT=0}}}
-  if(d>SPL_RANGE*0.85+(tgt.r||12)&&!e.volley){const aim=enemyApproachPoint(e,tgt);moveToward(e,aim,e.speed*enemyPace(e),dt)}
+  if(d>SPL_RANGE*0.85+(tgt.r||12)&&!e.volley&&!e.pinned){const aim=enemyApproachPoint(e,tgt);moveToward(e,aim,e.speed*enemyPace(e),dt)}
 }
 // Splinter shards in flight: they hit the first of your units or structures they touch; walls and a
 // facing shield-wall Paladin stop them; rock swallows them.
