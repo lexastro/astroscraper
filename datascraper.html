@@ -8745,6 +8745,10 @@ function bastionDest(w){const B=S.base;if(lineClear(B.x,B.y,w.x,w.y,true)||astar
   const seen=bfsReachableBastion(B.x,B.y);let best=null,bd=Infinity;
   for(let id=0;id<seen.length;id++){if(!seen[id])continue;const gx=id%TGX,gy=(id-gx)/TGX;if(tcost(gx,gy,true)===Infinity)continue;const x=gx*TCELL+TCELL/2,y=gy*TCELL+TCELL/2,d=Math.hypot(x-w.x,y-w.y);if(d<bd){bd=d;best={x,y}}}
   return best?{x:best.x,y:best.y,ok:false}:null}
+// The Rig is kept 40px inside the map edge, so a grid square along the edge that it can't get at least 20px into
+// (the last row or column of the grid is often mostly off the map) is no road for it: routes and the checks that
+// every map has a Rig route both leave those squares out (else the Rig is sent along a strip it can't enter, and stalls).
+const rigEdge=(cx,cy)=>cx*TCELL>W-60||cy*TCELL>H-60||(cx+1)*TCELL<60||(cy+1)*TCELL<60;
 function bfsReachableBastion(sx,sy){
   const seen=new Uint8Array(TGX*TGY);
   const scx=Math.floor(sx/TCELL),scy=Math.floor(sy/TCELL);
@@ -8756,7 +8760,7 @@ function bfsReachableBastion(sx,sy){
     const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
     for(const [dx,dy] of dirs){
       const nx=cx+dx,ny=cy+dy; if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;
-      const nid=ny*TGX+nx; if(seen[nid]||terrain[nid]===2||(terrain[nid]===RIFT&&!riftOpen()))continue;
+      const nid=ny*TGX+nx; if(seen[nid]||terrain[nid]===2||(terrain[nid]===RIFT&&!riftOpen())||rigEdge(nx,ny))continue;
       seen[nid]=1; q.push(nid);
     }
   }
@@ -9052,7 +9056,7 @@ function enemyPace(e){return enemyRoughFactor(e.x,e.y)*(e._pm||1)*(e.phT>S.t?PHX
 function tcost(cx,cy,forBastion,forEnemy){
   if(cx<0||cy<0||cx>=TGX||cy>=TGY)return Infinity;
   const v=terrain[cy*TGX+cx];
-  if(v===2||(forBastion&&v===RIFT&&!riftOpen()))return Infinity;
+  if(v===2||(forBastion&&((v===RIFT&&!riftOpen())||rigEdge(cx,cy))))return Infinity;
   if(S.glassCov){const c=S.glassCov[cy*TGX+cx];if(c>=GLASS_BLOCK)return Infinity;if(c>0)return (v===1||(v===RIFT&&!forEnemy)?2.4:1)*(1+c*2)}
   return (v===1||(v===RIFT&&!forEnemy))?2.4:1;
 }
@@ -9087,7 +9091,8 @@ class MinHeap{
   empty(){return this.a.length===0}
 }
 function astar(x0,y0,x1,y1,forBastion,forEnemy){
-  const sx=Math.floor(x0/TCELL),sy=Math.floor(y0/TCELL),gx=Math.floor(x1/TCELL),gy=Math.floor(y1/TCELL);
+  const sx=Math.floor(x0/TCELL),sy=Math.floor(y0/TCELL);let gx=Math.floor(x1/TCELL),gy=Math.floor(y1/TCELL);
+  if(forBastion)for(let k=0;k<3&&rigEdge(gx,gy);k++){if(gx*TCELL>W-60)gx--;else if((gx+1)*TCELL<60)gx++;if(gy*TCELL>H-60)gy--;else if((gy+1)*TCELL<60)gy++} // (a spot at the very edge: plan to the nearest square the Rig can get into)
   if(sx<0||sy<0||sx>=TGX||sy>=TGY||gx<0||gy<0||gx>=TGX||gy>=TGY)return null;
   if(tcost(gx,gy,forBastion)===Infinity)return null;
   const startId=sy*TGX+sx, goalId=gy*TGX+gx;
