@@ -9396,7 +9396,7 @@ function tetherPass(units,speed,dt){
       const maxLen=MAX_CABLE_LEN+S.mods.cableLenAdd;
       if(nd<=tol||nd<=maxLen){u.severed=false;u.tetherOk=true;u.trail=null;return}
       u.tetherOk=false;
-      u.sanity=Math.max(0,u.sanity-SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*sqNerveK(u)*(tutorial?TUT_SANITY_K:1)*dt);
+      u.sanity=Math.max(0,u.sanity-SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*(tutorial?TUT_SANITY_K:1)*dt);
       return;
     }
     if(u.sanity<SANITY_MAX)u.sanity=Math.min(SANITY_MAX,u.sanity+SANITY_REGEN*dt);
@@ -10007,7 +10007,7 @@ const sqMembers=q=>S.troops.filter(t=>t.sq===q.id&&t.hp>0);
 const sqDmg=t=>{const q=sqOf(t);return q?1+SQ_DMG*q.rank:1};
 const sqSizeOf=k=>SQ_SIZE[k]||1;
 function sqNew(kind){const used=new Set(S.sqs.map(q=>q.name)),free=SQ_NAMES.filter(n=>!used.has(n)),name=free.length?free[Math.floor(Math.random()*free.length)]:'Squad '+(S.sqSeq+1);
-  const q={id:++S.sqSeq,name,kind,xp:0,rank:0,size:sqSizeOf(kind),last:0,perks:[]};S.sqs.push(q);return q}
+  const q={id:++S.sqSeq,name,kind,xp:0,rank:0,size:sqSizeOf(kind),last:0};S.sqs.push(q);return q}
 function sqFit(u,q){if(u.hp0==null)u.hp0=u.maxHp/(1+SQ_HP*(u.sqR||0));const f=u.hp/u.maxHp;u.maxHp=Math.round(u.hp0*(1+SQ_HP*q.rank));u.hp=Math.max(1,Math.round(u.maxHp*f));u.sqR=q.rank}
 function sqJoin(u,q){u.sq=q.id;u.hp0=null;u.sqR=0;sqFit(u,q)}
 // (reinforcements join the control group the squad's survivors are in)
@@ -10018,7 +10018,7 @@ function sqBuy(k){const n=sqSizeOf(k),nm=sqKindName(k),cost=unitPrice(k)*n;
   if(!payDat(cost,'A squad of '+nm))return;
   const q=sqNew(k);sqSpawn(q,n);q.last=n;sndAt(S.base.x,S.base.y,()=>sfx.build());msg(`${sqTitle(q)} report for duty.`);updateBuildBar()}
 const sqNearRig=q=>sqMembers(q).some(t=>dist(t,S.base)<=UNIT_REGEN_R);
-const sqReinfCost=q=>Math.round((q.size-sqMembers(q).length)*unitPrice(q.kind)*SQ_REINF*(sqHas(q,'reserve')?SQ_P_RESERVE:1));
+const sqReinfCost=q=>Math.round((q.size-sqMembers(q).length)*unitPrice(q.kind)*SQ_REINF);
 function sqReinforce(id){const q=S.sqs.find(x=>x.id===id);if(!q||S.over)return;const miss=q.size-sqMembers(q).length;if(miss<=0)return;
   if(!sqNearRig(q)){note(`Bring ${sqTitle(q)} inside the Rig's heal ring to reinforce`);return}
   if(!payDat(sqReinfCost(q),'Reinforcements'))return;
@@ -10036,57 +10036,21 @@ function sqCredit(id,dealt,e){const q=S.sqs&&S.sqs.find(x=>x.id===id);if(!q)retu
 function sqBlock(u,amt){const q=sqOf(u);if(q&&amt>0)sqGain(q,amt/SQ_XP_DMG)}
 function sqGain(q,pts){q.xp+=pts;
   while(q.rank<SQ_XP.length-1&&q.xp>=SQ_XP[q.rank+1]){q.rank++;const m=sqMembers(q);m.forEach(t=>{sqFit(t,q);burst(t.x,t.y,'#ffd27a',12,110,0.5)});
-    banner(`${sqTitle(q)} promoted: ${SQ_RANK[q.rank]}. Pick a perk on their tile.`,'success');sqUiSig='';tone(523,0.12,'triangle',0.06);tone(659,0.12,'triangle',0.06,0.12);tone(784,0.3,'triangle',0.06,0.24)}}
-// Rank-up perks. Each promotion gives the squad one pick between two perks (SQ_TREE: a pair per rank for each unit
-// type), chosen on its card in the squad bar whenever you like: the pick waits (sqOwed) and the game doesn't stop.
-// A perk is for that squad only and stays with it for the run (q.perks); a squad that is wiped out takes its perks
-// with it. What each does: rate (sqTick), tough and thorns (sqTake, from allyHit), range (the firing range),
-// nerve (the Sanity drain), medic (sqTick), reserve (sqReinfCost), and the rest are damage against a kind of
-// target or in a situation (sqVs, from damageEnemy).
-const SQ_PERKS={
-  rate:   {name:'Drilled',        icon:'»', desc:'Fires 15% faster.'},
-  tough:  {name:'Hardened',       icon:'◆', desc:'Takes 15% less damage.'},
-  range:  {name:'Long barrels',   icon:'↦', desc:'Shoots 12% further.'},
-  wallers:{name:'Wall fighters',  icon:'▤', desc:'+30% damage while manning a wall.'},
-  nerve:  {name:'Steady nerves',  icon:'☯', desc:'Loses Sanity half as fast.'},
-  medic:  {name:'Field medics',   icon:'✚', desc:'Heals slowly anywhere, not just at the Rig.'},
-  giant:  {name:'Giant killers',  icon:'⬟', desc:'+40% damage to big and armoured enemies.'},
-  finish: {name:'Finishers',      icon:'☠', desc:'+35% damage to enemies below half health.'},
-  opener: {name:'Opening shot',   icon:'◎', desc:'+50% damage to enemies at full health.'},
-  last:   {name:'Last stand',     icon:'⚑', desc:'+12% damage for each member the squad has lost.'},
-  thorns: {name:'Spiked shields', icon:'✴', desc:'Whatever hits a member takes 8 damage back.'},
-  reserve:{name:'Reserves',       icon:'⇈', desc:'Reinforcements cost half as much.'},
-  nest:   {name:'Breachers',      icon:'⌂', desc:'+60% damage to nests.'}};
-const SQ_TREE={troop:[['rate','tough'],['wallers','nerve'],['finish','last']],brawler:[['tough','medic'],['thorns','giant'],['reserve','last']],
-  marksman:[['range','rate'],['opener','giant'],['finish','nerve']],grenadier:[['range','rate'],['nest','tough'],['finish','reserve']],
-  rocket:[['giant','rate'],['range','tough'],['nest','reserve']],mech:[['tough','rate'],['giant','medic'],['thorns','nerve']],
-  artillery:[['range','rate'],['nest','giant'],['reserve','tough']]};
-const SQ_P_RATE=0.15, SQ_P_TOUGH=0.85, SQ_P_RANGE=1.12, SQ_P_WALL=1.3, SQ_P_NERVE=0.5, SQ_P_MEDIC=0.015, SQ_P_GIANT=1.4, SQ_P_FINISH=1.35, SQ_P_OPEN=1.5, SQ_P_LAST=0.12, SQ_P_THORNS=8, SQ_P_RESERVE=0.5, SQ_P_NEST=1.6;
-const sqPerks=q=>q.perks||(q.perks=[]), sqHas=(q,id)=>!!q&&sqPerks(q).includes(id), sqOwed=q=>Math.max(0,Math.min(q.rank,(SQ_TREE[q.kind]||SQ_TREE.troop).length)-sqPerks(q).length);
-// the pair on offer: the tree's pair for the next unpicked rank
-const sqOffer=q=>sqOwed(q)?(SQ_TREE[q.kind]||SQ_TREE.troop)[sqPerks(q).length]:null;
-function sqTakePerk(id,i){const q=S.sqs.find(x=>x.id===id),o=q&&sqOffer(q);if(!o||!o[i])return;sqPerks(q).push(o[i]);const P=SQ_PERKS[o[i]];
-  sqMembers(q).forEach(t=>burst(t.x,t.y,'#ffd27a',8,90,0.4));tone(659,0.1,'triangle',0.05);tone(988,0.2,'triangle',0.05,0.1);note(`${sqTitle(q)}: ${P.name}. ${P.desc}`);sqUiSig='';updateBuildBar()}
-// damage a squad's hits do to this enemy (src: the unit that struck, when there is one; a shell has none)
-function sqVs(q,e,src){const pk=sqPerks(q);if(!pk.length)return 1;let k=1;
-  if(pk.includes('nest')&&e.kind==='nest')k*=SQ_P_NEST;
-  if(pk.includes('giant')&&e.kind!=='nest'&&amrArmoured(e))k*=SQ_P_GIANT;
-  if(pk.includes('finish')&&e.maxHp&&e.hp<e.maxHp*0.5)k*=SQ_P_FINISH;
-  if(pk.includes('opener')&&e.maxHp&&e.hp>=e.maxHp)k*=SQ_P_OPEN;
-  if(pk.includes('last'))k*=1+SQ_P_LAST*Math.max(0,q.size-sqMembers(q).length);
-  if(pk.includes('wallers')&&src&&src.manning&&!src.dest&&S.wallLines&&S.wallLines.includes(src.manning))k*=SQ_P_WALL;
-  return k}
-// damage a member takes
-function sqTake(t,d,src){const q=sqOf(t);if(!q||!sqPerks(q).length)return d;
-  if(sqHas(q,'thorns')&&d>0&&src&&typeof src==='object'&&src!==t&&src.hp>0&&S.enemies.includes(src)&&!S._thorn){S._thorn=true;try{damageEnemy(src,SQ_P_THORNS,t)}finally{S._thorn=false}}
-  return sqHas(q,'tough')?d*SQ_P_TOUGH:d}
-const sqRangeK=t=>t.sq!=null&&S.sqm&&sqHas(sqOf(t),'range')?SQ_P_RANGE:1, sqNerveK=u=>u.sq!=null&&S.sqm&&sqHas(sqOf(u),'nerve')?SQ_P_NERVE:1;
-function sqPerkTick(dt){S.sqs.forEach(q=>{const pk=sqPerks(q);if(!pk.length)return;const rate=pk.includes('rate'),med=pk.includes('medic');if(!rate&&!med)return;
-    sqMembers(q).forEach(t=>{if(rate&&t.cd>0)t.cd-=dt*SQ_P_RATE;if(med&&t.hp<t.maxHp)t.hp=Math.min(t.maxHp,t.hp+t.maxHp*SQ_P_MEDIC*dt)})})}
-// Squad cards: five Common reward cards only the Squads test offers (SQ_CARDS; they aren't in UPGRADES, so the card
-// shop never lists them). Second wind works at once. The other four are for ONE squad: taking the card puts it in
+    banner(`${sqTitle(q)} promoted: ${SQ_RANK[q.rank]}. They hit harder, shoot faster and last longer.`,'success');sqUiSig='';tone(523,0.12,'triangle',0.06);tone(659,0.12,'triangle',0.06,0.12);tone(784,0.3,'triangle',0.06,0.24)}}
+// What a rank gives (there are no perks to pick: a squad just gets better as it is promoted). Each rank is +SQ_DMG
+// damage and +SQ_HP health (above), +SQ_RATE rate of fire (sqRankTick: the wait between shots runs down faster),
+// +SQ_ACC accuracy for the guns that can miss (sqAcc: Troopers and the Mech's rotary cannon start at SQ_ACC0, Line
+// Holders at 1-LMG_MISS; a miss is a wild shot), and an ability that recharges SQ_CDR sooner (sqAbCd).
+const SQ_RATE=0.05, SQ_ACC=0.05, SQ_ACC0=0.85, SQ_CDR=0.05;
+const sqAccBase=(kind,kit)=>kind==='troop'?(kit==='lmg'?1-LMG_MISS:SQ_ACC0):kind==='mech'&&!kit?SQ_ACC0:null; // (null: this unit's weapon doesn't miss)
+// the chance this unit's shot goes where it was aimed (units that aren't in a squad shoot as they always did)
+function sqAcc(t){const kit=kitOf(t),q=S.sqm?sqOf(t):null;if(!q)return kit==='lmg'?1-LMG_MISS:1;const b=sqAccBase(t.kind,kit);return b==null?1:Math.min(1,b+SQ_ACC*q.rank)}
+const sqAbCd=(q,A)=>A.cd*(1-SQ_CDR*q.rank);
+function sqRankTick(dt){S.sqs.forEach(q=>{if(!q.rank)return;const k=dt*SQ_RATE*q.rank;sqMembers(q).forEach(t=>{if(t.cd>0)t.cd-=k})})}
+// Squad cards: four Common reward cards only the Squads test offers (SQ_CARDS; they aren't in UPGRADES, so the card
+// shop never lists them). Second wind works at once. The other three are for ONE squad: taking the card puts it in
 // S.sqPend, a gold strip over the squad bar says what to do, the squads it can go to light up, and clicking one's
-// card spends it (Retrain then asks which perk to swap). Esc or a right-click puts the strip to sleep (sqAskOn) so
+// card spends it. Esc or a right-click puts the strip to sleep (sqAskOn) so
 // cards select squads again; clicking the strip wakes it. Nothing is lost by waiting: it stays until used.
 const SQ_TRAIN_K=1/3, SQ_TRAIN_MIN=4;
 const SQ_PEND={
@@ -10095,9 +10059,8 @@ const SQ_PEND={
   train:  {name:'Field training',ask:'click the squad to train',ok:q=>q.rank<SQ_XP.length-1,
     go:q=>{const g=Math.max(SQ_TRAIN_MIN,(SQ_XP[q.rank+1]-SQ_XP[q.rank])*SQ_TRAIN_K);note(`${sqTitle(q)}: +${Math.round(g)} experience`);sqMembers(q).forEach(t=>burst(t.x,t.y,'#ffd27a',8,90,0.4));sqGain(q,g)}},
   hand:   {name:'Extra hand',ask:'click the squad that gets one more member',ok:q=>q.size<sqSizeOf(q.kind)+SQ_OVER,
-    go:q=>{q.size++;sqDrop(q,1);note(`${sqTitle(q)}: now a squad of ${q.size}`)}},
-  retrain:{name:'Retrain',ask:'click the squad to retrain',ok:q=>sqPerks(q).length>0,panel:true}};
-const sqPend=()=>S.sqPend||(S.sqPend=[]);
+    go:q=>{q.size++;sqDrop(q,1);note(`${sqTitle(q)}: now a squad of ${q.size}`)}}};
+const sqPend=()=>{const p=S.sqPend||(S.sqPend=[]);while(p.length&&!SQ_PEND[p[0]])p.shift();return p}; // (a card an older save was holding that is no longer in the game is dropped)
 let sqAskOn=true;
 function sqPendAdd(k){sqPend().push(k);sqAskOn=true;sqUiSig=''}
 // new members for a squad wherever it is: at the Rig if the squad is by it, otherwise set down beside the squad
@@ -10107,19 +10070,14 @@ function sqDrop(q,n){const m=sqMembers(q),home=!m.length||m.some(t=>dist(t,S.bas
 // a click on a squad's card while a card is waiting: true if the click was taken
 function sqPendClick(id){const pd=sqPend();if(!pd.length||!sqAskOn)return false;const k=pd[0],P=SQ_PEND[k],q=S.sqs.find(x=>x.id===id);if(!q)return false;
   if(!P.ok(q)){note(`${P.name}: ${sqTitle(q)} can't use it`);return true}
-  if(P.panel){sqPickId=id;sqPickMode='retrain';sqTipId=null;sqTipShow();sqPickShow();return true}
   pd.shift();P.go(q);sqUiSig='';return true}
-function sqRetrain(id,i){const q=S.sqs.find(x=>x.id===id),pk=q&&sqPerks(q),pd=sqPend();if(!pk||pk[i]==null||pd[0]!=='retrain')return;
-  const pair=(SQ_TREE[q.kind]||SQ_TREE.troop)[i],to=pair[0]===pk[i]?pair[1]:pair[0];pk[i]=to;pd.shift();tone(659,0.1,'triangle',0.05);tone(988,0.2,'triangle',0.05,0.1);
-  note(`${sqTitle(q)} retrained: ${SQ_PERKS[to].name}. ${SQ_PERKS[to].desc}`);sqUiSig=''}
 const sqHurt=()=>S.troops.some(t=>t.hp>0&&(t.hp<t.maxHp||t.sanity<SANITY_MAX));
 const SQ_CARDS=[
   {id:'sqReinf',name:'Reinforcements',desc:'One squad that has lost members is brought back to full strength, free, wherever it is. You pick the squad.',has:()=>!S.sqs.some(SQ_PEND.reinf.ok),apply:()=>sqPendAdd('reinf')},
   {id:'sqTrain',name:'Field Training',desc:'One squad of your choice gains a third of a rank in experience.',has:()=>!S.sqs.some(SQ_PEND.train.ok),apply:()=>sqPendAdd('train')},
   {id:'sqHand',name:'Extra Hand',get desc(){return `One squad of your choice gets one more member for good (up to ${SQ_OVER} over its normal size).`},has:()=>!S.sqs.some(SQ_PEND.hand.ok),apply:()=>sqPendAdd('hand')},
   {id:'sqWind',name:'Second Wind',desc:'Every unit you have is healed to full and gets its Sanity back, right now.',has:()=>!sqHurt(),
-    apply:()=>{S.troops.forEach(t=>{if(t.hp>0){t.hp=t.maxHp;t.sanity=SANITY_MAX;burst(t.x,t.y,'#7fd88a',6,80,0.35)}});note('Second wind: every unit healed and steadied')}},
-  {id:'sqRetrain',name:'Retrain',desc:'Swap one perk on a squad of your choice for the other perk it could have picked at that rank.',has:()=>!S.sqs.some(SQ_PEND.retrain.ok),apply:()=>sqPendAdd('retrain')}];
+    apply:()=>{S.troops.forEach(t=>{if(t.hp>0){t.hp=t.maxHp;t.sanity=SANITY_MAX;burst(t.x,t.y,'#7fd88a',6,80,0.35)}});note('Second wind: every unit healed and steadied')}}];
 // a grade's cards: the Squads test adds its own to the Common ones
 const tierCards=t=>t==='Common'&&S&&S.sqm?UPGRADES[t].concat(SQ_CARDS):UPGRADES[t];
 // ---------- Squad abilities (Squads test) ----------
@@ -10184,7 +10142,7 @@ function sqAbKey(slot){if(tutorial||!S.sqs)return;const qs=S.sqs.filter(q=>sqMem
   const aim=has.filter(q=>SQ_AB[sqAbOf(q)].aim);if(!aim.length){sqUiSig='';return}
   const i=aim.findIndex(q=>q.id===sqAbMode),next=aim.slice(i+1).find(q=>!(q.abCd>0))||(i<0?aim[0]:null);
   if(next)sqAbUse(next.id);else sqAbCancel();sqUiSig=''}
-function sqAbSpent(q,A){q.abCd=dbgGod?0:A.cd; // (debug mode: abilities don't recharge)
+function sqAbSpent(q,A){q.abCd=dbgGod?0:sqAbCd(q,A); // (debug mode: abilities don't recharge)
   q.abT=A.dur||0;sqUiSig=''}
 // a click on the map while a squad's ability is being aimed
 function sqAbFire(w){const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf(q),A=k&&SQ_AB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
@@ -10219,7 +10177,7 @@ function sqAbDraw(){if(!S||!S.sqm)return;const z=cam.z;ctx.save();
         ctx.lineWidth=1.5/z;ctx.globalAlpha=0.9;ctx.setLineDash([6/z,6/z]);ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();ctx.setLineDash([])}
       else{ctx.beginPath();ctx.arc(w.x,w.y,14/z,0,Math.PI*2);ctx.moveTo(w.x-20/z,w.y);ctx.lineTo(w.x+20/z,w.y);ctx.moveTo(w.x,w.y-20/z);ctx.lineTo(w.x,w.y+20/z);ctx.stroke()}}}
   ctx.restore()}
-function sqTick(dt){if(!S.sqm)return;sqPerkTick(dt);sqAbTick(dt);
+function sqTick(dt){if(!S.sqm)return;sqRankTick(dt);sqAbTick(dt);
   S.troops.forEach(t=>{if(t.sq!=null&&t.sqR==null){const q=sqOf(t);if(q)t.sqR=q.rank;else t.sq=null}}); // (carried from the last stop: its health already has its rank in it)
   // loose units (the starting ones, free gifts), type by type: they fill squads that are short; then enough of them
   // to make whole squads do; a few left over make existing squads one bigger each (up to SQ_OVER over their size);
@@ -10266,15 +10224,16 @@ const sqGroup=m=>m.length&&m[0].grp!=null&&m.every(t=>t.grp===m[0].grp)?m[0].grp
 let sqTipId=null,sqTipMore=false;
 const SQ_XP_HOW={troop:'damage ×0.6',brawler:'damage, blocks, ½ hits taken'};
 function sqTipHtml(q){const m=sqMembers(q),n=m.length,col=SQ_COL[q.kind]||'#cfe9ff',top=q.rank>=SQ_XP.length-1,g=sqGroup(m),pc=k=>Math.round(k*100),
-    buff=r=>`+${pc(SQ_DMG*r)}% dmg · +${pc(SQ_HP*r)}% hp`,xp=Math.floor(q.xp),nx=top?1:(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]);
+    buff=r=>`+${pc(SQ_DMG*r)}% dmg · +${pc(SQ_HP*r)}% hp · +${pc(SQ_RATE*r)}% rate`,ab0=sqAccBase(q.kind,m[0]?kitOf(m[0]):null),
+    more=r=>(ab0!=null?`Accuracy ${pc(Math.min(1,ab0+SQ_ACC*r))}%`:'')+(r&&!tutorial&&sqAbOf(q)?(ab0!=null?' · ':'')+`ability recharges ${pc(SQ_CDR*r)}% sooner`:''),xp=Math.floor(q.xp),nx=top?1:(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]);
   let h=`<div class="tH"><b style="color:${col}">${SQ_ICON[q.kind]||'●'} ${sqTitle(q)}</b><span class="tR">${'▲'.repeat(q.rank)} ${SQ_RANK[q.rank]}</span></div>`+
-    `<div class="tB${q.rank?'':' none'}">${q.rank?buff(q.rank):'No rank bonus yet'}</div>`+
+    `<div class="tB${q.rank?'':' none'}">${q.rank?buff(q.rank):'No rank bonus yet'}</div>`+(more(q.rank)?`<div class="tB${q.rank?'':' none'}">${more(q.rank)}</div>`:'')+
     `<div class="tX"><span class="bar"><i style="width:${pc(Math.min(1,nx))}%"></i></span><span>${top?xp+' XP · max':xp+'/'+SQ_XP[q.rank+1]+' XP'}</span></div>`+
-    sqPerks(q).map(id=>`<div class="tP"><i>${SQ_PERKS[id].icon}</i>${SQ_PERKS[id].name}${sqTipMore?': '+SQ_PERKS[id].desc:''}</div>`).join('')+(sqOwed(q)?`<div class="tP"><i>▲</i>Perk to pick: click ▲ PERK</div>`:'')+(!tutorial&&sqAbOf(q)?(A=>`<div class="tP"><i>${A.icon}</i>${A.name} <kbd>Shift+Q</kbd>${sqTipMore?': '+A.desc+' Recharges in '+A.cd+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`)(SQ_AB[sqAbOf(q)]):'');
+    (!tutorial&&sqAbOf(q)?(A=>`<div class="tP"><i>${A.icon}</i>${A.name} <kbd>Shift+Q</kbd>${sqTipMore?': '+A.desc+' Recharges in '+Math.round(sqAbCd(q,A))+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`)(SQ_AB[sqAbOf(q)]):'');
   if(!sqTipMore)return h+`<div class="tF">⇧ more</div>`;
   const hp=m.reduce((a,t)=>a+t.hp,0),mhp=m.reduce((a,t)=>a+t.maxHp,0),st=sqStatus(m);
   return h+`<div class="tM">`+
-    (top?'':`<div><span>Next</span> ${SQ_RANK[q.rank+1]} ${buff(q.rank+1)}</div>`)+
+    (top?'':`<div><span>Next</span> ${SQ_RANK[q.rank+1]} ${buff(q.rank+1)}</div>`+(more(q.rank+1)?`<div><span></span> ${more(q.rank+1)}</div>`:''))+
     `<div><span>XP from</span> ${SQ_XP_HOW[q.kind]||'damage'}</div>`+
     `<div><span>Squad</span> ${n}/${q.size} · ${Math.ceil(hp)}/${mhp} hp${g!=null?' · grp '+g:''}</div>`+
     (st.length?`<div><span>Now</span> ${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>${x[2].split(':')[0].replace(/ near the Rig| at a Field Relay/,'')}`).join(' · ')}</div>`:'')+
@@ -10284,14 +10243,6 @@ function sqTipShow(){const tip=document.getElementById('sqTip');if(!tip)return;c
   if(!card){tip.hidden=true;return}
   tip.innerHTML=sqTipHtml(q);tip.hidden=false;const r=card.getBoundingClientRect(),w=tip.offsetWidth,rf=card.querySelector('.sqRf');
   tip.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))+'px';tip.style.bottom=(innerHeight-r.top+(rf?24:8))+'px'}
-// the perk choice: a small panel over the squad's card with the two perks on offer
-let sqPickId=null,sqPickMode='perk';
-function sqPickShow(){const el=document.getElementById('sqPick');if(!el)return;const bar=document.getElementById('sqBar'),q=sqPickId!=null&&S&&S.sqs&&!bar.hidden?S.sqs.find(x=>x.id===sqPickId):null,rt=sqPickMode==='retrain',o=q&&(rt?(sqPend()[0]==='retrain'&&sqPerks(q).length?sqPerks(q):null):sqOffer(q)),card=o&&bar.querySelector(`.sqCard[data-id="${q.id}"]`);
-  if(!card){el.hidden=true;el._k='';sqPickId=null;return}
-  if(rt){const k='r'+q.id+'|'+o.join(','),T=SQ_TREE[q.kind]||SQ_TREE.troop;if(el._k!==k){el._k=k;el.innerHTML=`<div class="pH">⟲ ${sqTitle(q)}: swap which perk?</div>`+o.map((id,i)=>{const to=T[i][0]===id?T[i][1]:T[i][0];return `<button type="button" data-i="${i}"><b>${SQ_PERKS[id].icon} ${SQ_PERKS[id].name} → ${SQ_PERKS[to].icon} ${SQ_PERKS[to].name}</b><span>${SQ_PERKS[to].desc}</span></button>`}).join('')}
-    el.hidden=false;const r=card.getBoundingClientRect(),w=el.offsetWidth;el.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))+'px';el.style.bottom=(innerHeight-r.top+26)+'px';return}
-  const k=q.id+'|'+o.join(',');if(el._k!==k){el._k=k;el.innerHTML=`<div class="pH">▲ ${sqTitle(q)}: pick a perk${sqOwed(q)>1?' ('+sqOwed(q)+' to pick)':''}</div>`+o.map((id,i)=>`<button type="button" data-i="${i}"><b>${SQ_PERKS[id].icon} ${SQ_PERKS[id].name}</b><span>${SQ_PERKS[id].desc}</span></button>`).join('')}
-  el.hidden=false;const r=card.getBoundingClientRect(),w=el.offsetWidth;el.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))+'px';el.style.bottom=(innerHeight-r.top+26)+'px'}
 let sqUiT=0,sqUiSig='';
 function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.sqs&&S.sqs.length&&!menuOpen&&!S.over);
   if(!el){if(!on)return;el=document.createElement('div');el.id='sqBar';document.body.appendChild(el);
@@ -10304,13 +10255,9 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       '.sqCard .rk{position:absolute;top:1px;right:3px;font-size:8px;color:#ffd27a;letter-spacing:-1px}.sqCard .pips{display:flex;gap:2px}.sqCard .pips i{width:6px;height:6px;border-radius:50%;background:#2a333d}.sqCard .pips i.on{background:var(--kc)}.sqCard.low .pips i:not(.on){background:#5a1f1a}'+
       '.sqCard .hp,.sqCard .xp{width:100%;background:#1c232c;border-radius:2px;overflow:hidden;flex:none}.sqCard .hp{height:4px}.sqCard .xp{height:2px}.sqCard .hp i,.sqCard .xp i{display:block;height:100%}.sqCard .xp i{background:#ffd27a}'+
       '.sqRf{pointer-events:auto;position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);white-space:nowrap;background:#1d3a2a;border:1px solid #3f8a5c;color:#bff0cf;border-radius:3px;font:inherit;font-size:9.5px;padding:1px 5px;cursor:pointer}.sqRf.far{opacity:.5}'+
-      '.sqPk{pointer-events:auto;position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);white-space:nowrap;background:#3a2d10;border:1px solid #ffd27a;color:#ffe6ad;border-radius:3px;font:inherit;font-size:9.5px;font-weight:700;padding:1px 5px;cursor:pointer;animation:sqPk 1.1s ease-in-out infinite}.sqPk.up{bottom:calc(100% + 22px)}'+
-      '@keyframes sqPk{50%{box-shadow:0 0 9px rgba(255,210,122,.8)}}@media (prefers-reduced-motion:reduce){.sqPk{animation:none}}.sqCard .pk{position:absolute;bottom:32px;right:2px;font-size:7.5px;line-height:8px;color:#ffd27a;display:flex;flex-direction:column;align-items:center}'+
       '.sqAb{pointer-events:auto;position:relative;overflow:hidden;box-sizing:border-box;width:100%;height:16px;margin-top:auto;flex:none;padding:0;background:#0f2331;border:1px solid var(--kc);border-radius:3px;color:#fff;font:inherit;font-size:8px;font-weight:700;letter-spacing:.04em;line-height:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:2px}'+
       '.sqAb:hover,.sqAb:focus-visible{background:#1b3a50;outline:none}.sqAb b{color:var(--kc);font-size:9px}.sqAb b,.sqAb span{position:relative}.sqAb i{position:absolute;left:0;top:0;bottom:0;background:#3a4653}'+
       '.sqAb.cd{border-color:#3a4653;color:#9aa7b3;background:#12181e;cursor:default}.sqAb.cd b{color:#7b8894}.sqAb.act{border-color:#fff;background:#24506b}.sqAb.act i{background:var(--kc);opacity:.55}.sqAb.aim{background:var(--kc);color:#0b0f13;border-color:#fff}.sqAb.aim b{color:#0b0f13}'+
-      '#sqPick{position:fixed;z-index:31;box-sizing:border-box;width:250px;padding:6px 7px 7px;background:#10151b;border:1px solid #ffd27a;border-radius:5px;box-shadow:0 8px 20px rgba(0,0,0,.6);font:10.5px/1.35 var(--mono);color:var(--fg)}#sqPick[hidden]{display:none}#sqPick .pH{color:#ffd27a;font-weight:700;margin-bottom:5px}'+
-      '#sqPick button{display:block;width:100%;text-align:left;background:#18202a;border:1px solid #2c3742;border-radius:4px;color:var(--fg);font:inherit;padding:5px 7px;margin-top:4px;cursor:pointer}#sqPick button:hover,#sqPick button:focus-visible{border-color:#ffd27a;background:#232c38;outline:none}#sqPick button b{color:#ffd27a}#sqPick button span{display:block;color:var(--muted);white-space:normal}'+
       '#sqTip .tP{color:#ffe6ad;white-space:normal;max-width:230px}#sqTip .tP i{font-style:normal;color:#ffd27a;margin-right:3px}'+
       '#sqAsk{pointer-events:auto;flex:0 0 100%;order:99;box-sizing:border-box;text-align:center;margin:0 auto 2px;padding:3px 10px;max-width:520px;background:#3a2d10;border:1px solid #ffd27a;border-radius:4px;color:#ffe6ad;font-size:10.5px;font-weight:700;cursor:pointer}#sqAsk.off{opacity:.6;font-weight:400}#sqAsk small{font-weight:400;color:#d8c08a}'+
       '.sqCard.tg{border-color:#ffd27a;box-shadow:0 0 0 1px #ffd27a,0 0 10px rgba(255,210,122,.55)}.sqCard.ntg{opacity:.45}'+
@@ -10325,37 +10272,34 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
     document.head.appendChild(st);
     el.addEventListener('pointerdown',e=>{const ab=e.target.closest('.sqAb');if(ab&&(e.button||0)===0){e.preventDefault();sqAbUse(+ab.dataset.id);sqUiSig=''}}); // (on the press, not the click: the bar is redrawn often in a fight, and a click that straddles a redraw is lost)
     el.addEventListener('keydown',e=>{const ab=(e.key==='Enter'||e.key===' ')&&e.target.closest('.sqAb');if(ab){e.preventDefault();sqAbUse(+ab.dataset.id);sqUiSig=''}});
-    el.addEventListener('click',e=>{if(e.target.closest('.sqAb')){e.stopPropagation();return}const pb=e.target.closest('.sqPk');if(pb){e.stopPropagation();sqPickMode='perk';sqPickId=sqPickId===+pb.dataset.id?null:+pb.dataset.id;sqTipId=null;sqTipShow();sqPickShow();return}const gl=e.target.closest('.sqGL');if(gl){recallGroup(+gl.dataset.g);sqUiSig='';return}const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}if(e.target.closest('#sqAsk')){sqAskOn=!sqAskOn;sqUiSig='';return}const r=e.target.closest('.sqCard');if(r&&sqPendClick(+r.dataset.id)){sqUiSig='';return}if(r){sqSelect(+r.dataset.id,false,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}});
+    el.addEventListener('click',e=>{if(e.target.closest('.sqAb')){e.stopPropagation();return}const gl=e.target.closest('.sqGL');if(gl){recallGroup(+gl.dataset.g);sqUiSig='';return}const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}if(e.target.closest('#sqAsk')){sqAskOn=!sqAskOn;sqUiSig='';return}const r=e.target.closest('.sqCard');if(r&&sqPendClick(+r.dataset.id)){sqUiSig='';return}if(r){sqSelect(+r.dataset.id,false,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}});
     el.addEventListener('contextmenu',e=>{if(sqPend().length&&sqAskOn){e.preventDefault();sqAskOn=false;sqUiSig=''}});
     el.addEventListener('dblclick',e=>{const r=e.target.closest('.sqCard');if(r&&!(sqPend().length&&sqAskOn)&&!e.target.closest('.sqRf')&&!e.target.closest('.sqAb'))sqSelect(+r.dataset.id,true)});
-    {const pk=document.createElement('div');pk.id='sqPick';pk.hidden=true;pk.setAttribute('role','dialog');pk.setAttribute('aria-label','Pick a perk');document.body.appendChild(pk);
-     pk.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(!b)return;const id=sqPickId;if(sqPickMode==='retrain'){sqRetrain(id,+b.dataset.i);sqPickId=null;sqPickShow();return}sqTakePerk(id,+b.dataset.i);const q=S.sqs.find(x=>x.id===id);if(!q||!sqOwed(q))sqPickId=null;sqPickShow()});
-     addEventListener('pointerdown',e=>{if(sqPickId!=null&&!e.target.closest('#sqPick')&&!e.target.closest('.sqPk')){sqPickId=null;sqPickShow()}},true);
-     addEventListener('keydown',e=>{if(e.key!=='Escape'||menuOpen)return;if(sqAbMode!=null){sqAbCancel();e.stopImmediatePropagation()}else if(sqPickId!=null){sqPickId=null;sqPickShow();e.stopImmediatePropagation()}else if(S&&S.sqm&&sqPend().length&&sqAskOn){sqAskOn=false;sqUiSig='';e.stopImmediatePropagation()}},true)} // (taken before the game's own Esc, so it doesn't also open the pause menu)
+    {
+     addEventListener('keydown',e=>{if(e.key!=='Escape'||menuOpen)return;if(sqAbMode!=null){sqAbCancel();e.stopImmediatePropagation()}else if(S&&S.sqm&&sqPend().length&&sqAskOn){sqAskOn=false;sqUiSig='';e.stopImmediatePropagation()}},true)} // (taken before the game's own Esc, so it doesn't also open the pause menu)
     const tip=document.createElement('div');tip.id='sqTip';tip.hidden=true;tip.setAttribute('role','tooltip');document.body.appendChild(tip);
-    el.addEventListener('mouseover',e=>{const r=e.target.closest('.sqCard'),id=r&&!e.target.closest('.sqRf')&&!e.target.closest('.sqPk')&&sqPickId==null?+r.dataset.id:null;if(id!==sqTipId){sqTipId=id;sqTipShow()}});
+    el.addEventListener('mouseover',e=>{const r=e.target.closest('.sqCard'),id=r&&!e.target.closest('.sqRf')?+r.dataset.id:null;if(id!==sqTipId){sqTipId=id;sqTipShow()}});
     el.addEventListener('mouseleave',()=>{sqTipId=null;sqTipShow()});
     const shf=e=>{const v=!!e.shiftKey;if(v!==sqTipMore){sqTipMore=v;if(sqTipId!=null)sqTipShow()}};addEventListener('keydown',shf);addEventListener('keyup',shf);addEventListener('blur',()=>{sqTipMore=false})}
-  el.hidden=!on;document.body.classList.toggle('sqBarOn',on);if(!on){sqTipShow();sqPickId=null;sqPickShow();return}
+  el.hidden=!on;document.body.classList.toggle('sqBarOn',on);if(!on){sqTipShow();return}
   const now=performance.now();if(now-sqUiT<150)return;sqUiT=now;
   const rows=S.sqs.map(q=>{const m=sqMembers(q),n=m.length,sel=m.some(t=>S.sel.troops.has(t.id)),near=n<q.size&&sqNearRig(q),cost=n<q.size?sqReinfCost(q):0,
       hp=n?m.reduce((a,t)=>a+t.hp/t.maxHp,0)/n:0,hit=m.some(t=>t.flashT>0),nx=q.rank<SQ_XP.length-1?(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]):1;return {q,n,sel,near,cost,hp,hit,nx,st:sqStatus(m),g:sqGroup(m)}});
   const pd=sqPend(),pk0=pd.length?SQ_PEND[pd[0]]:null,aim=!!pk0&&sqAskOn;
-  const sig=pd.join('')+(sqAskOn?'A':'a')+'#'+rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,r.q.size,pk0&&pk0.ok(r.q)?1:0,sqOwed(r.q),sqAbMode===r.q.id?1:0,Math.ceil(r.q.abCd||0),r.q.abT>0?Math.ceil(r.q.abT):0,tutorial?1:0,sqPerks(r.q).join(''),Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0,r.st.map(x=>x[0]+x[1]).join(''),r.g==null?'':r.g].join(',')).join('|');
+  const sig=pd.join('')+(sqAskOn?'A':'a')+'#'+rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,r.q.size,pk0&&pk0.ok(r.q)?1:0,sqAbMode===r.q.id?1:0,Math.ceil(r.q.abCd||0),r.q.abT>0?Math.ceil(r.q.abT):0,tutorial?1:0,Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0,r.st.map(x=>x[0]+x[1]).join(''),r.g==null?'':r.g].join(',')).join('|');
   if(sig!==sqUiSig){sqUiSig=sig;
     const card=({q,n,sel,near,cost,hp,hit,nx,st})=>{let pips='';for(let i=0;i<q.size;i++)pips+=i<n?'<i class="on"></i>':'<i></i>';
       const ak=!tutorial&&sqAbOf(q),A=ak&&SQ_AB[ak],act=A&&q.abT>0,cd=A&&q.abCd>0&&!act; // the ability button: the bar drains while it runs and fills back as it recharges
-      const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id?' aim':''}" data-id="${q.id}" title="${A.name} (Shift+Q): ${A.desc} Recharges in ${A.cd} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/A.cd)*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
+      const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id?' aim':''}" data-id="${q.id}" title="${A.name} (Shift+Q): ${A.desc} Recharges in ${Math.round(sqAbCd(q,A))} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/sqAbCd(q,A))*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
       return `<div class="sqCard${sel?' sel':''}${n<q.size?' low':''}${hit?' hit':''}${aim?(pk0.ok(q)?' tg':' ntg'):''}" data-id="${q.id}" style="--kc:${SQ_COL[q.kind]||'#cfe9ff'}" >`+
-      `<span class="st">${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>`).join('')}</span><span class="rk">${'▲'.repeat(q.rank)}</span><span class="pk">${sqPerks(q).map(id=>`<i>${SQ_PERKS[id].icon}</i>`).join('')}</span><span class="ic">${SQ_ICON[q.kind]||'●'}</span><span class="nm">${q.name}</span><span class="pips">${pips}</span>`+
+      `<span class="st">${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>`).join('')}</span><span class="rk">${'▲'.repeat(q.rank)}</span><span class="ic">${SQ_ICON[q.kind]||'●'}</span><span class="nm">${q.name}</span><span class="pips">${pips}</span>`+
       `<span class="hp"><i style="width:${Math.round(hp*100)}%;background:${hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a'}"></i></span><span class="xp"><i style="width:${Math.round(nx*100)}%"></i></span>`+abBtn+
-      (sqOwed(q)?`<button class="sqPk${n<q.size?' up':''}" data-id="${q.id}" title="Promoted: pick a perk for this squad">▲ PERK</button>`:'')+
       (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the heal ring round the Rig to reinforce'}">+◆${cost}</button>`:'')+`</div>`};
     // squads saved as a control group stand together under its label; the rest follow
     const gs=[...new Set(rows.filter(r=>r.g!=null).map(r=>r.g))].sort((a,b)=>a-b);
     el.innerHTML=gs.map(g=>{const rs=rows.filter(r=>r.g===g);return `<div class="sqGrp"><div class="sqGL${rs.every(r=>r.sel)?' sel':''}" data-g="${g}" title="Group ${g}: click to select it, or press ${g}">GROUP ${g}</div><div class="sqGC">${rs.map(card).join('')}</div></div>`}).join('')+rows.filter(r=>r.g==null).map(card).join('')+
       (pk0?`<div id="sqAsk" class="${sqAskOn?'':'off'}" title="${sqAskOn?'Esc or right-click to put this aside for now':'Click to use it now'}">${sqAskOn?`▲ ${pk0.name}: ${S.sqs.some(pk0.ok)?pk0.ask:'no squad can use it yet. It waits'}`:`▲ ${pk0.name} waiting: click here to use it`}${pd.length>1?` <small>(+${pd.length-1} more)</small>`:''}</div>`:'')}
-  if(sqTipId!=null)sqTipShow();if(sqPickId!=null)sqPickShow();
+  if(sqTipId!=null)sqTipShow();
   const h=el.offsetHeight+10;if(el._h!==h){el._h=h;document.body.style.setProperty('--sqBarH',h+'px')}}
 // A squad stays together. Its members' places are set as one tight cluster (SQ_SLOTS, about 16 apart): round the
 // Rig or whatever they guard, when following the Rig, and, when nothing is remembered (sqRemember), at the end of a plain move order (the squad's ordered spots are
@@ -11257,7 +11201,7 @@ function manWall(L,units){
 // damage an enemy deals to one of your units: less if it's manning a standing wall
 // v4: a Breaker brawls in the thick of the crowd, so it takes only BREAKER_TAKE of every hit (about 4.5x as tough)
 const BREAKER_TAKE=0.22;
-function allyHit(t,d,src){if(S.sqm&&t.sq!=null)d=sqTake(t,d,src);const r=choirLinkShare(t,allyHit0(t,d,src));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
+function allyHit(t,d,src){const r=choirLinkShare(t,allyHit0(t,d,src));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
 function allyHit0(t,d,src){if(t.kind==='mech'&&hasKit(t,'breaker'))d*=BREAKER_TAKE;if(src&&gatShielded(t,src)){d*=GAT_SHIELD_MELEE;if(sfxReady('gatBlock',0.1))tone(1100,0.04,'square',0.025);spark(t.x+Math.cos(t.ang)*12,t.y+Math.sin(t.ang)*12,'#9fb6d0',3)}
   if(!(t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning)))return d;return d*(1-MAN_DMG_RED)*(hasKit(t,'lmg')&&t.manning.type==='heavy'?0.5:1)}
 // ---- the Rig & Stabilizer kit (reward cards): Heavy Armour, Point Defence, Deflector, Rift Shielding ----
@@ -12234,7 +12178,7 @@ function revealCircle(x,y,r){
 }
 // src: who fired, for direct fire only (the Shieldbearer's shields stop it from in front)
 function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
-  const cred=src&&src.sq!=null?src.sq:S._sqCred,h=e.hp;{const q=cred!=null&&S.sqs.find(x=>x.id===cred);if(q)d*=sqVs(q,e,src)}damageEnemy0(e,d,src);
+  const cred=src&&src.sq!=null?src.sq:S._sqCred,h=e.hp;damageEnemy0(e,d,src);
   if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}}
 function damageEnemy0(e,d,src){if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
   if(S.sqm){if(src&&src.x!=null)d*=phalanxGuard(e,src);if(e.kind==='ram'&&e.rs==='spent')d*=RAM_SPENT_TAKE}
@@ -16344,7 +16288,7 @@ function update(dt){
     const onWall=!brawl&&t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning);
     const kit=kitOf(t),brk=mech&&kit==='breaker',frl=mech&&kit==='fieldrelay';
     const radarBoost=mark&&kit==='spotter'&&S.mods.relayDef==='radar'&&radarRelays().some(r=>dist(r,t)<SPOT_RADAR_R)?SPOT_RADAR_RANGE:1;
-    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*sqRangeK(t);
+    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost;
     let speed=(arty?ARTY_SPEED:mech?MECH_SPEED:rock?ROCKET_SPEED:brawl?BRAWL_SPEED:mark?MARK_SPEED:TROOP_SPEED)*(kit==='lmg'?LMG_SPEED:1)*(kit==='amr'?AMR_SPEED:1)*(mech&&!kit&&(t.spin||0)>0.5?GAT_MOVE:1);
     if(mech&&!kit){if(S.t-(t.gatShotT??-9)>0.6)t.spin=Math.max(0,(t.spin||0)-dt/GAT_SPINDOWN);t.barrel=(t.barrel||0)+dt*(2+(t.spin||0)*34)}
     const px0=t.x,py0=t.y;
@@ -16466,19 +16410,21 @@ function update(dt){
           // the rotary cannon: spins up while it has something to shoot; every hit slows what it hits
           t.spin=Math.min(1,(t.spin||0)+(S.t-(t.gatShotT??-9)<0.6?Math.min(0.6,S.t-t.gatShotT):0.05)/GAT_SPINUP);t.gatShotT=S.t;
           const bA=t._fa??t.ang,gA=bA+Math.max(-MECH_GUN_ARC,Math.min(MECH_GUN_ARC,Math.atan2(Math.sin(Math.atan2(best.y-t.y,best.x-t.x)-bA),Math.cos(Math.atan2(best.y-t.y,best.x-t.x)-bA)))),px=t.x+(Math.cos(bA)*0.6-Math.sin(bA)*8.6)*MECH_SC,py=t.y+(Math.sin(bA)*0.6+Math.cos(bA)*8.6)*MECH_SC,m={x:px+Math.cos(gA)*15*MECH_SC,y:py+Math.sin(gA)*15*MECH_SC},j=12*(1-t.spin*0.5);
-          damageEnemy(best,GAT_DMG*S.mods.troopDmgMult,t);if(best.kind!=='nest')best.supT=GAT_SLOW_T;tracer(m,{x:best.x+rnd(-j,j)*0.3,y:best.y+rnd(-j,j)*0.3},'#f2b84b',1.1);
+          if(Math.random()<sqAcc(t)){damageEnemy(best,GAT_DMG*S.mods.troopDmgMult,t);if(best.kind!=='nest')best.supT=GAT_SLOW_T;tracer(m,{x:best.x+rnd(-j,j)*0.3,y:best.y+rnd(-j,j)*0.3},'#f2b84b',1.1)}
+          else{const a=gA+rnd(-0.22,0.22);tracer(m,{x:m.x+Math.cos(a)*range,y:m.y+Math.sin(a)*range},'#f2b84b',1.1)} // (a miss: see sqAcc)
           if(sfxReady('gat',0.045))tone(180+t.spin*120,0.04,'square',0.025,0,90);
           t.cd=GAT_CD_SLOW+(GAT_CD_FAST-GAT_CD_SLOW)*t.spin;
         }
         else if(kit==='lmg'){t.ang=Math.atan2(best.y-t.y,best.x-t.x);t.shotT=S.t;
-          if(dbgBullets)fireBullet(gunMuzzle(t,16),best,{src:t,range:range*1.15,dmg:TROOP_DMG*LMG_DMG*S.mods.troopDmgMult,spread:Math.random()<LMG_MISS?0.25:0.03}); // (a miss is a wild shot, which may still hit something else)
-          else if(Math.random()<LMG_MISS){const a=t.ang+rnd(-0.25,0.25);tracer(gunMuzzle(t,16),{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},C.accent)}
+          if(dbgBullets)fireBullet(gunMuzzle(t,16),best,{src:t,range:range*1.15,dmg:TROOP_DMG*LMG_DMG*S.mods.troopDmgMult,spread:Math.random()<sqAcc(t)?0.03:0.25}); // (a miss is a wild shot, which may still hit something else)
+          else if(Math.random()>=sqAcc(t)){const a=t.ang+rnd(-0.25,0.25);tracer(gunMuzzle(t,16),{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},C.accent)}
           else{damageEnemy(best,TROOP_DMG*LMG_DMG*S.mods.troopDmgMult,t);const j=rnd(-6,6);tracer(gunMuzzle(t,16),{x:best.x+j,y:best.y-j},C.accent)}
           if(sfxReady('lmg',0.05))sndAt(t.x,t.y,()=>sfx.rifle());t.cd=TROOP_CD/LMG_RATE/squadFireRateMult()}
-        else{t.ang=Math.atan2(best.y-t.y,best.x-t.x);
-          if(dbgBullets){let first=true;fireBullet(gunMuzzle(t,11),best,{src:t,range:range*1.15,dmg:TROOP_DMG*S.mods.troopDmgMult,pierce:1+TROOP_PIERCE,col:kit==='shock'?'#8fe3ff':C.accent,onHit:kit==='shock'?e=>{if(first){first=false;e.stunT=Math.max(e.stunT||0,SHOCK_STUN)}}:null})}
+        else{t.ang=Math.atan2(best.y-t.y,best.x-t.x);const hit=Math.random()<sqAcc(t); // (a miss is a wild shot: a bullet may still find something else)
+          if(dbgBullets){let first=true;fireBullet(gunMuzzle(t,11),best,{src:t,range:range*1.15,spread:hit?0:0.22,dmg:TROOP_DMG*S.mods.troopDmgMult,pierce:1+TROOP_PIERCE,col:kit==='shock'?'#8fe3ff':C.accent,onHit:kit==='shock'?e=>{if(first){first=false;e.stunT=Math.max(e.stunT||0,SHOCK_STUN)}}:null})}
+          else if(!hit){const a=t.ang+(Math.random()<0.5?-1:1)*rnd(0.07,0.22);tracer(gunMuzzle(t,11),{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},kit==='shock'?'#8fe3ff':C.accent)}
           else{const end=troopPierce(t,best,range,TROOP_DMG*S.mods.troopDmgMult);tracer(gunMuzzle(t,11),end,kit==='shock'?'#8fe3ff':C.accent)}t.shotT=S.t;sndAt(t.x,t.y,()=>sfx.rifle());t.cd=TROOP_CD/squadFireRateMult();
-          if(kit==='shock'&&!dbgBullets){best.stunT=Math.max(best.stunT||0,SHOCK_STUN);
+          if(kit==='shock'&&!dbgBullets&&hit){best.stunT=Math.max(best.stunT||0,SHOCK_STUN);
             if(onWall&&t.manning.type==='elec'){let n2=null,nd2=SHOCK_CHAIN_R;S.enemies.forEach(e=>{if(e===best||e.hp<=0||e.kind==='nest')return;const d=dist(e,best);if(d<nd2){nd2=d;n2=e}});
               if(n2){damageEnemy(n2,TROOP_DMG*0.7*S.mods.troopDmgMult);n2.stunT=Math.max(n2.stunT||0,SHOCK_STUN);(S.zaps||(S.zaps=[])).push({x0:best.x,y0:best.y,x1:n2.x,y1:n2.y,t:0,seed:Math.floor(Math.random()*999)})}}}}
         if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0));
@@ -17055,7 +17001,7 @@ function rewardTierFor(tier,band){
 // while you have at least one of that unit in the field
 const CARD_UNIT={dmg1:'troop',dmg2:'troop',dmg3:'troop',hardscopes:'troop',grenrate1:'grenadier',grenrate2:'grenadier',grensplash1:'grenadier',grensplash2:'grenadier'};
 const cardUnit=u=>u.kit?(KITS[u.kit].kind||'troop'):CARD_UNIT[u.id];
-// Squads test: the plain unit stat bumps aren't offered. A squad's rank and its perks do that job there.
+// Squads test: the plain unit stat bumps aren't offered. A squad's rank does that job there.
 const SQ_NO_CARDS=new Set(['dmg1','dmg2','dmg3','grenrate1','grenrate2','grensplash1','grensplash2','hardscopes']);
 const cardOpen=u=>{if(u.has&&u.has())return false;if(S&&S.sqm&&SQ_NO_CARDS.has(u.id))return false;const k=cardUnit(u);return !k||unitHave(k)>0};
 function rollRewardCards(tier,band){
