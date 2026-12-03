@@ -2347,6 +2347,8 @@ const KITS={
   overdrive:{name:'Overdrive Injectors',tier:'Epic',col:'#ff5c6a',plain:true,on:()=>false,solo:'The squad’s ability recharges 40% faster. Price: every use costs each member 10% of its health.'},
   oath:{kind:'brawler',name:'Oath Plate',tier:'Epic',col:'#f2b63c',plain:true,on:()=>false,solo:'These Paladins take 40% of the damage dealt to other squads standing near them, and each enemy their Shockwave throws heals them a little. Price: the damage they take for others goes straight past their shields.'},
   wire:{kind:'rocket',name:'Wire Guidance',tier:'Rare',col:'#ff8a4c',plain:true,on:()=>false,solo:'Each rocket fired at the same target does 20% more than the last, up to double. Price: a new target starts the count again, so it is poor against crowds.'},
+  jump:{name:'Jump Packs',tier:'Legendary',col:'#ffb35a',plain:true,on:()=>false,solo:'A second button on the squad (or Shift+E): click where to land and the squad jumps there, over walls, rock and rifts. It can land on top of rock and fight from there. Recharges in 12 seconds. Price: it lands stunned for a second, and cannot jump while any member has a cable out.'},
+  spikes:{kind:'marksman',name:'Climbing Spikes',tier:'Rare',col:'#c9d1d9',plain:true,on:()=>false,solo:'A second button on the squad (or Shift+E): click rock in reach and the squad climbs onto it. Up there they have 30% more range, shoot over rock, and nothing on the ground can reach them. Price: 3 seconds to climb up and 3 to climb down (order them to move), and Darts go for them first.'},
   phase:{kind:'marksman',name:'Phase Rounds',tier:'Legendary',col:'#d9c8ff',plain:true,on:()=>false,solo:'Their shots pass through rock, at any enemy a Spotter has marked or a Radar Mast Relay can see. Price: half the rate of fire, and no pierce: one round, one target.'},
   tally:{kind:'marksman',name:'Tally Sights',tier:'Rare',col:'#dff7ff',plain:true,on:()=>false,solo:'Each kill of a medium or larger enemy from the far fifth of their range adds 5% damage for the rest of the stop, up to 50%. Price: the whole tally is lost if a member dies.'},
   outrigger:{kind:'mech',name:'Outrigger Legs',tier:'Rare',col:'#c79a4a',plain:true,on:()=>false,solo:'A gun Mech that stands still for 2 seconds plants itself: 50% more range and rate of fire. Price: planted, it only shoots 45\u00b0 either side of the way it faces, and moving un-plants it.'},
@@ -2396,6 +2398,36 @@ function furnaceK(t){if(t.sq==null||!hasKit(t,'furnace'))return 1;const g=S.t-(t
 function furnaceBurst(t,best){const a=Math.atan2(best.y-t.y,best.x-t.x);S.enemies.forEach(e=>{if(e.hp<=0)return;const d=Math.hypot(e.x-t.x,e.y-t.y);if(d>FURN_R+(e.r||0))return;let da=Math.atan2(e.y-t.y,e.x-t.x)-a;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)>FURN_ARC&&e!==best)return;damageEnemy(e,(e.kind==='nest'?0.5:1)*FURN_DMG*S.mods.troopDmgMult,t)});
   for(let i=1;i<=6;i++){const d=FURN_R*i/6,w=(Math.random()-0.5)*FURN_ARC*1.6;burst(t.x+Math.cos(a+w)*d,t.y+Math.sin(a+w)*d,i%2?'#ff7a3a':'#ffd27a',8,150,0.45)}
   sqFx(t.x+Math.cos(a)*FURN_R*0.5,t.y+Math.sin(a)*FURN_R*0.5,FURN_R*0.55,0.4,'#ff7a3a');t.heat=0;t.spin=0;t.cd=FURN_COOL;t.coolT=S.t+FURN_COOL;shakeScreen(3,0.2);noiseCrack(0.3,0.09,400);tone(120,0.5,'sawtooth',0.05,0,60)}
+// ---- units standing on rock (t.perch) ----
+// A perched unit is held where it stands (t.px,t.py). Ground enemies do not pick it and cannot hurt it, it shoots over
+// rock, and Darts pick it first. Ordered to move, it takes PERCH_T to climb down to the nearest open ground and goes.
+// Up by Climbing Spikes (PERCH_T to climb) or Jump Packs (JUMP_T in the air, JUMP_STUN on landing).
+const PERCH_T=3, PERCH_RANGE=1.3, CLIMB_REACH=150, JUMP_CD=12, JUMP_REACH=420, JUMP_T=0.65, JUMP_STUN=1;
+// places for n units round w: on rock if w is rock, otherwise on open ground
+function perchSpots(w,n){const rk=terrainAt(w.x,w.y)===2,out=[];for(let r=0;r<=5&&out.length<n;r++){const k=r?6*r:1;for(let i=0;i<k&&out.length<n;i++){const a=i/k*Math.PI*2+r*0.7,x=w.x+Math.cos(a)*r*13,y=w.y+Math.sin(a)*r*13;
+    if(x<10||y<10||x>W-10||y>H-10)continue;if(rk?terrainAt(x,y)===2:(!plainBlocked(x,y)&&!wallAt(x,y)))out.push({x,y})}}return out}
+function perchFree(t){t.dest=null;t.queue=null;t.state='idle';t.following=false;t.guard=null;t.manning=null;t.target=null;t._pg=null;t._path=null;t._fp=null}
+function perchSet(t,x,y){t.x=x;t.y=y;t.px=x;t.py=y;t.perch=terrainAt(x,y)===2;t.downT=0;perchFree(t)}
+function perchPass(dt){S.troops.forEach(t=>{if(t.hp<=0)return;
+    if(t.jump){const j=t.jump;j.t+=dt;const k=Math.min(1,j.t/JUMP_T);t.x=j.x0+(j.x1-j.x0)*k;t.y=j.y0+(j.y1-j.y0)*k;t.jz=Math.sin(k*Math.PI)*46;perchFree(t);t.cd=Math.max(t.cd||0,0.2);
+      if(k>=1){t.jump=null;t.jz=0;perchSet(t,j.x1,j.y1);t.holdT=S.t+JUMP_STUN;t.cd=Math.max(t.cd||0,JUMP_STUN);t.px=j.x1;t.py=j.y1;burst(t.x,t.y,'#ffb35a',10,120,0.35);sqFx(t.x,t.y,16,0.5,'#3a2a1a');(S.scorch||(S.scorch=[])).push({x:t.x,y:t.y,t:S.t});if(S.scorch.length>60)S.scorch.shift();if(sfxReady('jland',0.08))noiseCrack(0.12,0.06,300)}return}
+    if(t.climb){const c=t.climb;c.t-=dt;t.x=c.x0;t.y=c.y0;perchFree(t);t.cd=Math.max(t.cd||0,0.2);if(c.t<=0){t.climb=null;perchSet(t,c.x1,c.y1);burst(t.x,t.y,'#c9d1d9',6,70,0.3)}return}
+    if(t.holdT>S.t&&t.px!=null){t.x=t.px;t.y=t.py;perchFree(t);return}
+    if(!t.perch)return;
+    if(terrainAt(t.px,t.py)!==2){t.perch=false;return}
+    const want=t.following||t.state==='guard'||(t.dest&&Math.hypot(t.dest.x-t.px,t.dest.y-t.py)>14);t.x=t.px;t.y=t.py;
+    if(!want){t.downT=0;return}
+    t.downT=(t.downT||0)+dt;t.cd=Math.max(t.cd||0,0.2);if(t.downT<PERCH_T)return;
+    // down: the nearest open ground, on the side it is going to
+    const g=t.dest||S.base,a=Math.atan2(g.y-t.py,g.x-t.px);let q=null;for(let d=12;d<=240&&!q;d+=12){const x=t.px+Math.cos(a)*d,y=t.py+Math.sin(a)*d;if(!plainBlocked(x,y))q={x,y}}if(!q)q=nearestPlain(t.px,t.py);
+    t.perch=false;t.downT=0;t.x=q.x;t.y=q.y;t._pg=null;t._path=null;t._fp=null;burst(t.x,t.y,'#8d9aa8',5,60,0.3)})}
+function drawPerch(){ctx.save();const now=S.t;(S.scorch||[]).forEach(m=>{const a=Math.max(0,1-(now-m.t)/40);if(a<=0||!inView(m.x,m.y,30))return;ctx.globalAlpha=0.45*a;ctx.fillStyle='#0c0a09';ctx.beginPath();ctx.ellipse(m.x,m.y,11,7,0,0,Math.PI*2);ctx.fill()});
+  S.troops.forEach(t=>{if(t.hp<=0||!inView(t.x,t.y,60))return;const r=(t.r||7);
+    if(t.perch){ctx.globalAlpha=0.8;ctx.strokeStyle='#e8edf2';ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(t.x-r-3,t.y+r+4);ctx.lineTo(t.x,t.y+r+8);ctx.lineTo(t.x+r+3,t.y+r+4);ctx.stroke();
+      if(t.downT>0){ctx.strokeStyle='#ffd27a';ctx.lineWidth=2;ctx.beginPath();ctx.arc(t.x,t.y,r+6,-Math.PI/2,-Math.PI/2+Math.PI*2*Math.min(1,t.downT/PERCH_T));ctx.stroke()}}
+    if(t.climb){ctx.globalAlpha=0.9;ctx.strokeStyle='#c9d1d9';ctx.lineWidth=2;ctx.beginPath();ctx.arc(t.x,t.y,r+6,-Math.PI/2,-Math.PI/2+Math.PI*2*(1-Math.max(0,t.climb.t)/PERCH_T));ctx.stroke();ctx.globalAlpha=0.35;ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(t.climb.x1,t.climb.y1);ctx.stroke();ctx.setLineDash([])}
+    if(t.jump){ctx.globalAlpha=0.3;ctx.fillStyle='#000';ctx.beginPath();ctx.ellipse(t.x,t.y+2,r,r*0.5,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=0.9;ctx.fillStyle='#ffb35a';ctx.beginPath();ctx.arc(t.x,t.y-(t.jz||0)+r,3.5,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#ffd27a';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(t.x,t.y-(t.jz||0)+r);ctx.lineTo(t.x,t.y-(t.jz||0)+r+9);ctx.stroke()}});
+  ctx.restore()}
 const LANE_W=26, LANE_SHIELD_DPS=12, LANE_FIRE_DPS=10, WEDGE_LEN=320, WEDGE_SPEED=420, WEDGE_W=44, WEDGE_KB=800, WEDGE_DMG=30, WEDGE_STUN=1.2, WEDGE_LANE_T=8, WEDGE_CD=30, BARRAGE_LANE_T=10, BARRAGE_SEG=36;
 // A lane: a strip along a line. Enemies within LANE_W of it take its damage each second, and a barrier down its middle (the Lance's
 // trench: enemies can't cross it, your units can) keeps the rest out, until it ends.
@@ -2406,7 +2438,7 @@ function addLane(a,b,kind,T,sq){const L=Math.hypot(b.x-a.x,b.y-a.y);if(L<4)retur
   line.slats.push({x:mx,y:my,half:L/2+3,hp:1e9,maxHp:1e9,up:1,vi:0,order:0,line,kind:'wallslat'});(S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true}
 function laneTick(dt){if(S.wedges&&S.wedges.length)wedgeTick(dt);if(!S.lanes||!S.lanes.length)return;S.lanes=S.lanes.filter(l=>S.t<l.end);const k0=S._sqCred;
   try{S.lanes.forEach(l=>{S._sqCred=l.sq;const a={x:l.x0,y:l.y0},b={x:l.x1,y:l.y1};S.enemies.forEach(e=>{if(e.hp>0&&e.kind!=='nest'&&!(e.fly&&!e.low)&&pointSegDist(e,a,b)<l.w+(e.r||0))damageEnemy(e,l.dps*dt)})})}finally{S._sqCred=k0}}
-function drawGearFx(){const z=cam.z;ctx.save();
+function drawGearFx(){drawPerch();const z=cam.z;ctx.save();
   (S._wards||[]).forEach(w=>{ctx.globalAlpha=0.05;ctx.fillStyle=KITS.ward.col;ctx.beginPath();ctx.arc(w.x,w.y,WARD_R,0,Math.PI*2);ctx.fill();ctx.globalAlpha=0.45+0.15*Math.sin(S.t*2.4);ctx.strokeStyle=KITS.ward.col;ctx.lineWidth=1.5/Math.min(1,z);ctx.setLineDash([5,7]);ctx.lineDashOffset=-S.t*12;ctx.stroke();ctx.setLineDash([])});
   S.relays.forEach(r=>{if(!(r.tapT>S.t))return;ctx.globalAlpha=0.5+0.3*Math.sin(S.t*10);ctx.strokeStyle=KITS.tap.col;ctx.lineWidth=2/Math.min(1,z);ctx.beginPath();ctx.arc(r.x,r.y,20,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=0.35;ctx.fillStyle='#0b0e12';ctx.fill()});
   (S._links||[]).forEach(L=>{const k=Math.max(0.15,Math.min(1,L.q.linkHp/LINK_HP)/(1+L.q.linkLen/LINK_THIN*0.5));ctx.lineCap='round';ctx.strokeStyle=KITS.link.col;ctx.globalAlpha=0.18+0.3*k;ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(L.a.x,L.a.y);ctx.lineTo(L.b.x,L.b.y);ctx.stroke();ctx.globalAlpha=0.5+0.4*k;ctx.lineWidth=1.6;ctx.stroke()});
@@ -7833,7 +7865,8 @@ const BULLET_SPEED=1000, MARK_BULLET_SPEED=2400;const dbgBullets=true; // (bulle
 // ground can be impassable without being in here (a big trench, when it comes, is shot across).
 const shotBlockAt=(x,y)=>terrainAt(x,y)===2;
 // a clear line for a shot from a to b (the first steps by the muzzle and the last by the target's body don't count)
-function shotLos(a,b,pad){const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,end=d-(pad||0)-22;for(let k=22;k<end;k+=16){if(shotBlockAt(a.x+dx/d*k,a.y+dy/d*k))return false}return true}
+function shotLos(a,b,pad){if(a.perch)return true; // (from up on rock, over rock)
+  const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,end=d-(pad||0)-22;for(let k=22;k<end;k+=16){if(shotBlockAt(a.x+dx/d*k,a.y+dy/d*k))return false}return true}
 // Phase Rounds: a target behind rock is fair game if a Spotter has marked it or a Radar Mast sees it
 const PHASE_RATE=0.5;
 function phaseOk(t,e){return hasKit(t,'phase')&&(e.markT>0||radarRelays().some(r=>dist(r,e)<relaySight(r)*S.mods.visionMult))}
@@ -7841,7 +7874,7 @@ function fireBullet(from,tg,o){const sp=o.speed||BULLET_SPEED;let vx=0,vy=0;
   if(tg._fx!=null&&S._dtL>0){vx=(tg.x-tg._fx)/S._dtL;vy=(tg.y-tg._fy)/S._dtL;if(Math.hypot(vx,vy)>400){vx=0;vy=0}} // (a blink or a leap is not a speed to lead)
   let ax=tg.x,ay=tg.y;for(let i=0;i<2;i++){const tt=Math.hypot(ax-from.x,ay-from.y)/sp;ax=tg.x+vx*tt;ay=tg.y+vy*tt}
   const a=Math.atan2(ay-from.y,ax-from.x)+(o.spread?rnd(-o.spread,o.spread):0),rng=o.range||Math.hypot(ax-from.x,ay-from.y)*1.3+60;
-  (S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg,phase:!!o.phase})}
+  (S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg,phase:!!o.phase||!!(o.src&&o.src.perch)})}
 function updateBullets(dt){const L=S.bullets;if(!L||!L.length)return;
   S.bullets=L.filter(b=>{const st=Math.min(b.life,dt);let x1=b.x+b.vx*st,y1=b.y+b.vy*st,dx=x1-b.x,dy=y1-b.y,len=Math.hypot(dx,dy)||1,stop=false;const ux=dx/len,uy=dy/len,hits=[];
     // rock: the bullet goes no further than the first rock on this step (not by its own muzzle, not at a flyer, not inside the body of what it was aimed at)
@@ -7874,7 +7907,7 @@ const dartOk=o=>!!o&&o.hp>0&&(o===S.base||(o.built!==false&&(S.troops.includes(o
 function dartPick(v){const c=v&&veinAlive(v)?v:S.base,st=[],tr=[];
   S.stabs.forEach(o=>{if(o.built&&o.hp>0&&dist(o,c)<900)st.push(o)});S.turrets.forEach(o=>{if(o.built&&o.hp>0&&dist(o,c)<900)st.push(o)});
   S.troops.forEach(o=>{if(o.hp>0&&dist(o,c)<900)tr.push(o)});
-  const r=Math.random(),pk=a=>a[Math.floor(Math.random()*a.length)];
+  const r=Math.random(),pk=a=>a[Math.floor(Math.random()*a.length)],up=tr.filter(o=>o.perch);if(up.length)return pk(up); // (units up on rock first)
   if(r<0.45&&st.length)return pk(st);if(r<0.85&&tr.length)return pk(tr);if(r>=0.85||(!st.length&&!tr.length))return S.base;return st.length?pk(st):pk(tr)}
 function dartHit(e,tg,ty){e.hp=0;e.silent=true;burst(tg.x,ty,'#ff8a70',4,80,0.3);
   if(S.troops.includes(tg))tg.hp-=allyHit(tg,e.dmg,e);else tg.hp-=structHit(tg,e.dmg,'shot',e);
@@ -10711,6 +10744,13 @@ const SQ_GAB={
       let p=m[0],pd=1e9;m.forEach(t=>{const d=dist(t,e);if(d<pd){pd=d;p=t}});const a=Math.atan2(e.y-p.y,e.x-p.x),stop=(p.r||7)+(e.r||8)+10,k=harpBig(e)?Math.min(1,m.length/q.size):1;
       const fx=p.x+Math.cos(a)*stop,fy=p.y+Math.sin(a)*stop;(S.harps||(S.harps=[])).push({e,sq:q.id,x0:e.x,y0:e.y,tx:e.x+(fx-e.x)*k,ty:e.y+(fy-e.y)*k,t:0});
       m.forEach(t=>{t.haulT=S.t+HARP_T;t.ang=Math.atan2(e.y-t.y,e.x-t.x)});if(sfxReady('harp',0.1)){noiseCrack(0.1,0.06,900);tone(240,0.3,'sawtooth',0.04,0,120)}}},
+  jump:{name:'Jump',tag:'JUMP',icon:'⇪',cd:JUMP_CD,range:JUMP_REACH,ask:'Jump: click where to land, rock included (right-click to cancel)',desc:'Click where to land: the squad jumps there, over walls, rock and rifts. Not while a cable is out.',
+    go(q,w,m){if(m.some(t=>t.trail&&t.trail.length)){note('Jump Packs: not while a member has a cable out. Come in close to the Rig or a Relay first.');return false}
+      const P=perchSpots(w,m.length);if(P.length<m.length){note('Jump Packs: no room to land there');return false}
+      m.forEach((t,i)=>{t.perch=false;t.climb=null;t.jump={x0:t.x,y0:t.y,x1:P[i].x,y1:P[i].y,t:0};t.ang=Math.atan2(P[i].y-t.y,P[i].x-t.x);burst(t.x,t.y,'#ffb35a',8,110,0.3)});noiseCrack(0.25,0.07,500);tone(200,0.4,'sawtooth',0.04,0,500)}},
+  spikes:{name:'Climb',tag:'CLIMB',icon:'▲',cd:1,range:CLIMB_REACH,ask:'Climb: click rock close to the squad (right-click to cancel)',desc:'Click rock in reach: the squad takes 3 seconds to climb onto it. Order them to move to climb down.',
+    go(q,w,m){if(terrainAt(w.x,w.y)!==2){note('Climbing Spikes: click on rock');return false}const P=perchSpots(w,m.length);if(P.length<m.length){note('Climbing Spikes: no room up there');return false}
+      m.forEach((t,i)=>{t.perch=false;t.jump=null;t.climb={x0:t.x,y0:t.y,x1:P[i].x,y1:P[i].y,t:PERCH_T};t.ang=Math.atan2(P[i].y-t.y,P[i].x-t.x)});tone(420,0.12,'square',0.04,0,300)}},
   mines:{name:'Lay mines',tag:'MINES',icon:'◈',cd:GMINE_CD,range:GMINE_REACH,ask:'Mines: click where to lay the field (right-click to cancel)',desc:'Click a spot in reach: six mines that re-arm. A new field removes the old one.',
     go(q,w,m){if(terrainAt(w.x,w.y)===2){note('Mines: not on rock');return false}S.mines=(S.mines||[]).filter(x=>x.sq!==q.id);
       for(let i=0;i<GMINE_N;i++){const a=i/GMINE_N*Math.PI*2,x=w.x+Math.cos(a)*GMINE_R,y=w.y+Math.sin(a)*GMINE_R;if(terrainAt(x,y)===2||wallAt(x,y))continue;S.mines.push({x,y,arm:S.t+MINE_ARM+i*0.08,seed:Math.random()*9,sq:q.id,perm:true})}
@@ -10742,7 +10782,7 @@ function sqAbFire(w){if(sqAbSlot===1){sqGabFire(w);return}const q=S.sqs.find(x=>
   if(A.aim==='line'&&!sqAbStart){sqAbStart={x:w.x,y:w.y};sfx.click();return}
   if(A.go(q,w,sqAbStart)===false)return;sqAbSpent(q,A);sqAbMode=null;sqAbStart=null}
 function sqAbTick(dt){
-  harpTick(dt);laneTick(dt);if(S.paints&&S.paints.length)paintTick(dt);
+  harpTick(dt);laneTick(dt);if(S.paints&&S.paints.length)paintTick(dt);perchPass(dt);
   S.sqs.forEach(q=>{if(q.abCd>0)q.abCd=dbgGod?0:Math.max(0,q.abCd-dt);if(q.gCd>0)q.gCd=dbgGod?0:Math.max(0,q.gCd-dt);
     if(q.abT>0){q.abT=Math.max(0,q.abT-dt);if(q.abT<=0){q.abAt=null;q.abLane=null;q.abWalk=null}else if(q.abWalk&&q.abAt){const W=q.abWalk,k=1-q.abT/SQ_AB.barrage.dur;q.abAt.x=W.a.x+(W.b.x-W.a.x)*k;q.abAt.y=W.a.y+(W.b.y-W.a.y)*k;if(Math.hypot(q.abAt.x-W.last.x,q.abAt.y-W.last.y)>=BARRAGE_SEG){addLane(W.last,{x:q.abAt.x,y:q.abAt.y},'fire',BARRAGE_LANE_T,q.id);W.last={x:q.abAt.x,y:q.abAt.y}}}else if(q.abLane)sqSupTick(q,dt)}
     if(q.abQ&&q.abQ.length){const m=sqMembers(q);q.abQ=m.length?q.abQ.filter(r=>{r.t-=dt;if(r.t>0)return true;const t=m.find(u=>u.id===r.id)||m[0];
@@ -11964,7 +12004,8 @@ function formOrder(f){const L=manDragLine(f),us=L?formationUnits():[];if(L&&us.l
 // v4: a Breaker brawls in the thick of the crowd, so it takes only BREAKER_TAKE of every hit (about 4.5x as tough)
 const BREAKER_TAKE=0.22;
 function allyHit(t,d,src){const r=choirLinkShare(t,oathShare(t,allyHit0(t,d,src)));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
-function allyHit0(t,d,src){if(t.kind==='mech'&&hasKit(t,'breaker'))d*=BREAKER_TAKE;if(src&&gatShielded(t,src)){d*=GAT_SHIELD_MELEE;if(sfxReady('gatBlock',0.1))tone(1100,0.04,'square',0.025);spark(t.x+Math.cos(t.ang)*12,t.y+Math.sin(t.ang)*12,'#9fb6d0',3)}
+function allyHit0(t,d,src){if(t.perch&&src&&!src.fly&&src.hp!=null&&S.enemies.includes(src))return 0; // (up on rock, out of reach of anything on the ground)
+  if(t.kind==='mech'&&hasKit(t,'breaker'))d*=BREAKER_TAKE;if(src&&gatShielded(t,src)){d*=GAT_SHIELD_MELEE;if(sfxReady('gatBlock',0.1))tone(1100,0.04,'square',0.025);spark(t.x+Math.cos(t.ang)*12,t.y+Math.sin(t.ang)*12,'#9fb6d0',3)}
   if(!(t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning)))return d;return d*(1-MAN_DMG_RED)}
 // ---- the Rig & Stabilizer kit (reward cards): Heavy Armour, Point Defence, Deflector, Rift Shielding ----
 // Every hit an enemy lands on the Rig or a Stabilizer runs through structHit with the kind of hit it
@@ -17088,7 +17129,7 @@ function update(dt){
       if(t.planted)t.cd-=dt*(OUT_RATE-1)}
     else if(t.planted)t.planted=false;
     const radarBoost=mark&&kit==='spotter'&&S.mods.relayDef==='radar'&&radarRelays().some(r=>dist(r,t)<SPOT_RADAR_R)?SPOT_RADAR_RANGE:1;
-    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*(t.planted?OUT_RANGE:1)*(gren&&t.sq!=null&&hasKit(t,'mines')?GMINE_RANGE:1);
+    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(t.perch&&mark&&hasKit(t,'spikes')?PERCH_RANGE:1)*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*(t.planted?OUT_RANGE:1)*(gren&&t.sq!=null&&hasKit(t,'mines')?GMINE_RANGE:1);
     let speed=(arty?ARTY_SPEED:mech?MECH_SPEED:rock?ROCKET_SPEED:brawl?BRAWL_SPEED:mark?MARK_SPEED:TROOP_SPEED)*(kit==='lmg'?LMG_SPEED:1)*(kit==='amr'?AMR_SPEED:1)*(mech&&!kit&&(t.spin||0)>0.5?GAT_MOVE:1)*(t.trail&&t.sq!=null&&hasKit(t,'spool')?SPOOL_SPEED:1);
     if(t.planted&&t.state!=='attack')speed=0; // (Outrigger Legs: a planted Mech stays put)
     if(mech&&!kit){if(S.t-(t.gatShotT??-9)>0.6)t.spin=Math.max(0,(t.spin||0)-dt/GAT_SPINDOWN);t.barrel=(t.barrel||0)+dt*(2+(t.spin||0)*34)}
@@ -17502,7 +17543,7 @@ function update(dt){
       tgt=bestR||B;
     } else {
       if(e.kind==='roam'||e.kind==='brute'){if(e._lhp!=null&&e.hp<e._lhp)e.provT=S.t+PROVOKE_T;e._lhp=e.hp;if(e.provT>S.t)bd=Math.max(bd,PROVOKE_R)}
-      {const L=enemyLoad(),cur=e.target;let bs=Infinity;allies.forEach(t=>{const d=dist(t,e);if(d>=bd)return;const n=(L.get(t)||0)-(cur===t?1:0),fl=flowing(e)&&t===e.flowFrom,sc=d-(t.wardC?WARD_PULL:0)+ENEMY_SPREAD*Math.max(0,n)-(cur===t&&!fl?ENEMY_STICK:0)+(fl?ENEMY_FLOW_PEN:0);if(sc<bs){bs=sc;tgt=t}});if(tgt)bd=dist(tgt,e)}
+      {const L=enemyLoad(),cur=e.target;let bs=Infinity;allies.forEach(t=>{const d=dist(t,e);if(d>=bd||(t.perch&&!e.fly))return;const n=(L.get(t)||0)-(cur===t?1:0),fl=flowing(e)&&t===e.flowFrom,sc=d-(t.wardC?WARD_PULL:0)+ENEMY_SPREAD*Math.max(0,n)-(cur===t&&!fl?ENEMY_STICK:0)+(fl?ENEMY_FLOW_PEN:0);if(sc<bs){bs=sc;tgt=t}});if(tgt)bd=dist(tgt,e)}
       if(!tgt&&e.provT>S.t)S.turrets.forEach(tu=>{if(!tu.built||tu.hp<=0)return;const d=dist(tu,e);if(d<bd){bd=d;tgt=tu}});
     }
     if(e.kind==='roam'||e.kind==='brute'){
