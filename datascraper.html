@@ -340,6 +340,7 @@ body:has(#tutPanel:not([hidden])) #rewardOverlay{justify-content:flex-start;padd
 @media (max-width:720px),(max-height:500px){.tutPanel{top:calc(env(safe-area-inset-top,0px) + 60px);font-size:12px}}
 .branchTag{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)!important;margin-top:-8px!important}
 .menuMeta{display:flex;flex-direction:column;align-items:center;gap:8px;margin:2px 0}
+.rigPick{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.rigPick button{min-width:104px;margin:0;padding:8px 12px;background:var(--panel2);border:2px solid var(--line);color:var(--fg);border-radius:8px;font:inherit;cursor:pointer}.rigPick button b{display:block;font-size:15px}.rigPick button small{display:block;font-size:11px;color:var(--muted);margin-top:2px}.rigPick button.on{border-color:var(--rc);box-shadow:0 0 0 1px var(--rc) inset}.rigPick button.on b{color:var(--rc)}.rigPickD{max-width:440px;margin:0 16px;text-align:center;font-size:12.5px;line-height:1.45;color:var(--muted)}
 .menuDbg{display:flex;gap:8px;padding:6px;border:1px dashed #a0522d;border-radius:6px}.menuDbg[hidden]{display:none}
 .metaRow{display:flex;gap:8px;align-items:baseline;font-family:var(--mono)}
 .metaRow .k{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -1227,6 +1228,8 @@ async function run(d){
   <h1>Expedition</h1>
   <div class="metaRow"><span class="crystalIcon living">❖</span><span class="v" id="metaLiving">0</span><span class="crystalIcon condensed">⬢</span><span class="v" id="metaCondensed">0</span></div>
   <button id="resumeRunBtn" hidden>Resume run</button>
+  <div class="rigPick" id="rigPick" role="radiogroup" aria-label="Rig class"></div>
+  <p class="rigPickD" id="rigPickD"></p>
   <button id="startRunBtn">Start run</button>
   <div class="menuMeta">
     <button id="openLoadoutBtn" class="secondary">Loadout</button>
@@ -2033,14 +2036,14 @@ function loadMeta(){
         upgrades:Object.fromEntries(Object.entries(mu).map(([k,v])=>[k,v|0])),
         recordingConsent:m.recordingConsent===true?true:m.recordingConsent===false?false:undefined,howtoSeen:!!m.howtoSeen,guideRuns:m.guideRuns|0,guideOff:!!m.guideOff,guideForce:!!m.guideForce,
         // v4: call-downs bought in the shop, and the two picked to start every run with (checked against CALLDOWNS in callLoadout)
-        calls:Array.isArray(m.calls)?m.calls.filter(x=>typeof x==='string'):[],callLoadout:Array.isArray(m.callLoadout)?m.callLoadout.filter(x=>typeof x==='string').slice(0,2):[],
+        rigClass:typeof m.rigClass==='string'?m.rigClass:'',calls:Array.isArray(m.calls)?m.calls.filter(x=>typeof x==='string'):[],callLoadout:Array.isArray(m.callLoadout)?m.callLoadout.filter(x=>typeof x==='string').slice(0,2):[],
         // v4: the card shop — cards picked at least once in a run (cardSeen), bought (cardOwn), their upgrade tiers (cardLv),
         // the ones every run starts with (cardLoadout) and whether the third starting slot is bought (cardSlot3)
         tut:m.tut&&typeof m.tut==='object'&&!Array.isArray(m.tut)?m.tut:{},cardSeen:strs(m.cardSeen),cardOwn:strs(m.cardOwn),cardLv:Object.fromEntries(Object.entries(m.cardLv||{}).map(([k,v])=>[k,v|0])),cardLoadout:strs(m.cardLoadout),cardSlot3:!!m.cardSlot3};
     }
   }catch(e){}
   return {condensedBank:0,livingBank:0,unlockArtillery:false,unlockGrenadier:false,unlockMech:false,unlockRocket:false,unlockPodTurret:false,pressure:[],
-    upgrades:{bastionHp:0,unitHp:0,pingRange:0},recordingConsent:undefined,calls:[],callLoadout:[],cardSeen:[],cardOwn:[],cardLv:{},cardLoadout:[],cardSlot3:false};
+    upgrades:{bastionHp:0,unitHp:0,pingRange:0},recordingConsent:undefined,rigClass:'',calls:[],callLoadout:[],cardSeen:[],cardOwn:[],cardLv:{},cardLoadout:[],cardSlot3:false};
 }
 function saveMeta(){try{localStorage.setItem(META_KEY,JSON.stringify(meta))}catch(e){}}
 let meta=loadMeta();
@@ -4104,7 +4107,7 @@ function buildStop(carry){
   reset(spawn);S._spawn=spawn;RUN.stopCarry=carry||null;
   applyCarry(carry);
   // a fresh run: the loadout comes charged, and the Rig lands (later stops start with it already down)
-  if(!carry){runCallStart().forEach(id=>grantCall(id,CALL_LOADOUT_CHARGES));beginLanding();runCardStart();
+  if(!carry){runCallStart().forEach(id=>grantCall(id,CALL_LOADOUT_CHARGES));beginLanding();runCardStart();runRigStart();
     if(!tutorial&&!tutorialMap){meta.guideRuns=(meta.guideRuns|0)+1;saveMeta()} // (the run guide shows on the first GUIDE_RUNS)
     if(!meta.howtoSeen&&!tutorial&&!tutorialMap)setTimeout(()=>{if(RUN&&S&&!S.over&&!howtoOpen())openHowTo('first')},700)} // a player's first run opens How to play
   saveRun(carry);grantStopBonus();
@@ -4866,6 +4869,7 @@ function refreshMenuMeta(){
    if(d)rb._tc=`Resume run — stop ${d.run.stop+1} of ${RUN_STOPS.length}`+(d.v===2&&d.live?'':' (from its start)');pb._tc=d?'New run':'Start run'}
   document.getElementById('metaLiving')._tc=meta.livingBank;
   document.getElementById('metaCondensed')._tc=meta.condensedBank;
+  try{renderRigPick()}catch(e){}
   {const ob=document.getElementById('openLoadoutBtn');if(ob)try{ob._tc='Loadout: '+callLoadout().map(id=>CALLDOWNS[id].icon).join(' ')}catch(e){}}
   const rb=document.getElementById('recordingToggleBtn');
   rb._tc=meta.recordingConsent?'Gameplay Recording: On (click to disable)':'Gameplay Recording: Off (click to enable)';
@@ -5033,6 +5037,20 @@ const cardOwned=id=>meta.cardOwn.includes(id);
 function cardLoadout(){const L=[];meta.cardLoadout.forEach(id=>{if(cardOwned(id)&&cardById(id)&&!L.includes(id)&&L.length<cardSlots())L.push(id)});return L}
 function seeCard(c){if(!c||!c.id||tutorialMap||c.tier==='Hive'||!cardById(c.id)||meta.cardSeen.includes(c.id))return;meta.cardSeen.push(c.id);saveMeta();
   setTimeout(()=>msg(`New card unlocked: ${cardById(c.id).name} can now be bought in the Shop → Cards.`),400)}
+// The Rig's class, picked before a run (meta.rigClass): it fixes the kind of wall and Relay the Rig builds, by giving the run the
+// cards for them at the start (runRigStart, after the starting cards, so the class wins over a wall or Relay card in the loadout).
+const RIG_CLASSES={
+  storm:{name:'Storm',col:'#8fe3ff',tag:'Electric Fence · Electric Surge',cards:['wall_elec','tesla1'],desc:'Electric Fence walls shock and stun what attacks them, and every Relay carries a tesla coil whose bolt jumps from enemy to enemy.'},
+  bulwark:{name:'Bulwark',col:'#f2b84b',tag:'Heavy Armour · Fortified Relay',cards:['wall_heavy','relayArmored'],desc:'Heavy Armour walls that take far more punishment, and every Relay is armoured and fires like a Turret.'},
+  lens:{name:'Lens',col:'#b48bff',tag:'Shield Pane · Radar Mast',cards:['wall_shield','relayRadar'],desc:'Shield Pane walls stop shots and let yours through, and every Relay carries a radar dish that sees far into the fog.'}};
+const rigClassId=()=>RIG_CLASSES[meta.rigClass]?meta.rigClass:'storm';
+function runRigStart(){if(tutorial||tutorialMap)return;const id=rigClassId(),R=RIG_CLASSES[id];S.rigClass=id;
+  R.cards.forEach(cid=>{const u=cardById(cid);if(!u||(u.has&&u.has()))return;try{u.apply();noteCard({id:cid,tier:cardTier(cid),name:u.name})}catch(e){console.warn('rig card failed',cid,e)}});
+  updateBuildBar();setTimeout(()=>msg(`${R.name} Rig: ${R.tag.replace(' · ',' walls and ')} Relays.`),160)}
+function renderRigPick(){const el=document.getElementById('rigPick');if(!el)return;const cur=rigClassId();
+  el.innerHTML=Object.keys(RIG_CLASSES).map(id=>{const R=RIG_CLASSES[id];return `<button type="button" role="radio" aria-checked="${id===cur}" class="${id===cur?'on':''}" data-rig="${id}" style="--rc:${R.col}"><b>${R.name}</b><small>${R.tag}</small></button>`}).join('');
+  document.getElementById('rigPickD').textContent=RIG_CLASSES[cur].name+' Rig: '+RIG_CLASSES[cur].desc;
+  el.querySelectorAll('button').forEach(b=>b.onclick=()=>{meta.rigClass=b.dataset.rig;saveMeta();sfx.click();renderRigPick()})}
 function runCardStart(){if(tutorial||tutorialMap)return;const got=[];
   cardLoadout().forEach(id=>{const u=cardById(id);if(!u||(u.has&&u.has()))return;try{u.apply();noteCard({id,tier:cardTier(id),name:u.name});got.push(u.name)}catch(e){console.warn('starting card failed',id,e)}});
   if(got.length){updateBuildBar();setTimeout(()=>msg(`Starting cards: ${got.join(', ')}.`),80)}}
