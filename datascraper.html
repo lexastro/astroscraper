@@ -7825,20 +7825,28 @@ function drawLancer(e){glUse();
 // v4: with the switch on, Troopers, Line Holders, Turrets and Relay guns fire a real bullet instead of hitting
 // their target the instant they fire. A bullet flies at BULLET_SPEED along the line it was aimed on (led for how
 // the target was moving), hits the first enemy it touches, and goes on through as many as the gun pierces.
-// Nothing else stops one yet: not walls, not rock. Marksmen fire one too (MARK_BULLET_SPEED; not the Anti-Materiel
+// Rock stops one (see shotBlockAt); walls do not. Marksmen fire one too (MARK_BULLET_SPEED; not the Anti-Materiel
 // kit, nor the Power shot). Everything else is unchanged.
 const BULLET_SPEED=1000, MARK_BULLET_SPEED=2400;const dbgBullets=true; // (bullets began as a debug switch; they are now always on) // (a Marksman's sniper round is much the faster, and draws as a longer, thicker streak)
+// Rock stops a shot, and nothing aims a gun through it. shotBlockAt is the one place that says what stops a shot:
+// ground can be impassable without being in here (a big trench, when it comes, is shot across).
+const shotBlockAt=(x,y)=>terrainAt(x,y)===2;
+// a clear line for a shot from a to b (the first steps by the muzzle and the last by the target's body don't count)
+function shotLos(a,b,pad){const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,end=d-(pad||0)-22;for(let k=22;k<end;k+=16){if(shotBlockAt(a.x+dx/d*k,a.y+dy/d*k))return false}return true}
 function fireBullet(from,tg,o){const sp=o.speed||BULLET_SPEED;let vx=0,vy=0;
   if(tg._fx!=null&&S._dtL>0){vx=(tg.x-tg._fx)/S._dtL;vy=(tg.y-tg._fy)/S._dtL;if(Math.hypot(vx,vy)>400){vx=0;vy=0}} // (a blink or a leap is not a speed to lead)
   let ax=tg.x,ay=tg.y;for(let i=0;i<2;i++){const tt=Math.hypot(ax-from.x,ay-from.y)/sp;ax=tg.x+vx*tt;ay=tg.y+vy*tt}
   const a=Math.atan2(ay-from.y,ax-from.x)+(o.spread?rnd(-o.spread,o.spread):0),rng=o.range||Math.hypot(ax-from.x,ay-from.y)*1.3+60;
   (S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg})}
 function updateBullets(dt){const L=S.bullets;if(!L||!L.length)return;
-  S.bullets=L.filter(b=>{const st=Math.min(b.life,dt),x1=b.x+b.vx*st,y1=b.y+b.vy*st,dx=x1-b.x,dy=y1-b.y,len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len,hits=[];
+  S.bullets=L.filter(b=>{const st=Math.min(b.life,dt);let x1=b.x+b.vx*st,y1=b.y+b.vy*st,dx=x1-b.x,dy=y1-b.y,len=Math.hypot(dx,dy)||1,stop=false;const ux=dx/len,uy=dy/len,hits=[];
+    // rock: the bullet goes no further than the first rock on this step (not by its own muzzle, not at a flyer, not inside the body of what it was aimed at)
+    if(!(b.tg&&b.tg.fly)){const tg=b.tg,tr=tg?(tg.r||0)+26:0;for(let k=0;k<=len;k+=14){const px=b.x+ux*k,py=b.y+uy*k;if(!shotBlockAt(px,py))continue;if(Math.hypot(px-b.ox,py-b.oy)<24||(tg&&Math.hypot(px-tg.x,py-tg.y)<tr))continue;len=k;x1=px;y1=py;stop=true;break}}
     enemiesNear((b.x+x1)/2,(b.y+y1)/2,len/2+120,e=>{if(e.hp<=0||(b.hit&&b.hit.has(e)))return;if(e.kind==='nest'&&e!==b.tg)return;
       const rx=e.x-b.x,ry=e.y-b.y,al=rx*ux+ry*uy,R=(e.kind==='nest'?e.r*0.6:hitR(e))+2;if(al<-R||al>len+R)return;if(Math.abs(rx*uy-ry*ux)<R)hits.push([al,e])});
     if(hits.length){hits.sort((p,q)=>p[0]-q[0]);for(const [al,e] of hits){damageEnemy(e,b.dmg,b.src);if(b.onHit)b.onHit(e);(b.hit||(b.hit=new Set())).add(e);
       if(--b.pierce<=0)return false}}
+    if(stop){spark(x1,y1,'#8d9aa8',3);return false}
     b.x=x1;b.y=y1;b.life-=st;return b.life>0})}
 function drawBullets(){const L=S.bullets;if(!L||!L.length)return;ctx.save();ctx.lineCap='round';
   L.forEach(b=>{const sp=Math.hypot(b.vx,b.vy)||1,gone=Math.hypot(b.x-b.ox,b.y-b.oy),tail=Math.min(18*sp/BULLET_SPEED,gone),k=tail/sp;if(tail<0.5)return; // (the streak never reaches back behind the muzzle it left)
@@ -16468,7 +16476,7 @@ const amrMuzzle=t=>amToW(t,2.2,-0.8-AM_RL);
 // what it shoots: what you told it to, else the nearest armour it can see, else the nearest anything
 function amrTarget(t,range){
   if((t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)-(t._ot.mega?t._ot.r:0)<=range)return t._ot;
-  let best=null,bs=-1e9;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d>range+(e.r||0))return;const sc=(amrArmoured(e)?2000:0)-d;if(sc>bs){bs=sc;best=e}});return best}
+  let best=null,bs=-1e9;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d>range+(e.r||0))return;const sc=(amrArmoured(e)?2000:0)-d;if(sc>bs&&(e.fly||shotLos(t,e,e.r))){bs=sc;best=e}});return best}
 function amrFire(t,c,onWall){const arm=amrArmoured(c),m=amrMuzzle(t);
   damageEnemy(c,AMR_DMG*S.mods.troopDmgMult*(arm?AMR_VS_ARMOUR:1),t);
   if(arm&&c.kind!=='nest')c.stunT=Math.max(c.stunT||0,c.boss?AMR_STAGGER*0.5:AMR_STAGGER);
@@ -17138,7 +17146,7 @@ function update(dt){
             const end=dbgBullets?null:hit?troopPierce(t,c,range*1.15,MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1)*cr,kit==='rail'?99:MARK_PIERCE):{x:t.x+Math.cos(ma)*range*1.15,y:t.y+Math.sin(ma)*range*1.15};if(end)tracer(gunMuzzle(t,16),end,pane?'#8fe3ff':'#bfefff',pane?5:3);t.shotT=S.t;if(kit==='spotter'&&hit&&!dbgBullets)c.markT=SPOT_T;
             sndAt(t.x,t.y,()=>sfx.rail())}
           t.cd=MARK_CD/squadFireRateMult();if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0))}}
-      else if(t.cd<=0){let best=null,bd=range;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d<bd){bd=d;best=e}});
+      else if(t.cd<=0){let best=null,bd=range;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d<bd&&(e.fly||shotLos(t,e,e.r))){bd=d;best=e}});
         if((t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)<=range+(t._ot.r||0))best=t._ot; // your order first
         if(best){t.chargeT=MARK_CHARGE;t.chargeTgt=best;t.ang=Math.atan2(best.y-t.y,best.x-t.x);sndAt(t.x,t.y,()=>sfx.railCharge())}}
     }
@@ -17175,9 +17183,9 @@ function update(dt){
       else if(t.cd<=0&&!movedNow&&(t.dep||0)>=1){const tg=amrTarget(t,range);if(tg){t.chargeT=AMR_AIM;t.chargeTgt=tg;t.ang=Math.atan2(tg.y-t.y,tg.x-t.x);sndAt(t.x,t.y,amrScope)}else t.cd=0.3}}
     if(rock&&kit==='mortar'){if(t.cd<=0&&!movedNow&&(t.dep||0)>=1){const tg=mortarTarget(t,range);if(tg){fireMortar(t,tg);t.cd=MORTAR_CD/squadFireRateMult()}else t.cd=0.3}}
     else
-    if(t.cd<=0&&!mark&&!frl&&!(kit==='lmg'&&(movedNow||(t.dep||0)<1))){let best=null,bd=range;enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(arty&&!visible(e))return;if(e.fly&&((brawl||brk)?!e.low:(arty||(rock&&kit!=='flak'))))return;const d=dist(e,t)-(brawl?e.r||0:0);if(d<bd){bd=d;best=e}});
+    if(t.cd<=0&&!mark&&!frl&&!(kit==='lmg'&&(movedNow||(t.dep||0)<1))){let best=null,bd=range;enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(arty&&!visible(e))return;if(e.fly&&((brawl||brk)?!e.low:(arty||(rock&&kit!=='flak'))))return;const d=dist(e,t)-(brawl?e.r||0:0);if(d<bd&&(arty||brawl||brk||e.fly||shotLos(t,e,e.r))){bd=d;best=e}}); // (guns need a line clear of rock; lobbed shells and fists don't)
       // a Rocketeer goes for the nearest nest or Quaker in reach before anything else
-      if(rock&&kit!=='flak'){let bb=null,bbd=range;enemiesNear(t.x,t.y,range,e=>{if(!isBigTarget(e)||e.hp<=0)return;const d=dist(e,t);if(d<bbd){bbd=d;bb=e}});
+      if(rock&&kit!=='flak'){let bb=null,bbd=range;enemiesNear(t.x,t.y,range,e=>{if(!isBigTarget(e)||e.hp<=0)return;const d=dist(e,t);if(d<bbd&&shotLos(t,e,e.r)){bbd=d;bb=e}});
         liveMegaGlass().forEach(g=>{const d=dist(g,t);if(d<range&&(!bb||!bb.megaGlass||d<bbd)){bbd=d;bb=g}}); // (a Mega Nest's rim crystals come first)
         if(bb){best=bb;bd=bbd}}
       if(rock&&kit==='flak'){const far=S.mods.relayDef==='radar'?range*2:range,rr=radarRelays();let sw=null,sd=far;
@@ -17379,7 +17387,7 @@ function update(dt){
     tu.powered=turretPowered(tu);
     if(!tu.powered)return;
     if(tu.kind==='podturret')return podTurretStep(tu,dt);
-    let best=null,bd=TURRET_RANGE;S.enemies.forEach(e=>{const d=dist(e,tu);if(d<bd){bd=d;best=e}});
+    let best=null,bd=TURRET_RANGE;S.enemies.forEach(e=>{const d=dist(e,tu);if(d<bd&&(e.fly||shotLos(tu,e,e.r))){bd=d;best=e}});
     if(best){tu.ang=Math.atan2(best.y-tu.y,best.x-tu.x);if(tu.cd<=0){if(dbgBullets)fireBullet({x:tu.x+Math.cos(tu.ang)*13-Math.sin(tu.ang)*(tu.side?3:-3),y:tu.y+Math.sin(tu.ang)*13+Math.cos(tu.ang)*(tu.side?3:-3)-9},best,{src:tu,range:TURRET_RANGE*1.2,dmg:TURRET_DMG});else{damageEnemy(best,TURRET_DMG,tu);tracer(tu,best,C.accent)}tu.cd=TURRET_CD;tu.shotT=S.t;tu.side=!tu.side}}
   });
 
@@ -17427,7 +17435,7 @@ function update(dt){
     S.relays.forEach(r=>{
       if(!r.built||!r.tetherOk||r.tapT>S.t)return;
       r.gunCd-=dt;
-      let best=null,bd=full?TURRET_RANGE:RELAY_GUN_RANGE;S.enemies.forEach(e=>{if(e.kind==='nest')return;const d=dist(e,r);if(d<bd){bd=d;best=e}});
+      let best=null,bd=full?TURRET_RANGE:RELAY_GUN_RANGE;S.enemies.forEach(e=>{if(e.kind==='nest')return;const d=dist(e,r);if(d<bd&&(e.fly||shotLos(r,e,e.r))){bd=d;best=e}});
       if(best){r.ang=Math.atan2(best.y-r.y,best.x-r.x);if(r.gunCd<=0){const mz={x:r.x+Math.cos(r.ang)*14,y:r.y+Math.sin(r.ang)*14-15};if(dbgBullets)fireBullet(mz,best,{src:r,dmg:full?TURRET_DMG:RELAY_GUN_DMG});else{damageEnemy(best,full?TURRET_DMG:RELAY_GUN_DMG,r);tracer(mz,best,C.accent)}r.gunCd=full?TURRET_CD:RELAY_GUN_CD;r.shotT=S.t;r.side=!r.side}}
     });
   }
