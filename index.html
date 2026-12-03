@@ -1522,6 +1522,7 @@ const MECH_TURN=6, MECH_AIM_HOLD=0.7, MECH_TURN_SLACK=0.1; // (it ignores a chan
 const MECH_GUN_ARC=0.6, MECH_GUN_TURN=9;
 // aim the cannon at e: true if it can fire now; if e is outside the arc, swing the body round toward it
 function mechGunAim(t,e){const aim=Math.atan2(e.y-t.y,e.x-t.x),body=t._fa??t.ang,rel=Math.atan2(Math.sin(aim-body),Math.cos(aim-body));t._gunTgt=e;t._gunAimT=S.t;
+  if(t.planted){if(outArc(t,e))return true;if(t._ot!==e&&t.target!==e)return false;t.planted=false;t.plantT=0} // (Outrigger Legs: an ordered target outside the arc un-plants it)
   if(Math.abs(rel)>MECH_GUN_ARC){t.ang=aim-Math.sign(rel)*MECH_GUN_ARC*0.5;t.shotT=S.t} // (shotT holds the body's aim while it walks)
   return Math.abs(rel)<=MECH_GUN_ARC+0.25} // (it opens up just before the arc is fully round)
 const MECH_R=15, MECH_SC=1.5, MECH_HP=160, MECH_SPEED=72, MECH_RANGE=140, MECH_DMG=5, MECH_CD=1.8/1.1,
@@ -2335,12 +2336,37 @@ const KITS={
   flak:{kind:'rocket',name:'Flak',tier:'Rare',col:'#c7d0da',solo:'Rockets burst in the air: a wide cloud of shrapnel that shreds the swarm and knocks whole flocks of Darts out of the air, but does little to anything big. Rocketeers go for the swarm and Darts first.',pair:'Radar Mast relays',pairTxt:'they fire at any swarm a Radar Mast sees, out to twice their range',on:()=>S.mods.relayDef==='radar',relay:'radar'},
   breaker:{kind:'mech',name:'Breaker',tier:'Legendary',col:'#c79a4a',solo:'Your Mechs become Breakers: no gun, two huge fists. Punches splash round the target; it works round a group so a wall is behind them, then a haymaker throws them all, and anything that hits a wall takes heavy damage.',pair:'any wall type',pairTxt:'each wall type adds a twist: Electric Fence stuns, Razor Line bleeds, Glass Ridge throws shards, Heavy Armour doubles the impact, Shield Pane bounces them back',on:()=>!!(S.wallLines&&S.wallLines.length),anyWall:true},
   fieldrelay:{kind:'mech',name:'Field Relay',tier:'Epic',col:'#7bd389',solo:'Your Mechs become Field Relays: no gun, a relay mast. Up to 6 units can tether to one as it walks, and it heals the units round it while they are out of combat.',pair:'Repair Cradle relays',pairTxt:'it heals them in combat too',on:()=>S.mods.relayDef==='repair',relay:'repair'},
+  // Plain gear (plain:true): it changes a rule for the squad wearing it and leaves the unit's weapon and look alone, so kitOf
+  // does not report it (hasKit does). Each has a price. No kind: any squad can wear it.
+  spool:{name:'Long Spool',tier:'Rare',col:'#8fe3ff',plain:true,on:()=>false,solo:'The squad can cable to a Relay or the Rig from twice the usual distance. Price: it walks 15% slower while its cable is out.'},
+  satchel:{name:'Dat Satchel',tier:'Rare',col:'#7bd389',plain:true,on:()=>false,solo:'The squad scoops Dat shards from three times as far, and each scoop mends the one who made it. Price: what it scoops is carried, not banked, until the squad touches the Rig or a Relay. If the squad is wiped, the Dat drops where it fell.'},
+  trophy:{name:'Trophy Hooks',tier:'Rare',col:'#e0c06a',plain:true,on:()=>false,solo:'Damage to medium and larger enemies counts triple toward the squad\u2019s next rank. Price: damage to the swarm and to Darts counts for nothing.'},
+  overdrive:{name:'Overdrive Injectors',tier:'Epic',col:'#ff5c6a',plain:true,on:()=>false,solo:'The squad\u2019s ability recharges 40% faster. Price: every use costs each member 10% of its health.'},
+  oath:{kind:'brawler',name:'Oath Plate',tier:'Epic',col:'#f2b63c',plain:true,on:()=>false,solo:'These Paladins take 40% of the damage dealt to other squads standing near them, and each enemy their Shockwave throws heals them a little. Price: the damage they take for others goes straight past their shields.'},
+  wire:{kind:'rocket',name:'Wire Guidance',tier:'Rare',col:'#ff8a4c',plain:true,on:()=>false,solo:'Each rocket fired at the same target does 20% more than the last, up to double. Price: a new target starts the count again, so it is poor against crowds.'},
+  tally:{kind:'marksman',name:'Tally Sights',tier:'Rare',col:'#dff7ff',plain:true,on:()=>false,solo:'Each kill of a medium or larger enemy from the far fifth of their range adds 5% damage for the rest of the stop, up to 50%. Price: the whole tally is lost if a member dies.'},
+  outrigger:{kind:'mech',name:'Outrigger Legs',tier:'Rare',col:'#c79a4a',plain:true,on:()=>false,solo:'A gun Mech that stands still for 2 seconds plants itself: 50% more range and rate of fire. Price: planted, it only shoots 45\u00b0 either side of the way it faces, and moving un-plants it.'},
 };
+const SPOOL_LEN=2, SPOOL_SPEED=0.85, SAT_REACH=3, SAT_HEAL=4, SAT_BANK_R=70, SAT_RELAY_R=46, TROPHY_BIG=3, FOE_MED_HP=100, OVER_CD=0.6, OVER_HP=0.1,
+  OATH_R=150, OATH_TAKE=0.4, OATH_HEAL=0.03, OATH_HEAL_MAX=0.3, WIRE_STEP=0.2, WIRE_MAX=5, TALLY_STEP=0.05, TALLY_MAX=10, TALLY_FAR=0.8,
+  OUT_PLANT=2, OUT_RANGE=1.5, OUT_RATE=1.5, OUT_ARC=Math.PI/4;
+const foeSwarm=e=>!!e.horde||e.kind==='dart', foeMed=e=>!foeSwarm(e)&&(isBigTarget(e)||e.maxHp>=FOE_MED_HP);
+const spoolK=u=>u.sq!=null&&hasKit(u,'spool')?SPOOL_LEN:1;
+// Wire Guidance: each rocket at the same target does WIRE_STEP more than the last (up to WIRE_MAX steps)
+function wireK(t,c){if(!hasKit(t,'wire'))return 1;if(t._wgT!==c){t._wgT=c;t._wgN=0}const k=1+WIRE_STEP*Math.min(WIRE_MAX,t._wgN);t._wgN++;return k}
+// Tally Sights: a Marksman's kill of something medium or larger, from the far fifth of its range
+function tallyKill(t,e){const q=sqOf(t);if(!q||q.gear!=='tally'||!foeMed(e)||dist(t,e)<MARK_RANGE*S.mods.squadRangeMult*TALLY_FAR)return;
+  if((q.tally||0)<TALLY_MAX){q.tally=(q.tally||0)+1;floatText(e.x,e.y-14,'Tally +'+Math.round(q.tally*TALLY_STEP*100)+'%',KITS.tally.col);sqUiSig=''}}
+// Oath Plate: Paladins wearing it take OATH_TAKE of a hit on a unit of another squad within OATH_R (S._oath: sqTick)
+function oathShare(t,d){const O=S._oath;if(!O||!(d>0)||t.sq==null)return d;const g=O.filter(o=>o.hp>0&&o.sq!==t.sq&&dist(o,t)<OATH_R);if(!g.length)return d;
+  const s=d*OATH_TAKE/g.length;g.forEach(o=>{o.hp-=s;o.lastHitBy='enemy';sqBlock(o,s*SQ_XP_SOAK)});
+  if(S.t-(S._oathFx||-9)>0.2){S._oathFx=S.t;g.forEach(o=>spark(o.x,o.y,KITS.oath.col,2))}return d*(1-OATH_TAKE)}
+const outArc=(t,e)=>{const r=Math.atan2(e.y-t.y,e.x-t.x)-t.plantAng;return Math.abs(Math.atan2(Math.sin(r),Math.cos(r)))<=OUT_ARC};
 // Squads mode: a kit is GEAR. It is one piece, worn by one squad (q.gear), not a change to every unit of the type. A squad has a
 // gear slot from its first promotion (sqSlots). Gear you earn is held in the Rig's stash (S.stash) and is fitted between stops, on
 // the sector map (renderSecArmy); nothing is picked during play. A piece with no kind in KITS would fit any squad (gearFits).
 const sqGearOf=t=>{const q=sqOf(t);return q&&q.gear||null};
-const kitOf=t=>{if(t.fr)return 'fieldrelay';if(S.sqm)return sqGearOf(t);const k=S.kits&&S.kits[t.kind||'troop'];return k||null};
+const kitOf=t=>{if(t.fr)return 'fieldrelay';if(S.sqm){const g=sqGearOf(t);return g&&KITS[g]&&KITS[g].plain?null:g}const k=S.kits&&S.kits[t.kind||'troop'];return k||null};
 const hasKit=(t,id)=>t.fr?id==='fieldrelay':S.sqm?sqGearOf(t)===id:!!(S.kits&&S.kits[t.kind||'troop']===id);
 // (is this kit in the field at all: any squad wearing it, or the unit type's kit outside squads mode)
 const kitAny=id=>S.sqm?!!(S.sqs&&S.sqs.some(q=>q.gear===id)):!!(S.kits&&S.kits[KITS[id].kind]===id);
@@ -2352,9 +2378,9 @@ function gearGain(id,ql,quiet){(S.stash||(S.stash=[])).push({id,ql:ql||0});S.mod
 function setKit(id){const K=KITS[id];S.kits[K.kind]=id;S.mods.kitGot=true;S.troops.forEach(u=>{if((u.kind||'troop')===K.kind){u._bkPunch=0}});updateBuildBar()}
 function kitCard(id){const K=KITS[id],nm=FABS[K.kind]?FABS[K.kind].name:'Trooper';
   return {id:'kit_'+id,name:K.name,kit:id,get desc(){const cur=S&&S.kits&&S.kits[K.kind],on=K.on();
-    if(S&&S.sqm)return `<b>Gear for a ${nm} squad.</b> ${K.solo}<span class="rcPair${on?' on':''}">Pairs with ${K.pair}${on?' ✓':' (you don’t have it)'}: ${K.pairTxt}.</span><span class="rcSwap">▣ One piece, for one squad. It goes to the Rig’s stash: fit it between stops to a squad that has reached ${SQ_RANK[1]}.</span>`;
+    if(S&&S.sqm)return `<b>Gear for ${K.kind?'a '+nm:'any'} squad.</b> ${K.solo}${K.pair?`<span class="rcPair${on?' on':''}">Pairs with ${K.pair}${on?' ✓':' (you don’t have it)'}: ${K.pairTxt}.</span>`:''}<span class="rcSwap">▣ One piece, for one squad. It goes to the Rig’s stash: fit it between stops to a squad that has reached ${SQ_RANK[1]}.</span>`;
     return `<b>${nm} kit.</b> ${K.solo}<span class="rcPair${on?' on':''}">Pairs with ${K.pair}${on?' ✓':' (you don’t have it)'}: ${K.pairTxt}.</span><span class="rcSwap">⟲ ${cur&&cur!==id?`Replaces ${KITS[cur].name}`:`Replaces any other ${nm} kit`}</span>`},
-    has:()=>S.sqm?!fabUnlocked(K.kind):S.kits[K.kind]===id||!fabUnlocked(K.kind),apply:()=>S.sqm?gearGain(id):setKit(id)}}
+    has:()=>S.sqm?!!K.kind&&!fabUnlocked(K.kind):!K.kind||S.kits[K.kind]===id||!fabUnlocked(K.kind),apply:()=>S.sqm?gearGain(id):setKit(id)}}
 // a reward card's weight: 3 when it completes a pair you've started, else 1
 function cardWeight(u){if(!S||!S.kits)return 1;
   if(u.kit){const K=KITS[u.kit];return K.on()&&!K.anyWall?3:1}
@@ -2365,7 +2391,7 @@ function cardWeight(u){if(!S||!S.kits)return 1;
 // a weighted shuffle: heavier cards tend to come first (Efraimidis–Spirakis keys)
 function wShuffle(arr){return arr.map(c=>({c,k:Math.pow(Math.random(),1/cardWeight(c))})).sort((p,q)=>q.k-p.k).map(o=>o.c)}
 // the kit's band across a unit's shoulders, in its colour
-function kitBand(t){const id=kitOf(t);if(!id||t.kind==='mech')return;ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.ang+Math.PI/2);ctx.fillStyle=KITS[id].col;ctx.fillRect(-4.6,1.6,9.2,1.7);ctx.strokeStyle='rgba(16,19,23,0.85)';ctx.lineWidth=0.5;ctx.strokeRect(-4.6,1.6,9.2,1.7);ctx.restore()}
+function kitBand(t){const id=kitOf(t)||(S.sqm&&t.sq!=null?sqGearOf(t):null);if(!id||t.kind==='mech')return;ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.ang+Math.PI/2);ctx.fillStyle=KITS[id].col;ctx.fillRect(-4.6,1.6,9.2,1.7);ctx.strokeStyle='rgba(16,19,23,0.85)';ctx.lineWidth=0.5;ctx.strokeRect(-4.6,1.6,9.2,1.7);ctx.restore()}
 // Line Holders' light machine gun: a long, heavy barrel with a box magazine, drawn in the rifle's place
 // by drawRifleman (so it hangs low on the move and comes up to the shoulder as they set up)
 function lmgGun(L,w){rP([[-w/2-0.4,-L+1],[w/2+0.4,-L+1],[w/2+0.6,-L*0.2],[-w/2-0.6,-L*0.2]],'#3a4048');rP([[w/2+0.4,-L*0.62],[w/2+4.2,-L*0.62],[w/2+4.2,-L*0.36],[w/2+0.4,-L*0.36]],'#6f7b6a');rLimb([[0,-L+1],[0,-L-2.4]],1.4,'#2a2f36')}
@@ -3924,7 +3950,8 @@ function captureCarry(){
 }
 function applyCarry(c){
   if(!c)return;
-  if(S.sqm&&c.sqs){S.sqs=JSON.parse(JSON.stringify(c.sqs));S.sqSeq=c.sqSeq||0;if(c.sqMax)S.sqMax=c.sqMax}
+  if(S.sqm&&c.sqs){S.sqs=JSON.parse(JSON.stringify(c.sqs));S.sqs.forEach(q=>{delete q.tally}); // (a tally lasts one stop)
+   S.sqSeq=c.sqSeq||0;if(c.sqMax)S.sqMax=c.sqMax}
   S.cards=(c.cards||[]).map(x=>({...x}));
   Object.assign(S,{dat:c.dat,living:c.living,condensed:c.condensed,rerollCount:c.rerollCount,stabCharges:c.stabCharges,probeCharges:c.probeCharges});
   S.mods={...S.mods,...c.mods};S.runUnlock={...c.runUnlock};S.fab=c.fab;S.calls={...(c.calls||{})};S.callUnlock={...(c.callUnlock||{})};S.capAdd={...(c.capAdd||{})};S.kits={...(c.kits||{})};S.stash=(c.stash||[]).map(g=>({...gearN(g)}));S.patterns=(c.patterns||[]).slice();S.salvage=c.salvage||0;
@@ -9781,7 +9808,7 @@ function tetherPass(units,speed,dt){
     let bestA=null,nd=Infinity;
     anchors.forEach(a=>{if(a===u)return;if(a.kind==='mech'&&a!==u.anchorRef&&units.filter(o=>o.anchorRef===a).length>=FR_CAP)return;const d=dist(u,a);if(d<nd){nd=d;bestA=a}});
     if(u.severed){
-      const maxLen=MAX_CABLE_LEN+S.mods.cableLenAdd;
+      const maxLen=(MAX_CABLE_LEN+S.mods.cableLenAdd)*spoolK(u);
       if(nd<=tol||nd<=maxLen){u.severed=false;u.tetherOk=true;u.trail=null;return}
       u.tetherOk=false;
       u.sanity=Math.max(0,u.sanity-SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*(tutorial?TUT_SANITY_K:1)*dt);
@@ -9900,9 +9927,10 @@ function tautenTrail(u){let T=u.trail;if(!T||T.length<2)return;
 // live run back to the last trail point hits the cap, it's pulled back to exactly that length —
 // a hard stop, not a snap to the anchor. Runs after movement, before severing.
 function cableLenPass(units){
-  const maxCableLen=MAX_CABLE_LEN+S.mods.cableLenAdd;
+  const maxCable0=MAX_CABLE_LEN+S.mods.cableLenAdd;
   units.forEach(u=>{
     if(!u.trail||u.trail.length===0){u.cableMaxed=false;return}
+    const maxCableLen=maxCable0*spoolK(u); // (Long Spool: twice the cable)
     // The anchor itself (Rig/Relay) walking away pays out trail length every tick regardless
     // of what the unit does — if that alone already blew the budget, clamping the unit's own
     // live movement can't fix it (there's nothing left to clamp: `last` already sits right on
@@ -10389,7 +10417,7 @@ const sqKindName=k=>k==='troop'?'Troopers':k==='brawler'?'Paladins':k==='marksma
 const sqTitle=q=>`${q.name} ${sqKindName(q.kind)}`;
 const sqOf=t=>t&&t.sq!=null&&S.sqs?S.sqs.find(q=>q.id===t.sq)||null:null;
 const sqMembers=q=>S.troops.filter(t=>t.sq===q.id&&t.hp>0);
-const sqDmg=t=>{const q=sqOf(t);return q?1+SQ_DMG*q.rank+(q.gear?GEAR_Q_DMG*(q.gearQ||0):0):1};
+const sqDmg=t=>{const q=sqOf(t);return q?1+SQ_DMG*q.rank+(q.gear?GEAR_Q_DMG*(q.gearQ||0):0)+(q.gear==='tally'&&q.tally?TALLY_STEP*q.tally:0):1};
 const sqSizeOf=k=>SQ_SIZE[k]||1;
 function sqNew(kind){const used=new Set(S.sqs.map(q=>q.name)),free=SQ_NAMES.filter(n=>!used.has(n)),name=free.length?free[Math.floor(Math.random()*free.length)]:'Squad '+(S.sqSeq+1);
   const q={id:++S.sqSeq,name,kind,xp:0,rank:0,size:sqSizeOf(kind),last:0};S.sqs.push(q);return q}
@@ -10417,7 +10445,7 @@ const SQ_XP_DMG=175; // (was 35: squads maxed out by the second vein of the firs
 // Troopers do most of the shooting, so their damage counts for less (SQ_XP_K). Paladins earn theirs by holding the
 // line: a shot one blocks with its shield counts in full, and the damage one soaks up counts SQ_XP_SOAK of it (sqBlock).
 const SQ_XP_K={troop:0.6}, SQ_XP_SOAK=0.5;
-function sqCredit(id,dealt,e){const q=S.sqs&&S.sqs.find(x=>x.id===id);if(!q)return;sqGain(q,dealt/SQ_XP_DMG*(e.kind==='nest'?0.5:1)*(SQ_XP_K[q.kind]||1))}
+function sqCredit(id,dealt,e){const q=S.sqs&&S.sqs.find(x=>x.id===id);if(!q)return;const tk=q.gear==='trophy'?(foeSwarm(e)?0:foeMed(e)?TROPHY_BIG:1):1;if(tk)sqGain(q,dealt/SQ_XP_DMG*(e.kind==='nest'?0.5:1)*(SQ_XP_K[q.kind]||1)*tk)}
 function sqBlock(u,amt){const q=sqOf(u);if(q&&amt>0)sqGain(q,amt/SQ_XP_DMG)}
 function sqGain(q,pts){q.xp+=pts;
   while(q.rank<SQ_XP.length-1&&q.xp>=SQ_XP[q.rank+1]){q.rank++;const m=sqMembers(q);m.forEach(t=>{sqFit(t,q);burst(t.x,t.y,'#ffd27a',12,110,0.5)});
@@ -10434,7 +10462,7 @@ function sqAcc(t){const kit=kitOf(t),q=S.sqm?sqOf(t):null,wall=kit==='lmg'&&t.ki
   if(!q)return kit==='lmg'?Math.min(1,1-LMG_MISS+wall):1;const b=sqAccBase(t.kind,kit);return b==null?1:Math.min(1,b+SQ_ACC*q.rank+wall)}
 // how wide a Grenadier's volley lands: wider than the old spread below SQ_SPREAD_EVEN accuracy, tighter above it
 const sqSpreadK=t=>S.sqm&&sqOf(t)?1+(SQ_SPREAD_EVEN-sqAcc(t))*SQ_SPREAD_K:1;
-const sqAbCd=(q,A)=>A.cd*(1-SQ_CDR*q.rank);
+const sqAbCd=(q,A)=>A.cd*(1-SQ_CDR*q.rank)*(q.gear==='overdrive'?OVER_CD:1);
 function sqRankTick(dt){S.sqs.forEach(q=>{if(!q.rank)return;const k=dt*SQ_RATE*q.rank;sqMembers(q).forEach(t=>{if(t.cd>0)t.cd-=k})})}
 // Squad cards: four Common reward cards only the Squads test offers (SQ_CARDS; they aren't in UPGRADES, so the card
 // shop never lists them). Second wind works at once. The other three are for ONE squad: taking the card puts it in
@@ -10503,7 +10531,8 @@ const SQ_AB={
       try{S.enemies.forEach(e=>{if(e.hp<=0||e.kind==='nest'||e.kind==='quaker'||e.kind==='burrower'||e.boss||e.mega||e.megaGlass||(e.fly&&!e.low))return;
         let near=null,nd=1e9;m.forEach(t=>{const d=dist(t,e);if(d<nd){nd=d;near=t}});if(!near||nd>SQ_SHOCK_R+(e.r||0))return;
         const a=Math.atan2(e.y-near.y,e.x-near.x),k=(e.kind==='brute'?0.4:1)*SQ_SHOCK_KB*(1-0.35*Math.min(1,nd/SQ_SHOCK_R));
-        e.kbx=Math.cos(a)*k;e.kby=Math.sin(a)*k;e.stunT=Math.max(e.stunT||0,SQ_SHOCK_STUN);damageEnemy(e,SQ_SHOCK_DMG)})}finally{S._sqCred=k0}
+        e.kbx=Math.cos(a)*k;e.kby=Math.sin(a)*k;e.stunT=Math.max(e.stunT||0,SQ_SHOCK_STUN);damageEnemy(e,SQ_SHOCK_DMG);q._oathN=(q._oathN||0)+1})}finally{S._sqCred=k0}
+      if(q.gear==='oath'&&q._oathN){const h=Math.min(OATH_HEAL_MAX,q._oathN*OATH_HEAL);m.forEach(t=>{t.hp=Math.min(t.maxHp,t.hp+t.maxHp*h)})}q._oathN=0;
       m.forEach(t=>{sqFx(t.x,t.y,SQ_SHOCK_R,0.45,'#f2b63c');t.bashT=S.t;burst(t.x,t.y,'#f2b63c',10,220,0.4)});
       sndAt(m[0].x,m[0].y,()=>{sfx.shieldBash();tone(70,0.5,'sine',0.12,0,35)})}},
   power:{name:'Power shot',tag:'SHOT',icon:'➤',cd:25,aim:'point',ask:'Power shot: click where to aim',desc:'Each Marksman fires a heavy bolt along the line you aim. It goes through every medium or larger enemy on the line; each one it went through flashes, then explodes wherever it has got to: the nearest after 1.5 seconds, then the blasts roll outwards along the line. The bolt and its blasts pass over small swarming enemies (the swarm, Echoes, Splinters, Darts).',
@@ -10547,7 +10576,7 @@ function sqAbKey(slot){if(tutNoAb()||!S.sqs)return;const qs=S.sqs.filter(q=>sqMe
   const aim=has.filter(q=>SQ_AB[sqAbOf(q)].aim);if(!aim.length){sqUiSig='';return}
   const i=aim.findIndex(q=>q.id===sqAbMode),next=aim.slice(i+1).find(q=>!(q.abCd>0))||(i<0?aim[0]:null);
   if(next)sqAbUse(next.id);else sqAbCancel();sqUiSig=''}
-function sqAbSpent(q,A){if(tutorial)q.abAtStep=tutorial.step;q.abCd=dbgGod?0:sqAbCd(q,A); // (debug mode: abilities don't recharge)
+function sqAbSpent(q,A){if(tutorial)q.abAtStep=tutorial.step;if(q.gear==='overdrive')sqMembers(q).forEach(t=>{t.hp=Math.max(1,t.hp-t.maxHp*OVER_HP);hitFlash(t);burst(t.x,t.y,KITS.overdrive.col,5,80,0.3)});q.abCd=dbgGod?0:sqAbCd(q,A); // (debug mode: abilities don't recharge)
   q.abT=A.dur||0;sqUiSig=''}
 // a click on the map while a squad's ability is being aimed
 function sqAbFire(w){const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf(q),A=k&&SQ_AB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
@@ -10601,10 +10630,14 @@ function sqTick(dt){if(!S.sqm)return;
   // losses, and squads with nobody left
   S.sqs=S.sqs.filter(q=>{const m=sqMembers(q),n=m.length;if(n){q.lx=m.reduce((a,t)=>a+t.x,0)/n;q.ly=m.reduce((a,t)=>a+t.y,0)/n} // (where it last stood: where its gear falls)
     if(n<q.last&&n>0)note(`${sqTitle(q)}: ${n} of ${q.size} left`);
+    if(n<q.last&&q.tally){q.tally=0;note(`${sqTitle(q)} lost a member: their tally is gone`);sqUiSig=''}
     if(n>q.last||n<q.last)q.last=n;
+    if(q.sat>0&&n&&m.some(t=>dist(t,S.base)<S.base.r+SAT_BANK_R||S.relays.some(r=>r.built&&r.hp>0&&dist(r,t)<SAT_RELAY_R))){S.dat+=q.sat;note(`${sqTitle(q)} banked ${q.sat} Dat from their satchel`);floatText(m[0].x,m[0].y-16,'+'+q.sat,KITS.satchel.col);q.sat=0;sqUiSig='';updateBuildBar()}
+    if(n===0&&q.sat>0){S.shards.push({x:q.lx!=null?q.lx:S.base.x,y:q.ly!=null?q.ly:S.base.y,amt:q.sat,rot:0});q.sat=0}
     if(n===0){if(q.gear&&KITS[q.gear])gearDrop(q.gear,q.lx!=null?q.lx:S.base.x,q.ly!=null?q.ly:S.base.y,sqTitle(q),q.gearQ);
       banner(q.rank?`${sqTitle(q)} are gone. A ${SQ_RANK[q.rank]} squad, lost.`:`${sqTitle(q)} are gone.`,'danger');tone(196,0.5,'sawtooth',0.05,0,90);return false}
     return true});
+  S._oath=S.sqs.some(q=>q.gear==='oath')?S.troops.filter(t=>t.hp>0&&t.sq!=null&&hasKit(t,'oath')):null;
   gearTick();gfabTick(dt);
   sqSelWhole();
   sqCohere(dt)}
@@ -10627,6 +10660,10 @@ function gearTick(){const D=S.gearDrops||(S.gearDrops=[]),Cy=S.gearCarry||(S.gea
     if(q&&gearFits(g.id,q)&&sqSlots(q)&&!q.gear){q.gear=g.id;q.gearQ=g.ql||0;note(`${sqTitle(q)} put on ${KITS[g.id].name}`)}
     else{Cy.push({tid:u.id,id:g.id,ql:g.ql||0,x:u.x,y:u.y});note(`${KITS[g.id].name} picked up. Bring it back to the Rig.`)}}}
 function drawGearDrops(){const D=S.gearDrops,Cy=S.gearCarry,z=cam.z;
+  S.troops.forEach(t=>{if(!t.planted||t.hidden||!inView(t.x,t.y,80))return;const a0=t.plantAng,col=KITS.outrigger.col;ctx.save();ctx.strokeStyle=col;ctx.lineCap='round';ctx.lineWidth=3;
+    [0.8,-0.8,Math.PI-0.8,Math.PI+0.8].forEach(o=>{const a=a0+o;ctx.beginPath();ctx.moveTo(t.x+Math.cos(a)*14,t.y+Math.sin(a)*14);ctx.lineTo(t.x+Math.cos(a)*30,t.y+Math.sin(a)*30);ctx.stroke()});
+    if(S.sel.troops.has(t.id)){const R=GAT_RANGE*S.mods.squadRangeMult*OUT_RANGE;ctx.globalAlpha=0.35;ctx.lineWidth=1.5/Math.min(1,z);ctx.setLineDash([6,6]);ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.arc(t.x,t.y,R,a0-OUT_ARC,a0+OUT_ARC);ctx.closePath();ctx.stroke()}
+    ctx.restore()});
   const gem=(x,y,r,col)=>{ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r*0.8,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r*0.8,y);ctx.closePath();ctx.fillStyle='#0b0e12';ctx.fill();ctx.lineWidth=1.6/Math.min(1,z)*0.8;ctx.strokeStyle=col;ctx.stroke();
     ctx.beginPath();ctx.moveTo(x,y-r*0.45);ctx.lineTo(x+r*0.36,y);ctx.lineTo(x,y+r*0.45);ctx.lineTo(x-r*0.36,y);ctx.closePath();ctx.fillStyle=col;ctx.fill()};
   if(D&&D.length){ctx.save();ctx.textAlign='center';ctx.font=`600 ${Math.max(9,10/z)}px IBM Plex Mono,monospace`;
@@ -10651,7 +10688,7 @@ function gearMapInit(){S.gearInit=true;S.patterns=S.patterns||[];
   if(!RUN||tutorial||tutorialMap||!STOP_BAND||megaStop()||(stopInfo()&&stopInfo().final))return;
   const R=seededRng((Math.imul(mapSeed|0,69069)+4241)>>>0),vs=S.veins.filter(v=>!v.contract&&!v.breach&&!v.hive&&!v.done&&v.site),sites=vs.length?vs.map(v=>v.site):S.sites.filter(t=>!t.spent);
   if(!sites.length)return;const site=sites[Math.floor(R()*sites.length)];
-  const kinds=new Set(S.sqs.map(q=>q.kind)),ids=Object.keys(KITS).filter(id=>fabUnlocked(KITS[id].kind)),mine=ids.filter(id=>kinds.has(KITS[id].kind)),pool=mine.length&&R()<0.75?mine:ids;
+  const kinds=new Set(S.sqs.map(q=>q.kind)),ids=Object.keys(KITS).filter(id=>!KITS[id].kind||fabUnlocked(KITS[id].kind)),mine=ids.filter(id=>!KITS[id].kind||kinds.has(KITS[id].kind)),pool=mine.length&&R()<0.75?mine:ids;
   if(!pool.length)return;site.pattern=pool[Math.floor(R()*pool.length)];
   const nd=curNode();let F=null;
   if(nd&&nd.gfab)for(let i=0;i<400&&!F;i++){const a=R()*Math.PI*2,d=420+R()*380,q={x:site.x+Math.cos(a)*d,y:site.y+Math.sin(a)*d};
@@ -10741,7 +10778,7 @@ function sqTipHtml(q){const m=sqMembers(q),n=m.length,col=SQ_COL[q.kind]||'#cfe9
       (A?bar('Recharge',0.5,0.5+0.5*r/R,0.5+0.5*Math.min(R,r+1)/R,Math.round(sqAbCd(q,A))+'s'):'')+`</div>`+
     `<div class="tX"><span class="bar"><i style="width:${pc(Math.min(1,nx))}%"></i></span><span>${top?xp+' XP · max':xp+'/'+SQ_XP[q.rank+1]+' XP'}</span></div>`+
     (A?`<div class="tP"><i>${A.icon}</i>${A.name} <kbd>Shift+Q</kbd>${sqTipMore?': '+A.desc+' Recharges in '+Math.round(sqAbCd(q,A))+' seconds.':q.abCd>0?' · '+Math.ceil(q.abCd)+'s':' · ready'}</div>`:'');
-  {const K=q.gear&&KITS[q.gear];h+=K?`<div class="tP"><i style="color:${K.col}">▣</i>${gearName(q.gear,q.gearQ)}${q.gearQ?' · +'+Math.round(GEAR_Q_DMG*q.gearQ*100)+'% damage':''}${sqTipMore?': '+K.solo:''}</div>`
+  {const K=q.gear&&KITS[q.gear];h+=K?`<div class="tP"><i style="color:${K.col}">▣</i>${gearName(q.gear,q.gearQ)}${q.gearQ?' · +'+Math.round(GEAR_Q_DMG*q.gearQ*100)+'% damage':''}${q.sat?' · carrying '+q.sat+' Dat':''}${q.gear==='tally'&&q.tally?' · tally +'+Math.round(q.tally*TALLY_STEP*100)+'%':''}${sqTipMore?': '+K.solo:''}</div>`
     :`<div class="tP" style="opacity:.65"><i>▢</i>${sqSlots(q)?'Empty gear slot: fit gear between stops':'Gear slot at '+SQ_RANK[1]}</div>`}
   if(!sqTipMore)return h+`<div class="tF">⇧ more</div>`;
   const hp=m.reduce((a,t)=>a+t.hp,0),mhp=n?Math.round(m.reduce((a,t)=>a+t.maxHp,0)/n*Math.max(q.size,n)):0,st=sqStatus(m); // (health is out of the squad at full strength: a lost member is lost health)
@@ -11744,7 +11781,7 @@ function formOrder(f){const L=manDragLine(f),us=L?formationUnits():[];if(L&&us.l
 // damage an enemy deals to one of your units: less if it's manning a standing wall
 // v4: a Breaker brawls in the thick of the crowd, so it takes only BREAKER_TAKE of every hit (about 4.5x as tough)
 const BREAKER_TAKE=0.22;
-function allyHit(t,d,src){const r=choirLinkShare(t,allyHit0(t,d,src));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
+function allyHit(t,d,src){const r=choirLinkShare(t,oathShare(t,allyHit0(t,d,src)));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
 function allyHit0(t,d,src){if(t.kind==='mech'&&hasKit(t,'breaker'))d*=BREAKER_TAKE;if(src&&gatShielded(t,src)){d*=GAT_SHIELD_MELEE;if(sfxReady('gatBlock',0.1))tone(1100,0.04,'square',0.025);spark(t.x+Math.cos(t.ang)*12,t.y+Math.sin(t.ang)*12,'#9fb6d0',3)}
   if(!(t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning)))return d;return d*(1-MAN_DMG_RED)}
 // ---- the Rig & Stabilizer kit (reward cards): Heavy Armour, Point Defence, Deflector, Rift Shielding ----
@@ -12746,7 +12783,8 @@ function revealCircle(x,y,r){
 // src: who fired, for direct fire only (the Shieldbearer's shields stop it from in front)
 function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
   const cred=src&&src.sq!=null?src.sq:S._sqCred,h=e.hp;damageEnemy0(e,d,src);
-  if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}}
+  if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}
+  if(h>0&&e.hp<=0&&src&&src.kind==='marksman'&&src.sq!=null)tallyKill(src,e)}
 function damageEnemy0(e,d,src){if(e.tutHold)d=Math.min(d,Math.max(0,e.hp-e.maxHp*0.4)); // (Training: the Ram waiting to be pinned can't be shot down first)
   if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
   const lmg=!!src&&src.kind==='troop'&&src.hp!=null&&hasKit(src,'lmg'); // (a Line Holder's rounds bite a little into armour)
@@ -16862,9 +16900,15 @@ function update(dt){
     const gren=t.kind==='grenadier', arty=t.kind==='artillery', mech=t.kind==='mech', rock=t.kind==='rocket', brawl=t.kind==='brawler', mark=t.kind==='marksman';
     const onWall=!brawl&&t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning);
     const kit=kitOf(t),brk=mech&&kit==='breaker',frl=mech&&kit==='fieldrelay';
+    // Outrigger Legs: a gun Mech that has stood still OUT_PLANT seconds plants (t.planted, facing t.plantAng); moving un-plants it
+    if(mech&&!kit&&t.sq!=null&&hasKit(t,'outrigger')){if(t.planted)t.ang=t.plantAng;const mv=t.state==='move'||t.following||(t._ox!=null&&Math.hypot(t.x-t._ox,t.y-t._oy)>0.4);t._ox=t.x;t._oy=t.y;
+      if(mv){t.plantT=0;t.planted=false}else if(!t.planted&&(t.plantT=(t.plantT||0)+dt)>=OUT_PLANT){t.planted=true;t.plantAng=t.ang;burst(t.x,t.y,KITS.outrigger.col,8,90,0.3);if(sfxReady('plant',0.2))tone(110,0.14,'square',0.04,0,60)}
+      if(t.planted)t.cd-=dt*(OUT_RATE-1)}
+    else if(t.planted)t.planted=false;
     const radarBoost=mark&&kit==='spotter'&&S.mods.relayDef==='radar'&&radarRelays().some(r=>dist(r,t)<SPOT_RADAR_R)?SPOT_RADAR_RANGE:1;
-    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost;
-    let speed=(arty?ARTY_SPEED:mech?MECH_SPEED:rock?ROCKET_SPEED:brawl?BRAWL_SPEED:mark?MARK_SPEED:TROOP_SPEED)*(kit==='lmg'?LMG_SPEED:1)*(kit==='amr'?AMR_SPEED:1)*(mech&&!kit&&(t.spin||0)>0.5?GAT_MOVE:1);
+    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*(t.planted?OUT_RANGE:1);
+    let speed=(arty?ARTY_SPEED:mech?MECH_SPEED:rock?ROCKET_SPEED:brawl?BRAWL_SPEED:mark?MARK_SPEED:TROOP_SPEED)*(kit==='lmg'?LMG_SPEED:1)*(kit==='amr'?AMR_SPEED:1)*(mech&&!kit&&(t.spin||0)>0.5?GAT_MOVE:1)*(t.trail&&t.sq!=null&&hasKit(t,'spool')?SPOOL_SPEED:1);
+    if(t.planted&&t.state!=='attack')speed=0; // (Outrigger Legs: a planted Mech stays put)
     if(mech&&!kit){if(S.t-(t.gatShotT??-9)>0.6)t.spin=Math.max(0,(t.spin||0)-dt/GAT_SPINDOWN);t.barrel=(t.barrel||0)+dt*(2+(t.spin||0)*34)}
     const px0=t.x,py0=t.y;
     if(t.pace&&t.state==='move')speed=Math.min(speed,t.pace); // v4: a group move keeps to its slowest unit's pace
@@ -16904,7 +16948,7 @@ function update(dt){
       if(!c||c.hp<=0||!(S.enemies.includes(c)||c.megaGlass)||dist(t,c)-(c.mega?c.r:0)>range*(kit==='flak'&&S.mods.relayDef==='radar'?2.5:1.25)){t.paintT=0;t.paintTgt=null;t.cd=Math.min(t.cd,0.4)}
       else{t.ang=Math.atan2(c.y-t.y,c.x-t.x);t.paintT-=dt;
         if(t.paintT<=0){t.paintT=0;t.paintTgt=null;t.shotT=S.t;const m=gunMuzzle(t,10);/*VOX*/squadSay(t,'launch');
-          launchProjectile(m,c,{speed:ROCKET_PROJ_SPEED,minDur:1.1,dmg:ROCKET_DMG*S.mods.troopDmgMult,splashR:ROCKET_SPLASH_R*(kit==='flak'?FLAK_R:1),color:kit==='flak'?'#c7d0da':ROCKET_COLOR,big:true,vsBig:kit==='flak'?FLAK_BIG:ROCKET_VS_BIG,style:'javelin',track:c,kit});
+          launchProjectile(m,c,{speed:ROCKET_PROJ_SPEED,minDur:1.1,dmg:ROCKET_DMG*S.mods.troopDmgMult*wireK(t,c),splashR:ROCKET_SPLASH_R*(kit==='flak'?FLAK_R:1),color:kit==='flak'?'#c7d0da':ROCKET_COLOR,big:true,vsBig:kit==='flak'?FLAK_BIG:ROCKET_VS_BIG,style:'javelin',track:c,kit});
           if(kit==='cluster'&&S.mods.relayOff==='armored')S.relays.forEach(r=>{if(r.built&&r.tetherOk&&r.hp>0&&dist(r,c)<TURRET_RANGE*1.6)launchProjectile({x:r.x,y:r.y-14},c,{speed:ROCKET_PROJ_SPEED,minDur:0.9,dmg:ROCKET_DMG*0.6,splashR:ROCKET_SPLASH_R,color:ROCKET_COLOR,big:true,style:'javelin',track:c})});
           if(sfxReady('jav',0.1)){noiseCrack(0.12,0.07,700);tone(180,0.5,'sawtooth',0.04,0.15,520)}}}}
     // a Paladin's jab: once the wind-up runs out it lands on its target if that's still in reach
@@ -16961,7 +17005,7 @@ function update(dt){
       else if(t.cd<=0&&!movedNow&&(t.dep||0)>=1){const tg=amrTarget(t,range);if(tg){t.chargeT=AMR_AIM;t.chargeTgt=tg;t.ang=Math.atan2(tg.y-t.y,tg.x-t.x);sndAt(t.x,t.y,amrScope)}else t.cd=0.3}}
     if(rock&&kit==='mortar'){if(t.cd<=0&&!movedNow&&(t.dep||0)>=1){const tg=mortarTarget(t,range);if(tg){fireMortar(t,tg);t.cd=MORTAR_CD/squadFireRateMult()}else t.cd=0.3}}
     else
-    if(t.cd<=0&&!mark&&!frl&&!(kit==='lmg'&&(movedNow||(t.dep||0)<1))){let best=null,bd=range;enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(arty&&!visible(e))return;if(e.fly&&((brawl||brk)?!e.low:(arty||(rock&&kit!=='flak'))))return;const d=dist(e,t)-(brawl?e.r||0:0);if(d<bd){bd=d;best=e}});
+    if(t.cd<=0&&!mark&&!frl&&!(kit==='lmg'&&(movedNow||(t.dep||0)<1))){let best=null,bd=range;enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(arty&&!visible(e))return;if(e.fly&&((brawl||brk)?!e.low:(arty||(rock&&kit!=='flak'))))return;const d=dist(e,t)-(brawl?e.r||0:0);if(d<bd){bd=d;best=e}});
       // a Rocketeer goes for the nearest nest or Quaker in reach before anything else
       if(rock&&kit!=='flak'){let bb=null,bbd=range;enemiesNear(t.x,t.y,range,e=>{if(!isBigTarget(e)||e.hp<=0)return;const d=dist(e,t);if(d<bbd){bbd=d;bb=e}});
         liveMegaGlass().forEach(g=>{const d=dist(g,t);if(d<range&&(!bb||!bb.megaGlass||d<bbd)){bbd=d;bb=g}}); // (a Mega Nest's rim crystals come first)
@@ -17431,7 +17475,9 @@ function update(dt){
   if(S.shards.length){
     const looters=S.troops.concat(S.harvesters).concat(S.builders).concat(S.drones.filter(d=>!d.hidden&&dist(d,B)>B.r));
     const reach=u=>(u.r||DRONE_PICK_R)+10*pickupRangeMult();
+    const sats=S.sqm&&S.sqs.some(q=>q.gear==='satchel')?S.troops.filter(u=>u.hp>0&&u.sq!=null&&hasKit(u,'satchel')):null;
     S.shards=S.shards.filter(sh=>{
+      if(sats&&!sh.noSat){const u=sats.find(u=>dist(u,sh)<reach(u)*SAT_REACH);if(u){const q=sqOf(u);q.sat=(q.sat||0)+sh.amt;u.hp=Math.min(u.maxHp,u.hp+SAT_HEAL);floatText(sh.x,sh.y-10,'+'+sh.amt+' carried',KITS.satchel.col);sndAt(sh.x,sh.y,()=>sfx.gather());sqUiSig='';return false}}
       const got=looters.some(u=>dist(u,sh)<reach(u));
       if(got){S.dat+=sh.amt;floatText(sh.x,sh.y-10,'+'+sh.amt,C.dat);sndAt(sh.x,sh.y,()=>sfx.gather());datPickupFx(sh,sh.amt,looters.find(u=>dist(u,sh)<reach(u)));updateBuildBar()}
       return !got;
