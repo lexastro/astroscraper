@@ -2346,7 +2346,17 @@ const KITS={
   wire:{kind:'rocket',name:'Wire Guidance',tier:'Rare',col:'#ff8a4c',plain:true,on:()=>false,solo:'Each rocket fired at the same target does 20% more than the last, up to double. Price: a new target starts the count again, so it is poor against crowds.'},
   tally:{kind:'marksman',name:'Tally Sights',tier:'Rare',col:'#dff7ff',plain:true,on:()=>false,solo:'Each kill of a medium or larger enemy from the far fifth of their range adds 5% damage for the rest of the stop, up to 50%. Price: the whole tally is lost if a member dies.'},
   outrigger:{kind:'mech',name:'Outrigger Legs',tier:'Rare',col:'#c79a4a',plain:true,on:()=>false,solo:'A gun Mech that stands still for 2 seconds plants itself: 50% more range and rate of fire. Price: planted, it only shoots 45\u00b0 either side of the way it faces, and moving un-plants it.'},
+  // Gear with a button (SQ_GAB): a second ability, or a switch, on the squad's card
+  crystal:{kind:'marksman',name:'Crystal Rounds',tier:'Epic',col:'#ffd27a',plain:true,on:()=>false,solo:'A switch on the squad (the second button on its card, or Shift+E). On: every shot does triple damage. Price: while it is on every shot spends 1 Dat, and it switches itself off when the Dat runs out.'},
+  harpoon:{kind:'brawler',name:'Harpoon Chain',tier:'Rare',col:'#9fb6d0',plain:true,on:()=>false,solo:'A second ability (Shift+E): click an enemy and the Paladins harpoon it and haul it in over 2 seconds. A medium enemy comes all the way; a large one is dragged a share of the way for each Paladin still standing. Recharges in 12 seconds. Price: while they haul, their shields are down and they block nothing.'},
+  mines:{kind:'grenadier',name:'Minelayer Pods',tier:'Epic',col:'#ff8a5a',plain:true,on:()=>false,solo:'A second ability (Shift+E): click a spot in reach and the squad lobs a field of six mines onto it. The field is permanent: a mine that goes off re-arms after 20 seconds, and your own units never set them off. Price: 25% less range with the launcher, and one field per squad: a new one removes the old.'},
 };
+const CRYSTAL_DMG=3, CRYSTAL_DAT=1, HARP_RANGE=260, HARP_T=2, HARP_CD=12, HARP_PICK=46, HARP_BIG_HP=400, GMINE_N=6, GMINE_R=30, GMINE_DMG=60, GMINE_REARM=20, GMINE_RANGE=0.75, GMINE_REACH=230, GMINE_CD=10;
+// Crystal Rounds: a Marksman's shot while the switch is on costs CRYSTAL_DAT and does CRYSTAL_DMG times the damage
+function crystalShot(t){const q=t.sq!=null&&sqOf(t);if(!q||q.gear!=='crystal'||!q.gOn)return 1;
+  if(S.dat<CRYSTAL_DAT){q.gOn=false;sqUiSig='';note(`${sqTitle(q)}: out of Dat. Crystal Rounds switched off`);return 1}S.dat-=CRYSTAL_DAT;updateBuildBar();return CRYSTAL_DMG}
+const harpOk=e=>e.hp>0&&e.kind!=='nest'&&e.kind!=='quaker'&&e.kind!=='burrower'&&!e.boss&&!e.mega&&!e.megaGlass&&!(e.fly&&!e.low);
+const harpBig=e=>isBigTarget(e)||e.maxHp>=HARP_BIG_HP;
 const SPOOL_LEN=2, SPOOL_SPEED=0.85, SAT_REACH=3, SAT_HEAL=4, SAT_BANK_R=70, SAT_RELAY_R=46, TROPHY_BIG=3, FOE_MED_HP=100, OVER_CD=0.6, OVER_HP=0.1,
   OATH_R=150, OATH_TAKE=0.4, OATH_HEAL=0.03, OATH_HEAL_MAX=0.3, WIRE_STEP=0.2, WIRE_MAX=5, TALLY_STEP=0.05, TALLY_MAX=10, TALLY_FAR=0.8,
   OUT_PLANT=2, OUT_RANGE=1.5, OUT_RATE=1.5, OUT_ARC=Math.PI/4;
@@ -6721,7 +6731,7 @@ function updateShardShots(dt){
       for(const u of hitList){const r=u===B?BASE_R:(u.r||10);if(u.kind==='stabilizer'?!stabTowerHit(u,sh.x,sh.y):Math.hypot(u.x-sh.x,u.y-sh.y)>r+3)continue;
         // a Paladin holding a shield wall turns shards that come at its face
         if(gatShielded(u,{x:sh.x-sh.vx,y:sh.y-sh.vy})){spark(sh.x,sh.y,'#9fb6d0',4);if(sfxReady('block',0.08))tone(1300,0.04,'square',0.03);return false}
-        if(u.kind==='brawler'&&u.wall&&!u.dest){let da=Math.atan2(sh.y-u.y,sh.x-u.x)-u.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)<1.1){spark(sh.x,sh.y,BRAWL_COLOR,4);if(sfxReady('block',0.08))tone(1400,0.04,'square',0.03);if(S.sqm&&u.sq!=null)sqBlock(u,sh.dmg);if(hasKit(u,'warden'))wardenReflect(sh,u);return false}}
+        if(u.kind==='brawler'&&u.wall&&!u.dest&&!(u.haulT>S.t)){let da=Math.atan2(sh.y-u.y,sh.x-u.x)-u.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)<1.1){spark(sh.x,sh.y,BRAWL_COLOR,4);if(sfxReady('block',0.08))tone(1400,0.04,'square',0.03);if(S.sqm&&u.sq!=null)sqBlock(u,sh.dmg);if(hasKit(u,'warden'))wardenReflect(sh,u);return false}}
         u.hp-=structHit(u,u.kind?allyHit(u,sh.dmg):sh.dmg,'shot',sh.src);u.lastHitBy='enemy';hitFlash(u);spark(sh.x,sh.y,C.enemy,2);if(u===B&&sfxReady('damage',0.3))sndAt(sh.x,sh.y,()=>sfx.damage());return false}
     }
     sh.ang+=sh.spin*dt;return (sh.life-=dt)>0;
@@ -10560,17 +10570,42 @@ const sqBombAt=t=>{if(t.sq==null||!S.sqm)return null;const q=sqOf(t);return q&&q
 const sqAbReach=(m,w,r)=>m.some(t=>dist(t,w)<=r);
 let sqAbMode=null,sqAbStart=null;
 function sqAbCancel(){if(sqAbMode!=null){sqAbMode=null;sqAbStart=null;sqUiSig=''}}
-function sqAbUse(id){const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf(q),A=k&&SQ_AB[k];if(!A||S.over||tutNoAb())return;
+function sqAbUse(id,slot){if(slot===1)return sqGabUse(id);const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf(q),A=k&&SQ_AB[k];if(!A||S.over||tutNoAb())return;
   if(q.abCd>0&&dbgGod)q.abCd=0;if(q.abCd>0){note(`${A.name}: ready in ${Math.ceil(q.abCd)}s`);return}
   if(!sqMembers(q).length)return;
-  if(A.aim){if(sqAbMode===id){sqAbCancel();return}cancelMode();sqAbMode=id;sqAbStart=null;sqUiSig='';sfx.click();note(A.ask);return}
+  if(A.aim){if(sqAbMode===id&&sqAbSlot===0){sqAbCancel();return}cancelMode();sqAbMode=id;sqAbSlot=0;sqAbStart=null;sqUiSig='';sfx.click();note(A.ask);return}
   sqAbCancel();A.go(q);sqAbSpent(q,A)}
 // Shift+Q fires the first ability of every selected squad (slot 0); Shift+E the second (slot 1: no squad has one yet,
 // so sqAbOf2 is always null for now). Abilities that need no aim go off at once for all of them; one that's aimed
 // arms for one squad at a time (pressing again moves on to the next selected squad with it, then lets go).
-const sqAbOf2=q=>null;
+const sqAbOf2=q=>q.gear&&SQ_GAB[q.gear]?q.gear:null;
+let sqAbSlot=0; // (which button is being aimed: 0 the rank ability, 1 the gear's)
+const SQ_GAB={
+  crystal:{name:'Crystal Rounds',tag:'CRYS',icon:'◆',toggle:true,desc:'Switch on: every shot does triple damage and spends 1 Dat.'},
+  harpoon:{name:'Harpoon',tag:'HAUL',icon:'⚓',cd:HARP_CD,range:HARP_RANGE,ask:'Harpoon: click an enemy to haul in (right-click to cancel)',desc:'Click an enemy: the Paladins haul it in. Their shields are down while they haul.',
+    go(q,w,m){let e=null,bd=HARP_PICK;S.enemies.forEach(x=>{if(!harpOk(x))return;const d=Math.hypot(x.x-w.x,x.y-w.y)-(x.r||0);if(d<bd){bd=d;e=x}});
+      if(!e){note('Harpoon: click on an enemy (not a nest, a Quaker or a boss)');return false}
+      let p=m[0],pd=1e9;m.forEach(t=>{const d=dist(t,e);if(d<pd){pd=d;p=t}});const a=Math.atan2(e.y-p.y,e.x-p.x),stop=(p.r||7)+(e.r||8)+10,k=harpBig(e)?Math.min(1,m.length/q.size):1;
+      const fx=p.x+Math.cos(a)*stop,fy=p.y+Math.sin(a)*stop;(S.harps||(S.harps=[])).push({e,sq:q.id,x0:e.x,y0:e.y,tx:e.x+(fx-e.x)*k,ty:e.y+(fy-e.y)*k,t:0});
+      m.forEach(t=>{t.haulT=S.t+HARP_T;t.ang=Math.atan2(e.y-t.y,e.x-t.x)});if(sfxReady('harp',0.1)){noiseCrack(0.1,0.06,900);tone(240,0.3,'sawtooth',0.04,0,120)}}},
+  mines:{name:'Lay mines',tag:'MINES',icon:'◈',cd:GMINE_CD,range:GMINE_REACH,ask:'Mines: click where to lay the field (right-click to cancel)',desc:'Click a spot in reach: six mines that re-arm. A new field removes the old one.',
+    go(q,w,m){if(terrainAt(w.x,w.y)===2){note('Mines: not on rock');return false}S.mines=(S.mines||[]).filter(x=>x.sq!==q.id);
+      for(let i=0;i<GMINE_N;i++){const a=i/GMINE_N*Math.PI*2,x=w.x+Math.cos(a)*GMINE_R,y=w.y+Math.sin(a)*GMINE_R;if(terrainAt(x,y)===2||wallAt(x,y))continue;S.mines.push({x,y,arm:S.t+MINE_ARM+i*0.08,seed:Math.random()*9,sq:q.id,perm:true})}
+      m.forEach(t=>{t.ang=Math.atan2(w.y-t.y,w.x-t.x);t.podShotT=S.t});burst(w.x,w.y,'#8d9aa8',14,140,0.4);tone(500,0.1,'square',0.04,0,300)}}};
+function sqGabUse(id){const q=S.sqs.find(x=>x.id===id),k=q&&sqAbOf2(q),A=k&&SQ_GAB[k];if(!A||S.over||tutNoAb()||!sqMembers(q).length)return;
+  if(A.toggle){q.gOn=!q.gOn;sqUiSig='';sfx.click();note(`${sqTitle(q)}: ${A.name} ${q.gOn?'on':'off'}`);return}
+  if(q.gCd>0&&dbgGod)q.gCd=0;if(q.gCd>0){note(`${A.name}: ready in ${Math.ceil(q.gCd)}s`);return}
+  if(sqAbMode===id&&sqAbSlot===1){sqAbCancel();return}cancelMode();sqAbMode=id;sqAbSlot=1;sqAbStart=null;sqUiSig='';sfx.click();note(A.ask)}
+function sqGabFire(w){const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf2(q),A=k&&SQ_GAB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
+  if(A.range&&!sqAbReach(m,w,A.range)){note(`${A.name}: too far from ${sqTitle(q)}`);return}
+  if(A.go(q,w,m)===false)return;q.gCd=dbgGod?0:A.cd;sqAbMode=null;sqAbStart=null;sqUiSig=''}
+// harpoons hauling: the enemy is held and drawn in to where it was aimed over HARP_T
+function harpTick(dt){if(!S.harps||!S.harps.length)return;S.harps=S.harps.filter(h=>{const e=h.e;if(!e||e.hp<=0||!S.enemies.includes(e))return false;h.t+=dt;const k=Math.min(1,h.t/HARP_T),s=k*k*(3-2*k);
+    e.x=h.x0+(h.tx-h.x0)*s;e.y=h.y0+(h.ty-h.y0)*s;e.kbx=0;e.kby=0;e.stunT=Math.max(e.stunT||0,0.25);return k<1})}
 function sqAbKey(slot){if(tutNoAb()||!S.sqs)return;const qs=S.sqs.filter(q=>sqMembers(q).some(t=>S.sel.troops.has(t.id)));if(!qs.length)return;
-  if(slot===1){if(!qs.some(sqAbOf2))note('No second ability yet');return}
+  if(slot===1){const g=qs.filter(sqAbOf2);if(!g.length){note('No gear ability on this squad');return}
+    g.filter(q=>SQ_GAB[q.gear].toggle).forEach(q=>sqGabUse(q.id));const ga=g.filter(q=>!SQ_GAB[q.gear].toggle);
+    if(ga.length){const i=ga.findIndex(q=>q.id===sqAbMode&&sqAbSlot===1),next=ga.slice(i+1).find(q=>!(q.gCd>0))||(i<0?ga[0]:null);if(next)sqGabUse(next.id);else sqAbCancel()}sqUiSig='';return}
   const has=qs.filter(q=>sqAbOf(q)&&SQ_AB[sqAbOf(q)]);if(!has.length){note('No ability for this squad');return}
   has.filter(q=>!SQ_AB[sqAbOf(q)].aim).forEach(q=>sqAbUse(q.id));
   const aim=has.filter(q=>SQ_AB[sqAbOf(q)].aim);if(!aim.length){sqUiSig='';return}
@@ -10579,12 +10614,13 @@ function sqAbKey(slot){if(tutNoAb()||!S.sqs)return;const qs=S.sqs.filter(q=>sqMe
 function sqAbSpent(q,A){if(tutorial)q.abAtStep=tutorial.step;if(q.gear==='overdrive')sqMembers(q).forEach(t=>{t.hp=Math.max(1,t.hp-t.maxHp*OVER_HP);hitFlash(t);burst(t.x,t.y,KITS.overdrive.col,5,80,0.3)});q.abCd=dbgGod?0:sqAbCd(q,A); // (debug mode: abilities don't recharge)
   q.abT=A.dur||0;sqUiSig=''}
 // a click on the map while a squad's ability is being aimed
-function sqAbFire(w){const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf(q),A=k&&SQ_AB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
+function sqAbFire(w){if(sqAbSlot===1){sqGabFire(w);return}const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf(q),A=k&&SQ_AB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
   if(A.range&&!sqAbStart&&!sqAbReach(m,w,A.range)){note(`${A.name}: too far from ${sqTitle(q)}`);return}
   if(A.aim==='line'&&!sqAbStart){sqAbStart={x:w.x,y:w.y};sfx.click();return}
   A.go(q,w,sqAbStart);sqAbSpent(q,A);sqAbMode=null;sqAbStart=null}
 function sqAbTick(dt){
-  S.sqs.forEach(q=>{if(q.abCd>0)q.abCd=dbgGod?0:Math.max(0,q.abCd-dt);
+  harpTick(dt);
+  S.sqs.forEach(q=>{if(q.abCd>0)q.abCd=dbgGod?0:Math.max(0,q.abCd-dt);if(q.gCd>0)q.gCd=dbgGod?0:Math.max(0,q.gCd-dt);
     if(q.abT>0){q.abT=Math.max(0,q.abT-dt);if(q.abT<=0){q.abAt=null;q.abLane=null}else if(q.abLane)sqSupTick(q,dt)}
     if(q.abQ&&q.abQ.length){const m=sqMembers(q);q.abQ=m.length?q.abQ.filter(r=>{r.t-=dt;if(r.t>0)return true;const t=m.find(u=>u.id===r.id)||m[0];
         t.ang=Math.atan2(r.y-t.y,r.x-t.x);t.shotT=S.t;
@@ -10603,12 +10639,15 @@ function sqAbDraw(){if(!S||!S.sqm)return;const z=cam.z;ctx.save();
       ctx.globalAlpha=0.6;ctx.lineWidth=1.5/z;ctx.setLineDash([7/z,6/z]);ctx.lineDashOffset=-S.t*40;ctx.beginPath();ctx.moveTo(L.a.x,L.a.y);ctx.lineTo(L.b.x,L.b.y);ctx.stroke();ctx.setLineDash([]);ctx.lineDashOffset=0;ctx.lineCap='butt'}
     if(q.abT>0&&q.abAt){ctx.globalAlpha=0.5+0.2*Math.sin(S.t*9);ctx.strokeStyle='#ff8a4c';ctx.lineWidth=1.5/z;ctx.setLineDash([7/z,6/z]);ctx.beginPath();ctx.arc(q.abAt.x,q.abAt.y,SQ_BOMB_R+20,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
       ctx.globalAlpha=0.07;ctx.fillStyle='#ff8a4c';ctx.fill()}});
-  const q=sqAbMode!=null?S.sqs.find(x=>x.id===sqAbMode):null,k=q&&sqAbOf(q),A=k&&SQ_AB[k];
+  (S.harps||[]).forEach(h=>{const e=h.e;ctx.globalAlpha=0.9;ctx.strokeStyle=KITS.harpoon.col;ctx.lineWidth=1.6/z;ctx.setLineDash([3/z,3/z]);S.troops.forEach(t=>{if(t.sq===h.sq&&t.hp>0){ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(e.x,e.y);ctx.stroke()}});ctx.setLineDash([])});
+  const q=sqAbMode!=null?S.sqs.find(x=>x.id===sqAbMode):null,k=q&&(sqAbSlot===1?sqAbOf2(q):sqAbOf(q)),A=k&&(sqAbSlot===1?SQ_GAB:SQ_AB)[k];
   if(A){const m=sqMembers(q),w={x:mouse.wx,y:mouse.wy},col=SQ_COL[q.kind]||C.accent,ok=!A.range||sqAbStart||sqAbReach(m,w,A.range);ctx.lineWidth=1.5/z;
     if(A.range&&!sqAbStart){ctx.globalAlpha=0.3;ctx.strokeStyle=col;ctx.setLineDash([8/z,8/z]);m.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,A.range,0,Math.PI*2);ctx.stroke()});ctx.setLineDash([])}
     ctx.globalAlpha=0.85;ctx.strokeStyle=ok?col:C.enemy;
     if(k==='power')m.forEach(t=>{const a=Math.atan2(w.y-t.y,w.x-t.x);ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(t.x+Math.cos(a)*SQ_POWER_RANGE,t.y+Math.sin(a)*SQ_POWER_RANGE);ctx.stroke()});
     else if(k==='bombard'){ctx.beginPath();ctx.arc(w.x,w.y,SQ_BOMB_R+20,0,Math.PI*2);ctx.stroke()}
+    else if(k==='mines'){ctx.beginPath();ctx.arc(w.x,w.y,GMINE_R+MINE_TRIP,0,Math.PI*2);ctx.stroke()}
+    else if(k==='harpoon'){ctx.beginPath();ctx.arc(w.x,w.y,HARP_PICK*0.5,0,Math.PI*2);ctx.moveTo(w.x-20/z,w.y);ctx.lineTo(w.x+20/z,w.y);ctx.moveTo(w.x,w.y-20/z);ctx.lineTo(w.x,w.y+20/z);ctx.stroke()}
     else if(k==='salvo'||k==='suppress'){if(sqAbStart){const e=sqLineEnd(sqAbStart,w);ctx.lineWidth=k==='suppress'?SQ_SUP_W*2:ROCKET_SPLASH_R*2.2;ctx.globalAlpha=0.16;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();
         ctx.lineWidth=1.5/z;ctx.globalAlpha=0.9;ctx.setLineDash([6/z,6/z]);ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();ctx.setLineDash([])}
       else{ctx.beginPath();ctx.arc(w.x,w.y,14/z,0,Math.PI*2);ctx.moveTo(w.x-20/z,w.y);ctx.lineTo(w.x+20/z,w.y);ctx.moveTo(w.x,w.y-20/z);ctx.lineTo(w.x,w.y+20/z);ctx.stroke()}}}
@@ -10806,6 +10845,7 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       '.sqCard .hp,.sqCard .xp{width:100%;background:#1c232c;border-radius:2px;overflow:hidden;flex:none}.sqCard .hp{height:4px}.sqCard .xp{height:2px}.sqCard .hp i,.sqCard .xp i{display:block;height:100%}.sqCard .xp i{background:#ffd27a}'+
       '.sqRf{pointer-events:auto;position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);white-space:nowrap;background:#1d3a2a;border:1px solid #3f8a5c;color:#bff0cf;border-radius:3px;font:inherit;font-size:9.5px;padding:1px 5px;cursor:pointer}.sqRf.far{opacity:.5}'+
       '.sqAb{pointer-events:auto;position:relative;overflow:hidden;box-sizing:border-box;width:100%;height:16px;margin-top:auto;flex:none;padding:0;background:#0f2331;border:1px solid var(--kc);border-radius:3px;color:#fff;font:inherit;font-size:8px;font-weight:700;letter-spacing:.04em;line-height:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:2px}'+
+      '.sqCard.g2{height:104px}.sqAb+.sqGb{margin-top:0}'+
       '.sqAb:hover,.sqAb:focus-visible{background:#1b3a50;outline:none}.sqAb b{color:var(--kc);font-size:9px}.sqAb b,.sqAb span{position:relative}.sqAb i{position:absolute;left:0;top:0;bottom:0;background:#3a4653}'+
       '.sqAb.cd{border-color:#3a4653;color:#9aa7b3;background:#12181e;cursor:default}.sqAb.cd b{color:#7b8894}.sqAb.act{border-color:#fff;background:#24506b}.sqAb.act i{background:var(--kc);opacity:.55}.sqAb.aim{background:var(--kc);color:#0b0f13;border-color:#fff}.sqAb.aim b{color:#0b0f13}'+
       '#sqTip .tP{color:#ffe6ad;white-space:normal;max-width:230px}#sqTip .tP i{font-style:normal;color:#ffd27a;margin-right:3px}'+
@@ -10819,10 +10859,10 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       '#sqTip .tS{display:grid;grid-template-columns:auto 96px auto;gap:2px 7px;align-items:center;margin:3px 0}#sqTip .tS>span:first-child,#sqTip .tS>span:nth-child(3n+1){color:var(--muted)}#sqTip .tS .bar{display:flex;height:5px;background:#1c232c;border-radius:2px;overflow:hidden}#sqTip .tS .bar i{display:block;height:100%}#sqTip .tS b{font-weight:400;color:var(--muted);text-align:right}#sqTip .tS b.up{color:#ffd27a;font-weight:700}'+
       '#sqTip .tX{display:flex;align-items:center;gap:6px;color:var(--muted)}#sqTip .tX .bar{flex:1;height:3px;background:#1c232c;border-radius:2px;overflow:hidden}#sqTip .tX i{display:block;height:100%;background:#ffd27a}'+
       '#sqTip .tF{color:#5d6b78;font-size:9px;text-align:right;margin-top:1px}#sqTip .tM{margin-top:3px;padding-top:3px;border-top:1px solid #222b34}#sqTip .tM span{color:var(--muted);display:inline-block;min-width:40px}#sqTip .tM i{font-style:normal;margin-right:2px}'+
-      '@media (max-width:720px){#sqBar{left:8px;right:84px;bottom:calc(84px + env(safe-area-inset-bottom,0px));justify-content:flex-start}.sqCard{width:50px;height:80px}.sqAb{height:18px}.sqCard .ic{font-size:16px;line-height:18px}}';
+      '@media (max-width:720px){#sqBar{left:8px;right:84px;bottom:calc(84px + env(safe-area-inset-bottom,0px));justify-content:flex-start}.sqCard{width:50px;height:80px}.sqCard.g2{height:100px}.sqAb{height:18px}.sqCard .ic{font-size:16px;line-height:18px}}';
     document.head.appendChild(st);
-    el.addEventListener('pointerdown',e=>{const ab=e.target.closest('.sqAb');if(ab&&(e.button||0)===0){e.preventDefault();sqAbUse(+ab.dataset.id);sqUiSig=''}}); // (on the press, not the click: the bar is redrawn often in a fight, and a click that straddles a redraw is lost)
-    el.addEventListener('keydown',e=>{const ab=(e.key==='Enter'||e.key===' ')&&e.target.closest('.sqAb');if(ab){e.preventDefault();sqAbUse(+ab.dataset.id);sqUiSig=''}});
+    el.addEventListener('pointerdown',e=>{const ab=e.target.closest('.sqAb');if(ab&&(e.button||0)===0){e.preventDefault();sqAbUse(+ab.dataset.id,+ab.dataset.slot||0);sqUiSig=''}}); // (on the press, not the click: the bar is redrawn often in a fight, and a click that straddles a redraw is lost)
+    el.addEventListener('keydown',e=>{const ab=(e.key==='Enter'||e.key===' ')&&e.target.closest('.sqAb');if(ab){e.preventDefault();sqAbUse(+ab.dataset.id,+ab.dataset.slot||0);sqUiSig=''}});
     el.addEventListener('click',e=>{if(e.target.closest('.sqAb')){e.stopPropagation();return}const gl=e.target.closest('.sqGL');if(gl){recallGroup(+gl.dataset.g);sqUiSig='';return}const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}if(e.target.closest('#sqAsk')){sqAskOn=!sqAskOn;sqUiSig='';return}const r=e.target.closest('.sqCard');if(r&&sqPendClick(+r.dataset.id)){sqUiSig='';return}if(r){const id=+r.dataset.id,now=performance.now(),dbl=sqClk.id===id&&now-sqClk.t<400;sqClk=dbl?{id:null,t:0}:{id,t:now};sqSelect(id,dbl,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}}); // (a double-click also brings the camera to the squad; counted here, since the first click redraws the bar and the browser's own dblclick never arrives)
     el.addEventListener('contextmenu',e=>{if(sqPend().length&&sqAskOn){e.preventDefault();sqAskOn=false;sqUiSig=''}});
     {
@@ -10836,14 +10876,16 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
   const rows=S.sqs.map(q=>{const m=sqMembers(q),n=m.length,sel=m.some(t=>S.sel.troops.has(t.id)),near=n<q.size&&sqNearRig(q),cost=n<q.size?sqReinfCost(q):0,
       hp=n?m.reduce((a,t)=>a+t.hp/t.maxHp,0)/Math.max(q.size,n):0,hit=m.some(t=>t.flashT>0),nx=q.rank<SQ_XP.length-1?(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]):1;return {q,n,sel,near,cost,hp,hit,nx,st:sqStatus(m),g:sqGroup(m)}});
   const pd=sqPend(),pk0=pd.length?SQ_PEND[pd[0]]:null,aim=!!pk0&&sqAskOn;
-  const sig=pd.join('')+(sqAskOn?'A':'a')+'#'+rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,r.q.size,pk0&&pk0.ok(r.q)?1:0,sqAbMode===r.q.id?1:0,Math.ceil(r.q.abCd||0),r.q.abT>0?Math.ceil(r.q.abT):0,tutorial?1:0,Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0,r.st.map(x=>x[0]+x[1]).join(''),r.g==null?'':r.g].join(',')).join('|');
+  const sig=pd.join('')+(sqAskOn?'A':'a')+'#'+rows.map(r=>[r.q.id,r.n,r.sel?1:0,r.near?1:0,r.cost,r.q.rank,r.q.size,pk0&&pk0.ok(r.q)?1:0,sqAbMode===r.q.id?1+sqAbSlot:0,r.q.gear||'',r.q.gOn?1:0,Math.ceil(r.q.gCd||0),Math.ceil(r.q.abCd||0),r.q.abT>0?Math.ceil(r.q.abT):0,tutorial?1:0,Math.round(r.nx*20),Math.round(r.hp*20),r.hit?1:0,r.st.map(x=>x[0]+x[1]).join(''),r.g==null?'':r.g].join(',')).join('|');
   if(sig!==sqUiSig){sqUiSig=sig;
     const card=({q,n,sel,near,cost,hp,hit,nx,st})=>{let pips='';for(let i=0;i<q.size;i++)pips+=i<n?'<i class="on"></i>':'<i></i>';
       const ak=!tutNoAb()&&sqAbOf(q),A=ak&&SQ_AB[ak],act=A&&q.abT>0,cd=A&&q.abCd>0&&!act; // the ability button: the bar drains while it runs and fills back as it recharges
-      const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id?' aim':''}" data-id="${q.id}" title="${A.name} (Shift+Q): ${A.desc} Recharges in ${Math.round(sqAbCd(q,A))} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/sqAbCd(q,A))*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
-      return `<div class="sqCard${sel?' sel':''}${n<q.size?' low':''}${hit?' hit':''}${aim?(pk0.ok(q)?' tg':' ntg'):''}" data-id="${q.id}" style="--kc:${SQ_COL[q.kind]||'#cfe9ff'}" >`+
+      const abBtn=A?`<button type="button" class="sqAb${cd?' cd':''}${act?' act':''}${sqAbMode===q.id&&sqAbSlot!==1?' aim':''}" data-id="${q.id}" title="${A.name} (Shift+Q): ${A.desc} Recharges in ${Math.round(sqAbCd(q,A))} seconds." aria-label="${A.name}${cd?', ready in '+Math.ceil(q.abCd)+' seconds':''}"><i style="width:${act?Math.round(q.abT/A.dur*100):cd?Math.round((1-q.abCd/sqAbCd(q,A))*100):0}%"></i><b>${A.icon}</b><span>${sqAbMode===q.id&&sqAbSlot!==1?'AIM':act?Math.ceil(q.abT)+'s':cd?Math.ceil(q.abCd)+'s':A.tag}</span></button>`:'';
+      const gk=!tutNoAb()&&sqAbOf2(q),G=gk&&SQ_GAB[gk],gcd=G&&q.gCd>0,gAim=sqAbMode===q.id&&sqAbSlot===1; // the gear's button: a second ability, or a switch
+      const gBtn=G?`<button type="button" class="sqAb sqGb${gcd?' cd':''}${G.toggle&&q.gOn?' act':''}${gAim?' aim':''}" data-id="${q.id}" data-slot="1" style="--kc:${KITS[gk].col}" title="${KITS[gk].name} (Shift+E): ${G.desc}${G.cd?' Recharges in '+G.cd+' seconds.':''}" aria-label="${G.name}${G.toggle?(q.gOn?', on':', off'):gcd?', ready in '+Math.ceil(q.gCd)+' seconds':''}"${G.toggle?` aria-pressed="${q.gOn?'true':'false'}"`:''}><i style="width:${gcd?Math.round((1-q.gCd/G.cd)*100):G.toggle&&q.gOn?100:0}%"></i><b>${G.icon}</b><span>${gAim?'AIM':G.toggle?(q.gOn?'ON':'OFF'):gcd?Math.ceil(q.gCd)+'s':G.tag}</span></button>`:'';
+      return `<div class="sqCard${G?' g2':''}${sel?' sel':''}${n<q.size?' low':''}${hit?' hit':''}${aim?(pk0.ok(q)?' tg':' ntg'):''}" data-id="${q.id}" style="--kc:${SQ_COL[q.kind]||'#cfe9ff'}" >`+
       `<span class="st">${st.map(x=>`<i style="color:${x[1]}">${x[0]}</i>`).join('')}</span><span class="rk">${'▲'.repeat(q.rank)}</span><span class="ic">${SQ_ICON[q.kind]||'●'}</span><span class="nm">${q.name}</span><span class="pips">${pips}</span>`+
-      `<span class="hp"><i style="width:${Math.round(hp*100)}%;background:${hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a'}"></i></span><span class="xp"><i style="width:${Math.round(nx*100)}%"></i></span>`+abBtn+
+      `<span class="hp"><i style="width:${Math.round(hp*100)}%;background:${hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a'}"></i></span><span class="xp"><i style="width:${Math.round(nx*100)}%"></i></span>`+abBtn+gBtn+
       (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the heal ring round the Rig to reinforce'}">+◆${cost}</button>`:'')+`</div>`};
     // squads saved as a control group stand together under its label; the rest follow
     const gs=[...new Set(rows.filter(r=>r.g!=null).map(r=>r.g))].sort((a,b)=>a-b);
@@ -11439,7 +11481,7 @@ Object.assign(CALLDOWNS,{
 // mines go off under the first enemy to step on one; fields (Overclock, Gravity Well) tick down
 function updateMinesFields(dt){
   if(S.mines.length){S.mines=S.mines.filter(m=>{if(S.t<m.arm)return true;let hit=false;for(const e of S.enemies){if(e.hp>0&&e.kind!=='nest'&&Math.hypot(e.x-m.x,e.y-m.y)<MINE_TRIP+(e.r||8)){hit=true;break}}
-    if(!hit)return true;callEnemiesIn(m.x,m.y,MINE_BLAST,e=>damageEnemy(e,isBigTarget(e)?MINE_DMG*0.5:MINE_DMG));burst(m.x,m.y,'#ffb070',12,150,0.4);callFx(m.x,m.y,MINE_BLAST,'#ffb070',0.35,'ring');if(sfxReady('mine',0.05))sndAt(m.x,m.y,()=>sfx.explode());return false})}
+    if(!hit)return true;const md=m.perm?GMINE_DMG:MINE_DMG,k0=S._sqCred;if(m.perm)S._sqCred=m.sq;try{callEnemiesIn(m.x,m.y,MINE_BLAST,e=>damageEnemy(e,isBigTarget(e)?md*0.5:md))}finally{S._sqCred=k0}burst(m.x,m.y,'#ffb070',12,150,0.4);callFx(m.x,m.y,MINE_BLAST,'#ffb070',0.35,'ring');if(sfxReady('mine',0.05))sndAt(m.x,m.y,()=>sfx.explode());if(m.perm){m.arm=S.t+GMINE_REARM;return true}return false})}
   if(!S.fields.length)return;
   S.fields=S.fields.filter(q=>{q.t-=dt;
     if(q.kind==='overclock'){const r2=q.r*q.r;S.troops.forEach(u=>{if(u.cd>0&&(u.x-q.x)**2+(u.y-q.y)**2<r2)u.cd-=dt});S.turrets.forEach(u=>{if(u.built&&u.cd>0&&(u.x-q.x)**2+(u.y-q.y)**2<r2)u.cd-=dt})}
@@ -16906,7 +16948,7 @@ function update(dt){
       if(t.planted)t.cd-=dt*(OUT_RATE-1)}
     else if(t.planted)t.planted=false;
     const radarBoost=mark&&kit==='spotter'&&S.mods.relayDef==='radar'&&radarRelays().some(r=>dist(r,t)<SPOT_RADAR_R)?SPOT_RADAR_RANGE:1;
-    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*(t.planted?OUT_RANGE:1);
+    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*(t.planted?OUT_RANGE:1)*(gren&&t.sq!=null&&hasKit(t,'mines')?GMINE_RANGE:1);
     let speed=(arty?ARTY_SPEED:mech?MECH_SPEED:rock?ROCKET_SPEED:brawl?BRAWL_SPEED:mark?MARK_SPEED:TROOP_SPEED)*(kit==='lmg'?LMG_SPEED:1)*(kit==='amr'?AMR_SPEED:1)*(mech&&!kit&&(t.spin||0)>0.5?GAT_MOVE:1)*(t.trail&&t.sq!=null&&hasKit(t,'spool')?SPOOL_SPEED:1);
     if(t.planted&&t.state!=='attack')speed=0; // (Outrigger Legs: a planted Mech stays put)
     if(mech&&!kit){if(S.t-(t.gatShotT??-9)>0.6)t.spin=Math.max(0,(t.spin||0)-dt/GAT_SPINDOWN);t.barrel=(t.barrel||0)+dt*(2+(t.spin||0)*34)}
@@ -16963,9 +17005,9 @@ function update(dt){
     if(mark&&kit!=='amr'){
       if(t.chargeT>0){t.chargeT-=dt;const c=t.chargeTgt;if(c&&c.hp>0)t.ang=Math.atan2(c.y-t.y,c.x-t.x);
         if(t.chargeT<=0){t.chargeT=0;t.chargeTgt=null;
-          if(c&&c.hp>0&&dist(t,c)<=range+(c.r||0)){const hit=Math.random()<sqAcc(t),ma=t.ang+(Math.random()<0.5?-1:1)*rnd(0.05,0.14),pane=hit&&kit==='rail'&&crossesShield(t,c);let first=true;
-            if(dbgBullets)fireBullet(gunMuzzle(t,16),c,{src:t,speed:MARK_BULLET_SPEED,range:range*1.15,spread:hit?0:0.14,dmg:MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1),pierce:kit==='rail'?99:1+MARK_PIERCE,col:pane?'#8fe3ff':'#bfefff',w:pane?4:2.8,onHit:kit==='spotter'?e=>{if(first){first=false;e.markT=SPOT_T}}:null});
-            const end=dbgBullets?null:hit?troopPierce(t,c,range*1.15,MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1),kit==='rail'?99:MARK_PIERCE):{x:t.x+Math.cos(ma)*range*1.15,y:t.y+Math.sin(ma)*range*1.15};if(end)tracer(gunMuzzle(t,16),end,pane?'#8fe3ff':'#bfefff',pane?5:3);t.shotT=S.t;if(kit==='spotter'&&hit&&!dbgBullets)c.markT=SPOT_T;
+          if(c&&c.hp>0&&dist(t,c)<=range+(c.r||0)){const hit=Math.random()<sqAcc(t),ma=t.ang+(Math.random()<0.5?-1:1)*rnd(0.05,0.14),pane=hit&&kit==='rail'&&crossesShield(t,c),cr=crystalShot(t);let first=true;
+            if(dbgBullets)fireBullet(gunMuzzle(t,16),c,{src:t,speed:MARK_BULLET_SPEED,range:range*1.15,spread:hit?0:0.14,dmg:MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1)*cr,pierce:kit==='rail'?99:1+MARK_PIERCE,col:pane?'#8fe3ff':'#bfefff',w:pane?4:2.8,onHit:kit==='spotter'?e=>{if(first){first=false;e.markT=SPOT_T}}:null});
+            const end=dbgBullets?null:hit?troopPierce(t,c,range*1.15,MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1)*cr,kit==='rail'?99:MARK_PIERCE):{x:t.x+Math.cos(ma)*range*1.15,y:t.y+Math.sin(ma)*range*1.15};if(end)tracer(gunMuzzle(t,16),end,pane?'#8fe3ff':'#bfefff',pane?5:3);t.shotT=S.t;if(kit==='spotter'&&hit&&!dbgBullets)c.markT=SPOT_T;
             sndAt(t.x,t.y,()=>sfx.rail())}
           t.cd=MARK_CD/squadFireRateMult();if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0))}}
       else if(t.cd<=0){let best=null,bd=range;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d<bd){bd=d;best=e}});
