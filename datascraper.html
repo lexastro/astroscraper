@@ -2350,7 +2350,30 @@ const KITS={
   crystal:{kind:'marksman',name:'Crystal Rounds',tier:'Epic',col:'#ffd27a',plain:true,on:()=>false,solo:'A switch on the squad (the second button on its card, or Shift+E). On: every shot does triple damage. Price: while it is on every shot spends 1 Dat, and it switches itself off when the Dat runs out.'},
   harpoon:{kind:'brawler',name:'Harpoon Chain',tier:'Rare',col:'#9fb6d0',plain:true,on:()=>false,solo:'A second ability (Shift+E): click an enemy and the Paladins harpoon it and haul it in over 2 seconds. A medium enemy comes all the way; a large one is dragged a share of the way for each Paladin still standing. Recharges in 12 seconds. Price: while they haul, their shields are down and they block nothing.'},
   mines:{kind:'grenadier',name:'Minelayer Pods',tier:'Epic',col:'#ff8a5a',plain:true,on:()=>false,solo:'A second ability (Shift+E): click a spot in reach and the squad lobs a field of six mines onto it. The field is permanent: a mine that goes off re-arms after 20 seconds, and your own units never set them off. Price: 25% less range with the launcher, and one field per squad: a new one removes the old.'},
+  // Gear that leaves a lane (addLane): ground that burns enemies and that none of them will cross, while your units can
+  wedge:{kind:'brawler',name:'Breach Wedge',tier:'Legendary',col:'#ffd27a',plain:true,on:()=>false,solo:'Replaces Shockwave with Breach: click a spot and the Paladins lock shields and charge to it, throwing aside everything in the way. Behind them the lane stays lit for 8 seconds: enemies in it burn and none will cross it, so the rest of the army can follow through. Price: it ends with the Paladins deep in the enemy, and with no Shockwave to throw them back off.'},
+  barrage:{kind:'grenadier',name:'Walking Barrage',tier:'Epic',col:'#ff8a4c',plain:true,on:()=>false,solo:'Bombard is aimed as a line with two clicks and walks along it. The ground it has walked burns for 10 seconds: enemies on it take damage every second and none will cross it, but your units can. Price: it never stays on one spot, so it is no good against something that stands still.'},
 };
+const LANE_W=26, LANE_SHIELD_DPS=12, LANE_FIRE_DPS=10, WEDGE_LEN=320, WEDGE_SPEED=420, WEDGE_W=44, WEDGE_KB=800, WEDGE_DMG=30, WEDGE_STUN=1.2, WEDGE_LANE_T=8, WEDGE_CD=30, BARRAGE_LANE_T=10, BARRAGE_SEG=36;
+// A lane: a strip along a line. Enemies within LANE_W of it take its damage each second, and a barrier down its middle (the Lance's
+// trench: enemies can't cross it, your units can) keeps the rest out, until it ends.
+function addLane(a,b,kind,T,sq){const L=Math.hypot(b.x-a.x,b.y-a.y);if(L<4)return;const ux=(b.x-a.x)/L,uy=(b.y-a.y)/L,mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+  (S.lanes||(S.lanes=[])).push({x0:a.x,y0:a.y,x1:b.x,y1:b.y,w:LANE_W,t0:S.t,end:S.t+T,dps:kind==='fire'?LANE_FIRE_DPS:LANE_SHIELD_DPS,kind,sq});
+  if(terrainAt(mx,my)===2)return;
+  const line={x0:a.x,y0:a.y,x1:b.x,y1:b.y,ux,uy,ang:Math.atan2(uy,ux),posts:[false,false],anchored:[false,false],raiseT0:S.t,slats:[],type:'std',relayRing:true,relay:null,trench:true,lane:kind,auto:true,end:S.t+T,thick:LG_TRENCH_W};
+  line.slats.push({x:mx,y:my,half:L/2+3,hp:1e9,maxHp:1e9,up:1,vi:0,order:0,line,kind:'wallslat'});(S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true}
+function laneTick(dt){if(S.wedges&&S.wedges.length)wedgeTick(dt);if(!S.lanes||!S.lanes.length)return;S.lanes=S.lanes.filter(l=>S.t<l.end);const k0=S._sqCred;
+  try{S.lanes.forEach(l=>{S._sqCred=l.sq;const a={x:l.x0,y:l.y0},b={x:l.x1,y:l.y1};S.enemies.forEach(e=>{if(e.hp>0&&e.kind!=='nest'&&!(e.fly&&!e.low)&&pointSegDist(e,a,b)<l.w+(e.r||0))damageEnemy(e,l.dps*dt)})})}finally{S._sqCred=k0}}
+function drawLanes(){if(!S.lanes||!S.lanes.length)return;ctx.save();ctx.lineCap='round';S.lanes.forEach(l=>{const fire=l.kind==='fire',col=fire?'#ff7a3a':'#ffd27a',f=Math.min(1,(l.end-S.t)/1.2)*Math.min(1,(S.t-l.t0)/0.25),fl=0.75+0.25*Math.sin(S.t*(fire?17:6)+l.x0);
+    ctx.strokeStyle=col;ctx.globalAlpha=0.16*f*fl;ctx.lineWidth=l.w*2;ctx.beginPath();ctx.moveTo(l.x0,l.y0);ctx.lineTo(l.x1,l.y1);ctx.stroke();
+    ctx.globalAlpha=0.3*f*fl;ctx.lineWidth=l.w;ctx.beginPath();ctx.moveTo(l.x0,l.y0);ctx.lineTo(l.x1,l.y1);ctx.stroke();
+    ctx.globalAlpha=0.8*f;ctx.lineWidth=2/Math.min(1,cam.z);ctx.strokeStyle=fire?'#ffe0a8':'#fff3cf';ctx.setLineDash(fire?[3,7]:[]);ctx.lineDashOffset=-S.t*30;ctx.beginPath();ctx.moveTo(l.x0,l.y0);ctx.lineTo(l.x1,l.y1);ctx.stroke();ctx.setLineDash([])});ctx.restore()}
+// Breach Wedge: the Paladins run their line abreast (S.wedges); whatever the front meets is thrown to the side it is on
+function wedgeTick(dt){S.wedges=S.wedges.filter(W=>{const m=S.troops.filter(t=>t.sq===W.sq&&t.hp>0);if(!m.length)return false;W.t+=dt;const k=Math.min(1,W.t/W.T),d=W.L*k,fx=W.x0+W.ux*d,fy=W.y0+W.uy*d,k0=S._sqCred;
+    m.forEach((t,i)=>{const o=(i-(m.length-1)/2)*12;let x=fx-W.uy*o,y=fy+W.ux*o;if(terrainAt(x,y)===2){x=fx;y=fy}t.x=x;t.y=y;t.ang=Math.atan2(W.uy,W.ux);t.post={x,y};t.dest=null;t.state='idle';t.target=null;t.bashT=S.t});
+    S._sqCred=W.sq;try{S.enemies.forEach(e=>{if(W.hit.has(e)||!harpOk(e))return;const rx=e.x-fx,ry=e.y-fy;if(Math.hypot(rx,ry)>WEDGE_W+(e.r||0))return;W.hit.add(e);
+      const side=(rx*-W.uy+ry*W.ux)>=0?1:-1,kb=(harpBig(e)?0.4:1)*WEDGE_KB;e.kbx=(-W.uy*side+W.ux*0.3)*kb;e.kby=(W.ux*side+W.uy*0.3)*kb;e.stunT=Math.max(e.stunT||0,WEDGE_STUN);damageEnemy(e,WEDGE_DMG);burst(e.x,e.y,'#ffd27a',5,160,0.3)})}finally{S._sqCred=k0}
+    if(k<1)return true;addLane({x:W.x0,y:W.y0},{x:fx,y:fy},'shield',WEDGE_LANE_T,W.sq);m.forEach(t=>sqFx(t.x,t.y,60,0.35,'#ffd27a'));shakeScreen(3,0.2);return false})}
 const CRYSTAL_DMG=3, CRYSTAL_DAT=1, HARP_RANGE=260, HARP_T=2, HARP_CD=12, HARP_PICK=46, HARP_BIG_HP=400, GMINE_N=6, GMINE_R=30, GMINE_DMG=60, GMINE_REARM=20, GMINE_RANGE=0.75, GMINE_REACH=230, GMINE_CD=10;
 // Crystal Rounds: a Marksman's shot while the switch is on costs CRYSTAL_DAT and does CRYSTAL_DMG times the damage
 function crystalShot(t){const q=t.sq!=null&&sqOf(t);if(!q||q.gear!=='crystal'||!q.gOn)return 1;
@@ -6641,7 +6664,7 @@ function lcLava(Ls){const t=S.t,wob=(x,y,k)=>brHash(x*0.5,y*0.5,k)-0.5;
     for(let i=0;i<3;i++){const k=(i+0.5)/3,p=q._lv[Math.min(4,Math.round(k*4))],x=q.x0+(q.x1-q.x0)*k,y=q.y0+(q.y1-q.y0)*k,sz=(4+5*brHash(x,y,80))*cv,a=brHash(x,y,81)*Math.PI;if(sz<1)continue;
       ctx.globalAlpha=f;ctx.fillStyle='#1c120e';ctx.beginPath();for(let j=0;j<5;j++){const b=a+j/5*Math.PI*2,rr=sz*(0.7+0.5*brHash(x+j,y,82));j?ctx.lineTo(p[0]+Math.cos(b)*rr,p[1]+Math.sin(b)*rr*0.8):ctx.moveTo(p[0]+Math.cos(b)*rr,p[1]+Math.sin(b)*rr*0.8)}ctx.closePath();ctx.fill();
       ctx.strokeStyle=`rgba(255,110,50,${0.6*q._lvh*f})`;ctx.lineWidth=0.8;ctx.stroke()}});ctx.restore()}
-function drawLanceScars(){const Ls=(S.wallLines||[]).filter(q=>q.trench).concat(S.heartScars||[]);
+function drawLanceScars(){const Ls=(S.wallLines||[]).filter(q=>q.trench&&!q.lane).concat(S.heartScars||[]);
   if(Ls.length){ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
     Ls.forEach(q=>{const f=Math.min(1,(q.end-S.t)/2.5);if(f<=0||!q.gash)return;const age=S.t-q.raiseT0;
       ctx.globalAlpha=f;ctx.fillStyle='rgba(14,8,6,0.94)';ctx.beginPath();q.gash.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fill();
@@ -10557,6 +10580,13 @@ const SQ_AB={
       sndAt(m[0].x,m[0].y,()=>{sfx.rail();tone(110,0.4,'sawtooth',0.07,0,40)})}},
   suppress:{name:'Suppressing fire',tag:'SUPPRESS',icon:'≋',cd:30,dur:5,aim:'line',range:SQ_SUP_RANGE,ask:'Suppressing fire: click where the lane starts, then where it ends',desc:'For 5 seconds the Troopers spray a lane you draw with two clicks. Enemies in it move at half speed and cannot charge, leap or lunge (a Ram winding up breaks off), but take little damage. The squad must stay in reach of the lane.',
     go(q,w,s){q.abLane={a:{x:s.x,y:s.y},b:sqLineEnd(s,w)};sqMembers(q).forEach(t=>{t.supCd=rnd(0,SQ_SUP_GAP)});tone(300,0.12,'square',0.04);tone(220,0.2,'square',0.04,0.08)}},
+  wedge:{name:'Breach',tag:'BREACH',icon:'➤',cd:WEDGE_CD,aim:'point',range:WEDGE_LEN+60,ask:'Breach: click where the Paladins charge to',desc:'The Paladins charge to the spot you click, throwing aside everything in the way, and leave a lit lane behind them that enemies burn in and will not cross.',
+    go(q,w){const m=sqMembers(q),cx=m.reduce((a,t)=>a+t.x,0)/m.length,cy=m.reduce((a,t)=>a+t.y,0)/m.length,d0=Math.hypot(w.x-cx,w.y-cy);if(d0<40){note('Breach: click further away');return false}
+      const ux=(w.x-cx)/d0,uy=(w.y-cy)/d0,d=Math.min(WEDGE_LEN,d0);let L=0;for(let s=10;s<=d;s+=10){if(terrainAt(cx+ux*s,cy+uy*s)===2)break;L=s}if(L<40){note('Breach: no room to charge that way');return false}
+      (S.wedges||(S.wedges=[])).push({sq:q.id,x0:cx,y0:cy,ux,uy,L,t:0,T:L/WEDGE_SPEED,hit:new Set()});m.forEach(t=>{t.following=false;t.manning=null;t.wall=false;t.wallHome=null;t.hold=false});
+      tone(160,0.3,'sawtooth',0.06,0,320);noiseCrack(0.2,0.08,500)}},
+  barrage:{name:'Walking Barrage',tag:'WALK',icon:'⁂',cd:40,dur:12,aim:'line',range:SQ_BOMB_RANGE,ask:'Walking Barrage: click where it starts, then where it ends',desc:'For 12 seconds the Grenadiers reload four times as fast and walk their fire along the line you draw with two clicks. The ground it has walked burns for 10 seconds.',
+    go(q,w,s){q.abWalk={a:{x:s.x,y:s.y},b:sqLineEnd(s,w),last:{x:s.x,y:s.y}};q.abAt={x:s.x,y:s.y};tone(240,0.25,'sawtooth',0.05,0,480)}},
   bombard:{name:'Bombard',tag:'BOMB',icon:'⁂',cd:40,dur:12,aim:'point',range:SQ_BOMB_RANGE,ask:'Bombard: click the area to shell',desc:'For 12 seconds the Grenadiers reload four times as fast and pour missiles on the area you click.',
     go(q,w){q.abAt={x:w.x,y:w.y};tone(240,0.25,'sawtooth',0.05,0,480)}},
   salvo:{name:'Salvo line',tag:'SALVO',icon:'☰',cd:35,aim:'line',range:SQ_SALVO_RANGE,ask:'Salvo line: click where the line starts, then where it ends',desc:'The Rocketeers empty every tube along a line you draw with two clicks, then take twice as long to reload.',
@@ -10564,9 +10594,9 @@ const SQ_AB={
       m.forEach((t,i)=>{for(let j=0;j<SQ_SALVO_N;j++){const f=(j+0.5+(i%2?0.25:-0.25))/SQ_SALVO_N;q.abQ.push({id:t.id,t:j*SQ_SALVO_GAP+i*SQ_SALVO_GAP/2,x:s.x+(e.x-s.x)*f+rnd(-10,10),y:s.y+(e.y-s.y)*f+rnd(-10,10)})}
         t.paintT=0;t.paintTgt=null;t.cd=ROCKET_CD*SQ_SALVO_RELOAD+SQ_SALVO_N*SQ_SALVO_GAP})}}};
 const SQ_AB_OF={brawler:'shock',marksman:'power',troop:'suppress',grenadier:'bombard',rocket:'salvo'};
-const sqAbOf=q=>SQ_AB_OF[q.kind]||null;
+const sqAbOf=q=>q.gear==='wedge'&&q.kind==='brawler'?'wedge':q.gear==='barrage'&&q.kind==='grenadier'?'barrage':SQ_AB_OF[q.kind]||null;
 const tutNoAb=()=>!!tutorial&&!tutorial.lvl.sqm; // (abilities only show in the lesson that teaches them)
-const sqBombAt=t=>{if(t.sq==null||!S.sqm)return null;const q=sqOf(t);return q&&q.abT>0&&q.abAt&&sqAbOf(q)==='bombard'&&dist(t,q.abAt)<=SQ_BOMB_RANGE+60?q.abAt:null};
+const sqBombAt=t=>{if(t.sq==null||!S.sqm)return null;const q=sqOf(t);return q&&q.abT>0&&q.abAt&&(sqAbOf(q)==='bombard'||sqAbOf(q)==='barrage')&&dist(t,q.abAt)<=SQ_BOMB_RANGE+60?q.abAt:null};
 const sqAbReach=(m,w,r)=>m.some(t=>dist(t,w)<=r);
 let sqAbMode=null,sqAbStart=null;
 function sqAbCancel(){if(sqAbMode!=null){sqAbMode=null;sqAbStart=null;sqUiSig=''}}
@@ -10617,11 +10647,11 @@ function sqAbSpent(q,A){if(tutorial)q.abAtStep=tutorial.step;if(q.gear==='overdr
 function sqAbFire(w){if(sqAbSlot===1){sqGabFire(w);return}const q=S.sqs.find(x=>x.id===sqAbMode),k=q&&sqAbOf(q),A=k&&SQ_AB[k],m=q?sqMembers(q):[];if(!A||!m.length){sqAbCancel();return}
   if(A.range&&!sqAbStart&&!sqAbReach(m,w,A.range)){note(`${A.name}: too far from ${sqTitle(q)}`);return}
   if(A.aim==='line'&&!sqAbStart){sqAbStart={x:w.x,y:w.y};sfx.click();return}
-  A.go(q,w,sqAbStart);sqAbSpent(q,A);sqAbMode=null;sqAbStart=null}
+  if(A.go(q,w,sqAbStart)===false)return;sqAbSpent(q,A);sqAbMode=null;sqAbStart=null}
 function sqAbTick(dt){
-  harpTick(dt);
+  harpTick(dt);laneTick(dt);
   S.sqs.forEach(q=>{if(q.abCd>0)q.abCd=dbgGod?0:Math.max(0,q.abCd-dt);if(q.gCd>0)q.gCd=dbgGod?0:Math.max(0,q.gCd-dt);
-    if(q.abT>0){q.abT=Math.max(0,q.abT-dt);if(q.abT<=0){q.abAt=null;q.abLane=null}else if(q.abLane)sqSupTick(q,dt)}
+    if(q.abT>0){q.abT=Math.max(0,q.abT-dt);if(q.abT<=0){q.abAt=null;q.abLane=null;q.abWalk=null}else if(q.abWalk&&q.abAt){const W=q.abWalk,k=1-q.abT/SQ_AB.barrage.dur;q.abAt.x=W.a.x+(W.b.x-W.a.x)*k;q.abAt.y=W.a.y+(W.b.y-W.a.y)*k;if(Math.hypot(q.abAt.x-W.last.x,q.abAt.y-W.last.y)>=BARRAGE_SEG){addLane(W.last,{x:q.abAt.x,y:q.abAt.y},'fire',BARRAGE_LANE_T,q.id);W.last={x:q.abAt.x,y:q.abAt.y}}}else if(q.abLane)sqSupTick(q,dt)}
     if(q.abQ&&q.abQ.length){const m=sqMembers(q);q.abQ=m.length?q.abQ.filter(r=>{r.t-=dt;if(r.t>0)return true;const t=m.find(u=>u.id===r.id)||m[0];
         t.ang=Math.atan2(r.y-t.y,r.x-t.x);t.shotT=S.t;
         launchProjectile(Object.assign(gunMuzzle(t,10),{sq:q.id}),{x:r.x,y:r.y},{speed:ROCKET_PROJ_SPEED*1.3,minDur:0.5,dmg:ROCKET_DMG*S.mods.troopDmgMult,splashR:ROCKET_SPLASH_R*1.3,color:ROCKET_COLOR,big:true,vsBig:2,style:'javelin'});
@@ -10633,7 +10663,7 @@ function sqAbTick(dt){
     sqFx(b.x,b.y,SQ_POWER_BLAST_R,0.3,'#ffe6ad');burst(b.x,b.y,'#ffd27a',12,200,0.35);if(sfxReady('sqBomb',0.05))sndAt(b.x,b.y,()=>{noiseCrack(0.14,0.08,600);tone(140,0.25,'sawtooth',0.05,0,50)});return false});
   if(S.sqFx)S.sqFx=S.sqFx.filter(f=>(f.t+=dt)<f.life);
   if(sqAbMode!=null&&!S.sqs.some(q=>q.id===sqAbMode))sqAbCancel()}
-function sqAbDraw(){if(!S||!S.sqm)return;const z=cam.z;ctx.save();
+function sqAbDraw(){if(!S||!S.sqm)return;const z=cam.z;drawLanes();ctx.save();
   (S.sqFx||[]).forEach(f=>{const k=f.t/f.life;ctx.globalAlpha=0.8*(1-k);ctx.strokeStyle=f.col;ctx.lineWidth=(5-4*k)/z+2*(1-k);ctx.beginPath();ctx.arc(f.x,f.y,f.r*(0.25+0.75*k),0,Math.PI*2);ctx.stroke();ctx.globalAlpha=0.12*(1-k);ctx.fillStyle=f.col;ctx.fill()});
   S.sqs.forEach(q=>{if(q.abT>0&&q.abLane){const L=q.abLane;ctx.lineCap='round';ctx.strokeStyle='#5ec8ff';ctx.globalAlpha=0.1+0.04*Math.sin(S.t*14);ctx.lineWidth=SQ_SUP_W*2;ctx.beginPath();ctx.moveTo(L.a.x,L.a.y);ctx.lineTo(L.b.x,L.b.y);ctx.stroke();
       ctx.globalAlpha=0.6;ctx.lineWidth=1.5/z;ctx.setLineDash([7/z,6/z]);ctx.lineDashOffset=-S.t*40;ctx.beginPath();ctx.moveTo(L.a.x,L.a.y);ctx.lineTo(L.b.x,L.b.y);ctx.stroke();ctx.setLineDash([]);ctx.lineDashOffset=0;ctx.lineCap='butt'}
@@ -10642,13 +10672,15 @@ function sqAbDraw(){if(!S||!S.sqm)return;const z=cam.z;ctx.save();
   (S.harps||[]).forEach(h=>{const e=h.e;ctx.globalAlpha=0.9;ctx.strokeStyle=KITS.harpoon.col;ctx.lineWidth=1.6/z;ctx.setLineDash([3/z,3/z]);S.troops.forEach(t=>{if(t.sq===h.sq&&t.hp>0){ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(e.x,e.y);ctx.stroke()}});ctx.setLineDash([])});
   const q=sqAbMode!=null?S.sqs.find(x=>x.id===sqAbMode):null,k=q&&(sqAbSlot===1?sqAbOf2(q):sqAbOf(q)),A=k&&(sqAbSlot===1?SQ_GAB:SQ_AB)[k];
   if(A){const m=sqMembers(q),w={x:mouse.wx,y:mouse.wy},col=SQ_COL[q.kind]||C.accent,ok=!A.range||sqAbStart||sqAbReach(m,w,A.range);ctx.lineWidth=1.5/z;
-    if(A.range&&!sqAbStart){ctx.globalAlpha=0.3;ctx.strokeStyle=col;ctx.setLineDash([8/z,8/z]);m.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,A.range,0,Math.PI*2);ctx.stroke()});ctx.setLineDash([])}
+    if(A.range&&!sqAbStart&&k!=='wedge'){ctx.globalAlpha=0.3;ctx.strokeStyle=col;ctx.setLineDash([8/z,8/z]);m.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,A.range,0,Math.PI*2);ctx.stroke()});ctx.setLineDash([])}
     ctx.globalAlpha=0.85;ctx.strokeStyle=ok?col:C.enemy;
     if(k==='power')m.forEach(t=>{const a=Math.atan2(w.y-t.y,w.x-t.x);ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(t.x+Math.cos(a)*SQ_POWER_RANGE,t.y+Math.sin(a)*SQ_POWER_RANGE);ctx.stroke()});
     else if(k==='bombard'){ctx.beginPath();ctx.arc(w.x,w.y,SQ_BOMB_R+20,0,Math.PI*2);ctx.stroke()}
     else if(k==='mines'){ctx.beginPath();ctx.arc(w.x,w.y,GMINE_R+MINE_TRIP,0,Math.PI*2);ctx.stroke()}
     else if(k==='harpoon'){ctx.beginPath();ctx.arc(w.x,w.y,HARP_PICK*0.5,0,Math.PI*2);ctx.moveTo(w.x-20/z,w.y);ctx.lineTo(w.x+20/z,w.y);ctx.moveTo(w.x,w.y-20/z);ctx.lineTo(w.x,w.y+20/z);ctx.stroke()}
-    else if(k==='salvo'||k==='suppress'){if(sqAbStart){const e=sqLineEnd(sqAbStart,w);ctx.lineWidth=k==='suppress'?SQ_SUP_W*2:ROCKET_SPLASH_R*2.2;ctx.globalAlpha=0.16;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();
+    else if(k==='wedge'){const cx=m.reduce((a,t)=>a+t.x,0)/m.length,cy=m.reduce((a,t)=>a+t.y,0)/m.length,d0=Math.hypot(w.x-cx,w.y-cy)||1,d=Math.min(WEDGE_LEN,d0),ex=cx+(w.x-cx)/d0*d,ey=cy+(w.y-cy)/d0*d;
+      ctx.lineCap='round';ctx.globalAlpha=0.16;ctx.lineWidth=WEDGE_W*2;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(ex,ey);ctx.stroke();ctx.globalAlpha=0.9;ctx.lineWidth=1.5/z;ctx.setLineDash([6/z,6/z]);ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(ex,ey);ctx.stroke();ctx.setLineDash([]);ctx.lineCap='butt'}
+    else if(k==='salvo'||k==='suppress'||k==='barrage'){if(sqAbStart){const e=sqLineEnd(sqAbStart,w);ctx.lineWidth=k==='suppress'?SQ_SUP_W*2:k==='barrage'?SQ_BOMB_R*2:ROCKET_SPLASH_R*2.2;ctx.globalAlpha=0.16;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();
         ctx.lineWidth=1.5/z;ctx.globalAlpha=0.9;ctx.setLineDash([6/z,6/z]);ctx.beginPath();ctx.moveTo(sqAbStart.x,sqAbStart.y);ctx.lineTo(e.x,e.y);ctx.stroke();ctx.setLineDash([])}
       else{ctx.beginPath();ctx.arc(w.x,w.y,14/z,0,Math.PI*2);ctx.moveTo(w.x-20/z,w.y);ctx.lineTo(w.x+20/z,w.y);ctx.moveTo(w.x,w.y-20/z);ctx.lineTo(w.x,w.y+20/z);ctx.stroke()}}}
   ctx.restore()}
