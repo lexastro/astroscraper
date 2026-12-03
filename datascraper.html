@@ -3821,7 +3821,7 @@ function openBreach(v,why){
 // what carries from one stop to the next
 function captureCarry(){
   return {cards:(S.cards||[]).map(c=>({...c})),dat:S.dat,living:S.living,condensed:S.condensed,rerollCount:S.rerollCount,mods:{...S.mods},runUnlock:{...S.runUnlock},
-    fab:JSON.parse(JSON.stringify(S.fab)),stabCharges:S.stabCharges,probeCharges:S.probeCharges,calls:{...S.calls},callUnlock:{...S.callUnlock},capAdd:{...S.capAdd},kits:{...S.kits},stash:(S.stash||[]).slice(),
+    fab:JSON.parse(JSON.stringify(S.fab)),stabCharges:S.stabCharges,probeCharges:S.probeCharges,calls:{...S.calls},callUnlock:{...S.callUnlock},capAdd:{...S.capAdd},kits:{...S.kits},stash:[...(S.stash||[]),...(S.gearCarry||[]).map(c=>c.id)],
     sqs:S.sqm?JSON.parse(JSON.stringify(S.sqs)):null,sqSeq:S.sqSeq||0,sqMax:S.sqMax||0,hp:S.base.hp,maxHp:S.base.maxHp,drones:S.drones.length,squadCap:S.squadCap,troops:S.troops.map(t=>({kind:t.kind||'troop',hp:t.hp,maxHp:t.maxHp,grp:t.grp,fr:!!t.fr,sq:t.sq}))};
 }
 function applyCarry(c){
@@ -10423,14 +10423,41 @@ function sqTick(dt){if(!S.sqm)return;
      while(us.length){const grow=S.sqs.filter(x=>x.kind===k&&x.size<z+SQ_OVER).sort((a,b)=>a.size-b.size)[0];if(!grow)break;grow.size++;put(us.shift(),grow)}
      if(us.length){const q=sqNew(k);while(us.length)put(us.shift(),q)}})}
   // losses, and squads with nobody left
-  S.sqs=S.sqs.filter(q=>{const n=sqMembers(q).length;
+  S.sqs=S.sqs.filter(q=>{const m=sqMembers(q),n=m.length;if(n){q.lx=m.reduce((a,t)=>a+t.x,0)/n;q.ly=m.reduce((a,t)=>a+t.y,0)/n} // (where it last stood: where its gear falls)
     if(n<q.last&&n>0)note(`${sqTitle(q)}: ${n} of ${q.size} left`);
     if(n>q.last||n<q.last)q.last=n;
-    if(n===0){if(q.gear&&KITS[q.gear]){(S.stash||(S.stash=[])).push(q.gear);note(`${KITS[q.gear].name} recovered to the Rig's stash`)}
+    if(n===0){if(q.gear&&KITS[q.gear])gearDrop(q.gear,q.lx!=null?q.lx:S.base.x,q.ly!=null?q.ly:S.base.y,sqTitle(q));
       banner(q.rank?`${sqTitle(q)} are gone. A ${SQ_RANK[q.rank]} squad, lost.`:`${sqTitle(q)} are gone.`,'danger');tone(196,0.5,'sawtooth',0.05,0,90);return false}
     return true});
+  gearTick();
   sqSelWhole();
   sqCohere(dt)}
+// Gear on the ground. A squad that is wiped drops what it wore where it last stood (S.gearDrops). Any of your units that walks
+// onto a piece takes it: if its own squad can wear it and has an empty slot, the squad puts it on there and then (the one time
+// gear is fitted during a stop); otherwise that unit carries it (S.gearCarry) and hands it to the Rig's stash when it next
+// comes close to the Rig. A carrier that dies drops it again. Pieces still being carried when you leave come with you;
+// pieces left on the ground are lost.
+const GEAR_PICK_R=18, GEAR_HAND_R=46;
+function gearDrop(id,x,y,who){(S.gearDrops||(S.gearDrops=[])).push({id,x,y,t:S.t});burst(x,y,KITS[id].col,14,120,0.6);
+  banner(`${who?who+' dropped':'Dropped:'} ${KITS[id].name}. Send a unit to pick it up before you leave.`,'warning')}
+function gearTick(){const D=S.gearDrops||(S.gearDrops=[]),Cy=S.gearCarry||(S.gearCarry=[]),B=S.base;
+  for(let i=Cy.length-1;i>=0;i--){const c=Cy[i],u=S.troops.find(t=>t.id===c.tid&&t.hp>0);
+    if(!u){Cy.splice(i,1);gearDrop(c.id,c.x,c.y,'The carrier');continue}
+    c.x=u.x;c.y=u.y;
+    if(dist(u,B)<B.r+GEAR_HAND_R){Cy.splice(i,1);(S.stash||(S.stash=[])).push(c.id);note(`${KITS[c.id].name} handed in to the Rig's stash`);burst(u.x,u.y,KITS[c.id].col,8,80,0.4);sfx.click()}}
+  for(let i=D.length-1;i>=0;i--){const g=D[i];let u=null,ud=GEAR_PICK_R;
+    S.troops.forEach(t=>{if(t.hp<=0||t.hidden||t.sq==null||Cy.some(c=>c.tid===t.id))return;const d=dist(t,g);if(d<ud){ud=d;u=t}});
+    if(!u)continue;const q=sqOf(u);D.splice(i,1);burst(g.x,g.y,KITS[g.id].col,10,90,0.4);sfx.click();
+    if(q&&gearFits(g.id,q)&&sqSlots(q)&&!q.gear){q.gear=g.id;note(`${sqTitle(q)} put on ${KITS[g.id].name}`)}
+    else{Cy.push({tid:u.id,id:g.id,x:u.x,y:u.y});note(`${KITS[g.id].name} picked up. Bring it back to the Rig.`)}}}
+function drawGearDrops(){const D=S.gearDrops,Cy=S.gearCarry,z=cam.z;
+  const gem=(x,y,r,col)=>{ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r*0.8,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r*0.8,y);ctx.closePath();ctx.fillStyle='#0b0e12';ctx.fill();ctx.lineWidth=1.6/Math.min(1,z)*0.8;ctx.strokeStyle=col;ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x,y-r*0.45);ctx.lineTo(x+r*0.36,y);ctx.lineTo(x,y+r*0.45);ctx.lineTo(x-r*0.36,y);ctx.closePath();ctx.fillStyle=col;ctx.fill()};
+  if(D&&D.length){ctx.save();ctx.textAlign='center';ctx.font=`600 ${Math.max(9,10/z)}px IBM Plex Mono,monospace`;
+    D.forEach(g=>{if(!inView(g.x,g.y,80))return;const K=KITS[g.id],p=0.5+0.5*Math.sin(S.t*4+g.x),r=8/Math.min(1,z);
+      ctx.globalAlpha=0.25+0.3*p;ctx.strokeStyle=K.col;ctx.lineWidth=1.5/z;ctx.beginPath();ctx.arc(g.x,g.y,r+5+p*4,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;
+      gem(g.x,g.y-2,r,K.col);ctx.fillStyle='rgba(11,14,18,.8)';const tw=ctx.measureText(K.name).width;ctx.fillRect(g.x-tw/2-3,g.y+r+2,tw+6,Math.max(11,12/z));ctx.fillStyle=K.col;ctx.fillText(K.name,g.x,g.y+r+2+Math.max(9,10/z))});ctx.restore()}
+  if(Cy&&Cy.length)Cy.forEach(c=>{const u=S.troops.find(t=>t.id===c.tid&&t.hp>0);if(u&&!u.hidden&&inView(u.x,u.y,60))gem(u.x,u.y-unitTop(u)-9,5/Math.min(1,z),KITS[c.id].col)})}
 // a squad is selected whole (every frame, even under tactical pause, when the sim isn't running)
 function sqSelWhole(){if(!S||!S.sqm||!S.sel.troops.size)return;const pick=new Set();S.troops.forEach(t=>{if(t.sq!=null&&S.sel.troops.has(t.id))pick.add(t.sq)});
   if(pick.size)S.troops.forEach(t=>{if(t.hp>0&&pick.has(t.sq))S.sel.troops.add(t.id)})}
@@ -18786,7 +18813,7 @@ function draw(){
     ctx.globalAlpha=p*0.8*fl;ctx.fillStyle=C.zone;ctx.beginPath();ctx.arc(c.x,c.y,c.r,0,Math.PI*2);ctx.fill();
     ctx.globalAlpha=0.35+0.5*p;ctx.strokeStyle=C.zone;ctx.lineWidth=2;ctx.beginPath();ctx.arc(c.x,c.y,c.r+4+(1-p)*22,0,Math.PI*2);ctx.stroke();
     ctx.globalAlpha=1});
-  drawRig();drawStrand();positionPoiBtns();
+  drawRig();drawStrand();drawGearDrops();positionPoiBtns();
   // enemies (only visible)
     drawSmears();drawChoirThreads();
   S.enemies.forEach(e=>{if(e.kind==='nest'){if(!e.mega&&(debugNoFog||e.seen)){drawNest(e);if(NEWART&&TPAINT.depth)isoGhost(e.x,e.y,e.r*1.5,e.r*2.6,C.enemy,()=>drawNest(e),e)}return}
