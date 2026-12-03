@@ -2347,6 +2347,7 @@ const KITS={
   overdrive:{name:'Overdrive Injectors',tier:'Epic',col:'#ff5c6a',plain:true,on:()=>false,solo:'The squad’s ability recharges 40% faster. Price: every use costs each member 10% of its health.'},
   oath:{kind:'brawler',name:'Oath Plate',tier:'Epic',col:'#f2b63c',plain:true,on:()=>false,solo:'These Paladins take 40% of the damage dealt to other squads standing near them, and each enemy their Shockwave throws heals them a little. Price: the damage they take for others goes straight past their shields.'},
   wire:{kind:'rocket',name:'Wire Guidance',tier:'Rare',col:'#ff8a4c',plain:true,on:()=>false,solo:'Each rocket fired at the same target does 20% more than the last, up to double. Price: a new target starts the count again, so it is poor against crowds.'},
+  phase:{kind:'marksman',name:'Phase Rounds',tier:'Legendary',col:'#d9c8ff',plain:true,on:()=>false,solo:'Their shots pass through rock, at any enemy a Spotter has marked or a Radar Mast Relay can see. Price: half the rate of fire, and no pierce: one round, one target.'},
   tally:{kind:'marksman',name:'Tally Sights',tier:'Rare',col:'#dff7ff',plain:true,on:()=>false,solo:'Each kill of a medium or larger enemy from the far fifth of their range adds 5% damage for the rest of the stop, up to 50%. Price: the whole tally is lost if a member dies.'},
   outrigger:{kind:'mech',name:'Outrigger Legs',tier:'Rare',col:'#c79a4a',plain:true,on:()=>false,solo:'A gun Mech that stands still for 2 seconds plants itself: 50% more range and rate of fire. Price: planted, it only shoots 45\u00b0 either side of the way it faces, and moving un-plants it.'},
   // Gear with a button (SQ_GAB): a second ability, or a switch, on the squad's card
@@ -7833,15 +7834,18 @@ const BULLET_SPEED=1000, MARK_BULLET_SPEED=2400;const dbgBullets=true; // (bulle
 const shotBlockAt=(x,y)=>terrainAt(x,y)===2;
 // a clear line for a shot from a to b (the first steps by the muzzle and the last by the target's body don't count)
 function shotLos(a,b,pad){const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,end=d-(pad||0)-22;for(let k=22;k<end;k+=16){if(shotBlockAt(a.x+dx/d*k,a.y+dy/d*k))return false}return true}
+// Phase Rounds: a target behind rock is fair game if a Spotter has marked it or a Radar Mast sees it
+const PHASE_RATE=0.5;
+function phaseOk(t,e){return hasKit(t,'phase')&&(e.markT>0||radarRelays().some(r=>dist(r,e)<relaySight(r)*S.mods.visionMult))}
 function fireBullet(from,tg,o){const sp=o.speed||BULLET_SPEED;let vx=0,vy=0;
   if(tg._fx!=null&&S._dtL>0){vx=(tg.x-tg._fx)/S._dtL;vy=(tg.y-tg._fy)/S._dtL;if(Math.hypot(vx,vy)>400){vx=0;vy=0}} // (a blink or a leap is not a speed to lead)
   let ax=tg.x,ay=tg.y;for(let i=0;i<2;i++){const tt=Math.hypot(ax-from.x,ay-from.y)/sp;ax=tg.x+vx*tt;ay=tg.y+vy*tt}
   const a=Math.atan2(ay-from.y,ax-from.x)+(o.spread?rnd(-o.spread,o.spread):0),rng=o.range||Math.hypot(ax-from.x,ay-from.y)*1.3+60;
-  (S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg})}
+  (S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg,phase:!!o.phase})}
 function updateBullets(dt){const L=S.bullets;if(!L||!L.length)return;
   S.bullets=L.filter(b=>{const st=Math.min(b.life,dt);let x1=b.x+b.vx*st,y1=b.y+b.vy*st,dx=x1-b.x,dy=y1-b.y,len=Math.hypot(dx,dy)||1,stop=false;const ux=dx/len,uy=dy/len,hits=[];
     // rock: the bullet goes no further than the first rock on this step (not by its own muzzle, not at a flyer, not inside the body of what it was aimed at)
-    if(!(b.tg&&b.tg.fly)){const tg=b.tg,tr=tg?(tg.r||0)+26:0;for(let k=0;k<=len;k+=14){const px=b.x+ux*k,py=b.y+uy*k;if(!shotBlockAt(px,py))continue;if(Math.hypot(px-b.ox,py-b.oy)<24||(tg&&Math.hypot(px-tg.x,py-tg.y)<tr))continue;len=k;x1=px;y1=py;stop=true;break}}
+    if(!b.phase&&!(b.tg&&b.tg.fly)){const tg=b.tg,tr=tg?(tg.r||0)+26:0;for(let k=0;k<=len;k+=14){const px=b.x+ux*k,py=b.y+uy*k;if(!shotBlockAt(px,py))continue;if(Math.hypot(px-b.ox,py-b.oy)<24||(tg&&Math.hypot(px-tg.x,py-tg.y)<tr))continue;len=k;x1=px;y1=py;stop=true;break}}
     enemiesNear((b.x+x1)/2,(b.y+y1)/2,len/2+120,e=>{if(e.hp<=0||(b.hit&&b.hit.has(e)))return;if(e.kind==='nest'&&e!==b.tg)return;
       const rx=e.x-b.x,ry=e.y-b.y,al=rx*ux+ry*uy,R=(e.kind==='nest'?e.r*0.6:hitR(e))+2;if(al<-R||al>len+R)return;if(Math.abs(rx*uy-ry*ux)<R)hits.push([al,e])});
     if(hits.length){hits.sort((p,q)=>p[0]-q[0]);for(const [al,e] of hits){damageEnemy(e,b.dmg,b.src);if(b.onHit)b.onHit(e);(b.hit||(b.hit=new Set())).add(e);
@@ -17141,12 +17145,12 @@ function update(dt){
     if(mark&&kit!=='amr'){
       if(t.chargeT>0){t.chargeT-=dt;const c=t.chargeTgt;if(c&&c.hp>0)t.ang=Math.atan2(c.y-t.y,c.x-t.x);
         if(t.chargeT<=0){t.chargeT=0;t.chargeTgt=null;
-          if(c&&c.hp>0&&dist(t,c)<=range+(c.r||0)){const hit=Math.random()<sqAcc(t),ma=t.ang+(Math.random()<0.5?-1:1)*rnd(0.05,0.14),pane=hit&&kit==='rail'&&crossesShield(t,c),cr=crystalShot(t);let first=true;
-            if(dbgBullets)fireBullet(gunMuzzle(t,16),c,{src:t,speed:MARK_BULLET_SPEED,range:range*1.15,spread:hit?0:0.14,dmg:MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1)*cr,pierce:kit==='rail'?99:1+MARK_PIERCE,col:pane?'#8fe3ff':'#bfefff',w:pane?4:2.8,onHit:kit==='spotter'?e=>{if(first){first=false;e.markT=SPOT_T}}:null});
+          if(c&&c.hp>0&&dist(t,c)<=range+(c.r||0)){const hit=Math.random()<sqAcc(t),ma=t.ang+(Math.random()<0.5?-1:1)*rnd(0.05,0.14),pane=hit&&kit==='rail'&&crossesShield(t,c),cr=crystalShot(t),ph=hasKit(t,'phase');let first=true;
+            if(dbgBullets)fireBullet(gunMuzzle(t,16),c,{src:t,speed:MARK_BULLET_SPEED,range:range*1.15,spread:hit?0:0.14,dmg:MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1)*cr,pierce:ph?1:kit==='rail'?99:1+MARK_PIERCE,phase:ph,col:ph?'#d9c8ff':pane?'#8fe3ff':'#bfefff',w:pane?4:2.8,onHit:kit==='spotter'?e=>{if(first){first=false;e.markT=SPOT_T}}:null});
             const end=dbgBullets?null:hit?troopPierce(t,c,range*1.15,MARK_DMG*S.mods.troopDmgMult*(pane?1.5:1)*cr,kit==='rail'?99:MARK_PIERCE):{x:t.x+Math.cos(ma)*range*1.15,y:t.y+Math.sin(ma)*range*1.15};if(end)tracer(gunMuzzle(t,16),end,pane?'#8fe3ff':'#bfefff',pane?5:3);t.shotT=S.t;if(kit==='spotter'&&hit&&!dbgBullets)c.markT=SPOT_T;
             sndAt(t.x,t.y,()=>sfx.rail())}
-          t.cd=MARK_CD/squadFireRateMult();if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0))}}
-      else if(t.cd<=0){let best=null,bd=range;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d<bd&&(e.fly||shotLos(t,e,e.r))){bd=d;best=e}});
+          t.cd=MARK_CD/squadFireRateMult()/(hasKit(t,'phase')?PHASE_RATE:1);if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0))}}
+      else if(t.cd<=0){let best=null,bd=range;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d<bd&&(e.fly||shotLos(t,e,e.r)||phaseOk(t,e))){bd=d;best=e}});
         if((t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)<=range+(t._ot.r||0))best=t._ot; // your order first
         if(best){t.chargeT=MARK_CHARGE;t.chargeTgt=best;t.ang=Math.atan2(best.y-t.y,best.x-t.x);sndAt(t.x,t.y,()=>sfx.railCharge())}}
     }
