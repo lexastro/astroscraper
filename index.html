@@ -244,8 +244,6 @@ body.lowGfx #fogGrain{display:none}
 .vsBand{display:flex;align-items:center;gap:6px;margin:0 0 4px;font-size:11px;line-height:1.2}.vsBand span{flex:1;min-width:0}.vsBand span small{display:block;color:var(--muted);font-size:9.5px}
 .vsBand.hid span{color:var(--muted)}.vsBand.lead span{font-weight:600}
 .bp{flex:none;width:14px;height:14px;border-radius:2px;background-color:var(--bc);display:inline-block;vertical-align:-2px}
-.bp1{background-image:repeating-linear-gradient(135deg,rgba(8,10,14,.75) 0 2px,transparent 2px 5px)}
-.bp2{background-image:radial-gradient(rgba(8,10,14,.8) 1.3px,transparent 1.6px);background-size:5px 5px}
 .vsBand button{flex:none;font:11px var(--mono);padding:1px 6px;border-radius:4px;border:1px solid var(--line);background:#141a21;color:var(--fg);cursor:pointer}.vsBand button:hover{border-color:var(--accent);color:var(--accent)}
 .vsNote{color:var(--muted);font-size:10.5px;line-height:1.3}
 .dmBands{display:flex;gap:12px;flex-wrap:wrap;font:11px var(--mono);margin:4px 0 0}.dmBands span{white-space:nowrap}.dmBands .lead{font-weight:600;color:#fff}.dmBands .hid{color:var(--muted)}
@@ -2249,15 +2247,19 @@ const TIER_ORDER_ALL=['Common','Rare','Epic','Legendary'];
 // (Every vein but the contract vein, outside the tutorial: bandsOn. The tutorial still teaches the older drill.)
 // A vein no longer ripens: its grade is fixed, and it holds until you drain it. It carries an OFFER of three rewards, one for
 // each rung of its ladder (v.offer, rolled the first time it is needed): a piece of gear, an upgrade card, or Dat. Each is a
-// kind of BAND on the drill meter, told apart by grade colour and by pattern (solid, hatch, dots: BAND_PAT order = v.offer
-// order). The bands always show; what a band holds is hidden until a Stabilizer is set on the vein: each one reveals one more
+// kind of BAND on the drill meter, told apart by grade colour (three different grades on every vein: bandLadder). The bands always show; what a band holds is hidden until a Stabilizer is set on the vein: each one reveals one more
 // band, lowest first. Before the drill starts a revealed band can be SEEDED (rerolled); every seed makes each wave of that
 // drill bigger, and each costs more than the last (seedMult). Once the Rig locks on, the offer is fixed.
 // Drilling: the band the needle has spent the most drill time in is what the vein pays (m.yieldSlot; -1 is the bare rock
 // between bands, which pays Dat only), and the share of the whole drill it spent there is the QUALITY of a piece of gear
 // (BAND_FINE, BAND_PRISTINE). There is no card pick afterwards, no groove, no overdrill and no second reward.
-const BAND_W={Common:0.085,Rare:0.07,Epic:0.05,Legendary:0.034,Hive:0.034}, BAND_N=[4,3,3], BAND_GEAR_P=0.55, BAND_FINE=0.6, BAND_PRISTINE=0.85, SEED_WAVE=0.25;
+const BAND_W={Common:0.085,Rare:0.07,Epic:0.05,Legendary:0.034,Hive:0.034}, BAND_N=[3,3,3], BAND_FILL=0.55, BAND_GEAR_P=0.55, BAND_FINE=0.6, BAND_PRISTINE=0.85, SEED_WAVE=0.25;
 const bandsOn=v=>!!v&&!v.contract&&!tutorial&&!tutorialMap;
+// a vein's three bands are always three different grades, so colour alone tells them apart: where its ladder repeats a grade
+// (the Rim's is Raw, Clear, Clear) the top band is the next grade up, and BAND_REACH times as wide as that grade's usual band
+const BAND_REACH=0.5;
+function bandLadder(v){const L=veinLadder(v).slice();for(let i=1;i<L.length;i++)if(TIER_ORDER_ALL.indexOf(L[i])<=TIER_ORDER_ALL.indexOf(L[i-1])&&L[i]!=='Hive'){const n=TIER_ORDER_ALL[TIER_ORDER_ALL.indexOf(L[i-1])+1];if(n)L[i]=n}return L}
+const bandReach=(v,i)=>bandLadder(v)[i]!==veinLadder(v)[i];
 const seedMult=v=>{const n=v.seedN||0;return 1+SEED_WAVE*n*(n+1)/2};
 function bandRoll(tier,skip){
   const gear=Object.keys(KITS).filter(id=>KITS[id].tier===tier&&(!KITS[id].kind||fabUnlocked(KITS[id].kind))&&!skip.has('gear:'+id));
@@ -2267,7 +2269,7 @@ function bandRoll(tier,skip){
   if(cards.length)return {k:'card',id:wShuffle(cards)[0].id};
   return {k:'dat',id:tier}}
 function veinOffer(v){if(v.offer)return v.offer;const skip=new Set();
-  v.offer=veinLadder(v).map(tier=>{const r=bandRoll(tier,skip);skip.add(r.k+':'+r.id);return {tier,...r,shown:false}});return v.offer}
+  v.offer=bandLadder(v).map(tier=>{const r=bandRoll(tier,skip);skip.add(r.k+':'+r.id);return {tier,...r,shown:false}});return v.offer}
 function bandCard(b){return depotCard(b.id)||cardById(b.id)}
 function bandName(b){if(b.k==='gear')return KITS[b.id]?KITS[b.id].name:'Gear';if(b.k==='card'){const u=bandCard(b);return u?String(u.name):'Upgrade'}return TIER_TRADE_DAT[b.tier]+' Dat'}
 function bandKind(b){return b.k==='gear'?'Gear · '+gearFor(KITS[b.id]):b.k==='card'?'Upgrade':'Dat Crystal'}
@@ -2738,8 +2740,10 @@ const STAB_WIDEN=0.2, STRIKE_SHRINK_T=12, STRIKE_SHRINK_MIN=0.2, STRIKE_SWEEP_T=
 const METER_TURB={Common:0.17,Rare:0.22,Epic:0.25,Legendary:0.36,Hive:0.38}, METER_K_BASE=1.0, METER_K_STAB=3.5;
 function buildStrip(v){
   if(bandsOn(v)){const o=veinOffer(v),segs=[],widen=1+STAB_WIDEN*veinStabs(v).length;
-    const place=(w,q)=>{for(let t=0;t<80;t++){const a=rnd(0.02,0.98-w);if(segs.some(z=>a<z.b+0.008&&a+w>z.a-0.008))continue;segs.push({a,b:a+w,...q});return}};
-    for(let i=o.length-1;i>=0;i--)for(let c=0;c<BAND_N[i];c++)place(BAND_W[o[i].tier]*widen,{tier:o[i].tier,slot:i});
+    const place=(w,q)=>{for(let t=0;t<400;t++){const a=rnd(0.02,0.98-w);if(segs.some(z=>a<z.b+0.008&&a+w>z.a-0.008))continue;segs.push({a,b:a+w,...q});return}};
+    // (the bands never fill more than BAND_FILL of the strip, however many Stabilizers widen them; widest placed first so all fit)
+    const want=[];o.forEach((b,i)=>{for(let c=0;c<BAND_N[i];c++)want.push({w:BAND_W[b.tier]*widen*(bandReach(v,i)?BAND_REACH:1),q:{tier:b.tier,slot:i}})});
+    const sum=want.reduce((t,x)=>t+x.w,0),k=Math.min(1,BAND_FILL/sum);want.sort((x,y)=>y.w-x.w).forEach(x=>place(x.w*k,x.q));
     const nRed=Math.floor(rnd(0,1)+0.5);for(let i=0;i<nRed;i++)place(STRIP_RED_W,{red:true});
     segs.sort((x,y)=>x.a-y.a);return {segs,floor:veinLadder(v)[0],bands:true}}
   const ladder=veinLadder(v), idx=v.lockIdx!=null?v.lockIdx:ripeIdx(v);
@@ -2921,7 +2925,7 @@ function mkSurveyCard(v){const el=document.createElement('div');el.className='ve
   el.innerHTML='<div class="vsHead"><span class="vsTag"></span><span class="vsTier"></span></div><div class="vsLadder"></div><div class="vsLine"></div>';
   el.addEventListener('click',e=>{const sb=e.target.closest&&e.target.closest('[data-seed]');if(sb){e.stopPropagation();seedBand(v,+sb.dataset.seed);return}cam.x=v.mine.x;cam.y=v.mine.y;sfx.click()});return el}
 const bandEsc=t=>String(t).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
-function bandRowsHtml(v,seed){const o=veinOffer(v);return o.map((b,i)=>`<div class="vsBand${b.shown?'':' hid'}" title="${b.shown?bandEsc(bandTip(b)):'Set a Stabilizer on this vein to see what this band holds'}"><i class="bp bp${i}" style="--bc:${CARD_TIER_COLOR[b.tier]}"></i><span>${b.shown?bandEsc(bandName(b)):'Unknown'}<small>${tierName(b.tier)}${b.shown?' · '+bandEsc(bandKind(b)):''}</small></span>${seed&&b.shown?`<button type="button" data-seed="${i}" title="Seed this band: roll a different ${tierName(b.tier)} reward. Each seed makes this drill's waves bigger.">⟳</button>`:''}</div>`).join('')}
+function bandRowsHtml(v,seed){const o=veinOffer(v);return o.map((b,i)=>`<div class="vsBand${b.shown?'':' hid'}" title="${b.shown?bandEsc(bandTip(b)):'Set a Stabilizer on this vein to see what this band holds'}"><i class="bp" style="--bc:${CARD_TIER_COLOR[b.tier]}"></i><span>${b.shown?bandEsc(bandName(b)):'Unknown'}<small>${tierName(b.tier)}${b.shown?' · '+bandEsc(bandKind(b)):''}</small></span>${seed&&b.shown?`<button type="button" data-seed="${i}" title="Seed this band: roll a different ${tierName(b.tier)} reward. Each seed makes this drill's waves bigger.">⟳</button>`:''}</div>`).join('')}
 function updateSurveyUI(){
   const row=document.getElementById('veinSurveys'),meter=document.getElementById('drillMeter'),up=!meter.hidden;
   // while the drill meter's up, the vein being drilled steps aside for the steering pad; the others sit above the meter.
@@ -2937,7 +2941,7 @@ function fillSurvey(el,v){
   el.querySelector('.vsTag')._tc='◈ '+v.tag;
   const tEl=el.querySelector('.vsTier');tEl._tc=tierName(tier);tEl._sc=CARD_TIER_COLOR[tier]||'';
   if(bandsOn(v)){const o=veinOffer(v),nS=Math.min(3,veinStabs(v).length),nShown=o.filter(b=>b.shown).length,can=!locked&&!v.meter;
-    tEl._tc=tierName(L[L.length-1]);tEl._sc=CARD_TIER_COLOR[L[L.length-1]]||'';
+    tEl._tc=tierName(o[o.length-1].tier);tEl._sc=CARD_TIER_COLOR[o[o.length-1].tier]||'';
     el.querySelector('.vsLadder')._ih='';
     el.querySelector('.vsLine')._ih=bandRowsHtml(v,can)+`<div class="vsNote">${nShown<3?`Each Stabilizer reveals a band (${nShown}/3 known).`:'All three bands known.'}${v.seedN?` Seeded ${v.seedN}×: waves +${Math.round((seedMult(v)-1)*100)}%.`:can&&nShown?' ⟳ seeds a band before you drill.':''}</div>`;return}
   // ladder: each rung fills as the vein ripens through it; the unstable stretch shows red on the last
@@ -3017,7 +3021,7 @@ function updateMeterUI(){
    document.getElementById('dmProgTxt')._tc=m.phase==='drill'?(tutHold(v)&&v.drillProg>=tutHold(v).cap*v.richness-0.01?`${Math.floor(100*f)}% · on hold`:`${Math.floor(100*f)}% · ${fmtT(left)} left`):''}
   {const tx=hint.textContent;if(hint._ti!==tx){hint._ti=tx;hint.title=tx}} // (the hint is one line now: its full text on hover)
   updateStabBay(v);
-  {const bl=document.getElementById('dmBands');bl._hd=!m.strip.bands;if(m.strip.bands)bl._ih=v.offer.map((b,i)=>`<span class="${b.shown?'':'hid'}${m.phase!=='strike'&&m.yieldSlot===i?' lead':''}" title="${b.shown?bandEsc(bandTip(b)):'Not revealed: no Stabilizer was set for this band'}"><i class="bp bp${i}" style="--bc:${CARD_TIER_COLOR[b.tier]}"></i> ${b.shown?bandEsc(bandName(b)):'Unknown'} · ${tierName(b.tier)}</span>`).join('')}
+  {const bl=document.getElementById('dmBands');bl._hd=!m.strip.bands;if(m.strip.bands)bl._ih=v.offer.map((b,i)=>`<span class="${b.shown?'':'hid'}${m.phase!=='strike'&&m.yieldSlot===i?' lead':''}" title="${b.shown?bandEsc(bandTip(b)):'Not revealed: no Stabilizer was set for this band'}"><i class="bp" style="--bc:${CARD_TIER_COLOR[b.tier]}"></i> ${b.shown?bandEsc(bandName(b)):'Unknown'} · ${tierName(b.tier)}</span>`).join('')}
   const cvm=document.getElementById('dmCanvas'), dpr=devicePixelRatio||1, Wc=Math.max(1,Math.round(cvm.clientWidth*dpr)), Hc=Math.round(30*dpr);
   if(cvm.width!==Wc||cvm.height!==Hc){cvm.width=Wc;cvm.height=Hc}
   const g=cvm.getContext('2d'), vw=meterView(m), X=p=>(p-(vw.c-vw.h))/(2*vw.h)*Wc, barY=Hc*0.3, barH=Hc*0.5;
@@ -3026,17 +3030,13 @@ function updateMeterUI(){
   g.fillStyle=C.enemy;g.globalAlpha=0.55;g.fillRect(0,barY,Wc,barH);g.globalAlpha=1;
   // the floor tier fills the strip; bands, sliver and red patches on top
   g.fillStyle='#14181d';g.fillRect(X(0),barY,X(1)-X(0),barH);
-  g.fillStyle=CARD_TIER_COLOR[m.strip.floor];g.globalAlpha=0.3;g.fillRect(X(0),barY,X(1)-X(0),barH);g.globalAlpha=1;
+  if(!m.strip.bands){g.fillStyle=CARD_TIER_COLOR[m.strip.floor];g.globalAlpha=0.3;g.fillRect(X(0),barY,X(1)-X(0),barH);g.globalAlpha=1} // (bands: the rock between them is bare, so a Raw band reads as a band)
   m.strip.segs.forEach(q=>{
     const x0=X(q.a),x1=X(q.b);if(x1<0||x0>Wc)return;
     if(q.red){g.fillStyle=C.enemy;g.globalAlpha=0.85}
     else{g.fillStyle=CARD_TIER_COLOR[q.tier];g.globalAlpha=q.jackpot?0.7+0.3*Math.sin(performance.now()/90):0.75}
     g.fillRect(x0,barY,Math.max(1,x1-x0),barH);g.globalAlpha=1;
-    if(q.slot===1){g.save();g.beginPath();g.rect(x0,barY,Math.max(1,x1-x0),barH);g.clip();g.strokeStyle='rgba(8,10,14,0.7)';g.lineWidth=1.6*dpr;
-      for(let sx=x0-barH;sx<x1;sx+=5*dpr){g.beginPath();g.moveTo(sx,barY+barH);g.lineTo(sx+barH,barY);g.stroke()}g.restore()}
-    else if(q.slot===2){g.save();g.beginPath();g.rect(x0,barY,Math.max(1,x1-x0),barH);g.clip();g.fillStyle='rgba(8,10,14,0.75)';
-      const st=4.5*dpr;for(let sx=x0+st/2;sx<x1;sx+=st)for(let sy=barY+st/2,r=0;sy<barY+barH;sy+=st,r++){g.beginPath();g.arc(sx+(r%2?st/2:0),sy,1.2*dpr,0,6.3);g.fill()}g.restore()}
-    else if(q.tier==='Hive'&&q.slot==null){g.save();g.beginPath();g.rect(x0,barY,Math.max(1,x1-x0),barH);g.clip();g.strokeStyle='rgba(10,0,4,0.6)';g.lineWidth=2*dpr;
+    if(q.tier==='Hive'&&q.slot==null){g.save();g.beginPath();g.rect(x0,barY,Math.max(1,x1-x0),barH);g.clip();g.strokeStyle='rgba(10,0,4,0.6)';g.lineWidth=2*dpr;
       const off=(performance.now()/60)%(7*dpr);for(let sx=x0-barH-7*dpr+off;sx<x1;sx+=7*dpr){g.beginPath();g.moveTo(sx,barY+barH);g.lineTo(sx+barH,barY);g.stroke()}g.restore()}
   });
   if(m.over==='run'){g.fillStyle=C.enemy;g.globalAlpha=0.8;const a=X(m.anchor-m.safe*ZOOM_HALF),b=X(m.anchor+m.safe*ZOOM_HALF);g.fillRect(0,barY,Math.max(0,a),barH);g.fillRect(b,barY,Wc-b,barH);g.globalAlpha=1}
