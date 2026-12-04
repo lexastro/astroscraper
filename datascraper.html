@@ -3038,12 +3038,12 @@ function buildBoard(v,strip){const zs=[],n=veinStabs(v).length,widen=1+BOARD_WID
     const nRed=1+Math.floor(rnd(0,1)+0.3+2.7*u);for(let i=0;i<nRed;i++)place(BOARD_RED_R*(1+0.5*u),{red:true},0.2)}
   return {zs}}
 function boardAt(B,x,y,floor){for(const z of B.zs)if(Math.hypot(x-z.x,y-z.y)<=z.r)return z;return {tier:floor}}
-function beginBoard(v){const strip=buildStrip(v);strip.segs=[];const B=buildBoard(v,strip),floor=strip.floor;
+function beginBoard(v){if(BOARD_DRAIN){beginDrain(v);return}const strip=buildStrip(v);strip.segs=[];const B=buildBoard(v,strip),floor=strip.floor;
   v.meter={phase:'drill',board:B,strip,anchor:0.5,x:0,t:0,anchorTier:floor,yieldTier:floor,share:{[floor]:1},hereTier:floor,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(strip.bands)Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});
   v.startT=S.t;msg(veinStabs(v).length>=3?'Drilling. Drag the target inside the triangle: the puck follows it, and the vein pays the zone the puck sits in.':'Drilling with fewer than three Stabilizers: the puck drifts on its own. Pin all three to steer it.');sfx.resume();updateMeterUI()}
 // one step of the puck: returns what it is sitting on, like stripAt does for the needle
-function boardStep(v,m,sv,K,sig,dt){const B=m.board,sh=sv.sh,R=v.r,tri=sh.cs.length>=3;
+function boardStep(v,m,sv,K,sig,dt){if(m.board.drain)return drainStep(v,m,sv,K,sig,dt);const B=m.board,sh=sv.sh,R=v.r,tri=sh.cs.length>=3;
   if(!B.h)B.h=tri?{x:sh.cx,y:sh.cy}:{x:0,y:0};
   const tg=m.w||{x:0,y:0};if(!B.a)B.a={x:tg.x,y:tg.y};
   const kl=Math.min(1,dt/BOARD_LAG);B.a.x+=(tg.x-B.a.x)*kl;B.a.y+=(tg.y-B.a.y)*kl;
@@ -3069,10 +3069,10 @@ function openBoardSeam(v){const m=v.meter,B=m.board,sh=steerShape(v),R=v.r;if(sh
     tone(1320,0.12,'sine',0.06);tone(1760,0.2,'sine',0.05,0.1);seamHulks(v);return}
   m.seamDone=true}
 // a jolt (a Quaker's slam, a strained Stabilizer lost): the puck is thrown, away from (ax,ay) if given
-function boardKick(v,f,ax,ay){const B=v.meter.board;if(!B||!B.h)return;let dx=B.h.x-(ax==null?B.a?B.a.x:0:ax),dy=B.h.y-(ay==null?B.a?B.a.y:0:ay),d=Math.hypot(dx,dy);
+function boardKick(v,f,ax,ay){const B=v.meter.board;if(!B||!B.h)return;if(B.drain&&!B.a)B.a={x:B.h.x,y:B.h.y};let dx=B.h.x-(ax==null?B.a?B.a.x:0:ax),dy=B.h.y-(ay==null?B.a?B.a.y:0:ay),d=Math.hypot(dx,dy);
   if(d<1){const a=rnd(0,Math.PI*2);dx=Math.cos(a);dy=Math.sin(a);d=1}B.h.x+=dx/d*f*BOARD_KICK*v.r;B.h.y+=dy/d*f*BOARD_KICK*v.r}
 // the bar above the board: how the drill's time has been shared out, widest slice first (the widest is what the vein pays)
-function boardBar(v,g,Wc,Hc,dpr){const m=v.meter,barY=Hc*0.3,barH=Hc*0.5,parts=[];
+function boardBar(v,g,Wc,Hc,dpr){if(v.meter.board.drain){drainBar(v,g,Wc,Hc,dpr);return}const m=v.meter,barY=Hc*0.3,barH=Hc*0.5,parts=[];
   if(m.strip.bands){const T=m.totT||0;for(const k in m.tot){const b=+k>=0?v.offer[+k]:null;parts.push({f:T>0?m.tot[k]/T:0,col:b?CARD_TIER_COLOR[b.tier]:'#39424d',lead:+k===m.yieldSlot})}}
   else for(const t in m.share)parts.push({f:m.share[t],col:CARD_TIER_COLOR[t]||'#39424d',lead:t===m.yieldTier});
   g.fillStyle='#14181d';g.fillRect(0,barY,Wc,barH);parts.sort((a,b)=>b.f-a.f);const sum=parts.reduce((a,q)=>a+q.f,0)||1;let x=0;
@@ -3096,6 +3096,111 @@ function drawBoardPuck(v,g,P,dpr){const m=v.meter,B=m.board;if(!B.h)return;const
   if(m.w){const [wx,wy]=P(m.w.x,m.w.y);g.strokeStyle=C.accent;g.globalAlpha=0.5;g.lineWidth=dpr;g.beginPath();g.moveTo(wx,wy);g.lineTo(hx,hy);g.stroke();
     g.globalAlpha=0.95;g.lineWidth=1.6*dpr;g.beginPath();g.arc(wx,wy,6*dpr,0,Math.PI*2);g.stroke();g.globalAlpha=1}
   g.fillStyle=m.inRed?C.enemy:'#fff';g.strokeStyle='#0b0e12';g.lineWidth=1.5*dpr;g.beginPath();g.arc(hx,hy,4.5*dpr,0,Math.PI*2);g.fill();g.stroke()}
+// ---------- drain mining (debug test, second mode of the Board mining switch) ----------
+// The board moves out of the panel and onto the vein. The vein holds DRAIN_N reward SPOTS, each its own piece (gear, Rig
+// gear or Dat), all the same pale colour to begin with. The Stabilizers are the lasers: their beams meet at the PUCK, which
+// you drag over the ground (grab its ring, or click a spot). Holding the puck on a spot READS it (first its grade colour,
+// then what kind of thing it is, then its name) and DRAINS it: the spot shrinks, and the more of it you drain the better the
+// piece (a third: Standard; two thirds: Fine; all of it: Pristine, and it is yours on the spot). Meanwhile red closes in
+// from the rim of the vein and swallows the spots it reaches; a swallowed or abandoned spot pays what was drained of it.
+// The laser's HEAT is yours to set (the panel's buttons, or H): cold, the puck is quick, it barely drains and the red
+// creeps; hot, the puck is heavy, it drains fast and the red races. The drill starts cold, so there is time to scout.
+// Outside the Stabilizers' triangle the beams are weak (DRAIN_OUT); each lost Stabilizer is a lost beam.
+let BOARD_DRAIN=false;try{BOARD_DRAIN=localStorage.getItem('dbgBoard')==='2';if(BOARD_DRAIN)BOARD_ON=true}catch(e){}
+const DRAIN_N=6, DRAIN_R=0.13, DRAIN_T=9, DRAIN_READ_T=3.5, DRAIN_OUT=0.45, DRAIN_RING=[1.14,0.3];
+const DRAIN_HEAT=['Cold','Warm','Hot'], DRAIN_SPEED=[1.1,0.5,0.22], DRAIN_RATE=[0.15,1,2], DRAIN_CLOCK=[0.4,1,1.6], DRAIN_COL=['#9fd8ff','#ffb36b','#ff6a4a'];
+let drainDrag=false;
+const drainB=()=>{const v=S&&S.activeVein,m=v&&v.meter,B=m&&m.board;return B&&B.drain&&m.phase==='drill'?B:null};
+function beginDrain(v){const strip=buildStrip(v);strip.segs=[];const floor=strip.floor,zs=[],skip=new Set(),L=bandLadder(v),sh=steerShape(v),tri=sh.cs.length>=3;
+  for(let i=0;i<DRAIN_N;i++){const tier=L[Math.min(L.length-1,Math.floor(i*L.length/DRAIN_N))],r=bandRoll(tier,skip);skip.add(r.k+':'+r.id);
+    for(let t=0;t<400;t++){const a=rnd(0,Math.PI*2),d=rnd(0.32,0.86),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<DRAIN_R*2+0.1))continue;
+      zs.push({x,y,r0:DRAIN_R,r:DRAIN_R,tier,k:r.k,id:r.id,read:0,d:0,seed:Math.floor(Math.random()*9999)});break}}
+  const h0=tri?{x:sh.cx,y:sh.cy}:{x:0,y:0};
+  v.meter={phase:'drill',board:{drain:true,zs,h:{...h0},a:{...h0},t:{...h0},ring:v.r*DRAIN_RING[0],pow:0},heat:0,strip,anchor:0.5,x:0,t:0,anchorTier:floor,yieldTier:floor,share:{[floor]:1},hereTier:floor,seamAt:2,
+    yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true};
+  v.startT=S.t;msg('Drilling, laser cold. Drag the ring over the vein to scout: hold the puck on a spot to read it. Turn up the heat (H) to drain what you want before the red closes in.');sfx.resume();updateMeterUI()}
+function setDrainHeat(h){const v=S&&S.activeVein,m=v&&v.meter;if(!drainB())return;m.heat=Math.max(0,Math.min(2,h));tone([440,660,880][m.heat],0.1,'sine',0.06);note('Laser: '+DRAIN_HEAT[m.heat])}
+const drainQl=z=>z.d>=1?2:z.d>=0.66?1:z.d>=0.33?0:-1;
+function drainLabel(z){return z.read>=1?bandName(z):z.read>=0.66?tierName(z.tier)+' · '+(z.k==='rig'?'Rig gear':z.k==='gear'?'Gear':z.k==='card'?'Upgrade':'Dat'):z.read>=0.33?tierName(z.tier):'Reading…'}
+// a spot leaves the board: drained to nothing, swallowed by the red, or the drill ended. It pays what was drained of it.
+function drainTake(v,z,why){if(z.gone)return;z.gone=true;z.why=why;const ql=drainQl(z),x=v.x+z.x*v.r,y=v.y+z.y*v.r;
+  if(ql<0){if(why==='red'&&z.read>0)floatText(x,y-14,'lost to the red',C.enemy);return}
+  let txt;if(z.k==='dat'){const a=Math.max(1,Math.round((TIER_TRADE_DAT[z.tier]||60)*z.d));S.dat+=a;txt=a+' Dat'}
+  else if(z.k==='rig'){rigGain(z.id,true);txt=RIG_GEAR[z.id].name}
+  else if(z.k==='gear'){gearGain(z.id,ql,true);txt=gearName(z.id,ql)}
+  else{const u=bandCard(z);if(!u)return;u.apply();noteCard({id:u.id,tier:z.tier,name:u.name});seeCard({id:u.id,tier:z.tier});txt=String(u.name)}
+  z.read=1;z.got=txt;z.ql=ql;floatText(x,y-14,'+'+txt,CARD_TIER_COLOR[z.tier]);burst(x,y,CARD_TIER_COLOR[z.tier],why==='done'?26:12,160,0.7);
+  if(why==='done')sfx.win();else tone(520,0.12,'sine',0.06);
+  msg(why==='done'?`Drained: ${txt}.`:why==='red'?`The red took a spot: ${txt} saved from it.`:`Left in the vein, part drained: ${txt}.`);updateBuildBar()}
+function drainPay(v,m){const B=m.board;B.zs.forEach(z=>drainTake(v,z,'end'));const got=B.zs.filter(z=>z.got).map(z=>z.got);
+  banner(got.length?`Vein drained. ${got.length} taken: ${got.join(', ')}.`:'Vein drained. Nothing was drained far enough to keep.','success');sfx.win();updateBuildBar()}
+function drainStep(v,m,sv,K,sig,dt){const B=m.board,R=v.r,sh=sv.sh,tri=sh.cs.length>=3,heat=m.heat||0;
+  {const dx=B.t.x-B.a.x,dy=B.t.y-B.a.y,dd=Math.hypot(dx,dy),st=DRAIN_SPEED[heat]*R*dt;if(dd<=st){B.a.x=B.t.x;B.a.y=B.t.y}else{B.a.x+=dx/dd*st;B.a.y+=dy/dd*st}}
+  const se=sig*BOARD_TURB*R/(1+STAB_CALM*stabHold(v)),sw=se*Math.sqrt(K/2),kd=dt/NEEDLE_SWAY_T,kn=sw*Math.sqrt(2*kd);
+  B.wx=(B.wx||0)*(1-kd)+kn*gauss();B.wy=(B.wy||0)*(1-kd)+kn*gauss();
+  B.h.x+=(-K*(B.h.x-B.a.x)+B.wx)*dt;B.h.y+=(-K*(B.h.y-B.a.y)+B.wy)*dt;
+  {const d=Math.hypot(B.h.x,B.h.y),mx=1.08*R;if(d>mx){B.h.x*=mx/d;B.h.y*=mx/d}}
+  if(tri)m.w={x:B.t.x,y:B.t.y}; // (the Stabilizer you lean toward is still the one that takes the strain)
+  const inTri=tri&&(()=>{const c=clampToShape(sh.cs,B.h.x,B.h.y);return Math.hypot(c.x-B.h.x,c.y-B.h.y)<0.5})();
+  B.inTri=inTri;B.pow=stabHold(v)/3*(inTri?1:DRAIN_OUT);
+  B.ring=R*(DRAIN_RING[0]+(DRAIN_RING[1]-DRAIN_RING[0])*Math.min(1,v.drillProg/v.richness));
+  const hx=B.h.x/R,hy=B.h.y/R;B.on=null;
+  B.zs.forEach(z=>{if(z.gone)return;if(Math.hypot(z.x,z.y)*R>B.ring){drainTake(v,z,'red');return}
+    if(Math.hypot(hx-z.x,hy-z.y)<=Math.max(z.r,0.06)+0.025)B.on=z});
+  if(B.on&&B.pow>0){const z=B.on,r0=z.read;z.read=Math.min(1,z.read+dt/DRAIN_READ_T*Math.max(0.5,B.pow));
+    if((r0<0.33&&z.read>=0.33)||(r0<0.66&&z.read>=0.66)||(r0<1&&z.read>=1))tone(z.read>=1?1320:z.read>=0.66?1100:880,0.08,'sine',0.05);
+    z.d=Math.min(1,z.d+dt*DRAIN_RATE[heat]*B.pow/DRAIN_T);z.r=z.r0*(1-0.7*z.d);if(z.d>=1)drainTake(v,z,'done')}
+  if(!B.fin&&!B.zs.some(z=>!z.gone)){B.fin=true;v.drillProg=Math.max(v.drillProg,v.richness)}
+  return Math.hypot(B.h.x,B.h.y)>B.ring?{red:true}:{tier:m.strip.floor}}
+// the panel: the laser's heat, and a chip for every spot
+function drainRowHtml(v){const m=v.meter,B=m.board,bs='padding:1px 8px;border-radius:4px;font:inherit;cursor:pointer;border:1px solid ';
+  return '<span>Laser</span>'+DRAIN_HEAT.map((n,i)=>`<button type="button" data-heat="${i}" style="${bs}${DRAIN_COL[i]};background:${(m.heat||0)===i?DRAIN_COL[i]:'#12171d'};color:${(m.heat||0)===i?'#0b0e12':DRAIN_COL[i]}">${n}</button>`).join('')
+    +B.zs.map(z=>{const col=z.read>=0.33?CARD_TIER_COLOR[z.tier]:'#8a96a3';return `<span class="${z.gone&&!z.got?'hid':''}${B.on===z?' lead':''}" title="${z.got?'Taken: '+bandEsc(z.got):z.gone?'Lost':Math.round(z.d*100)+'% drained'}"><i class="bp" style="--bc:${col}"></i> ${z.got?bandEsc(z.got):z.gone?'Lost':z.read>0?bandEsc(drainLabel(z))+' '+Math.round(z.d*100)+'%':'?'}</span>`}).join('')}
+function drainBar(v,g,Wc,Hc,dpr){const m=v.meter,B=m.board,barY=Hc*0.3,barH=Hc*0.5,n=B.zs.length,gap=3*dpr,w=(Wc-gap*(n-1))/n;
+  B.zs.forEach((z,i)=>{const x=i*(w+gap),col=z.read>=0.33?CARD_TIER_COLOR[z.tier]:'#8a96a3';g.fillStyle='#14181d';g.fillRect(x,barY,w,barH);g.strokeStyle='#2c3742';g.lineWidth=dpr;g.strokeRect(x+dpr/2,barY+dpr/2,w-dpr,barH-dpr);
+    g.fillStyle=z.gone&&!z.got?'#3a1418':col;g.globalAlpha=z.gone&&!z.got?1:0.85;g.fillRect(x,barY,w*(z.gone&&!z.got?1:z.d),barH);g.globalAlpha=1;
+    [0.33,0.66].forEach(f=>{g.fillStyle='#0b0e12';g.fillRect(x+w*f,barY,dpr,barH)});
+    if(B.on===z){g.strokeStyle='#fff';g.lineWidth=1.5*dpr;g.strokeRect(x+dpr,barY+dpr,w-2*dpr,barH-2*dpr)}});
+  if(m.redT>0){g.fillStyle=C.enemy;g.globalAlpha=0.85;g.fillRect(0,barY-4*dpr,Wc*Math.min(1,m.redT/RED_GRACE),3*dpr);g.globalAlpha=1}}
+// on the ground, under the units: the closing red, the spots as glowing cracks, the holes left behind, the ring and the puck
+function drawDrainGround(){const B=drainB();if(!B)return;const v=S.activeVein,m=v.meter,R=v.r,z=cam.z||1,now=performance.now(),heat=m.heat||0;
+  ctx.save();
+  ctx.beginPath();ctx.arc(v.x,v.y,R*1.22,0,Math.PI*2);ctx.arc(v.x,v.y,B.ring,0,Math.PI*2,true);ctx.fillStyle=C.enemy;ctx.globalAlpha=0.17+0.05*Math.sin(now/300);ctx.fill('evenodd');
+  ctx.globalAlpha=0.85;ctx.strokeStyle=C.enemy;ctx.lineWidth=2.2/z;ctx.beginPath();ctx.arc(v.x,v.y,B.ring,0,Math.PI*2);ctx.stroke();
+  const sh=steerShape(v);if(sh.cs.length>=3){ctx.globalAlpha=0.3;ctx.strokeStyle=C.accent;ctx.lineWidth=1.2/z;ctx.setLineDash([6/z,6/z]);ctx.beginPath();sh.cs.forEach((c,i)=>i?ctx.lineTo(v.x+c.x,v.y+c.y):ctx.moveTo(v.x+c.x,v.y+c.y));ctx.closePath();ctx.stroke();ctx.setLineDash([])}
+  ctx.font=`700 ${11/z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='middle';
+  B.zs.forEach(s=>{const x=v.x+s.x*R,y=v.y+s.y*R,rr=i=>{const t=Math.sin(s.seed*12.9898+i*78.233)*43758.5453;return t-Math.floor(t)};
+    if(s.gone){ctx.globalAlpha=0.75;ctx.fillStyle='#07090c';ctx.beginPath();ctx.arc(x,y,s.r0*R*0.55,0,Math.PI*2);ctx.fill();ctx.globalAlpha=0.5;ctx.strokeStyle=s.got?CARD_TIER_COLOR[s.tier]:C.enemy;ctx.lineWidth=1.2/z;ctx.stroke();
+      ctx.globalAlpha=0.35;for(let i=0;i<5;i++){const a=rr(i)*Math.PI*2,l=s.r0*R*(0.7+0.6*rr(i+9));ctx.beginPath();ctx.moveTo(x+Math.cos(a)*s.r0*R*0.5,y+Math.sin(a)*s.r0*R*0.5);ctx.lineTo(x+Math.cos(a+0.3*(rr(i+20)-0.5))*l,y+Math.sin(a+0.3*(rr(i+20)-0.5))*l);ctx.stroke()}
+      ctx.globalAlpha=1;return}
+    const col=s.read>=0.33?CARD_TIER_COLOR[s.tier]:'#dfe8f2',r=s.r*R,pl=0.8+0.2*Math.sin(now/260+s.seed);
+    ctx.globalCompositeOperation='lighter';
+    const gr=ctx.createRadialGradient(x,y,0,x,y,r*1.7);gr.addColorStop(0,col);gr.addColorStop(0.45,col);gr.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=0.5*pl;ctx.fillStyle=gr;ctx.beginPath();ctx.arc(x,y,r*1.7,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle=col;ctx.lineJoin='miter';
+    for(let i=0;i<8;i++){let a=rr(i)*Math.PI*2,px=x,py=y;const L=r*(1.1+1.1*rr(i+30))/3;ctx.globalAlpha=(0.55+0.4*rr(i+60))*pl;ctx.lineWidth=(1+1.6*rr(i+40))/z;ctx.beginPath();ctx.moveTo(px,py);
+      for(let k=0;k<3;k++){a+=(rr(i*7+k+70)-0.5)*1.5;px+=Math.cos(a)*L;py+=Math.sin(a)*L;ctx.lineTo(px,py)}ctx.stroke()}
+    ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+    if(s.read>0&&s.read<1){ctx.strokeStyle='#fff';ctx.lineWidth=1.6/z;ctx.beginPath();ctx.arc(x,y,s.r0*R+5/z,-Math.PI/2,-Math.PI/2+Math.PI*2*s.read);ctx.stroke()}
+    if(s.read>0){const tx=drainLabel(s)+(s.d>0.02?' '+Math.round(s.d*100)+'%':''),w=ctx.measureText(tx).width+8/z,ly=y-s.r0*R-14/z;ctx.globalAlpha=0.8;ctx.fillStyle='#0b0f14';ctx.fillRect(x-w/2,ly-8/z,w,16/z);ctx.globalAlpha=1;ctx.fillStyle=col;ctx.fillText(tx,x,ly)}});
+  const tx=v.x+B.t.x,ty=v.y+B.t.y,hx=v.x+B.h.x,hy=v.y+B.h.y,tr=Math.max(11,13/z);
+  ctx.globalAlpha=0.5;ctx.strokeStyle=C.accent;ctx.lineWidth=1/z;ctx.beginPath();ctx.moveTo(tx,ty);ctx.lineTo(hx,hy);ctx.stroke();
+  ctx.globalAlpha=0.95;ctx.lineWidth=1.8/z;ctx.beginPath();ctx.arc(tx,ty,tr,0,Math.PI*2);ctx.stroke();
+  [0,1,2,3].forEach(i=>{const a=i*Math.PI/2;ctx.beginPath();ctx.moveTo(tx+Math.cos(a)*tr*0.6,ty+Math.sin(a)*tr*0.6);ctx.lineTo(tx+Math.cos(a)*tr*1.35,ty+Math.sin(a)*tr*1.35);ctx.stroke()});
+  ctx.globalCompositeOperation='lighter';const pr=[7,10,14][heat]*(B.pow>0?1:0.6),pg=ctx.createRadialGradient(hx,hy,0,hx,hy,pr*2.2);pg.addColorStop(0,'#fff');pg.addColorStop(0.3,DRAIN_COL[heat]);pg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.globalAlpha=m.inRed?0.5+0.5*Math.sin(now/60):1;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(hx,hy,pr*2.2,0,Math.PI*2);ctx.fill();
+  ctx.restore()}
+// over the units: the Stabilizers' beams, meeting at the puck
+function drawDrainBeams(v){const B=drainB();if(!B||!(B.pow>0))return;const m=v.meter,heat=m.heat||0,z=cam.z||1,hx=v.x+B.h.x,hy=v.y+B.h.y,fl=0.75+0.25*Math.sin(performance.now()/45);
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';
+  veinStabs(v).forEach(st=>{const k=st.hp/st.maxHp*(B.inTri?1:0.55),sx=st.x,sy=st.y-STAB_TOWER_TOP;
+    ctx.strokeStyle=DRAIN_COL[heat];ctx.globalAlpha=0.3*k*fl;ctx.lineWidth=[4,7,11][heat];ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(hx,hy);ctx.stroke();
+    ctx.strokeStyle='#fff';ctx.globalAlpha=(B.on?0.9:0.6)*k*fl;ctx.lineWidth=[1,1.6,2.4][heat];ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(hx,hy);ctx.stroke()});
+  ctx.restore()}
+// the mouse: press on the ring (or on a live spot) to take hold of the target, then drag it
+function drainAim(w){const B=drainB();if(!B)return;const v=S.activeVein,R=v.r;let x=w.x-v.x,y=w.y-v.y;const d=Math.hypot(x,y),mx=1.05*R;if(d>mx){x*=mx/d;y*=mx/d}B.t={x,y}}
+function drainGrab(e,w){const B=drainB();if(!B||e.button!==0||buildMode)return false;const v=S.activeVein,R=v.r;
+  const onRing=Math.hypot(w.x-v.x-B.t.x,w.y-v.y-B.t.y)<=Math.max(22,26/(cam.z||1)),onSpot=B.zs.some(z=>!z.gone&&Math.hypot(w.x-v.x-z.x*R,w.y-v.y-z.y*R)<=z.r0*R);
+  if(!onRing&&!onSpot)return false;drainDrag=true;if(onSpot&&!onRing)drainAim(w);return true}
 // ---------- drill meter ----------
 // Locking onto a vein starts the STRIKE straight away. The meter is a STRIP rolled fresh for each
 // strike: most of it is the vein's lowest tier, with bands of each higher tier it has ripened to
@@ -3388,10 +3493,11 @@ function updateMeterUI(){
     if(m.strip.bands&&m.phase==='drill'){const b=m.yieldSlot>=0?v.offer[m.yieldSlot]:null,sh=m.totT>0?(m.tot[m.yieldSlot]||0)/m.totT:1,ql=sh>=BAND_PRISTINE?2:sh>=BAND_FINE?1:0;
       yieldEl._tc=b?`${b.shown?bandName(b):tierName(b.tier)+' band'} · ${Math.round(sh*100)}%${b.k==='gear'?' · '+GEAR_QL[ql]:''}`:'Bare rock · Dat only';yieldEl.title='What the vein will pay, and the share of the drill the needle has spent in its band';
       if(m.drift&&!m.inRed&&!m.redT)title._tc='⚠ Needle off the band you are pulling';}
+    if(m.board&&m.board.drain){const zs=m.board.zs;yieldEl._tc=zs.filter(z=>z.got).length+' taken · '+zs.filter(z=>!z.gone).length+' left · laser '+DRAIN_HEAT[m.heat||0].toLowerCase();yieldEl._sc=DRAIN_COL[m.heat||0];if(!m.inRed&&!m.redT&&!v.stalled&&!v.paused)title._tc=m.board.on?'Draining: '+drainLabel(m.board.on):'Drilling'}
     const hold=nStab?Math.round(100*stabHold(v)/nStab):0;
     if(m.over==='offer')hint._tc='Overdrill: survive the closing red and a wave for a second reward. A rupture loses it all.';
     else if(m.over==='run')hint._tc=m.board?'Keep the puck inside the closing red ring.':'Keep the needle between the closing red walls.';
-    else hint._tc=m.board&&nStab>=3?`Drag the target: the puck follows. You are paid for the zone it sits in. (${hold}%)`:nStab>=3?`Drag the weight to steer. The Stabilizer you lean on draws the enemy. (${hold}%)`
+    else hint._tc=m.board&&m.board.drain?(nStab?'Drag the ring on the vein. Hold the puck on a spot to read and drain it. Cold: quick puck, slow red. Hot: fast drain, fast red (H).':'No Stabilizers, no lasers: pin them on the hotspots (E).'):m.board&&nStab>=3?`Drag the target: the puck follows. You are paid for the zone it sits in. (${hold}%)`:nStab>=3?`Drag the weight to steer. The Stabilizer you lean on draws the enemy. (${hold}%)`
       :nStab?`${nStab} Stabilizer${nStab===1?'':'s'} holding at ${hold}% — pin all 3 to steer the ${m.board?'puck':'needle'}.`:m.board?'No Stabilizers — the puck is drifting freely.':'No Stabilizers — the needle is drifting freely.';
   }
   // extraction progress, and how long the drill has left at its current rate
@@ -3400,7 +3506,7 @@ function updateMeterUI(){
    document.getElementById('dmProgTxt')._tc=m.phase==='drill'?(tutHold(v)&&v.drillProg>=tutHold(v).cap*v.richness-0.01?`${Math.floor(100*f)}% · on hold`:`${Math.floor(100*f)}% · ${fmtT(left)} left`):''}
   {const tx=hint.textContent;if(hint._ti!==tx){hint._ti=tx;hint.title=tx}} // (the hint is one line now: its full text on hover)
   updateStabBay(v);
-  {const bl=document.getElementById('dmBands');bl._hd=!m.strip.bands;if(m.strip.bands)bl._ih=v.offer.map((b,i)=>`<span class="${b.shown?'':'hid'}${m.phase!=='strike'&&m.yieldSlot===i?' lead':''}" title="${tierName(b.tier)} band. ${b.shown?bandEsc(bandTip(b)):'Not revealed: no Stabilizer was set for this band'}"><i class="bp" style="--bc:${CARD_TIER_COLOR[b.tier]}"></i> ${b.shown?bandEsc(bandName(b)):'Unknown'}</span>`).join('')}
+  {const bl=document.getElementById('dmBands');bl._hd=!m.strip.bands;if(m.strip.bands)bl._ih=m.board&&m.board.drain?drainRowHtml(v):v.offer.map((b,i)=>`<span class="${b.shown?'':'hid'}${m.phase!=='strike'&&m.yieldSlot===i?' lead':''}" title="${tierName(b.tier)} band. ${b.shown?bandEsc(bandTip(b)):'Not revealed: no Stabilizer was set for this band'}"><i class="bp" style="--bc:${CARD_TIER_COLOR[b.tier]}"></i> ${b.shown?bandEsc(bandName(b)):'Unknown'}</span>`).join('')}
   const cvm=document.getElementById('dmCanvas'), dpr=devicePixelRatio||1, Wc=Math.max(1,Math.round(cvm.clientWidth*dpr)), Hc=Math.round(30*dpr);
   if(cvm.width!==Wc||cvm.height!==Hc){cvm.width=Wc;cvm.height=Hc}
   const g=cvm.getContext('2d'), vw=meterView(m), X=p=>(p-(vw.c-vw.h))/(2*vw.h)*Wc, barY=Hc*0.3, barH=Hc*0.5;
@@ -3438,7 +3544,7 @@ function updateMeterUI(){
 // more area it covers), each corner hot with its strain, and the weight you drag.
 let padScale=1;
 function drawSteerPad(v){
-  const pad=document.getElementById('dmPad'), m=v.meter, show=m.phase!=='strike';
+  const pad=document.getElementById('dmPad'), m=v.meter, show=m.phase!=='strike'&&!(m.board&&m.board.drain);
   pad._hd=!show; if(!show)return;
   // beside the console it's as tall as the console; on a narrow screen it sits above it, smaller
   const meter=document.getElementById('drillMeter'), ps=m.board?(innerWidth>720?Math.max(260,meter.offsetHeight):Math.min(260,innerWidth-40)):innerWidth>720?Math.max(132,meter.offsetHeight):132; // (never smaller than 132: the console is shorter than the pad now)
@@ -3489,6 +3595,7 @@ function drawSteerPad(v){
   pad.addEventListener('dblclick',()=>{const v=S.activeVein;if(v&&v.meter)v.meter.w=null}); // back to the centre
   pad.addEventListener('contextmenu',e=>e.preventDefault());}
 document.getElementById('dmStrike').onclick=()=>doStrike();
+document.getElementById('dmBands').addEventListener('pointerdown',e=>{const b=e.target.closest('[data-heat]');if(b){e.preventDefault();e.stopPropagation();setDrainHeat(+b.dataset.heat)}});
 document.getElementById('dmBank').onclick=()=>overdrillChoice(false);document.getElementById('dmOver').onclick=()=>overdrillChoice(true);
 
 // ---------- exploration: the crack network, energy pulses, living veins, strays ----------
@@ -5038,7 +5145,8 @@ function renderDbgCards(){
 document.getElementById('dbgCardQ').addEventListener('input',renderDbgCards);
 document.getElementById('dbgCardQ').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();dbgCardsShow(false)}});
 document.getElementById('dbgCardX').onclick=()=>dbgCardsShow(false);
-const dbgBoardBtn=dbgButton('Board mining: '+(BOARD_ON?'ON':'off'),b=>{BOARD_ON=!BOARD_ON;try{localStorage.setItem('dbgBoard',BOARD_ON?'1':'0')}catch(e){}b.textContent='Board mining: '+(BOARD_ON?'ON':'off');b.style.background=BOARD_ON?'#5a2a12':'#2a1a12';msg(BOARD_ON?'Debug: board mining ON. The next vein you drill uses the one-board test (no strike).':'Debug: board mining off. The next vein you drill uses the normal strike and strip.')});if(BOARD_ON)dbgBoardBtn.style.background='#5a2a12';
+const dbgBoardName=()=>'Mining test: '+(BOARD_DRAIN?'DRAIN':BOARD_ON?'BOARD':'off');
+const dbgBoardBtn=dbgButton(dbgBoardName(),b=>{const n=((BOARD_DRAIN?2:BOARD_ON?1:0)+1)%3;BOARD_ON=n>0;BOARD_DRAIN=n===2;try{localStorage.setItem('dbgBoard',String(n))}catch(e){}b.textContent=dbgBoardName();b.style.background=n?'#5a2a12':'#2a1a12';msg(n===2?'Debug: mining test DRAIN. The next vein you drill is mined on the ground: read and drain its spots with the Stabilizer lasers.':n===1?'Debug: mining test BOARD. The next vein you drill uses the one-board pad (no strike).':'Debug: mining test off. The next vein you drill uses the normal strike and strip.')});if(BOARD_ON)dbgBoardBtn.style.background='#5a2a12';
 const dbgCardsBtn=dbgButton('Give card',()=>dbgCardsShow(dbgCards.hidden));
 // Give gear (debug): every piece of squad gear and Rig gear; click one and it is in the Rig's stash. Squad gear comes at the
 // quality picked at the top. Loadout (debug): the fitting screen for the stop being played, where a change takes effect at
@@ -10575,6 +10683,7 @@ function selectAllOfKind(t,h,bu){
 cv.addEventListener('pointerdown',e=>{
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
   const w=toWorld(e.clientX,e.clientY);mouse.wx=w.x;mouse.wy=w.y;
+  if(drainGrab(e,w))return;
   if(e.pointerType==='touch'){
     touchPts.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(touchPts.size>=3){ // a three-finger tap: deselect everything
@@ -10639,9 +10748,10 @@ cv.addEventListener('pointerdown',e=>{
   }
 });
 // v4: a formation drag can't get stuck following the cursor: losing the pointer (alt-tab, a cancelled touch) drops it
-cv.addEventListener('pointercancel',()=>{mouse.form=null});cv.addEventListener('lostpointercapture',()=>{if(mouse.form&&!mouse.form.touch){const f=mouse.form;mouse.form=null;if(f.moved)formOrder(f)}});
+cv.addEventListener('pointercancel',()=>{mouse.form=null;drainDrag=false});cv.addEventListener('lostpointercapture',()=>{if(mouse.form&&!mouse.form.touch){const f=mouse.form;mouse.form=null;if(f.moved)formOrder(f)}});
 cv.addEventListener('pointermove',e=>{
   const w=toWorld(e.clientX,e.clientY);mouse.wx=w.x;mouse.wy=w.y;
+  if(drainDrag){drainAim(w);return}
   // click-and-drag wall building: each new grid cell the pointer crosses while held down gets its
   // own wall queued — tryBuild already no-ops quietly on a cell that's taken, out of range, etc.
   if(mouse.wallDraw){moveWallDraw(w);if(e.pointerType==='touch'&&touchPts.has(e.pointerId))touchPts.set(e.pointerId,{x:e.clientX,y:e.clientY});return}
@@ -10668,6 +10778,7 @@ cv.addEventListener('pointermove',e=>{
   if(mouse.drag){mouse.drag.x1=w.x;mouse.drag.y1=w.y;if(Math.abs(w.x-mouse.drag.x0)+Math.abs(w.y-mouse.drag.y0)>6)mouse.drag.moved=true}
 });
 cv.addEventListener('pointerup',e=>{
+  if(drainDrag){drainDrag=false;return}
   if(mouse.wallDraw){const d=mouse.wallDraw;
     // a click (no drag) on a wall end or Turret starts the wall there: it follows the cursor until the next click
     if(!d.sticky&&d.s0&&Math.hypot(d.x1-d.x0,d.y1-d.y0)<WALL_MIN_LEN){d.sticky=true}else finishWallDraw();
@@ -10767,7 +10878,7 @@ addEventListener('keydown',e=>{
     if(buildFolder==='units'&&!e.ctrlKey&&!e.metaKey){const k=unitFoldKeys()[(n+9)%10];if(k&&!e.repeat)fabUnit(k);return}
     if(e.ctrlKey||e.metaKey)assignGroup(n);else if(!e.repeat)recallGroup(n);return}
   if(S&&S.sqm&&e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&/^[qe]$/i.test(e.key)){e.preventDefault();if(!e.repeat)sqAbKey(e.key.toLowerCase()==='q'?0:1);return} // squad mode: Shift+Q / Shift+E, the selected squads' abilities
-  if(e.key.toLowerCase()==='q')setBuild(buildMode==='wall'?null:'wall'); else if(e.key.toLowerCase()==='t')setBuild(buildMode==='turret'?null:'turret'); else if(e.key.toLowerCase()==='v')setBuild(buildMode==='relay'?null:'relay'); else if(e.key.toLowerCase()==='e')setBuild(buildMode==='stabilizer'?null:'stabilizer'); else if(e.key.toLowerCase()==='m'&&fabUnlocked('podturret'))setBuild(buildMode==='podturret'?null:'podturret');
+  if(e.key.toLowerCase()==='q')setBuild(buildMode==='wall'?null:'wall'); else if(e.key.toLowerCase()==='t')setBuild(buildMode==='turret'?null:'turret'); else if(e.key.toLowerCase()==='v')setBuild(buildMode==='relay'?null:'relay'); else if(e.key.toLowerCase()==='h'&&drainB())setDrainHeat(((S.activeVein.meter.heat||0)+1)%3); else if(e.key.toLowerCase()==='e')setBuild(buildMode==='stabilizer'?null:'stabilizer'); else if(e.key.toLowerCase()==='m'&&fabUnlocked('podturret'))setBuild(buildMode==='podturret'?null:'podturret');
   else if(e.key==='Escape'&&lanceMode){setLanceMode(false)}
   else if(e.key==='Escape'&&heartMode){setHeartMode(false)}
   else if(e.key==='Escape'){if(!document.getElementById('drillSelectOverlay').hidden){closeDrillSelect()}else if(callMode||callMenuOpen){callMode=null;toggleCallMenu(false)}else if(probeMode){setProbeMode(false)}else if(pingMode){setPingMode(false)}else if(buildMode||prodMenuOpen){setBuild(null);closeProdMenu()}else if(buildFolder){setFolder(null)}else togglePause()} else if(e.key.toLowerCase()==='b'){setFolder(buildFolder==='build'?null:'build');sfx.click()} // v4: B opens the Build folder; R selects the Rig
@@ -17595,7 +17706,7 @@ function update(dt){
     // nothing burns or progresses until the strike has set the drill
     if(v.meter&&v.meter.phase==='drill'){
     // v2: the drill runs on its own power — no Dat Crystal burn, no stalling
-    v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt;
+    v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt*(v.meter&&v.meter.board&&v.meter.board.drain?DRAIN_CLOCK[v.meter.heat||0]:1);
     {const H=tutHold(v);if(H)v.drillProg=Math.min(v.drillProg,H.cap*v.richness)}
     }
     if(tutCalm(v)||tutWait(v)){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30)} // (scripted: nothing comes on its own yet)
@@ -17673,7 +17784,7 @@ function update(dt){
         }
         if(v.hive)tail=' The hive is broken.'+tail;
         msg(`${v.hive?'Hive vein':'Vein'} drained at ${tierName(tier)} grade — +${datEarned} Dat Crystal and +${condensedEarned} Condensed Crystal.${tail}`);
-        if(v.meter&&v.meter.strip&&v.meter.strip.bands){shakeScreen(4,0.3);bandPay(v,v.meter)}else{
+        if(v.meter&&v.meter.strip&&v.meter.strip.bands){shakeScreen(4,0.3);if(v.meter.board&&v.meter.board.drain)drainPay(v,v.meter);else bandPay(v,v.meter)}else{
         if(S.bonusPick){S.bonusPick=false;v.bonus=(v.bonus||0)+1;msg('The supply cache adds an extra card.')}
         shakeScreen(4,0.3);S.rewardQueue=[];for(let i=0;i<(v.bonus||0);i++)S.rewardQueue.push({tier:rewardTierFor(tier,v.band),band:v.band});showRewardChoice(rewardTierFor(tier,v.band),v.band)}
       }
@@ -18936,6 +19047,7 @@ function drawWalker(B,noTop){
 // v4: while drilling, the yield tier floats over the Rig; when the needle drifts off it, an amber
 // warning with the tier it's slipping toward; a seam or an overdrill shows there too
 function drawDrillReadout(B){const v=S.activeVein,m=v&&v.meter;if(!B.locked||!m||m.phase!=='drill')return;
+  if(m.board&&m.board.drain)drawDrainBeams(v);
   const z=cam.z||1,fs=13/z,y=B.y-RIG_TOP-(B._hov||0)*0.5-(S.mods.riftShield?36:20)/z;let txt=tierName(m.yieldTier).toUpperCase(),col=CARD_TIER_COLOR[m.yieldTier];
   if(m.inRed){txt='⚠ RED';col=C.enemy}else if(m.over==='run'){txt=`OVERDRILL ${Math.ceil(OVER_T-m.overT)}`;col=C.enemy}
   else if(m.drift){txt=`▼ ${tierName(m.yieldTier).toUpperCase()} → ${tierName(m.hereTier).toUpperCase()}`;col='#ffb33c'}else if(m.seam){txt=`◆ GROOVE ${Math.round(100*m.seam.hold/SEAM_HOLD)}%`;col='#6ff0ff'}
@@ -19890,7 +20002,7 @@ function draw(){
   S.enemies.forEach(e=>{if(e.kind==='nest'&&e.mega&&(debugNoFog||e.seen))drawNest(e)});
   // the Rig: the Needle tower
   drawLava();drawDenseGround(x0,y0,x1,y1);drawBreaches(x0,y0,x1,y1); // Burrower cracks, caltrops; magma the Shieldbearer breathed, on the ground under everything
-  drawPOIs(); // wrecks and beacons lie on the ground, under the Rig and units
+  drawDrainGround();drawPOIs(); // wrecks and beacons lie on the ground, under the Rig and units
   // cables run under the Rig's turret, hanging from beneath it
   const ldg=S.landing&&!S.landing.touch;if(!ldg)drawTethers();drawDrones(true);
   // the Rig itself goes in among the units, back to front at its feet (B.y): units behind it are hidden by it, units in front of it cover it; its health bar goes over them all (below)
