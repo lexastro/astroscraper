@@ -2280,15 +2280,17 @@ function bandRoll(tier,skip){
   const gear=Object.keys(KITS).filter(id=>KITS[id].tier===tier&&(!KITS[id].kind||fabUnlocked(KITS[id].kind))&&!skip.has('gear:'+id));
   const pool=tier==='Hive'?((S.mods.bloodN||0)<BLOODED_MAX?UPGRADES.Hive:UPGRADES.Legendary):tierCards(tier);
   const cards=REWARD_CARDS||tier==='Hive'?pool.filter(cardOpen).filter(u=>!u.kit&&u.id&&!skip.has('card:'+u.id)):[];
+  const rig=S.sqm?Object.keys(RIG_GEAR).filter(id=>RIG_GEAR[id].tier===tier&&!rigOwned(S.mods,id)&&!skip.has('rig:'+id)):[];
+  if(rig.length&&(Math.random()<BAND_RIG_P||(!gear.length&&!cards.length)))return {k:'rig',id:rig[Math.floor(Math.random()*rig.length)]};
   if(gear.length&&(Math.random()<BAND_GEAR_P||!cards.length))return {k:'gear',id:gear[Math.floor(Math.random()*gear.length)]};
   if(cards.length)return {k:'card',id:wShuffle(cards)[0].id};
   return {k:'dat',id:tier}}
 function veinOffer(v){if(v.offer)return v.offer;const skip=new Set();
   v.offer=bandLadder(v).map(tier=>{const r=bandRoll(tier,skip);skip.add(r.k+':'+r.id);return {tier,...r,shown:false}});return v.offer}
 function bandCard(b){return depotCard(b.id)||cardById(b.id)}
-function bandName(b){if(b.k==='gear')return KITS[b.id]?KITS[b.id].name:'Gear';if(b.k==='card'){const u=bandCard(b);return u?String(u.name):'Upgrade'}return TIER_TRADE_DAT[b.tier]+' Dat'}
-function bandKind(b){return b.k==='gear'?'Gear · '+gearFor(KITS[b.id]):b.k==='card'?'Upgrade':'Dat Crystal'}
-function bandTip(b){if(b.k==='gear')return KITS[b.id].solo;if(b.k==='card'){const u=bandCard(b);try{return u?plainDesc(u):''}catch(e){return ''}}return 'Dat Crystal, paid at once.'}
+function bandName(b){if(b.k==='rig')return RIG_GEAR[b.id]?RIG_GEAR[b.id].name:'Rig gear';if(b.k==='gear')return KITS[b.id]?KITS[b.id].name:'Gear';if(b.k==='card'){const u=bandCard(b);return u?String(u.name):'Upgrade'}return TIER_TRADE_DAT[b.tier]+' Dat'}
+function bandKind(b){return b.k==='rig'?'Rig gear · '+RIG_SLOT_NAME[RIG_GEAR[b.id].slot]:b.k==='gear'?'Gear · '+gearFor(KITS[b.id]):b.k==='card'?'Upgrade':'Dat Crystal'}
+function bandTip(b){if(b.k==='rig')return RIG_GEAR[b.id].solo;if(b.k==='gear')return KITS[b.id].solo;if(b.k==='card'){const u=bandCard(b);try{return u?plainDesc(u):''}catch(e){return ''}}return 'Dat Crystal, paid at once.'}
 // each Stabilizer standing on a vein reveals one more band (it stays revealed if the Stabilizer is lost)
 function bandReveal(v){if(!bandsOn(v)||!veinAlive(v))return;const n=Math.min(3,veinStabs(v).length);if(!n)return;const o=veinOffer(v);
   for(let i=0;i<n;i++)if(!o[i].shown){o[i].shown=true;if(v.seen)msg(`Stabilizer set: the vein's ${tierName(o[i].tier)} band holds ${bandName(o[i])} (${bandKind(o[i])}).`)}}
@@ -2301,6 +2303,7 @@ function seedBand(v,i){if(!bandsOn(v)||!veinAlive(v)||v.meter||S.activeVein===v)
 function bandPay(v,m){const o=veinOffer(v),tot=m.tot||{},T=m.totT||0,share=k=>T>0?(tot[k]||0)/T:0;
   const give=(s,ql)=>{const b=s>=0?o[s]:null;
     if(!b||b.k==='dat'){const a=TIER_TRADE_DAT[b?b.tier:m.strip.floor]||60;S.dat+=a;floatText(v.x,v.y-52,'+'+a+' Dat',C.dat);return a+' Dat Crystal'}
+    if(b.k==='rig'){rigGain(b.id,true);return RIG_GEAR[b.id].name+' (Rig gear, in the Rig’s stash)'}
     if(b.k==='gear'){gearGain(b.id,ql,true);return gearName(b.id,ql)+' (gear, in the Rig’s stash)'}
     const u=bandCard(b);if(!u)return 'nothing';u.apply();noteCard({id:u.id,tier:b.tier,name:u.name});seeCard({id:u.id,tier:b.tier});return String(u.name)};
   const s=m.yieldSlot==null?-1:m.yieldSlot,sh=share(s),ql=sh>=BAND_PRISTINE?2:sh>=BAND_FINE?1:0;
@@ -2437,6 +2440,66 @@ function ridePass(){const car=new Set();S.troops.forEach(t=>{if(t.ride==null||t.
     if(!hasKit(mch,'carry')||t.jump||t.following||(t.dest&&Math.hypot(t.dest.x-mch.x,t.dest.y-mch.y)>40)){off();return}
     const i=t.rideI||0;t.x=mch.x+[-6,6,-2,3][i%4];t.y=mch.y+[1,1,3,3][i%4];t.dest=null;t.queue=null;if(t.state==='move')t.state='idle';t.guard=null;t.manning=null;car.add(mch.id)});
   S.troops.forEach(u=>{if(u.kind==='mech')u.carry=car.has(u.id)});S.sqs.forEach(q=>{if(q.riders!=null&&!S.troops.some(t=>t.ride!=null&&t.sq===q.riders&&t.hp>0))q.riders=null})}
+// ---- Rig gear: five slots on the Rig itself (user, 2026-12-04): two Rig slots, a wall slot, a Relay slot and an auxiliary
+// slot (the Rig's helpers: pods and drones). It is the old Rig, wall and Relay cards as pieces you fit and swap. What the Rig
+// wears is S.mods.rig, spare pieces are S.mods.rigStash, and both ride in the carried mods between stops; like squad gear it is
+// fitted between stops (renderSecArmy) and takes effect as the stop is built (rigApply, which only touches what changed, so an
+// upgrade that came from a card stays on).
+const RIG_SLOTS=[['hull0','Rig slot','hull'],['hull1','Rig slot','hull'],['wall','Wall slot','wall'],['relay','Relay slot','relay'],['aux','Auxiliary slot','aux']];
+const RIG_SLOT_NAME={hull:'Rig',wall:'Walls',relay:'Relays',aux:'Auxiliary'};
+const COLLECT_N=3,COLLECT_R=900,COLLECT_SPEED=230,COLLECT_DOUBLE=0.25,COLLECT_Z=34,SWARM_N=4,BAND_RIG_P=0.3,RIG_SONIC_LV=2,RIG_OVERDRIVE=1.4;
+const rigFlag=k=>({on:()=>{S.mods[k]=true},off:()=>{S.mods[k]=false}});
+const rigWall=id=>({on:()=>setWallType(id),off:()=>{if(S.mods.wallType===id)setWallType(null)}});
+const rigRelay=(slot,id,lv)=>({on:()=>{setRelaySlot(slot,id);if(lv)lv()},off:()=>{if(S.mods[slot==='off'?'relayOff':'relayDef']===id)setRelaySlot(slot,null)}});
+const RIG_GEAR={
+  heavyArmour:{slot:'hull',name:'Heavy Armour',tier:'Rare',col:'#f2b84b',solo:'Thick armour on the Rig and every Stabilizer: 30% less damage from everything, 75% less from melee, and melee attackers are knocked back off it.',...rigFlag('heavyArmour')},
+  pointDefence:{slot:'hull',name:'Point Defence',tier:'Rare',col:'#8fd6ff',solo:'Small turrets on the Rig and every Stabilizer that shoot down incoming Splinter shards and Lance volleys, and Darts out of the air.',...rigFlag('pointDefence')},
+  deflector:{slot:'hull',name:'Deflector',tier:'Epic',col:'#b48bff',solo:'A shield dome round the Rig and every Stabilizer: Lantern beams lose 85% of their damage and shots 50%. Melee walks straight through it.',...rigFlag('deflector')},
+  riftShield:{slot:'hull',name:'Rift Shielding',tier:'Epic',col:'#8fe3ff',solo:'The Rig can hover out over rifts. Time over a rift drains its Sanity, which refills on solid ground.',on:()=>{S.mods.riftShield=true;S.base.riftSan=1;S.base.riftOk=true},off:()=>{S.mods.riftShield=false}},
+  overdrive:{slot:'hull',name:'Overdrive Capacitor',tier:'Legendary',col:'#ffd27a',solo:'The drill runs 40% faster.',on:()=>{S.mods.drillRateMult*=RIG_OVERDRIVE},off:()=>{S.mods.drillRateMult/=RIG_OVERDRIVE}},
+  lanternHeart:{slot:'hull',name:'Lantern Heart',tier:null,col:'#ff5c4d',solo:'Soaks up Lantern beams and other damage into a tank; once full, fire it (K) to sweep a ring of fire round the Rig. While it fills, Lanterns go for the Rig first.',on:()=>{S.mods.lanternHeart=true},off:()=>{S.mods.lanternHeart=false}},
+  wHeavy:{slot:'wall',name:'Heavy Armour Walls',tier:'Rare',col:'#f2b84b',solo:'Thick armoured slabs: 2.5 times the health and no gaps, for twice the cost and a slow rise.',...rigWall('heavy')},
+  wElec:{slot:'wall',name:'Electric Fence Walls',tier:'Epic',col:'#8fe3ff',solo:'Walls that shock and stun what attacks them.',...rigWall('elec')},
+  wRazor:{slot:'wall',name:'Razor Line Walls',tier:'Epic',col:'#ff8a7a',solo:'Walls that cut whatever pushes through or attacks them.',...rigWall('razor')},
+  wGlass:{slot:'wall',name:'Glass Ridge Walls',tier:'Legendary',col:'#cfe9ff',solo:'Walls grown from glass crystal.',...rigWall('glass')},
+  wShield:{slot:'wall',name:'Shield Pane Walls',tier:'Legendary',col:'#b48bff',solo:'Shield panes that stop enemy shots and let yours through.',...rigWall('shield')},
+  rArmored:{slot:'relay',name:'Fortified Relay',tier:'Rare',col:'#f2b84b',solo:'Every Relay is armoured and fires like a Turret.',...rigRelay('off','armored')},
+  rRadar:{slot:'relay',name:'Radar Mast',tier:'Rare',col:'#b48bff',solo:'Every Relay carries a radar dish that sees far into the fog.',...rigRelay('def','radar')},
+  rSonic:{slot:'relay',name:'Sonic Deterrent',tier:'Epic',col:'#ff8a7a',solo:'Horn speakers on every Relay: every 5 seconds, when enemies come near, they thump together, shoving enemies back and dazing them.',...rigRelay('off','sonic',()=>{S.mods.energySurgeLevel=Math.max(S.mods.energySurgeLevel,RIG_SONIC_LV)})},
+  rTesla:{slot:'relay',name:'Electric Surge',tier:'Epic',col:'#8fe3ff',solo:'Every Relay carries a tesla coil whose bolt jumps from enemy to enemy.',...rigRelay('off','tesla',()=>{S.mods.teslaLevel=Math.max(S.mods.teslaLevel,1)})},
+  rWalled:{slot:'relay',name:'Walled Relay',tier:'Epic',col:'#8fd6ff',solo:'Every Relay raises a ring of wall round itself.',...rigRelay('def','walled')},
+  rRepair:{slot:'relay',name:'Repair Cradle',tier:'Epic',col:'#7fd88a',solo:'Every Relay carries a repair cradle that mends what stands near it.',...rigRelay('def','repair')},
+  anchorPod:{slot:'aux',name:'Anchor Pod',tier:'Rare',col:'#a36bff',solo:'E fires a pod at any vein you have found, anywhere on the map. It lands beside it and fires the Stabilizers itself.',...rigFlag('anchorPod')},
+  swarm:{slot:'aux',name:'Repair Swarm',tier:'Rare',col:'#7fd88a',solo:`${SWARM_N} more repair drones fly from the Rig.`,on:()=>addDrones(SWARM_N),off:()=>{S.drones.splice(Math.max(0,S.drones.length-SWARM_N),SWARM_N)}},
+  collectors:{slot:'aux',name:'Dat Collectors',tier:'Epic',col:'#9ad36a',solo:`${COLLECT_N} collector drones fly out from the Rig to fetch Dat shards, and ${Math.round(COLLECT_DOUBLE*100)}% of the time a shard they fetch is worth double. They do not repair.`,...rigFlag('collectors')}};
+const rigOf=M=>M.rig||(M.rig={hull0:null,hull1:null,wall:null,relay:null,aux:null});
+const rigStashOf=M=>M.rigStash||(M.rigStash=[]);
+const rigWorn=M=>RIG_SLOTS.map(sl=>rigOf(M)[sl[0]]).filter(id=>id&&RIG_GEAR[id]);
+const rigOwned=(M,id)=>rigWorn(M).includes(id)||rigStashOf(M).includes(id);
+function rigApply(){const M=S.mods,was=M.rigOn||[],now=rigWorn(M);
+  was.filter(id=>!now.includes(id)).forEach(id=>{try{if(RIG_GEAR[id])RIG_GEAR[id].off()}catch(e){console.warn('rig gear off',id,e)}});
+  now.filter(id=>!was.includes(id)).forEach(id=>{try{RIG_GEAR[id].on()}catch(e){console.warn('rig gear on',id,e)}});
+  M.rigOn=now.slice();updateBuildBar()}
+function rigGain(id,quiet){if(!RIG_GEAR[id])return;rigStashOf(S.mods).push(id);if(!quiet)note(`${RIG_GEAR[id].name}: Rig gear, in the Rig's stash. Fit it between stops.`)}
+// a spare piece goes on (what was in that slot comes back to the spares); a fitted piece comes off
+function rigFit(M,id,key){const R=rigOf(M),st=rigStashOf(M),i=st.indexOf(id),sl=RIG_SLOTS.find(x=>x[0]===key);if(i<0||!RIG_GEAR[id]||!sl||sl[2]!==RIG_GEAR[id].slot)return false;
+  st.splice(i,1);if(R[key])st.push(R[key]);R[key]=id;return true}
+function rigUnfit(M,key){const R=rigOf(M);if(!R[key])return false;rigStashOf(M).push(R[key]);R[key]=null;return true}
+// Dat Collectors (auxiliary): drones that go and fetch shards near the Rig, instead of only scooping up what they fly over
+function collectTick(dt){if(!S.mods.collectors){if(S.collectors&&S.collectors.length)S.collectors=[];return}
+  const B=S.base,L=S.collectors||(S.collectors=[]);while(L.length<COLLECT_N)L.push({x:B.x,y:B.y,tgt:null});if(S.landing&&!S.landing.touch)return;
+  L.forEach((d,i)=>{if(d.tgt&&!S.shards.includes(d.tgt))d.tgt=null;
+    if(!d.tgt){let bd=1e9;S.shards.forEach(sh=>{if(sh.lump||dist(sh,B)>COLLECT_R||L.some(o=>o!==d&&o.tgt===sh))return;const dd=dist(sh,d);if(dd<bd){bd=dd;d.tgt=sh}})}
+    const a=S.t*0.9+i*Math.PI*2/COLLECT_N,g=d.tgt||{x:B.x+Math.cos(a)*(B.r+30),y:B.y+Math.sin(a)*(B.r+30)},dx=g.x-d.x,dy=g.y-d.y,D=Math.hypot(dx,dy);
+    if(D>0.5){const k=Math.min(1,COLLECT_SPEED*dt/D);d.x+=dx*k;d.y+=dy*k}
+    if(d.tgt&&D<8){const sh=d.tgt,dbl=Math.random()<COLLECT_DOUBLE,amt=sh.amt*(dbl?2:1);S.shards.splice(S.shards.indexOf(sh),1);d.tgt=null;S.dat+=amt;
+      floatText(sh.x,sh.y-10,'+'+amt+(dbl?' doubled':''),dbl?'#ffd27a':C.dat);sndAt(sh.x,sh.y,()=>sfx.gather());if(dbl)burst(sh.x,sh.y,'#ffd27a',6,70,0.35);updateBuildBar()}})}
+function drawCollectors(){const L=S.collectors;if(!L||!L.length||!S.mods.collectors)return;
+  L.forEach((d,i)=>{const z=COLLECT_Z,cy=d.y-z*SK_TILT+Math.sin(S.t*3+i*2)*1.2;
+    ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath();ctx.ellipse(d.x+3+z*SK_SH*0.5,d.y+4+z*SK_SH*0.5,5.5,3.2,0,0,Math.PI*2);ctx.fill();
+    if(d.tgt&&dist(d,d.tgt)<70){ctx.strokeStyle='rgba(154,211,106,0.55)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(d.x,cy+3);ctx.lineTo(d.tgt.x,d.tgt.y);ctx.stroke()}
+    ctx.save();ctx.translate(d.x,cy);ctx.fillStyle='#232a33';ctx.strokeStyle='#9ad36a';ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(0,-5.5);ctx.lineTo(7,0);ctx.lineTo(0,5.5);ctx.lineTo(-7,0);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle='#ffd27a';ctx.globalAlpha=d.tgt?0.95:0.55;ctx.beginPath();ctx.arc(0,0,2.1,0,Math.PI*2);ctx.fill();ctx.restore()})}
 // ---- the Captain (a unit of its own: q.cap squad, t.captain unit, its escorts are Troopers in the same squad) ----
 // One per army. Alone at Green; an escort Trooper joins at each rank (CAP_ESC). No class gear. It fights poorly.
 // Its ring (CAP_R round it): squads inside recharge abilities faster, call-downs aimed inside land at once, and what the
@@ -4163,6 +4226,7 @@ function applyCarry(c){
   S.troops=[];c.troops.forEach((t,i)=>{const u=mkTroop(Date.now()+i,t.kind);u.hp=t.hp;u.maxHp=t.maxHp;if(t.grp!=null)u.grp=t.grp;if(t.fr)u.fr=true;if(t.captain)u.captain=true;if(S.sqm&&t.sq!=null)u.sq=t.sq;S.troops.push(u);guardBastion(u)});
   // upgrades bought at a depot on the way here take effect as the stop is built
   (c.buy||[]).forEach(b=>{const u=depotCard(b.id);if(!u)return;try{u.apply();noteCard({id:u.id,tier:b.tier,name:u.name})}catch(e){}});
+  if(S.mods.rig)S.mods.rig={...S.mods.rig};if(S.mods.rigStash)S.mods.rigStash=S.mods.rigStash.slice();rigApply();
   updateBuildBar();
 }
 function pressureNote(){return RUN&&RUN.pressure&&RUN.pressure.ids.length?` Pressure on: ${RUN.pressure.ids.map(id=>PRESSURE.find(p=>p.id===id).name).join(', ')} (+${Math.round(RUN.pressure.bonus*100)}% rewards).`:''}
@@ -4460,7 +4524,7 @@ function renderSector(){const sc=RUN.sector,svg=document.getElementById('secMap'
 // carried to the next stop (RUN.carry, taken as the last stop ended), so the squads arrive wearing what was fitted here.
 // Click a piece in the stash, then a squad's slot, to fit it (a piece already there goes back to the stash); click fitted gear
 // with nothing picked to take it off.
-let secGearSel=null;
+let secGearSel=null,secRigSel=null;
 function renderSecArmy(el){el=el||document.getElementById('secArmy');const C=RUN&&RUN.carry,dp=el.id==='dpArmy';if(!el)return;
   if(!C||!C.sqs||!RUN.sqm||(secCol===0&&!dp)||(tutorial&&RUN.tut)){el.hidden=true;return}
   el.hidden=false;if(C.stash&&C.stash.some(g=>typeof g==='string'))C.stash=C.stash.map(gearN);const st=C.stash||(C.stash=[]);if(secGearSel!=null&&secGearSel>=st.length)secGearSel=null;
@@ -4473,6 +4537,10 @@ function renderSecArmy(el){el=el||document.getElementById('secArmy');const C=RUN
     const slots=ns>=2?sb('gear',K,q.gear,q.gearQ,'Class slot')+sb('uni',U,q.uni,q.uniQ,'Any-squad slot'):K?sb('gear',K,q.gear,q.gearQ,''):U?sb('uni',U,q.uni,q.uniQ,''):sb('x',null,null,0,'Empty slot');
     h+=`<div class="saQ${sel&&!ok?' dim':''}${ok?' ok':''}" style="--kc:${col}"><div class="saN"><b>${SQ_ICON[q.kind]||'●'} ${esc(q.name)}</b><span>${sqKindName(q.kind)} · ${n}/${q.size} · ${'▲'.repeat(q.rank)} ${SQ_RANK[q.rank]}</span></div>`
       +(slot?`<span class="saSl">${slots}</span>`:`<span class="saNo">Slot at ${SQ_RANK[1]}</span>`)+`</div>`});
+  {const M=C.mods||(C.mods={}),RG=rigOf(M),rs=rigStashOf(M);if(secRigSel!=null&&secRigSel>=rs.length)secRigSel=null;const rsel=secRigSel!=null?RIG_GEAR[rs[secRigSel]]:null;
+    h+=`</div><div class="saStash"><span class="saL">Rig gear</span>`+(rs.length?rs.map((id,i)=>{const P=RIG_GEAR[id];return P?`<button type="button" class="saG${i===secRigSel?' on':''}" data-rg="${i}" style="--c:${P.col}" title="${esc(P.solo)}">◆ ${P.name}<small>${RIG_SLOT_NAME[P.slot]}</small></button>`:''}).join(''):`<i class="saNone">No spare Rig gear. Pieces you earn at a stop are held here.</i>`)+`</div><div class="saSq">`
+      +`<div class="saQ${rsel?' ok':''}" style="grid-column:1/-1;--kc:${(RIG_CLASSES[S&&S.rigClass]||RIG_CLASSES.needle).col}"><div class="saN"><b>◆ The Rig</b><span>${(RIG_CLASSES[S&&S.rigClass]||RIG_CLASSES.needle).name} · two Rig slots, walls, Relays, auxiliary</span></div><span class="saSl">`
+      +RIG_SLOTS.map(([key,lab,slot])=>{const P=RG[key]&&RIG_GEAR[RG[key]]||null,can=rsel&&rsel.slot===slot;return `<button type="button" class="saS${P?' full':''}" data-rs="${key}"${P?` style="--c:${P.col}" title="${esc(P.solo)}"`:''}>${can?(P?'Swap '+P.name:'Fit here'):P?'◆ '+P.name:lab}</button>`}).join('')+`</span></div>`}
   if(C.patterns&&C.patterns.length)h+=`</div><div class="saStash"><span class="saL">Patterns</span>${C.patterns.map(id=>KITS[id]?`<span class="secChip" style="--c:${KITS[id].col}" title="${esc(KITS[id].solo)}">${KITS[id].name}</span>`:'').join('')}<i class="saNone">A depot prints gear from these.</i>`;
   h+=`</div><div class="saF">${sel?`Click a slot on a highlighted squad to fit ${gearName(sel.id,sel.ql)}.`:st.length?'Click a piece of gear, then a squad’s slot. Click fitted gear to return it to the stash.':'Click fitted gear to return it to the stash.'}</div>`;
   el.innerHTML=h;
@@ -4480,7 +4548,12 @@ function renderSecArmy(el){el=el||document.getElementById('secArmy');const C=RUN
   el.querySelectorAll('.saS').forEach(b=>b.onclick=()=>{const q=C.sqs.find(x=>x.id===+b.dataset.q);if(!q)return;
     if(secGearSel!=null){const g=st[secGearSel];if(!g||!gearFits(g.id,q)||!Math.max(sqSlots(q),sqWorn(q)))return;st.splice(secGearSel,1);st.push(...sqWear(q,g.id,g.ql));secGearSel=null}
     else{const k=b.dataset.s;if(k==='x'||!q[k])return;st.push({id:q[k],ql:q[k+'Q']||0});q[k]=null;q[k+'Q']=0}
-    sfx.click();if(dp)renderDepot();else renderSecArmy(el)})}
+    sfx.click();if(dp)renderDepot();else renderSecArmy(el)});
+  const again=()=>{sfx.click();if(dp)renderDepot();else renderSecArmy(el)},M=C.mods||(C.mods={});
+  el.querySelectorAll('[data-rg]').forEach(b=>b.onclick=()=>{const i=+b.dataset.rg;secRigSel=secRigSel===i?null:i;secGearSel=null;again()});
+  el.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>{const key=b.dataset.rs;
+    if(secRigSel!=null){const id=rigStashOf(M)[secRigSel];if(!rigFit(M,id,key))return;secRigSel=null}else if(!rigUnfit(M,key))return;
+    again()})}
 function renderSecBrief(){const el=document.getElementById('secBrief'),sc=RUN.sector,ci=typeof secSel==='number'?secCol:secSel.c,i=typeof secSel==='number'?secSel:secSel.i,
     n=sc.cols[ci][i],sg=secSight(ci),B=SECTOR_BAND[sectorBandKey(RUN_STOPS[ci])],T=SECTOR_TYPE[n.type],can=ci===secCol;
   if(tutorial&&tutorial.seen)tutorial.seen.add(ci+':'+i);
@@ -5197,17 +5270,15 @@ function seeCard(c){if(!c||!c.id||tutorialMap||c.tier==='Hive'||!cardById(c.id)|
 // The Rig's class, picked before a run (meta.rigClass): it fixes the kind of wall and Relay the Rig builds, by giving the run the
 // cards for them at the start (runRigStart, after the starting cards, so the class wins over a wall or Relay card in the loadout).
 const RIG_CLASSES={
-  needle:{name:'Needle',col:'#cfe9ff',tag:'Standard walls · Standard Relays',cards:[],desc:'The Rig as it is: standard walls and standard Relays, nothing changed.'},
-  storm:{name:'Storm',col:'#8fe3ff',tag:'Electric Fence · Electric Surge',cards:['wall_elec','tesla1'],kit:['riftShield','pointDefence'],desc:'Electric Fence walls shock and stun what attacks them, and every Relay carries a tesla coil whose bolt jumps from enemy to enemy. The Rig itself has Rift Shielding and Point Defence.'},
-  bulwark:{name:'Bulwark',col:'#f2b84b',tag:'Heavy Armour · Fortified Relay',cards:['wall_heavy','relayArmored'],kit:['heavyArmour'],desc:'Heavy Armour walls that take far more punishment, and every Relay is armoured and fires like a Turret. The Rig and every Stabilizer wear Heavy Armour too.'},
-  lens:{name:'Lens',col:'#b48bff',tag:'Shield Pane · Radar Mast',cards:['wall_shield','relayRadar'],kit:['deflector','lanternHeart'],desc:'Shield Pane walls stop shots and let yours through, and every Relay carries a radar dish that sees far into the fog. The Rig itself has a Deflector dome and a Lantern Heart.'}};
+  needle:{name:'Needle',col:'#cfe9ff',tag:'Standard walls · Standard Relays',cards:[],rig:null,desc:'The Rig as it is: standard walls and standard Relays, and all five gear slots empty.'},
+  storm:{name:'Storm',col:'#8fe3ff',tag:'Electric Fence · Electric Surge',cards:[],rig:{wall:'wElec',relay:'rTesla',hull0:'riftShield',hull1:'pointDefence'},desc:'Starts fitted with Electric Fence walls, Electric Surge Relays, Rift Shielding and Point Defence.'},
+  bulwark:{name:'Bulwark',col:'#f2b84b',tag:'Heavy Armour · Fortified Relay',cards:[],rig:{wall:'wHeavy',relay:'rArmored',hull0:'heavyArmour'},desc:'Starts fitted with Heavy Armour walls, Fortified Relays and Heavy Armour on the Rig and Stabilizers. One Rig slot is free.'},
+  lens:{name:'Lens',col:'#b48bff',tag:'Shield Pane · Radar Mast',cards:[],rig:{wall:'wShield',relay:'rRadar',hull0:'deflector',hull1:'lanternHeart'},desc:'Starts fitted with Shield Pane walls, Radar Mast Relays, a Deflector dome and a Lantern Heart.'}};
 const rigClassId=()=>RIG_CLASSES[meta.rigClass]?meta.rigClass:'needle';
 function runRigStart(){if(tutorial||tutorialMap)return;const id=rigClassId(),R=RIG_CLASSES[id];S.rigClass=id;
-  const bn=S.mods.bloodN,kit=R.kit||[],kn=[]; // (a class's own Hive card doesn't count toward the Hive card limit)
-  R.cards.concat(kit).forEach(cid=>{const u=cardById(cid);if(!u||(u.has&&u.has()))return;try{u.apply();noteCard({id:cid,tier:cardTier(cid),name:u.name});if(kit.includes(cid))kn.push(u.name)}catch(e){console.warn('rig card failed',cid,e)}});
-  S.mods.bloodN=bn;
-  if(!R.cards.length)return;
-  updateBuildBar();setTimeout(()=>msg(`${R.name} Rig: ${R.tag.replace(' · ',' walls and ')} Relays${kn.length?', plus '+kn.join(' and '):''}.`),160)}
+  if(!R.rig)return;const G=rigOf(S.mods),got=[];
+  Object.keys(R.rig).forEach(k=>{const g=R.rig[k];if(RIG_GEAR[g]&&k in G&&!G[k]){G[k]=g;got.push(RIG_GEAR[g].name)}});rigApply();
+  if(got.length)setTimeout(()=>msg(`${R.name} Rig, fitted with: ${got.join(', ')}.`),160)}
 function renderRigPick(){const el=document.getElementById('rigPick');if(!el)return;const cur=rigClassId();
   el.innerHTML=Object.keys(RIG_CLASSES).map(id=>{const R=RIG_CLASSES[id];return `<button type="button" role="radio" aria-checked="${id===cur}" class="${id===cur?'on':''}" data-rig="${id}" style="--rc:${R.col}"><b>${R.name}</b><small>${R.tag}</small></button>`}).join('');
   document.getElementById('rigPickD').textContent=RIG_CLASSES[cur].name+': '+RIG_CLASSES[cur].desc;
@@ -10925,7 +10996,7 @@ function sqTick(dt){if(!S.sqm)return;
     if(nr<q.last&&q.tally){q.tally=0;note(`${sqTitle(q)} lost a member: their tally is gone`);sqUiSig=''}
     if(nr>q.last||nr<q.last)q.last=nr;
     if(q.sat>0&&n&&m.some(t=>dist(t,S.base)<S.base.r+SAT_BANK_R||S.relays.some(r=>r.built&&r.hp>0&&dist(r,t)<SAT_RELAY_R))){S.dat+=q.sat;note(`${sqTitle(q)} banked ${q.sat} Dat from their satchel`);floatText(m[0].x,m[0].y-16,'+'+q.sat,KITS.satchel.col);q.sat=0;sqUiSig='';updateBuildBar()}
-    if(n===0&&q.sat>0){S.shards.push({x:q.lx!=null?q.lx:S.base.x,y:q.ly!=null?q.ly:S.base.y,amt:q.sat,rot:0});q.sat=0}
+    if(n===0&&q.sat>0){S.shards.push({x:q.lx!=null?q.lx:S.base.x,y:q.ly!=null?q.ly:S.base.y,amt:q.sat,rot:0,lump:true});q.sat=0}
     if(q.gear==='spikes'){q.gear=null;q.gearQ=0} // (Climbing Spikes were removed: a saved squad drops them)
     sqGearFix(q);
     if(q.echo&&RUN&&q.echoStop!==RUN.stop){S.troops=S.troops.filter(t=>t.sq!==q.id);[['gear','gearQ'],['uni','uniQ']].forEach(([k,kq])=>{if(q[k]&&KITS[q[k]])(S.stash||(S.stash=[])).push({id:q[k],ql:q[kq]||0})});note(`The echo of ${sqTitle(q)} did not follow you. Its gear is in the Rig's stash.`);return false}
@@ -13558,6 +13629,7 @@ function drawDrones(back){
     const L=drawWardenOrb(d.x,cy,ang,R,S.t+d.orbit,!!o);
     if(o)drawWardenScan(L,o,d.x,d.y,z,d.beamT);
   });
+  if(!back)drawCollectors();
 }
 
 // One drilling wave: spawns WAVE_SPAWN_DIST out from the vein in its wave direction, spread along
@@ -18008,6 +18080,7 @@ function update(dt){
   // Dat Crystal shards dropped by dead enemies — any unit walking over one scoops it up straight
   // into the stockpile, no trip back to the Rig needed. v4: repair drones out of the Rig scoop up any they
   // fly over too, so Dat gets picked up on the way to and from repairs.
+  collectTick(dt);
   if(S.shards.length){
     const looters=S.troops.concat(S.harvesters).concat(S.builders).concat(S.drones.filter(d=>!d.hidden&&dist(d,B)>B.r));
     const reach=u=>(u.r||DRONE_PICK_R)+10*pickupRangeMult();
