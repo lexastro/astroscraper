@@ -3722,17 +3722,21 @@ function canLandAt(x,y){return inMap(x,y,LANDING_MARGIN)&&epiDist(x,y)>=DENSE_R+
 // vein within 1100, the opening vein (see reset) emerges at the nearest Rim site. Last resort: any
 // open Rim spot.
 const SPAWN_VEIN_NEAR=750, SPAWN_VEIN_FAR=1100, SPAWN_TRIES=600;
+function landAnchor(bs){const side=canEntry();let best=null,bd=-1;for(let i=0;i<60;i++){let a,b;
+  if(side==='back'){a=rnd(300,650);b=rnd(H*0.15,H*0.85)}else{a=rnd(W*0.08,W*0.34);b=side==='left'?rnd(300,650):H-rnd(300,650)}
+  const q=frameXY(a,b),d=dist(q,bs);if(d>=BREACH_LAND_MIN*W)return q;if(d>bd){bd=d;best=q}}return best}
 function pickSpawn(){
   // a stop: land on the west edge, somewhere along its middle
   // v4: a stop: land on the west edge, well away from the breach vein (at least BREACH_LAND_MIN of
   // the map's width) so it takes some finding — usually in the opposite half to it
   // v4: on the edge you came in by (ENTRY_EDGE) — straight behind you, or off to one side when the exit turns
-  if(STOP_BAND){const bs=S.breachSite,side=canEntry();let best=null,bd=-1;
+  // (of the spots far enough from the breach, the one farthest from any vein site, so you don't land on top of one)
+  if(STOP_BAND){const bs=S.breachSite,side=canEntry();let best=null,bd=-1,pick=null,pd=-1;
     for(let i=0;i<200;i++){let a,b;
       if(side==='back'){a=rnd(300,650);b=rnd(H*0.15,H*0.85)}else{a=rnd(W*0.08,W*0.34);b=side==='left'?rnd(300,650):H-rnd(300,650)}
       const q=frameXY(a,b);if(terrainAt(q.x,q.y)!==0)continue;
-      const d=bs?dist(q,bs):Infinity;if(d>=BREACH_LAND_MIN*W)return q;if(d>bd){bd=d;best=q}}
-    return best||defaultLanding()}
+      const d=bs?dist(q,bs):Infinity;if(d>=BREACH_LAND_MIN*W){const sd=Math.min(1e9,...S.sites.map(st=>dist(st,q)));if(sd>pd){pd=sd;pick=q}}else if(d>bd){bd=d;best=q}}
+    return pick||best||defaultLanding()}
   const live=S.veins.filter(v=>!v.contract&&veinAlive(v));
   const tryPick=targets=>{
     for(let i=0;i<SPAWN_TRIES;i++){
@@ -3951,8 +3955,13 @@ function reset(landing){
       const ok2=(t,gap)=>dist(t,bs)>800*f&&Math.abs(frameAB(t.x,t.y).a-bx)>ZONE_R+BARRIER_HALF+60&&!S.sites.some(o=>o!==t&&dist(o,t)<gap);
       if(STOP_SPLIT){const rr=STOP_RICH.rim;for(let t=0;t<1500&&S.sites.filter(s=>s.band==='rim').length<3;t++){const m=ZONE_R+60,q=frameXY(rnd(m,W*SPLIT_A-ZONE_R),rnd(m,H-m));
         if(ok2(q,VEIN_SAME_BAND_GAP*f*(t<400?0.75:0.5)))S.sites.push({x:q.x,y:q.y,band:'rim',richness:Math.round(rnd(rr[0],rr[1])),vein:null})}}
-      if(STOP_BAND==='rim')for(let t=0;t<1500&&S.sites.length<want;t++){const m=ZONE_R+60,q={x:rnd(m,W-m),y:rnd(m,H-m)};
-        if(ok2(q,VEIN_SAME_BAND_GAP*f*(t<400?0.75:t<900?0.55:0.4)))S.sites.push({x:q.x,y:q.y,band:STOP_BAND,richness:Math.round(rnd(r[0],r[1])),vein:null})}}
+      // v4: a Rim stop's veins are spread over all of your side of the wall: each site goes where it's farthest from
+      // every other site and the breach (best of many tries), so they don't bunch up in the corner you land in
+      // (and clear of where you'll land: a likely landing spot, rolled the way pickSpawn rolls one, counts as a site too)
+      if(STOP_BAND==='rim'){S.sites=[];const m=ZONE_R+60,anc=landAnchor(bs),near=q=>Math.min(dist(q,bs),dist(q,anc),...S.sites.map(o=>dist(o,q)));
+        for(let k=0;k<want;k++){let best=null,bd=-1;for(let t=0;t<500;t++){const q={x:rnd(m,W-m),y:rnd(m,H-m)};
+          if(frameAB(q.x,q.y).a>bx-(ZONE_R+BARRIER_HALF+60)||dist(q,bs)<RIM_BREACH_CLEAR*f)continue;const d=near(q);if(d>bd){bd=d;best=q}}
+          if(!best)break;S.sites.push({x:best.x,y:best.y,band:STOP_BAND,richness:Math.round(rnd(r[0],r[1])),vein:null})}}}
   }
   if(STOP_BAND){const f=(stopGround('rich')?1.35:1)*(stopGround('calm')?0.85:1); // v4: the stop's ground (sector map)
     if(f!==1)[...S.sites,S.breachSite].forEach(t=>{if(t)t.richness=Math.round(t.richness*f)})}
@@ -4071,6 +4080,7 @@ function stopTitle(st){return st&&st.split?'the edge of the Dense Field: Rim gro
 function stopHpMult(){return RUN?STOP_HP[RUN.stop]:1}
 // the breach vein's site: on the near side of the barrier, anywhere along most of its length
 // (v4: it used to sit in the middle third, right in front of the landing)
+const RIM_BREACH_CLEAR=700; // (a Rim stop's veins keep this far from the breach vein, times the map's size)
 function pickBreachSite(){
   // (when the exit turns off to the side the breach sits across the stop from where you land)
   const bx=W*BARRIER_X, a=bx-BARRIER_HALF-rnd(380,620), side=canEntry();
