@@ -10684,6 +10684,7 @@ cv.addEventListener('pointerdown',e=>{
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
   const w=toWorld(e.clientX,e.clientY);mouse.wx=w.x;mouse.wy=w.y;
   if(drainGrab(e,w))return;
+  if(drillView){if(e.button===0&&drainB()){const v=S.activeVein;if(Math.hypot(w.x-v.x,w.y-v.y)<=v.r*1.1){drainDrag=true;drainAim(w)}}return} // (drill view: the puck is the only thing to click)
   if(e.pointerType==='touch'){
     touchPts.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(touchPts.size>=3){ // a three-finger tap: deselect everything
@@ -10779,6 +10780,7 @@ cv.addEventListener('pointermove',e=>{
 });
 cv.addEventListener('pointerup',e=>{
   if(drainDrag){drainDrag=false;return}
+  if(drillView)return;
   if(mouse.wallDraw){const d=mouse.wallDraw;
     // a click (no drag) on a wall end or Turret starts the wall there: it follows the cursor until the next click
     if(!d.sticky&&d.s0&&Math.hypot(d.x1-d.x0,d.y1-d.y0)<WALL_MIN_LEN){d.sticky=true}else finishWallDraw();
@@ -10845,6 +10847,7 @@ cv.addEventListener('pointerup',e=>{
   mouse.drag=null;mouse.down=false;mouse.touchStart=null;
 });
 cv.addEventListener('dblclick',e=>{
+  if(drillView)return;
   const w=toWorld(e.clientX,e.clientY);
   const t=S.troops.find(t=>Math.hypot(t.x-w.x,t.y-(t.perch||t.ride!=null?unitLift(t):0)-w.y)<t.r+8);
   const h=!t&&S.harvesters.find(h=>dist(h,w)<h.r+8);
@@ -10868,7 +10871,9 @@ addEventListener('keydown',e=>{
   if(!document.getElementById('sectorOverlay').hidden||!document.getElementById('depotOverlay').hidden)return; // v4: the sector map (or a depot) is up
   if(menuOpen&&e.key==='`'&&e.target.tagName!=='INPUT'){setDebugMode(!debugNoFog);return} // (on the menu too: shows the save/load buttons)
   if(menuOpen||e.target.tagName==='INPUT')return;
-  if(e.key==='Tab'){if(!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();ovShow(true)}return} // (hold Tab: show everything)
+  if(e.key==='Escape'&&drillView){e.preventDefault();setDrillView(false);return}
+  if(e.key==='Tab'){if(!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();if(!e.repeat)setDrillView(!drillView,true)}return} // (Tab: the drill view, on and off)
+  if(e.key==='Alt'){e.preventDefault();ovShow(true);return} // (hold Alt: show everything)
   keys[e.key.toLowerCase()]=true; keys[e.key]=true;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();keys.a=false;keys.A=false;selectAllUnitsOfKind('troops');return}
   if(/^Digit[0-9]$/.test(e.code||'')&&!e.altKey){e.preventDefault();const n=+e.code.slice(5);
@@ -20197,7 +20202,8 @@ function draw(){
     if(buildMode==='wall'){}
     else{const tur=buildMode==='turret'||buildMode==='podturret',rng=buildMode==='turret'?TURRET_RANGE:buildMode==='podturret'?PODT_RANGE:wirelessTol('dense'),sp=tur||buildMode==='relay'?wallSnap({x:mouse.wx,y:mouse.wy},true):{x:mouse.wx,y:mouse.wy};ctx.fillStyle=ok?C.accent:C.enemy;ctx.beginPath();ctx.arc(sp.x,sp.y,11,0,Math.PI*2);ctx.fill();if(sp.snapped){ctx.strokeStyle=C.accent;ctx.lineWidth=1.5/cam.z;ctx.beginPath();ctx.arc(sp.x,sp.y,16,0,Math.PI*2);ctx.stroke()}if(rng>0){ctx.strokeStyle=ok?C.accent:C.enemy;ctx.lineWidth=1;ctx.setLineDash([4,6]);ctx.beginPath();ctx.arc(sp.x,sp.y,rng,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])}}
     ctx.globalAlpha=1}
-  if(ovOn&&!buildMode)drawNoBuild(); // (hold Tab: the ground nothing can walk through)
+  drawDrillView();
+  if(ovOn&&!buildMode)drawNoBuild(); // (hold Alt: the ground nothing can walk through)
   drawFormationPreview();
   drawAttackMarks();
   drawWallPreview();
@@ -20279,9 +20285,25 @@ function drawMini(){const s=mini.width/W;mctx.fillStyle='#10151b';mctx.fillRect(
 // While Tab is held (in a stop, no menu up) the game view shows what it normally keeps for selected units only (every
 // squad's name, health bars, status icons, routes and guard lines, the Rig's and Relays' build range) and paints the
 // ground nothing can walk through red, the way wall-building mode does. Let go and it's back as it was.
+// Drill view (Tab, while the Rig is drilling): everything goes dark but the drill panel and the vein's lights, the camera
+// centres on the vein, and the only thing the mouse can take hold of is the puck. Tab or Esc leaves it; so does the drill ending.
+let drillView=false;
+function setDrillView(on,say){const can=!!S&&!menuOpen&&!!(S.activeVein&&S.activeVein.meter&&S.base.locked);
+  if(on&&!can){if(say)note('Drill view: lock the Rig onto a vein first');return}
+  on=!!on;if(on===drillView)return;drillView=on;const dm=document.getElementById('drillMeter');
+  [...document.body.children].forEach(el=>{if(el===cv||el===dm||el.contains(dm)||el.contains(cv)||/^(SCRIPT|STYLE|LINK)$/.test(el.tagName))return;
+    if(on){if(el.dataset.dv==null){el.dataset.dv=el.style.opacity+'|'+el.style.pointerEvents;el.style.opacity='0.1';el.style.pointerEvents='none'}}
+    else if(el.dataset.dv!=null){const q=el.dataset.dv.split('|');el.style.opacity=q[0];el.style.pointerEvents=q[1];delete el.dataset.dv}});
+  if(on){const v=S.activeVein;cam.x=v.x;cam.y=v.y;clampCam();mouse.drag=null;mouse.form=null}
+  if(say||on)note(on?'Drill view: Tab or Esc to leave':'Drill view off');sfx.click()}
+// the dark over the world, lightest on the vein itself; the drain test's spots and beams are drawn again on top of it
+function drawDrillView(){if(!drillView)return;const v=S.activeVein;if(!v||!v.meter||!S.base.locked){setDrillView(false);return}
+  const g=ctx.createRadialGradient(v.x,v.y,v.r*0.2,v.x,v.y,v.r*1.5);g.addColorStop(0,'rgba(4,6,9,0.5)');g.addColorStop(0.75,'rgba(4,6,9,0.72)');g.addColorStop(1,'rgba(4,6,9,0.9)');
+  ctx.save();ctx.fillStyle=g;ctx.fillRect(cam.x-6000,cam.y-6000,12000,12000);ctx.restore();
+  if(drainB()){drawDrainGround();drawDrainBeams(v)}}
 let ovOn=false;
 function ovShow(v){ovOn=!!v&&!!S&&!menuOpen}
-addEventListener('keyup',e=>{if(e.key==='Tab')ovShow(false)});addEventListener('blur',()=>ovShow(false));
+addEventListener('keyup',e=>{if(e.key==='Alt')ovShow(false)});addEventListener('blur',()=>ovShow(false));
 const $cache={}, $=id=>$cache[id]||($cache[id]=document.getElementById(id));
 // ---- v4: the run guide ----
 // For a player's first GUIDE_RUNS runs (meta.guideRuns counts runs started) a card on the left always says
