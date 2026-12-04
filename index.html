@@ -148,6 +148,12 @@ body.lowGfx #fogGrain{display:none}
 .mini{position:absolute;right:max(16px,env(safe-area-inset-right,0px));bottom:max(12px,env(safe-area-inset-bottom,0px));border:1px solid var(--line);background:var(--panel);border-radius:4px;overflow:hidden;cursor:pointer}
 .mini canvas{display:block}
 .miniToggle{display:none}
+/* Hold Tab: the overview */
+.overview{position:fixed;inset:0;z-index:40;background:rgba(6,9,12,.78);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;pointer-events:none}
+.overview[hidden]{display:none}
+.overview canvas{border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 40px rgba(0,0,0,.6)}
+.ovKey{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;font:11px var(--mono);color:var(--muted);max-width:calc(100vw - 32px)}
+.ovKey i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .help{position:absolute;right:max(16px,env(safe-area-inset-right,0px));top:calc(env(safe-area-inset-top,0px) + 70px);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:10px 12px;max-width:270px;font-size:12px;line-height:1.45;color:var(--muted)}
 .help b{color:var(--fg);font-weight:600} .help kbd{font-family:var(--mono);background:var(--panel2);padding:0 4px;border-radius:3px;color:var(--fg)}
 .help button{position:absolute;top:4px;right:6px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px}
@@ -1116,6 +1122,8 @@ async function run(d){
 </div>
 
 <div class="mini" id="miniWrap"><canvas id="mini" width="180" height="180"></canvas><button id="miniToggle" class="miniToggle" aria-label="Expand minimap">⤢</button></div>
+<!-- Hold Tab: the overview. The whole stop at a glance: what blocks the way, your squads and their health, veins, Relays, the Rig. -->
+<div class="overview" id="overview" hidden><canvas id="ovCv"></canvas><div class="ovKey" id="ovKey"></div></div>
 <div class="unitSelCtrl" id="unitSelCtrl">
   <button id="cancelBtn" class="warn" aria-label="Cancel" title="Cancel (Esc)" hidden>✕</button>
   <button id="tacBtn" aria-label="Tactical pause" title="Tactical pause (Space)">⏸</button>
@@ -10670,7 +10678,9 @@ cv.addEventListener('wheel',e=>{e.preventDefault();if(e.altKey&&!e.ctrlKey){cons
 addEventListener('keydown',e=>{
   if(!document.getElementById('sectorOverlay').hidden||!document.getElementById('depotOverlay').hidden)return; // v4: the sector map (or a depot) is up
   if(menuOpen&&e.key==='`'&&e.target.tagName!=='INPUT'){setDebugMode(!debugNoFog);return} // (on the menu too: shows the save/load buttons)
-  if(menuOpen||e.target.tagName==='INPUT')return; keys[e.key.toLowerCase()]=true; keys[e.key]=true;
+  if(menuOpen||e.target.tagName==='INPUT')return;
+  if(e.key==='Tab'){if(!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();ovShow(true)}return} // (hold Tab: the overview)
+  keys[e.key.toLowerCase()]=true; keys[e.key]=true;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();keys.a=false;keys.A=false;selectAllUnitsOfKind('troops');return}
   if(/^Digit[0-9]$/.test(e.code||'')&&!e.altKey){e.preventDefault();const n=+e.code.slice(5);
     // v4: while the call-down row is up, 1–9 and 0 pick a call-down instead of a control group
@@ -20003,7 +20013,7 @@ function draw(){
   // selection box
   if(mouse.drag&&mouse.drag.moved){const d=mouse.drag;ctx.strokeStyle=C.ally;ctx.fillStyle='rgba(94,200,255,0.1)';ctx.lineWidth=1/cam.z;ctx.fillRect(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0);ctx.strokeRect(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0)}
   ctx.setTransform(dpr,0,0,dpr,0,0);drawWaveWarn(vw,vh);drawTacPause(vw,vh);drawWallMode(vw,vh);drawTutorialArrow(vw,vh);
-  drawMini();hud();
+  drawMini();if(ovOn)drawOverview();hud();
 }
 // The wave warning on screen: for each place the wave will come from, red bleeding in from the
 // screen edge on that side with chevrons and a countdown (or a pulsing ring, if it's on screen).
@@ -20074,6 +20084,53 @@ function drawMini(){const s=mini.width/W;mctx.fillStyle='#10151b';mctx.fillRect(
   S.builders.forEach(bu=>{mctx.fillStyle=C.builder;mctx.fillRect(bu.x*s-1.5,bu.y*s-1.5,3,3)});
   mctx.fillStyle=C.accent;mctx.fillRect(S.base.x*s-3,S.base.y*s-3,6,6);
   const vw=cv.width/gDpr()/cam.z,vh=cv.height/gDpr()/cam.z;mctx.strokeStyle='rgba(255,255,255,0.5)';mctx.lineWidth=1;mctx.strokeRect((cam.x-vw/2)*s,(cam.y-vh/2)*s,vw*s,vh*s)}
+// ---- Hold Tab: the overview ----
+// While Tab is held (in a stop, no menu up) the whole stop is drawn big: the ground, what blocks the way
+// (rock and the wall, solid crystal, crystal that slows you, rift the Rig can't cross), the fog, every squad
+// with its health, the veins you've seen (surveyed ones by callsign), Relays, nests, enemies in sight, the Rig.
+let ovOn=false,ovBlk=null,ovFont='600 11px monospace';
+const ovCv=document.getElementById('ovCv'),ovX=ovCv.getContext('2d');
+function ovShow(v){v=!!v&&!!S&&!menuOpen;if(v===ovOn)return;ovOn=v;document.getElementById('overview').hidden=!v;
+  if(v){ovBlk=ovBlockMap();ovFont='600 11px '+(getComputedStyle(document.body).getPropertyValue('--mono')||'monospace');document.getElementById('ovKey').innerHTML=
+    `<span><i style="background:#d4574a"></i>Blocked</span><span><i style="background:#5ec8ff"></i>Crystal (blocks)</span><span><i style="background:rgba(94,200,255,.4)"></i>Crystal (slows)</span><span><i style="background:#8a5cff"></i>Rift (Rig can't cross)</span><span><i style="background:${C.ally}"></i>Squads</span><span><i style="background:${C.cable}"></i>Relays</span><span><i style="background:${C.enemy}"></i>Enemies</span><span><i style="background:${C.accent}"></i>Rig</span><span style="color:var(--fg)">Release <kbd>Tab</kbd> to close</span>`;drawOverview()}}
+// one pixel per terrain cell: what you can't walk through, what slows you
+function ovBlockMap(){const c=document.createElement('canvas');c.width=TGX;c.height=TGY;const x=c.getContext('2d'),im=x.createImageData(TGX,TGY),d=im.data,gc=S.glassCov;
+  for(let i=0;i<TGX*TGY;i++){const v=terrain[i],g=gc?gc[i]:0;let r=0,gg=0,b=0,a=0;
+    if(v===2){r=226;gg=74;b=60;a=210}else if(g>=GLASS_BLOCK){r=94;gg=200;b=255;a=200}else if(g>0.15){r=94;gg=200;b=255;a=Math.round(40+g*120)}else if(v===RIFT&&!riftOpen()){r=138;gg=92;b=255;a=150}
+    d[i*4]=r;d[i*4+1]=gg;d[i*4+2]=b;d[i*4+3]=a}
+  x.putImageData(im,0,0);return c}
+function drawOverview(){if(!ovOn||!S)return;
+  const room=Math.max(200,Math.min(innerWidth-32,innerHeight-90)),k=Math.min(room/W,room/H),cw=Math.round(W*k),ch=Math.round(H*k),dpr=gDpr();
+  if(ovCv.width!==Math.round(cw*dpr)||ovCv.height!==Math.round(ch*dpr)){ovCv.width=Math.round(cw*dpr);ovCv.height=Math.round(ch*dpr);ovCv.style.width=cw+'px';ovCv.style.height=ch+'px'}
+  const c=ovX;c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle='#10151b';c.fillRect(0,0,cw,ch);
+  c.imageSmoothingEnabled=true;c.globalAlpha=0.5;c.drawImage(terrainCv,0,0,W,H,0,0,cw,ch);c.globalAlpha=1; // (the ground faded, so what blocks stands out)
+  if(ovBlk){c.imageSmoothingEnabled=false;c.drawImage(ovBlk,0,0,TGX,TGY,0,0,TGX*TCELL*k,TGY*TCELL*k);c.imageSmoothingEnabled=true}
+  if(!debugNoFog){c.save();c.globalAlpha=0.7;c.scale(k,k);c.drawImage(dimSoftC,0,0,W,H);c.restore()}
+  const P=p=>[p.x*k,p.y*k], bar=(x,y,w,f,col)=>{c.fillStyle='rgba(0,0,0,.75)';c.fillRect(x-w/2-1,y-1,w+2,5);c.fillStyle=col||(f>0.5?C.dat:f>0.25?C.accent:C.enemy);c.fillRect(x-w/2,y,w*Math.max(0,Math.min(1,f)),3)},
+    label=(t,x,y,col)=>{c.font=ovFont;c.textAlign='center';c.textBaseline='bottom';c.lineWidth=3;c.strokeStyle='rgba(0,0,0,.85)';c.strokeText(t,x,y);c.fillStyle=col;c.fillText(t,x,y)};
+  // veins
+  S.veins.forEach(v=>{if(!debugNoFog&&(v.contract?!v.mine.found:!v.seen))return;const [x,y]=P(v),col=v.contract?C.living:tierBlendCol(v);
+    c.globalAlpha=veinAlive(v)?1:0.35;c.strokeStyle=col;c.lineWidth=2;c.beginPath();c.arc(x,y,Math.max(5,v.r*k*0.6),0,Math.PI*2);c.stroke();c.fillStyle=col;c.beginPath();c.arc(x,y,3,0,Math.PI*2);c.fill();c.globalAlpha=1;
+    if(veinAlive(v)&&!v.done)label(v.surveyed&&v.tag?'◈ '+v.tag:v.breach?'Breach':v.contract?'Contract':'Vein',x,y-8,col)});
+  // nests and enemies in sight
+  S.enemies.forEach(e=>{if(e.kind==='nest'){if(debugNoFog||e.seen){const [x,y]=P(e);c.fillStyle='#8a2c22';c.beginPath();c.arc(x,y,6,0,Math.PI*2);c.fill();c.fillStyle=C.enemy;c.beginPath();c.arc(x,y,3,0,Math.PI*2);c.fill()}return}
+    if(e.hp>0&&(debugNoFog||visible(e))){const [x,y]=P(e);c.fillStyle=C.enemy;c.fillRect(x-1.5,y-1.5,3,3)}});
+  // Relays: cable-blue while linked, red when cut, each with its health
+  S.relays.forEach(r=>{if(!r.built)return;const [x,y]=P(r),cut=!r.tetherOk||r.state==='cut'||r.hp<=0;c.fillStyle=cut?C.enemy:C.cable;c.fillRect(x-4,y-4,8,8);c.strokeStyle='rgba(0,0,0,.8)';c.lineWidth=1;c.strokeRect(x-4,y-4,8,8);
+    if(r.maxHp&&r.hp<r.maxHp)bar(x,y+7,16,r.hp/r.maxHp)});
+  // squads: one marker at each squad's middle, its name and health (lost members count, like its card)
+  if(S.sqm&&S.sqs&&S.sqs.length){S.sqs.forEach(q=>{const m=sqMembers(q).filter(t=>t.hp>0&&!t.holo);if(!m.length)return;
+      m.forEach(t=>{const [x,y]=P(t);c.fillStyle=C.ally;c.fillRect(x-1.5,y-1.5,3,3)});
+      const cx=m.reduce((a,t)=>a+t.x,0)/m.length*k,cy=m.reduce((a,t)=>a+t.y,0)/m.length*k,hp=m.reduce((a,t)=>a+t.hp/t.maxHp,0)/Math.max(q.size,m.length),
+        sel=m.some(t=>S.sel.troops.has(t.id));
+      label(q.name,cx,cy-8,sel?'#fff':C.ally);bar(cx,cy+6,26,hp)})}
+  else S.troops.forEach(t=>{if(t.hp<=0)return;const [x,y]=P(t);c.fillStyle=C.ally;c.fillRect(x-1.5,y-1.5,3,3)});
+  // the Rig
+  {const B=S.base,[x,y]=P(B);c.fillStyle=C.accent;c.fillRect(x-5,y-5,10,10);c.strokeStyle='#000';c.lineWidth=1;c.strokeRect(x-5,y-5,10,10);label('Rig',x,y-9,C.accent);if(B.maxHp)bar(x,y+8,30,B.hp/B.maxHp)}
+  // where the camera is looking
+  {const vw=cv.width/gDpr()/cam.z,vh=cv.height/gDpr()/cam.z;c.strokeStyle='rgba(255,255,255,.55)';c.lineWidth=1;c.strokeRect((cam.x-vw/2)*k,(cam.y-vh/2)*k,vw*k,vh*k)}
+}
+addEventListener('keyup',e=>{if(e.key==='Tab')ovShow(false)});addEventListener('blur',()=>ovShow(false));
 const $cache={}, $=id=>$cache[id]||($cache[id]=document.getElementById(id));
 // ---- v4: the run guide ----
 // For a player's first GUIDE_RUNS runs (meta.guideRuns counts runs started) a card on the left always says
