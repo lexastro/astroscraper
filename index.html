@@ -3155,6 +3155,9 @@ function drawBoardPuck(v,g,P,dpr){const m=v.meter,B=m.board;if(!B.h)return;const
 // the puck is aimed (P); every beam on the puck adds DRAIN_BEAM of power. Stabilizers only steady the puck here.
 let BOARD_DRAIN=false;try{BOARD_DRAIN=localStorage.getItem('dbgBoard')==='2';if(BOARD_DRAIN)BOARD_ON=true}catch(e){}
 const DRAIN_N=6, DRAIN_R=0.13, DRAIN_T=9, DRAIN_READ_T=3.5, DRAIN_OUT=0.45, DRAIN_RING=[1.14,0.3];
+// The red waits: it does not move until one spot's worth has been drained (in all, across the spots). From then on it closes
+// faster the higher the best grade you have drained a third or more of (DRAIN_RED_TIER, lowest grade first).
+const DRAIN_RED=0.6, DRAIN_RED_TIER=[0.6,0.8,1.1,1.5,1.8];
 const DRAIN_REACH=0.42, DRAIN_TREACH=0.42, DRAIN_BEAM=0.7, DRAIN_WALK=60, DRAIN_STAND=0.2, DRAIN_TOWER_UP=2, DRAIN_RIG_TOP=64;
 const DRAIN_HEAT=['Cold','Warm','Hot'], DRAIN_SPEED=[0.88,0.4,0.18], DRAIN_RATE=[0.15,1,2], DRAIN_CLOCK=[0.4,1,1.6], DRAIN_COL=['#9fd8ff','#ffb36b','#ff6a4a'];
 // The heat runs by itself (m.hv, 0 cold to 2 hot): it climbs DRAIN_HEAT_UP a second while the laser's aim holds still, and falls
@@ -3210,6 +3213,8 @@ function drainStep(v,m,sv,K,sig,dt){const B=m.board,R=v.r,sh=sv.sh,tri=sh.cs.len
   const rx=Bs.x-v.x,ry=Bs.y-v.y;B.rig={x:rx,y:ry};B.scan=!B.shift;B.rigOn=!B.shift&&Math.hypot(B.h.x-rx,B.h.y-ry)<=DRAIN_REACH*R;
   let nb=B.rigOn?1:0;(B.towers||[]).forEach(tw=>{tw.on=S.t>=tw.upT&&Math.hypot(B.h.x-tw.x,B.h.y-tw.y)<=DRAIN_TREACH*R;if(tw.on)nb++});
   B.inTri=true;B.pow=nb*DRAIN_BEAM;
+  if(!B.redOn){let sum=0;B.zs.forEach(z=>{sum+=z.d});if(sum>=1){B.redOn=true;banner('The vein is waking: the red is closing in.','danger');tone(240,0.25,'square',0.06)}}
+  if(B.redOn){let k=DRAIN_RED_TIER[0];B.zs.forEach(z=>{if(z.d>=0.33)k=Math.max(k,DRAIN_RED_TIER[Math.max(0,Math.min(DRAIN_RED_TIER.length-1,TIER_ORDER.indexOf(z.tier)))])});B.redK=k}
   B.ring=R*(DRAIN_RING[0]+(DRAIN_RING[1]-DRAIN_RING[0])*Math.min(1,v.drillProg/v.richness));
   const hx=B.h.x/R,hy=B.h.y/R;B.on=null;
   B.zs.forEach(z=>{if(z.gone)return;if(Math.hypot(z.x,z.y)*R>B.ring){drainTake(v,z,'red');return}
@@ -17956,7 +17961,7 @@ function update(dt){
     // nothing burns or progresses until the strike has set the drill
     if(v.meter&&v.meter.phase==='drill'){
     // v2: the drill runs on its own power — no Dat Crystal burn, no stalling
-    v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt*(v.meter&&v.meter.board&&v.meter.board.drain?dHeat(DRAIN_CLOCK,v.meter.hv||0):1);
+    v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt*(v.meter&&v.meter.board&&v.meter.board.drain?(v.meter.board.redOn?dHeat(DRAIN_CLOCK,v.meter.hv||0)*DRAIN_RED*(v.meter.board.redK||1):0):1);
     {const H=tutHold(v);if(H)v.drillProg=Math.min(v.drillProg,H.cap*v.richness)}
     }
     if(tutCalm(v)||tutWait(v)){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30)} // (scripted: nothing comes on its own yet)
