@@ -2426,6 +2426,27 @@ function ridePass(){const car=new Set();S.troops.forEach(t=>{if(t.ride==null||t.
     if(!hasKit(mch,'carry')||t.jump||t.following||(t.dest&&Math.hypot(t.dest.x-mch.x,t.dest.y-mch.y)>40)){off();return}
     const i=t.rideI||0;t.x=mch.x+[-6,6,-2,3][i%4];t.y=mch.y+[1,1,3,3][i%4];t.dest=null;t.queue=null;if(t.state==='move')t.state='idle';t.guard=null;t.manning=null;car.add(mch.id)});
   S.troops.forEach(u=>{if(u.kind==='mech')u.carry=car.has(u.id)});S.sqs.forEach(q=>{if(q.riders!=null&&!S.troops.some(t=>t.ride!=null&&t.sq===q.riders&&t.hp>0))q.riders=null})}
+// ---- the Captain (a unit of its own: q.cap squad, t.captain unit, its escorts are Troopers in the same squad) ----
+// One per army. Alone at Green; an escort Trooper joins at each rank (CAP_ESC). No class gear. It fights poorly.
+// Its ring (CAP_R round it): squads inside recharge abilities faster, call-downs aimed inside land at once, and what the
+// Rig sends there arrives CAP_SEND times as fast. If it dies an escort takes over one rank down; if the whole squad is
+// gone a Green Captain comes with the next stop, or at once for CAP_DAT Dat (the button over the squad bar).
+const CAP_R=220, CAP_CD=1.3, CAP_SEND=3, CAP_DMG=0.4, CAP_HP=0.8, CAP_RANGE=0.6, CAP_DAT=60, CAP_ESC=[0,1,2,3];
+const capIn=p=>{const c=S._cap;return !!c&&Math.hypot(c.x-p.x,c.y-p.y)<CAP_R};
+function capNew(){const q=sqNew('troop');q.cap=true;q.size=1;const u=sqSpawn(q,1)[0];u.captain=true;u.maxHp=Math.round(u.maxHp*CAP_HP);u.hp=u.maxHp;u.hp0=null;q.last=1;S._cap=u;sqUiSig='';return q}
+function capBuy(){if(S.over||S.sqs.some(q=>q.cap))return;if(!payDat(CAP_DAT,'A new Captain'))return;const q=capNew();sndAt(S.base.x,S.base.y,()=>sfx.build());msg(`${sqTitle(q)} lands at the Rig.`);updateBuildBar()}
+function capTick(){const el=capBtnEl();if(!S.sqm||tutorial||tutorialMap||!RUN){S._cap=null;if(el)el.style.display='none';return}
+  let q=S.sqs.find(x=>x.cap);
+  if(!q&&S.capStop!==RUN.stop&&!S.landing){S.capStop=RUN.stop;q=capNew();msg(`${sqTitle(q)} reports to the Rig. Squads in the Captain's ring recharge abilities faster, and call-downs and deliveries aimed there arrive sooner.`)}
+  if(q){S.capStop=RUN.stop;const m=sqMembers(q).filter(t=>!t.holo);let c=m.find(t=>t.captain);
+    if(!c&&m.length){c=m[0];c.captain=true;c.escort=false;if(q.rank>0){q.rank--;q.xp=SQ_XP[q.rank]||0}sqMembers(q).forEach(t=>sqFit(t,q));banner(`The Captain is down. ${q.name}'s escort takes command, one rank lower.`,'danger');sqUiSig=''}
+    const want=1+(CAP_ESC[q.rank]||0);if(want>q.size&&c){const add=want-q.size;q.size=want;sqDrop(q,add);note(`${sqTitle(q)}: ${add>1?add+' escorts join':'an escort joins'}`);sqUiSig=''}else if(want<q.size)q.size=want;
+    m.forEach(t=>{if(!t.captain)t.escort=true});S._cap=c||null}else S._cap=null;
+  if(el){const show=!q&&!S.landing&&!S.over;el.style.display=show?'block':'none';if(show)el.textContent=`Call a Captain  ◆${CAP_DAT}`}}
+let capBtn=null;function capBtnEl(){if(capBtn)return capBtn;if(typeof document==='undefined')return null;const b=document.createElement('button');b.type='button';b.id='capBtn';b.style.cssText='display:none;position:fixed;left:10px;bottom:196px;z-index:40;padding:6px 10px;font:600 12px ui-monospace,monospace;color:#1a1408;background:#ffd27a;border:1px solid #8a6a1a;border-radius:6px;cursor:pointer';b.title='A Green Captain lands at the Rig';b.addEventListener('click',e=>{e.stopPropagation();capBuy()});document.body.appendChild(b);return capBtn=b}
+function drawCaptain(){const c=S._cap;if(!c||c.hp<=0||c.hidden)return;ctx.save();ctx.strokeStyle='#ffd27a';ctx.globalAlpha=0.05;ctx.fillStyle='#ffd27a';ctx.beginPath();ctx.arc(c.x,c.y,CAP_R,0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=0.5;ctx.lineWidth=1.5/Math.min(1,cam.z);ctx.setLineDash([10,8]);ctx.lineDashOffset=S.t*8;ctx.stroke();ctx.setLineDash([]);
+  const y=c.y-unitLift(c)-(NEWART?34:16);ctx.globalAlpha=0.95;ctx.lineWidth=1.6;ctx.lineJoin='round';for(let i=0;i<2;i++){ctx.beginPath();ctx.moveTo(c.x-5,y-i*4);ctx.lineTo(c.x,y-3-i*4);ctx.lineTo(c.x+5,y-i*4);ctx.stroke()}ctx.restore()}
 const PERCH_T=3, PERCH_RANGE=1.3, CLIMB_REACH=150, JUMP_CD=12, JUMP_REACH=420, JUMP_T=0.65, JUMP_STUN=1;
 // places for n units round w: on rock if w is rock, otherwise on open ground
 // New art: rock stands up, so its top is drawn higher on screen than the ground it covers. rockLiftAt is how far up the
@@ -2470,7 +2491,7 @@ function addLane(a,b,kind,T,sq){const L=Math.hypot(b.x-a.x,b.y-a.y);if(L<4)retur
   line.slats.push({x:mx,y:my,half:L/2+3,hp:1e9,maxHp:1e9,up:1,vi:0,order:0,line,kind:'wallslat'});(S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true}
 function laneTick(dt){if(S.wedges&&S.wedges.length)wedgeTick(dt);if(!S.lanes||!S.lanes.length)return;S.lanes=S.lanes.filter(l=>S.t<l.end);const k0=S._sqCred;
   try{S.lanes.forEach(l=>{S._sqCred=l.sq;const a={x:l.x0,y:l.y0},b={x:l.x1,y:l.y1};S.enemies.forEach(e=>{if(e.hp>0&&e.kind!=='nest'&&!(e.fly&&!e.low)&&pointSegDist(e,a,b)<l.w+(e.r||0))damageEnemy(e,l.dps*dt)})})}finally{S._sqCred=k0}}
-function drawGearFx(){drawPerch();const z=cam.z;ctx.save();
+function drawGearFx(){drawPerch();drawCaptain();const z=cam.z;ctx.save();
   (S._wards||[]).forEach(w=>{ctx.globalAlpha=0.05;ctx.fillStyle=KITS.ward.col;ctx.beginPath();ctx.arc(w.x,w.y,WARD_R,0,Math.PI*2);ctx.fill();ctx.globalAlpha=0.45+0.15*Math.sin(S.t*2.4);ctx.strokeStyle=KITS.ward.col;ctx.lineWidth=1.5/Math.min(1,z);ctx.setLineDash([5,7]);ctx.lineDashOffset=-S.t*12;ctx.stroke();ctx.setLineDash([])});
   S.relays.forEach(r=>{if(!(r.tapT>S.t))return;ctx.globalAlpha=0.5+0.3*Math.sin(S.t*10);ctx.strokeStyle=KITS.tap.col;ctx.lineWidth=2/Math.min(1,z);ctx.beginPath();ctx.arc(r.x,r.y,20,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=0.35;ctx.fillStyle='#0b0e12';ctx.fill()});
   (S._links||[]).forEach(L=>{const k=Math.max(0.15,Math.min(1,L.q.linkHp/LINK_HP)/(1+L.q.linkLen/LINK_THIN*0.5));ctx.lineCap='round';ctx.strokeStyle=KITS.link.col;ctx.globalAlpha=0.18+0.3*k;ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(L.a.x,L.a.y);ctx.lineTo(L.b.x,L.b.y);ctx.stroke();ctx.globalAlpha=0.5+0.4*k;ctx.lineWidth=1.6;ctx.stroke()});
@@ -2523,7 +2544,7 @@ const kitsHeld=()=>(S.sqm?[...(S.sqs||[]).map(q=>q.gear),...(S.sqs||[]).map(q=>q
 // Slots: one from the first promotion (it takes either kind of gear), two from the second: one for the squad's class gear
 // (q.gear, q.gearQ) and one for any-squad gear (q.uni, q.uniQ).
 const sqSlots=q=>q.rank>=2?2:q.rank>=1?1:0;
-const gearFits=(id,q)=>!KITS[id].kind||KITS[id].kind===q.kind;
+const gearFits=(id,q)=>!KITS[id].kind||(KITS[id].kind===q.kind&&!q.cap); // (the Captain's squad wears no class gear)
 const gearSlotOf=id=>KITS[id].kind?'gear':'uni';
 const sqWorn=q=>(q.gear&&KITS[q.gear]?1:0)+(q.uni&&KITS[q.uni]?1:0);
 // (a squad that wore any-squad gear in its one slot, from before there were two)
@@ -4104,7 +4125,7 @@ function openBreach(v,why){
 function captureCarry(){
   return {cards:(S.cards||[]).map(c=>({...c})),dat:S.dat,living:S.living,condensed:S.condensed,rerollCount:S.rerollCount,mods:{...S.mods},runUnlock:{...S.runUnlock},
     fab:JSON.parse(JSON.stringify(S.fab)),stabCharges:S.stabCharges,probeCharges:S.probeCharges,calls:{...S.calls},callUnlock:{...S.callUnlock},capAdd:{...S.capAdd},kits:{...S.kits},stash:[...(S.stash||[]),...(S.gearCarry||[]).map(c=>({id:c.id,ql:c.ql||0}))].map(g=>({...gearN(g)})),patterns:(S.patterns||[]).slice(),salvage:S.salvage||0,
-    sqs:S.sqm?JSON.parse(JSON.stringify(S.sqs)):null,sqSeq:S.sqSeq||0,sqMax:S.sqMax||0,hp:S.base.hp,maxHp:S.base.maxHp,drones:S.drones.length,squadCap:S.squadCap,troops:S.troops.map(t=>({kind:t.kind||'troop',hp:t.hp,maxHp:t.maxHp,grp:t.grp,fr:!!t.fr,sq:t.sq}))};
+    sqs:S.sqm?JSON.parse(JSON.stringify(S.sqs)):null,sqSeq:S.sqSeq||0,sqMax:S.sqMax||0,hp:S.base.hp,maxHp:S.base.maxHp,drones:S.drones.length,squadCap:S.squadCap,troops:S.troops.map(t=>({kind:t.kind||'troop',hp:t.hp,maxHp:t.maxHp,grp:t.grp,fr:!!t.fr,sq:t.sq,captain:t.captain?1:undefined}))};
 }
 function applyCarry(c){
   if(!c)return;
@@ -4115,7 +4136,7 @@ function applyCarry(c){
   S.mods={...S.mods,...c.mods};S.runUnlock={...c.runUnlock};S.fab=c.fab;S.calls={...(c.calls||{})};S.callUnlock={...(c.callUnlock||{})};S.capAdd={...(c.capAdd||{})};S.kits={...(c.kits||{})};S.stash=(c.stash||[]).map(g=>({...gearN(g)}));S.patterns=(c.patterns||[]).slice();S.salvage=c.salvage||0;
   S.base.hp=c.hp;S.base.maxHp=c.maxHp;S.squadCap=c.squadCap||SQUAD_CAP_START;
   S.drones=[];addDrones(c.drones);
-  S.troops=[];c.troops.forEach((t,i)=>{const u=mkTroop(Date.now()+i,t.kind);u.hp=t.hp;u.maxHp=t.maxHp;if(t.grp!=null)u.grp=t.grp;if(t.fr)u.fr=true;if(S.sqm&&t.sq!=null)u.sq=t.sq;S.troops.push(u);guardBastion(u)});
+  S.troops=[];c.troops.forEach((t,i)=>{const u=mkTroop(Date.now()+i,t.kind);u.hp=t.hp;u.maxHp=t.maxHp;if(t.grp!=null)u.grp=t.grp;if(t.fr)u.fr=true;if(t.captain)u.captain=true;if(S.sqm&&t.sq!=null)u.sq=t.sq;S.troops.push(u);guardBastion(u)});
   // upgrades bought at a depot on the way here take effect as the stop is built
   (c.buy||[]).forEach(b=>{const u=depotCard(b.id);if(!u)return;try{u.apply();noteCard({id:u.id,tier:b.tier,name:u.name})}catch(e){}});
   updateBuildBar();
@@ -10603,7 +10624,7 @@ const SQ_SIZE={troop:4,brawler:5,grenadier:2,rocket:2,marksman:2,mech:1,artiller
    SQ_XP=[0,10,30,70], SQ_RANK=['Green','Seasoned','Veteran','Elite'], SQ_DMG=0.1, SQ_HP=0.12, SQ_REINF=0.75;
 const SQ_NAMES=['Ash','Brine','Cinder','Dusk','Ember','Flint','Gale','Hollow','Iron','Jackal','Kite','Lantern','Mica','Nettle','Onyx','Pike'];
 const sqKindName=k=>k==='troop'?'Troopers':k==='brawler'?'Paladins':k==='marksman'?'Marksmen':k==='mech'?'Mech':k==='artillery'?'Artillery':(FABS[k]?FABS[k].name:'Unit')+'s';
-const sqTitle=q=>`${q.name} ${sqKindName(q.kind)}`;
+const sqTitle=q=>q.cap?`Captain ${q.name}`:`${q.name} ${sqKindName(q.kind)}`;
 const sqOf=t=>t&&t.sq!=null&&S.sqs?S.sqs.find(q=>q.id===t.sq)||null:null;
 const sqMembers=q=>S.troops.filter(t=>t.sq===q.id&&t.hp>0);
 const sqDmg=t=>{const q=sqOf(t);return q?1+SQ_DMG*q.rank+(q.gear?GEAR_Q_DMG*(q.gearQ||0):0)+(q.uni?GEAR_Q_DMG*(q.uniQ||0):0)+tapK(t,q)+(q.uni==='quiet'&&(q.hid||S.t<q.ambT)?1:0)+(q.gear==='tally'&&q.tally?TALLY_STEP*q.tally:0):1};
@@ -10752,7 +10773,7 @@ const SQ_AB={
       m.forEach((t,i)=>{for(let j=0;j<SQ_SALVO_N;j++){const f=(j+0.5+(i%2?0.25:-0.25))/SQ_SALVO_N;q.abQ.push({id:t.id,t:j*SQ_SALVO_GAP+i*SQ_SALVO_GAP/2,x:s.x+(e.x-s.x)*f+rnd(-10,10),y:s.y+(e.y-s.y)*f+rnd(-10,10)})}
         t.paintT=0;t.paintTgt=null;t.cd=ROCKET_CD*SQ_SALVO_RELOAD+SQ_SALVO_N*SQ_SALVO_GAP})}}};
 const SQ_AB_OF={brawler:'shock',marksman:'power',troop:'suppress',grenadier:'bombard',rocket:'salvo'};
-const sqAbOf=q=>q.gear==='painter'&&q.kind==='rocket'?'painter':q.gear==='wedge'&&q.kind==='brawler'?'wedge':q.gear==='barrage'&&q.kind==='grenadier'?'barrage':SQ_AB_OF[q.kind]||null;
+const sqAbOf=q=>q.cap?null:q.gear==='painter'&&q.kind==='rocket'?'painter':q.gear==='wedge'&&q.kind==='brawler'?'wedge':q.gear==='barrage'&&q.kind==='grenadier'?'barrage':SQ_AB_OF[q.kind]||null;
 const tutNoAb=()=>!!tutorial&&!tutorial.lvl.sqm; // (abilities only show in the lesson that teaches them)
 const sqBombAt=t=>{if(t.sq==null||!S.sqm)return null;const q=sqOf(t);return q&&q.abT>0&&q.abAt&&(sqAbOf(q)==='bombard'||sqAbOf(q)==='barrage')&&dist(t,q.abAt)<=SQ_BOMB_RANGE+60?q.abAt:null};
 const sqAbReach=(m,w,r)=>m.some(t=>dist(t,w)<=r);
@@ -10822,7 +10843,8 @@ function sqAbFire(w){if(sqAbSlot===1){sqGabFire(w);return}const q=S.sqs.find(x=>
   if(A.go(q,w,sqAbStart)===false)return;sqAbSpent(q,A);sqAbMode=null;sqAbStart=null}
 function sqAbTick(dt){
   harpTick(dt);laneTick(dt);if(S.paints&&S.paints.length)paintTick(dt);perchPass(dt);ridePass();
-  S.sqs.forEach(q=>{if(q.abCd>0)q.abCd=dbgGod?0:Math.max(0,q.abCd-dt);if(q.gCd>0)q.gCd=dbgGod?0:Math.max(0,q.gCd-dt);
+  S.sqs.forEach(q=>{const dk=dt*(S._cap&&(q.abCd>0||q.gCd>0)&&sqMembers(q).some(capIn)?CAP_CD:1);if(q.abCd>0)q.abCd=dbgGod?0:Math.max(0,q.abCd-dk);if(q.gCd>0)q.gCd=dbgGod?0:Math.max(0,q.gCd-dk); // (in the Captain's ring: faster)
+    
     if(q.abT>0){q.abT=Math.max(0,q.abT-dt);if(q.abT<=0){q.abAt=null;q.abLane=null;q.abWalk=null}else if(q.abWalk&&q.abAt){const W=q.abWalk,k=1-q.abT/SQ_AB.barrage.dur;q.abAt.x=W.a.x+(W.b.x-W.a.x)*k;q.abAt.y=W.a.y+(W.b.y-W.a.y)*k;if(Math.hypot(q.abAt.x-W.last.x,q.abAt.y-W.last.y)>=BARRAGE_SEG){addLane(W.last,{x:q.abAt.x,y:q.abAt.y},'fire',BARRAGE_LANE_T,q.id);W.last={x:q.abAt.x,y:q.abAt.y}}}else if(q.abLane)sqSupTick(q,dt)}
     if(q.abQ&&q.abQ.length){const m=sqMembers(q);q.abQ=m.length?q.abQ.filter(r=>{r.t-=dt;if(r.t>0)return true;const t=m.find(u=>u.id===r.id)||m[0];
         t.ang=Math.atan2(r.y-t.y,r.x-t.x);t.shotT=S.t;
@@ -10871,7 +10893,7 @@ function sqTick(dt){if(!S.sqm)return;
      while(us.length){const grow=S.sqs.filter(x=>x.kind===k&&x.size<z+SQ_OVER).sort((a,b)=>a.size-b.size)[0];if(!grow)break;grow.size++;put(us.shift(),grow)}
      if(us.length){const q=sqNew(k);while(us.length)put(us.shift(),q)}})}
   // losses, and squads with nobody left
-  holoPass();
+  capTick();holoPass();
   S.sqs=S.sqs.filter(q=>{const m=sqMembers(q),n=m.length,nr=m.reduce((a,t)=>a+(t.holo?0:1),0);if(n){q.lx=m.reduce((a,t)=>a+t.x,0)/n;q.ly=m.reduce((a,t)=>a+t.y,0)/n} // (where it last stood: where its gear falls)
     if(nr<q.last&&nr>0)note(`${sqTitle(q)}: ${nr} of ${q.size} left`);
     if(nr<q.last&&q.tally){q.tally=0;note(`${sqTitle(q)} lost a member: their tally is gone`);sqUiSig=''}
@@ -11232,7 +11254,7 @@ function landFabShot(sh){
   burst(w.x,w.y,C.builder,12,120,0.45);shakeScreen(2,0.12);sndAt(w.x,w.y,()=>sfx.build());
 }
 function updateFabShots(dt){
-  S.fabShots=S.fabShots.filter(sh=>{sh.t+=dt;if(sh.t<sh.dur)return true;landFabShot(sh);return false});
+  S.fabShots=S.fabShots.filter(sh=>{sh.t+=dt*(capIn({x:sh.tx,y:sh.ty})?CAP_SEND:1);if(sh.t<sh.dur)return true;landFabShot(sh);return false});
 }
 function drawFabShots(){
   S.fabShots.forEach(sh=>{const p=sh.t/sh.dur, x=sh.x0+(sh.tx-sh.x0)*p, y=sh.y0+(sh.ty-sh.y0)*p, lift=Math.sin(p*Math.PI)*Math.min(90,sh.dur*60);
@@ -11598,11 +11620,11 @@ function fireCall(w){const id=callMode,K=CALLDOWNS[id];if(!K){setCallMode(null);
   if(K.line&&!S.callStart){if(!inCallRange(w)){note('Out of sight: start it somewhere you can see, or near the Rig or a live Relay');return}S.callStart={x:w.x,y:w.y};note('Now click where the line ends');sfx.click();return}
   if(!K.line&&!inCallRange(w)){note('Out of sight: call it somewhere you can see, or near the Rig or a live Relay');return}
   if(tutFree());else if((S.calls[id]||0)>0)S.calls[id]--;else{const p=callPrice(id);if(S.dat<p){note(`${K.name} costs ◆${p}`);setCallMode(null);return}S.dat-=p}stat('calls');if(tutorial)tutorial.used[id]=true;
-  if(K.line){const s=S.callStart,e=callLineEnd(s,w),T=callDelay(id),r=callR(id),echo=rand()<(S.mods.callEcho||0);
+  if(K.line){const s=S.callStart,e=callLineEnd(s,w),T=capIn(s)&&capIn(e)?0.05:callDelay(id),r=callR(id),echo=rand()<(S.mods.callEcho||0);
     for(let k=0;k<(echo?2:1);k++)for(let i=0;i<CARPET_N;i++){const f=i/(CARPET_N-1),o=k?r*0.8:0,nx=-(e.y-s.y),ny=e.x-s.x,nl=Math.hypot(nx,ny)||1;
       S.callsIn.push({id,x:s.x+(e.x-s.x)*f+nx/nl*o,y:s.y+(e.y-s.y)*f+ny/nl*o,t:0,T:T+i*CARPET_GAP+k*0.5,r,quiet:i>0||k>0})}
     S.callStart=null;setCallMode(null);callMenuOpen=false;updateBuildBar();sfx.click();return}
-  const c={id,x:w.x,y:w.y,t:0,T:callDelay(id),r:callR(id)};S.callsIn.push(c);
+  const c={id,x:w.x,y:w.y,t:0,T:capIn(w)?0.05:callDelay(id),r:callR(id)};S.callsIn.push(c);
   if(rand()<(S.mods.callEcho||0)){
     // v4: a Bulwark's echo drops as the neighbouring hexagon, sharing one side with the first ring
     // (the hexagon's sides face 0°, 60°, 120°…; the next one over sits two apothems away)
@@ -12624,7 +12646,7 @@ function landStabilizer(sh){
 }
 function updateStabilizerShots(dt){
 
-  S.stabShots=S.stabShots.filter(sh=>{sh.t+=dt;
+  S.stabShots=S.stabShots.filter(sh=>{sh.t+=dt*(capIn({x:sh.tx,y:sh.ty})?CAP_SEND:1);
     if(sh.t<sh.dur)return true;landStabilizer(sh);return false});
 }
 // ---------- wall lines ----------
@@ -17174,7 +17196,7 @@ function update(dt){
       if(t.planted)t.cd-=dt*(OUT_RATE-1)}
     else if(t.planted)t.planted=false;
     const radarBoost=mark&&kit==='spotter'&&S.mods.relayDef==='radar'&&radarRelays().some(r=>dist(r,t)<SPOT_RADAR_R)?SPOT_RADAR_RANGE:1;
-    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(t.perch&&mark&&hasKit(t,'jump')?PERCH_RANGE:1)*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*(t.planted?OUT_RANGE:1)*(gren&&t.sq!=null&&hasKit(t,'mines')?GMINE_RANGE:1);
+    const range=brawl?BRAWL_RANGE:brk?BRK_RANGE:(arty?ARTY_RANGE:gren?GREN_RANGE:mech?(kit?MECH_RANGE:GAT_RANGE):rock?ROCKET_RANGE:mark?MARK_RANGE:TROOP_RANGE)*S.mods.squadRangeMult*(t.captain?CAP_RANGE:1)*(t.perch&&mark&&hasKit(t,'jump')?PERCH_RANGE:1)*(onWall?1+MAN_RANGE_BONUS:1)*(kit==='lmg'?LMG_RANGE:1)*(kit==='amr'?AMR_RANGE:1)*radarBoost*(t.planted?OUT_RANGE:1)*(gren&&t.sq!=null&&hasKit(t,'mines')?GMINE_RANGE:1);
     let speed=(arty?ARTY_SPEED:mech?MECH_SPEED:rock?ROCKET_SPEED:brawl?BRAWL_SPEED:mark?MARK_SPEED:TROOP_SPEED)*(kit==='lmg'?LMG_SPEED:1)*(kit==='amr'?AMR_SPEED:1)*(t.sq!=null&&hasKit(t,'commando')?CMDO_SPEED:1)*(t.carry?CARRY_SPEED:1)*(mech&&!kit&&(t.spin||0)>0.5?GAT_MOVE:1)*(t.trail&&t.sq!=null&&hasKit(t,'spool')?SPOOL_SPEED:1);
     if(t.planted&&t.state!=='attack')speed=0; // (Outrigger Legs: a planted Mech stays put)
     if(mech&&!kit){if(S.t-(t.gatShotT??-9)>0.6)t.spin=Math.max(0,(t.spin||0)-dt/GAT_SPINDOWN);t.barrel=(t.barrel||0)+dt*(2+(t.spin||0)*34)}
@@ -17309,7 +17331,7 @@ function update(dt){
           else{damageEnemy(best,TROOP_DMG*LMG_DMG*S.mods.troopDmgMult,t);const j=rnd(-6,6);tracer(gunMuzzle(t,16),{x:best.x+j,y:best.y-j},C.accent)}
           if(sfxReady('lmg',0.05))sndAt(t.x,t.y,()=>sfx.rifle());t.cd=TROOP_CD/LMG_RATE/squadFireRateMult()}
         else{t.ang=Math.atan2(best.y-t.y,best.x-t.x);const hit=Math.random()<sqAcc(t); // (a miss is a wild shot: a bullet may still find something else)
-          if(dbgBullets){let first=true;fireBullet(gunMuzzle(t,11),best,{src:t,range:range*1.15,spread:hit?0:0.22,dmg:TROOP_DMG*S.mods.troopDmgMult*cmdoK(t,best,range),pierce:1+TROOP_PIERCE,col:kit==='shock'?'#8fe3ff':C.accent,onHit:kit==='shock'?e=>{if(first){first=false;e.stunT=Math.max(e.stunT||0,SHOCK_STUN)}}:null})}
+          if(dbgBullets){let first=true;fireBullet(gunMuzzle(t,11),best,{src:t,range:range*1.15,spread:hit?0:0.22,dmg:TROOP_DMG*S.mods.troopDmgMult*cmdoK(t,best,range)*(t.captain?CAP_DMG:1),pierce:1+TROOP_PIERCE,col:kit==='shock'?'#8fe3ff':C.accent,onHit:kit==='shock'?e=>{if(first){first=false;e.stunT=Math.max(e.stunT||0,SHOCK_STUN)}}:null})}
           else if(!hit){const a=t.ang+(Math.random()<0.5?-1:1)*rnd(0.07,0.22);tracer(gunMuzzle(t,11),{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},kit==='shock'?'#8fe3ff':C.accent)}
           else{const end=troopPierce(t,best,range,TROOP_DMG*S.mods.troopDmgMult);tracer(gunMuzzle(t,11),end,kit==='shock'?'#8fe3ff':C.accent)}t.shotT=S.t;sndAt(t.x,t.y,()=>sfx.rifle());t.cd=TROOP_CD/squadFireRateMult()/(S.sqm&&t.sq!=null?SQ_TROOP_RATE:1);
           if(kit==='shock'&&!dbgBullets&&hit){best.stunT=Math.max(best.stunT||0,SHOCK_STUN);
