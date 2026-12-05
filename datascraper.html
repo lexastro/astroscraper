@@ -12726,29 +12726,29 @@ function formationSlots(f,units){
     }});
   return {face,slots};
 }
-// Squads: each squad stands as its own small cluster (the same shape it keeps when it stands on its own, turned to
-// face the line) instead of its members being spread along the whole line. Each kind's squads still take their own
-// rank(s), front to back; a rank holds as many whole squads as fit along the line with FORM_SQ_GAP between them,
-// spread evenly along it, and a lone squad stands in the middle.
-const FORM_SQ_GAP=26;
+// Squads: the formation is laid out along the dragged line as usual (each kind its own rank(s), front to back, at
+// the line's spacing), but each squad's members stand next to each other in it. Ranks are filled with whole squads
+// (a squad only goes on to the next rank when it won't fit in this one). A rank as full as the widest one is spread
+// evenly along the line; a rank with fewer units keeps the widest rank's spacing between squadmates and spreads the
+// squads along the line instead, so a small squad in the back rank isn't pulled out to both ends.
 function formSquadRanks(f,tiers,slots){
-  const dx=f.x1-f.x0,dy=f.y1-f.y0,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,fx=uy,fy=-ux,mx=(f.x0+f.x1)/2,my=(f.y0+f.y1)/2,SG=16*SQ_GAP_K;
-  const al=t=>t.x*ux+t.y*uy,fw=t=>t.x*fx+t.y*fy;let r=0;
+  const dx=f.x1-f.x0,dy=f.y1-f.y0,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,fx=uy,fy=-ux,mx=(f.x0+f.x1)/2,my=(f.y0+f.y1)/2;
+  const cap=Math.max(1,Math.floor(L/FORM_MIN_GAP)+1),al=t=>t.x*ux+t.y*uy,fw=t=>t.x*fx+t.y*fy;
+  const plan=[];
   [...tiers.keys()].sort((a,b)=>a-b).forEach(k=>{
     const bySq=new Map();tiers.get(k).forEach(t=>{const id=t.sq!=null?'s'+t.sq:'u'+t.id;if(!bySq.has(id))bySq.set(id,[]);bySq.get(id).push(t)});
-    const gs=[...bySq.values()].map(us=>{const n=us.length,sl=n<=4?SQ_SLOTS[n].map(o=>[o[0],o[1]]):us.map((t,i)=>[(i-(n-1)/2)*SG,0]),
-      lo=Math.min(...sl.map(o=>o[0])),hi=Math.max(...sl.map(o=>o[0]));
-      return {us,sl,w:hi-lo,c0:(lo+hi)/2,a:us.reduce((v,t)=>v+al(t),0)/n,f:us.reduce((v,t)=>v+fw(t),0)/n}}).sort((g,h)=>h.f-g.f);
-    // whole squads into ranks, the ones furthest forward now in the front rank
-    const ranks=[];let cur=[],cw=0;
-    gs.forEach(g=>{const add=(cur.length?FORM_SQ_GAP:0)+g.w;if(cur.length&&cw+add>L){ranks.push(cur);cur=[];cw=0}cw+=(cur.length?FORM_SQ_GAP:0)+g.w;cur.push(g)});
-    if(cur.length)ranks.push(cur);
-    ranks.forEach(rk=>{rk.sort((g,h)=>g.a-h.a); // (in the order they stand along the line, so no squad crosses another)
-      const sw=rk.reduce((v,g)=>v+g.w,0),gap=rk.length>1?Math.max(FORM_SQ_GAP,(L-sw)/(rk.length-1)):0;
-      let o=rk.length>1?-(sw+gap*(rk.length-1))/2:-rk[0].w/2;const cx=mx-fx*FORM_RANK_GAP*r,cy=my-fy*FORM_RANK_GAP*r;
-      rk.forEach(g=>{const oc=o+g.w/2-g.c0,sl=g.sl.slice().sort((p,q)=>p[0]-q[0]||p[1]-q[1]),us=g.us.slice().sort((p,q)=>al(p)-al(q)||fw(q)-fw(p));
-        us.forEach((t,i)=>{const p=sl[i];slots.push({t,x:cx+ux*(oc+p[0])-fx*p[1],y:cy+uy*(oc+p[0])-fy*p[1]})});o+=g.w+gap});
-      r++})});
+    const gs=[...bySq.values()].map(us=>({us,a:us.reduce((v,t)=>v+al(t),0)/us.length,f:us.reduce((v,t)=>v+fw(t),0)/us.length})).sort((g,h)=>h.f-g.f);
+    let cur=[],n=0; // (whole squads into ranks, the ones furthest forward now in the front rank; a squad bigger than a rank is split over ranks)
+    gs.forEach(g=>{let us=g.us.slice().sort((p,q)=>al(p)-al(q));
+      if(n&&n+us.length>cap){plan.push(cur);cur=[];n=0}
+      while(us.length>cap){plan.push([{us:us.slice(0,cap),a:g.a}]);us=us.slice(cap)}
+      cur.push({us,a:g.a});n+=us.length});
+    if(cur.length)plan.push(cur)});
+  const cnt=rk=>rk.reduce((v,g)=>v+g.us.length,0),widest=Math.max(...plan.map(cnt)),sp=widest>1?L/(widest-1):0;
+  plan.forEach((rk,r)=>{rk.sort((g,h)=>g.a-h.a); // (squads in the order they stand along the line, so none crosses another)
+    const m=cnt(rk),s=m>1?Math.min(sp,L/(m-1)):0,sw=rk.reduce((v,g)=>v+(g.us.length-1)*s,0),gap=rk.length>1?(L-sw)/(rk.length-1):0;
+    let o=rk.length>1?-L/2:-sw/2;const cx=mx-fx*FORM_RANK_GAP*r,cy=my-fy*FORM_RANK_GAP*r;
+    rk.forEach(g=>{g.us.forEach((t,i)=>{const p=o+i*s;slots.push({t,x:cx+ux*p,y:cy+uy*p})});o+=(g.us.length-1)*s+gap})});
 }
 function orderFormation(f,manLine){
   const units=formationUnits();if(!units.length)return;
