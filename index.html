@@ -4635,10 +4635,13 @@ function openBreach(v,why){
     `The breach vein shattered the crystal wall — the way ${EDGE_WORD[EXIT_DIR]} is open. Walk the Rig off the ${EDGE_WORD[EXIT_DIR]} edge to move on.`);
 }
 // what carries from one stop to the next
+// (a squad carried to the next stop or into a save leaves out what only means something in the live fight: gRef is the thing it
+// guards, often the Rig itself with all its cached model data, which once made every squad save a copy of the whole Rig)
+const sqCarryKey=(k,v)=>k==='gRef'||k[0]==='_'?undefined:v;
 function captureCarry(){
   return {cards:(S.cards||[]).map(c=>({...c})),dat:S.dat,living:S.living,condensed:S.condensed,rerollCount:S.rerollCount,mods:{...S.mods},runUnlock:{...S.runUnlock},
     fab:JSON.parse(JSON.stringify(S.fab)),stabCharges:S.stabCharges,probeCharges:S.probeCharges,calls:{...S.calls},callUnlock:{...S.callUnlock},capAdd:{...S.capAdd},kits:{...S.kits},stash:[...(S.stash||[]),...(S.gearCarry||[]).map(c=>({id:c.id,ql:c.ql||0}))].map(g=>({...gearN(g)})),patterns:(S.patterns||[]).slice(),salvage:S.salvage||0,
-    sqs:S.sqm?JSON.parse(JSON.stringify(S.sqs)):null,sqSeq:S.sqSeq||0,sqMax:S.sqMax||0,hp:S.base.hp,maxHp:S.base.maxHp,drones:S.drones.length,squadCap:S.squadCap,troops:S.troops.map(t=>({kind:t.kind||'troop',hp:t.hp,maxHp:t.maxHp,grp:t.grp,fr:!!t.fr,sq:t.sq,captain:t.captain?1:undefined}))};
+    sqs:S.sqm?JSON.parse(JSON.stringify(S.sqs,sqCarryKey)):null,sqSeq:S.sqSeq||0,sqMax:S.sqMax||0,hp:S.base.hp,maxHp:S.base.maxHp,drones:S.drones.length,squadCap:S.squadCap,troops:S.troops.map(t=>({kind:t.kind||'troop',hp:t.hp,maxHp:t.maxHp,grp:t.grp,fr:!!t.fr,sq:t.sq,captain:t.captain?1:undefined}))};
 }
 function applyCarry(c){
   if(!c)return;
@@ -4709,6 +4712,7 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   // didn't store them, and for those the saved state itself says which were on)
   if(d.run.sqm==null)d.run.sqm=!!top.sqm;if(d.run.exped==null)d.run.exped=!!top.exped;
   RUN={stop:d.run.stop,carry:null,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stopCarry:d.carry||null,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,rimVar:d.run.rimVar,muster:d.run.muster||null};
+  if(RUN.stopCarry&&RUN.stopCarry.sqs)RUN.stopCarry.sqs=JSON.parse(JSON.stringify(RUN.stopCarry.sqs,sqCarryKey)); // (older saves carried a copy of the Rig in every squad)
   menuOpen=false;['mainMenuOverlay','prepOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   STOP_BAND=RUN_STOPS[RUN.stop].band;STOP_SPLIT=!!RUN_STOPS[RUN.stop].split;ENTRY_EDGE=L.entry;EXIT_DIR=L.exitDir;
   mapSeed=L.mapSeed;reset();reset(L.spawn);S._spawn=L.spawn;
@@ -4751,7 +4755,7 @@ function buildStop(carry){
   mapSeed=newMapSeed();
   reset();
   const spawn=pickSpawn();
-  reset(spawn);S._spawn=spawn;RUN.stopCarry=carry||null;
+  reset(spawn);S._spawn=spawn;if(carry&&carry.sqs)carry.sqs=JSON.parse(JSON.stringify(carry.sqs,sqCarryKey)); /* (older saves carried a copy of the Rig in every squad) */RUN.stopCarry=carry||null;
   applyCarry(carry);
   // a fresh run: the loadout comes charged, and the Rig lands (later stops start with it already down)
   if(!carry){runCallStart().forEach(id=>grantCall(id,CALL_LOADOUT_CHARGES));musterApply();beginLanding();runCardStart();runRigStart();
@@ -9130,7 +9134,7 @@ function updateNests(dt){
     n.patrolT-=dt;
     if(n.patrolT<=0){const PT=PATROL_TUNE[n.band]&&STOP_BAND===n.band?PATROL_TUNE[n.band]:null;
       n.patrolT=N.patrolT*rnd(0.8,1.2)*(PT?PT.every:1);
-      const b=patrolPoint(n,PT), room=nestScaled(n,N.brood)*swarmMult()-nestBrood(n);
+      const b=patrolPoint(n,PT), room=Math.min(nestScaled(n,N.brood)*swarmMult()-nestBrood(n),ROAM_CAP-roamAlive());
       if(room>0){
         const patrol={a:{x:n.x,y:n.y},b,dir:1};
         nestSpawn(n,Math.min(room,nestScaled(n,Math.round(rnd(N.patrolN[0],N.patrolN[1])))),'roam').forEach(e=>{e.nest=n;e.patrol=patrol;if(PT)e.aggro=PT.aggro});
@@ -14427,7 +14431,9 @@ function updateBreaches(dt){if(!S.breaches||!S.breaches.length)return;
   S.breaches=S.breaches.filter(b=>{const u=S.t-b.t0,open=u-BREACH_WARN;
     if(open>=0&&!b.burst){b.burst=true;burst(b.x,b.y,'#ff6a4a',30,220,0.7);burst(b.x,b.y,'#3a3442',16,160,0.6);if(visible(b)){shakeScreen(5,0.4);sndAt(b.x,b.y,()=>sfx.explode())}}
     if(open>=BREACH_BURST*0.5&&b.q.length){const want=Math.ceil(b.total*Math.min(1,(open-BREACH_BURST*0.5)/BREACH_POUR));
-      while(b.out<want&&b.q.length){const g=b.q[0];const p=nearestPlain(b.x+rnd(-9,9)*BREACH_SC,b.y+rnd(-7,7)*BREACH_SC);spawnEnemy(p.x,p.y,g.kind,g.opts);
+      while(b.out<want&&b.q.length){const g=b.q[0];
+        if(foesAlive()>=FOE_CAP||(g.opts&&g.opts.horde&&hordeAlive()>=HORDE_CAP)){b.out++;if(--g.n<=0)b.q.shift();continue} // (the crowd is full: this one never comes up)
+        const p=nearestPlain(b.x+rnd(-9,9)*BREACH_SC,b.y+rnd(-7,7)*BREACH_SC);spawnEnemy(p.x,p.y,g.kind,g.opts);
         const e=S.enemies[S.enemies.length-1];if(e){e.ang=Math.atan2(S.base.y-p.y,S.base.x-p.x);if(g.kind==='wave'&&rnd(0,1)<g.hunt)e.stabHunter=true;e.nest=e.nest||null}
         b.out++;if(--g.n<=0)b.q.shift()}
       if(!b.q.length)b.doneT=S.t}
@@ -14494,10 +14500,16 @@ function waveSources(v){
 }
 function nextWaveBig(v){return ((v.waveNo||0)+1)%HORDE_BIG_EVERY===0}
 function hordeAlive(){let c=0;for(const e of S.enemies)if(e.horde)c++;return c}
+// A ceiling on the crowd: once FOE_CAP enemies (nests aside) are alive, waves come smaller or not at all and breaches let
+// nothing more out; nest patrols stop once ROAM_CAP roamers are out on the map. A fight that piles up (waves arriving faster
+// than they die) used to grow past a thousand enemies and slow the game to a crawl.
+const FOE_CAP=600, ROAM_CAP=160;
+function foesAlive(){let c=0;for(const e of S.enemies)if(e.kind!=='nest'&&e.hp>0)c++;return c}
+function roamAlive(){let c=0;for(const e of S.enemies)if(e.kind==='roam'&&e.hp>0)c++;return c}
 // The swarm that comes with a wave of n: from the same nests (or along a wider stretch of the wave line)
 function spawnHorde(v,n,feeders,big){
   let k=Math.round(n*HORDE_MULT[v.band]*(big?HORDE_BIG_MULT:1));
-  k=Math.max(0,Math.min(k,HORDE_CAP-hordeAlive()));if(!k)return;
+  k=Math.max(0,Math.min(k,HORDE_CAP-hordeAlive(),FOE_CAP-foesAlive()));if(!k)return;
   const o={horde:true,hp:Math.round(HORDE_HP*(v.band==='core'?CORE_ENEMY_HP_MULT:1))};
   if(feeders.length){let left=k;feeders.forEach((nn,i)=>{const m=i===feeders.length-1?left:Math.round(k/feeders.length);left-=m;if(m>0){const b=breachFor(nn,v);if(b)breachQueue(b,'swarm',m,o,0);else nestSpawn(nn,m,'swarm',o)}});return}
   const a=v.waveDir, sx=v.x+Math.cos(a)*WAVE_SPAWN_DIST, sy=v.y+Math.sin(a)*WAVE_SPAWN_DIST, px=-Math.sin(a), py=Math.cos(a);
@@ -14691,6 +14703,7 @@ function spawnVeinWave(v,o){
   const feeders=feedingNests(v);
   const feed=feeders.reduce((t,nn)=>t+NEST[nn.size].feed,0);
   let n=Math.max(1,Math.round(seedMult(v)*(pressureOn('tide')?1.3:1)*WAVE_BASE_N[v.band]*th.n*(feeders.length?Math.min(3,0.4+0.6*feed):NEST_STRAGGLERS)));
+  n=Math.min(n,Math.max(0,FOE_CAP-foesAlive())); // (no room left in the crowd: a smaller wave, or none)
   spawnHorde(v,n,feeders,big);
   {const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null,a=v.waveDir;
     if(top){const d=dist(top,v)||1;spawnLancers(v,{x:top.x+(v.x-top.x)/d*(top.r+30),y:top.y+(v.y-top.y)/d*(top.r+30)})}
