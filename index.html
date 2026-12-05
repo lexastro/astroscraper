@@ -11011,7 +11011,8 @@ cv.addEventListener('pointerup',e=>{
     S.builders.forEach(bu=>{if(bu.x>=x0&&bu.x<=x1&&bu.y>=y0&&bu.y<=y1)S.sel.bu.add(bu.id)});
     if(S.sel.troops.size===0&&S.sel.harv.size===0&&S.sel.bu.size===0&&S.base.x>=x0&&S.base.x<=x1&&S.base.y>=y0&&S.base.y<=y1)S.sel.base=true;
   }else{
-    const t=S.troops.find(t=>Math.hypot(t.x-w.x,t.y-(t.perch||t.ride!=null?unitLift(t):0)-w.y)<t.r+8);
+    const bq=sqBannerAt(w); // (a squad's banner, drawn over everything, picks that squad)
+    const t=bq?sqMembers(bq).find(t=>!t.hidden&&t.hp>0):S.troops.find(t=>Math.hypot(t.x-w.x,t.y-(t.perch||t.ride!=null?unitLift(t):0)-w.y)<t.r+8);
     const h=!t&&S.harvesters.find(h=>dist(h,w)<h.r+8);
     const bu=!t&&!h&&S.builders.find(bu=>bu.state!=='dock'&&dist(bu,w)<bu.r+8);
     const hitBase=!t&&!h&&!bu&&rigHitScore(w)<1;
@@ -11029,7 +11030,8 @@ cv.addEventListener('pointerup',e=>{
       rightClick(w);
     }else{
       const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}
-      if(t)S.sel.troops.add(t.id);
+      if(bq)sqMembers(bq).forEach(u=>{if(!u.hidden&&u.hp>0)S.sel.troops.add(u.id)});
+      else if(t)S.sel.troops.add(t.id);
       else if(h)S.sel.harv.add(h.id);
       else if(bu)S.sel.bu.add(bu.id);
       else if(hitBase){S.sel.base=true;prodMenuOpen=true}
@@ -11834,15 +11836,6 @@ function sqCohere(dt){sqRemember(dt||0);S.sqs.forEach(q=>{const m=sqMembers(q);i
     const mem=ms.length>1&&ms.length===sqMembers(q).length&&ms.every(t=>t.sqOff)?sqMemOff(ms):null; // how they were standing
     ms.forEach((t,i)=>{let ox,oy;if(mem){ox=mem[i].x;oy=mem[i].y}else if(row){const k=(i-(ms.length-1)/2)*15*SQ_GAP_K;ox=-Math.sin(wa)*k;oy=Math.cos(wa)*k}else{const o=sl[i%sl.length];ox=o[0];oy=o[1]}
       let x=cx+ox,y=cy+oy;if(terrainAt(x,y)===2){x=cx;y=cy}if(terrainAt(x,y)!==2){t.dest.x=x;t.dest.y=y}t.dest._sq=true})})}
-// A dragged formation is obeyed as drawn, but its places are dealt out so each squad stands together: within each
-// unit type the places are taken in order along the line, squad by squad (the squads in the order they already
-// stand along it, so they cross over as little as possible).
-function sqFormSlots(slots,face){const ax=-Math.sin(face),ay=Math.cos(face),pr=o=>o.x*ax+o.y*ay,kinds=new Map();
-  slots.forEach(sl=>{const k=sl.t.kind||'troop';if(!kinds.has(k))kinds.set(k,[]);kinds.get(k).push(sl)});
-  kinds.forEach(list=>{if(list.length<2)return;const spots=list.map(sl=>({x:sl.x,y:sl.y})).sort((a,b)=>pr(a)-pr(b)||(a.x*ay-a.y*ax)-(b.x*ay-b.y*ax));
-    const bySq=new Map();list.forEach(sl=>{const id=sl.t.sq!=null?sl.t.sq:'u'+sl.t.id;if(!bySq.has(id))bySq.set(id,[]);bySq.get(id).push(sl.t)});
-    const groups=[...bySq.values()].map(us=>({us:us.sort((a,b)=>pr(a)-pr(b)),c:us.reduce((a,t)=>a+pr(t),0)/us.length})).sort((a,b)=>a.c-b.c);
-    let i=0;groups.forEach(g=>g.us.forEach(t=>{const sp=spots[i],sl=list[i];i++;sl.t=t;sl.x=sp.x;sl.y=sp.y}))})}
 // a selected squad's callsign and rank over it on the map
 // the icons over a unit's head: its group number, hold pips, cut line, follow, guard and manning marks (ut: its height)
 function unitIcons(t,sel,ut){const up=ut-14;
@@ -11945,12 +11938,15 @@ function drawSqBanner(q,m,x,tip,z,sel){const col=SQ_COL[q.kind]||'#cfe9ff',n=m.r
   const im=sqBanImg(q.cap?'captain':q.kind,col),s=17*z;if(im.complete&&im.naturalWidth)ctx.drawImage(im,x-s/2,y+12.5*z-s/2,s,s);
   const by=y-7*z;ctx.fillStyle='rgba(13,18,23,0.9)';ctx.fillRect(x-w/2-z,by-z,w+2*z,5*z);ctx.fillStyle=hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a';ctx.fillRect(x-w/2,by,w*hp,3*z);
   if(q.size>1)for(let i=0;i<q.size;i++){ctx.fillStyle=i<n?col:'#5a1f1a';ctx.beginPath();ctx.arc(x-(q.size-1)*2.5*z+i*5*z,by-5*z,1.6*z,0,Math.PI*2);ctx.fill()}}
-function drawSqTags(){if(!S.sqm||!S.sqs)return;const z=1/cam.z;ctx.save();ctx.lineJoin='miter';
+function drawSqTags(){const hb=S._sqBanHit=[];if(!S.sqm||!S.sqs)return;const z=1/cam.z;ctx.save();ctx.lineJoin='miter';
   S.sqs.forEach((q,i)=>{const m=sqMembers(q).filter(t=>!t.hidden&&t.hp>0);if(!m.length)return;let x=0,y=1e9;m.forEach(t=>{x+=t.x;y=Math.min(y,t.y-unitTop(t))});x/=m.length;
     const sel=m.some(t=>S.sel.troops.has(t.id)),tip=y+5*z+Math.sin(S.t*1.6+i)*1.2*z;ctx.globalAlpha=1;drawSqBanner(q,m,x,tip,z,sel);
+    hb.push({q,x0:x-15*z,x1:x+15*z,y0:tip-45*z,y1:tip}); // (where the banner is, with its health bar and pips: clicking it picks the squad, see sqBannerAt)
     if((!sel&&!ovOn)||cam.z<0.55)return;const s=q.name.toUpperCase()+(q.rank?' '+'▲'.repeat(q.rank):'');ctx.font=`700 ${9*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';ctx.lineWidth=2.5*z;ctx.strokeStyle='rgba(0,0,0,0.7)';
     ctx.globalAlpha=0.95;ctx.fillStyle=q.rank?'#ffd27a':'#cfe9ff';ctx.strokeText(s,x,tip-45*z);ctx.fillText(s,x,tip-45*z)});
   ctx.restore()}
+// the squad whose banner is under a world point (the last drawn, which is the one on top), or null
+function sqBannerAt(w){const hb=S._sqBanHit;if(!S.sqm||!hb)return null;for(let i=hb.length-1;i>=0;i--){const b=hb[i];if(w.x>=b.x0&&w.x<=b.x1&&w.y>=b.y0&&w.y<=b.y1)return b.q}return null}
 function fabUnit(k){
   if(!S||S.over||menuOpen)return;
   if(!fabUnlocked(k))return;
@@ -12694,6 +12690,7 @@ function formationSlots(f,units){
   // each kind of unit gets its own rank(s), front to back, each spread along the whole line
   const tiers=new Map();units.forEach(t=>{const k=FORM_ORDER[t.kind||'troop']??2;if(!tiers.has(k))tiers.set(k,[]);tiers.get(k).push(t)});
   let r=0;
+  if(S.sqm){formSquadRanks(f,tiers,slots);return {face,slots}}
   [...tiers.keys()].sort((a,b)=>a-b).forEach(k=>{const grp=tiers.get(k).slice().sort((a,b)=>(b.x*fx+b.y*fy)-(a.x*fx+a.y*fy)),per=Math.min(grp.length,cap);
     for(let i=0;i<grp.length;i+=per,r++){
       const rank=grp.slice(i,i+per),m=rank.length,gap=per>1?L/(per-1):0,cx=(f.x0+f.x1)/2-fx*FORM_RANK_GAP*r,cy=(f.y0+f.y1)/2-fy*FORM_RANK_GAP*r;
@@ -12703,11 +12700,34 @@ function formationSlots(f,units){
     }});
   return {face,slots};
 }
+// Squads: each squad stands as its own small cluster (the same shape it keeps when it stands on its own, turned to
+// face the line) instead of its members being spread along the whole line. Each kind's squads still take their own
+// rank(s), front to back; a rank holds as many whole squads as fit along the line with FORM_SQ_GAP between them,
+// spread evenly along it, and a lone squad stands in the middle.
+const FORM_SQ_GAP=26;
+function formSquadRanks(f,tiers,slots){
+  const dx=f.x1-f.x0,dy=f.y1-f.y0,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,fx=uy,fy=-ux,mx=(f.x0+f.x1)/2,my=(f.y0+f.y1)/2,SG=16*SQ_GAP_K;
+  const al=t=>t.x*ux+t.y*uy,fw=t=>t.x*fx+t.y*fy;let r=0;
+  [...tiers.keys()].sort((a,b)=>a-b).forEach(k=>{
+    const bySq=new Map();tiers.get(k).forEach(t=>{const id=t.sq!=null?'s'+t.sq:'u'+t.id;if(!bySq.has(id))bySq.set(id,[]);bySq.get(id).push(t)});
+    const gs=[...bySq.values()].map(us=>{const n=us.length,sl=n<=4?SQ_SLOTS[n].map(o=>[o[0],o[1]]):us.map((t,i)=>[(i-(n-1)/2)*SG,0]),
+      lo=Math.min(...sl.map(o=>o[0])),hi=Math.max(...sl.map(o=>o[0]));
+      return {us,sl,w:hi-lo,c0:(lo+hi)/2,a:us.reduce((v,t)=>v+al(t),0)/n,f:us.reduce((v,t)=>v+fw(t),0)/n}}).sort((g,h)=>h.f-g.f);
+    // whole squads into ranks, the ones furthest forward now in the front rank
+    const ranks=[];let cur=[],cw=0;
+    gs.forEach(g=>{const add=(cur.length?FORM_SQ_GAP:0)+g.w;if(cur.length&&cw+add>L){ranks.push(cur);cur=[];cw=0}cw+=(cur.length?FORM_SQ_GAP:0)+g.w;cur.push(g)});
+    if(cur.length)ranks.push(cur);
+    ranks.forEach(rk=>{rk.sort((g,h)=>g.a-h.a); // (in the order they stand along the line, so no squad crosses another)
+      const sw=rk.reduce((v,g)=>v+g.w,0),gap=rk.length>1?Math.max(FORM_SQ_GAP,(L-sw)/(rk.length-1)):0;
+      let o=rk.length>1?-(sw+gap*(rk.length-1))/2:-rk[0].w/2;const cx=mx-fx*FORM_RANK_GAP*r,cy=my-fy*FORM_RANK_GAP*r;
+      rk.forEach(g=>{const oc=o+g.w/2-g.c0,sl=g.sl.slice().sort((p,q)=>p[0]-q[0]||p[1]-q[1]),us=g.us.slice().sort((p,q)=>al(p)-al(q)||fw(q)-fw(p));
+        us.forEach((t,i)=>{const p=sl[i];slots.push({t,x:cx+ux*(oc+p[0])-fx*p[1],y:cy+uy*(oc+p[0])-fy*p[1]})});o+=g.w+gap});
+      r++})});
+}
 function orderFormation(f,manLine){
   const units=formationUnits();if(!units.length)return;
   const qU=f.queue?units.filter(movingOrder):[],qSave=qU.map(t=>[t,LEG_KEYS.map(k=>t[k])]);
   const {face,slots}=qU.length?fromQueueEnds(qU,()=>formationSlots(f,units)):formationSlots(f,units);
-  if(S.sqm)sqFormSlots(slots,face); // Squads: each squad's members side by side in the formation
   slots.forEach(({t,x,y})=>{
     let d={x,y};t.queue=null;if(terrainAt(d.x,d.y)===2)d=nearestPlain(d.x,d.y);if(S.glassB&&glassHit(d.x,d.y,10)){const q={x:d.x,y:d.y};glassPush(q,12);d=q}
     t.following=false;t.guard=null;t.target=null;t.wallHome=null;t.state='move';t.dest={x:Math.max(10,Math.min(W-10,d.x)),y:Math.max(10,Math.min(H-10,d.y))};
