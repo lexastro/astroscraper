@@ -2448,12 +2448,12 @@ const KITS={
   echo:{name:'Echo Shard',tier:'Legendary',col:'#ff5c6a',plain:true,on:()=>false,solo:'The first time the squad is wiped at a stop it reforms at the Rig as a glass echo of itself: same rank and gear, half its number, until the stop ends. Price: the echo cannot be healed or reinforced, it drains Sanity from your other units standing near it, and it is gone when you leave the stop.'},
   commando:{kind:'troop',name:'Commando Kit',tier:'Epic',col:'#ffcf6b',plain:true,on:()=>false,solo:'The squad trades its rifles for a pistol in each hand and lighter armour: it moves 25% faster, and a second button on the squad (or Shift+E) throws a volley of grenades where you click (recharges in 15 seconds). Price: the pistols do full damage only inside a third of rifle range and fall off fast beyond it, down to a fifth, and the squad has 30% less health.'},
   sandbag:{kind:'troop',name:'Sandbag Kit',tier:'Rare',col:'#c7b38a',plain:true,on:()=>false,solo:'Stopped for 5 seconds, the squad throws up one short barricade in front of itself and mans it. Price: one barricade per squad (the old one comes down when a new one goes up), and it has 40% of a real wall’s strength.'},
-  link:{kind:'brawler',name:'Shield Link',tier:'Epic',col:'#ffe6ad',plain:true,on:()=>false,solo:'Every Paladin in the squad standing still is joined to the next by a hard-light wall that stops shots, however far apart they stand. Price: the wall’s strength is shared along its whole length, so a long line is a thin one, and a stretch drops the moment the Paladin at either end moves or strikes.'},
+  link:{kind:'brawler',name:'Shield Link',tier:'Epic',col:'#ffe6ad',plain:true,on:()=>false,solo:'Every Paladin in the squad standing still is joined to the squadmates side by side with it by a hard-light wall that stops shots, however far apart they stand (Mirror Lattice copies too). Price: the wall’s strength is shared along its whole length, so a long line is a thin one, and a stretch drops the moment the Paladin at either end moves or strikes.'},
   painter:{kind:'rocket',name:'Ship Painter',tier:'Legendary',col:'#ffe0a0',plain:true,on:()=>false,solo:'Replaces Salvo line with Ship strike: draw a line with two clicks and the home ship shells it, far harder than the squad’s own rockets. Price: it lands 6 seconds after you call it, and recharges in 90 seconds, not 35.'},
   furnace:{kind:'mech',name:'Furnace Core',tier:'Legendary',col:'#ff7a3a',plain:true,on:()=>false,solo:'The longer a gun Mech fires without stopping, the harder it hits: up to double after 8 seconds. At full heat it dumps the lot as a burst of flame at what it is shooting. Price: after the burst it cannot fire for 4 seconds while it cools.'},
 };
 const TAP_DMG=0.35, TAP_HOLD=1.5, WARD_R=150, WARD_PULL=140, WARD_HIT=40, ECHO_R=110, ECHO_DRAIN=SANITY_REGEN+4, SAND_T=5, SAND_LEN=72, SAND_OFF=22, SAND_HP=0.4,
-  LINK_HP=260, LINK_REGEN=18, LINK_DOWN=8, LINK_THIN=160, LINK_MAX=420, PAINT_DELAY=6, PAINT_CD=90, PAINT_N=9, PAINT_GAP=0.1, PAINT_R=70, PAINT_DMG=220, PAINT_NEST=0.6,
+  LINK_HP=260, LINK_REGEN=18, LINK_DOWN=8, LINK_THIN=160, PAINT_DELAY=6, PAINT_CD=90, PAINT_N=9, PAINT_GAP=0.1, PAINT_R=70, PAINT_DMG=220, PAINT_NEST=0.6,
   FURN_T=8, FURN_COOL=4, FURN_R=180, FURN_ARC=0.5, FURN_DMG=150;
 // Power Tap: the bonus, and the Relay it comes from stops working for TAP_HOLD (r.tapT)
 function tapK(t,q){if(q.uni!=='tap')return 0;const r=t.trail?t.anchorRef:t.nearA;if(!t.tetherOk||!r||r===S.base||r.kind==='mech'||!S.relays.includes(r))return 0;r.tapT=S.t+TAP_HOLD;return TAP_DMG}
@@ -2468,8 +2468,12 @@ function sandbagUp(q,m){const cx=m.reduce((a,t)=>a+t.x,0)/m.length,cy=m.reduce((
 // Shield Link: the stretches between Paladins standing still (S._links), and a shot stopped by one
 function linkBuild(dt){const out=[];S.sqs.forEach(q=>{if(q.gear!=='link')return;if(q.linkHp==null)q.linkHp=LINK_HP;q.linkHp=Math.min(LINK_HP,q.linkHp+LINK_REGEN*dt);q.linkLen=0;if(q.linkDownT>S.t)return;
     const ms=sqMembers(q).filter(t=>t.state!=='move'&&!t.following&&!t.dest&&S.t-(t.atkT||-9)>0.6&&S.t-(t.bashT||-9)>0.6&&!(t.haulT>S.t));if(ms.length<2)return;
-    const xs=ms.map(t=>t.x),ys=ms.map(t=>t.y),byX=Math.max(...xs)-Math.min(...xs)>=Math.max(...ys)-Math.min(...ys);ms.sort((a,b)=>byX?a.x-b.x:a.y-b.y);
-    for(let i=0;i<ms.length-1;i++){const a=ms[i],b=ms[i+1],d=Math.hypot(b.x-a.x,b.y-a.y);if(d<6||d>LINK_MAX)continue;q.linkLen+=d;out.push({a,b,q})}});S._links=out.length?out:null}
+    const seen=new Set();ms.forEach(a=>[-1,1].forEach(sd=>{let best=null,bd=1e9;ms.forEach(b=>{if(b===a||palSide(a,b)!==sd||!palLevel(a,b))return;const d=dist(a,b);if(d>=6&&d<bd){bd=d;best=b}});
+      if(!best)return;const k=Math.min(a.id,best.id)+','+Math.max(a.id,best.id);if(seen.has(k))return;seen.add(k);q.linkLen+=bd;out.push({a,b:best,q})}))});S._links=out.length?out:null}
+// side by side: facing about the same way and level with each other (not one a step ahead), on the left (-1) or right (1)
+const palLevel=(a,b)=>{let da=a.ang-b.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)>0.45)return false;
+  return Math.abs((b.x-a.x)*Math.cos(a.ang)+(b.y-a.y)*Math.sin(a.ang))<Math.max(PALW_LEVEL,dist(a,b)*0.2)};
+const palSide=(a,b)=>Math.sign((b.x-a.x)*-Math.sin(a.ang)+(b.y-a.y)*Math.cos(a.ang));
 function linkBlock(sh){for(const L of S._links){if(pointSegDist(sh,L.a,L.b)>7)continue;const q=L.q;q.linkHp-=(sh.dmg||5)*(1+q.linkLen/LINK_THIN);sqBlock(L.a,sh.dmg||5);spark(sh.x,sh.y,KITS.link.col,4);if(sfxReady('block',0.08))tone(1500,0.04,'square',0.03);
     if(q.linkHp<=0){q.linkHp=LINK_HP*0.5;q.linkDownT=S.t+LINK_DOWN;note(`${sqTitle(q)}: the Shield Link is down for ${LINK_DOWN} seconds`)}return true}return false}
 // Ship Painter: strikes on their way (S.paints): a beam traces the line, then PAINT_N shells walk down it
@@ -2641,7 +2645,6 @@ function laneTick(dt){if(S.wedges&&S.wedges.length)wedgeTick(dt);if(!S.lanes||!S
 function drawGearFx(){drawPerch();drawCaptain();const z=cam.z;ctx.save();
   (S._wards||[]).forEach(w=>{ctx.globalAlpha=0.05;ctx.fillStyle=KITS.ward.col;ctx.beginPath();ctx.arc(w.x,w.y,WARD_R,0,Math.PI*2);ctx.fill();ctx.globalAlpha=0.45+0.15*Math.sin(S.t*2.4);ctx.strokeStyle=KITS.ward.col;ctx.lineWidth=1.5/Math.min(1,z);ctx.setLineDash([5,7]);ctx.lineDashOffset=-S.t*12;ctx.stroke();ctx.setLineDash([])});
   S.relays.forEach(r=>{if(!(r.tapT>S.t))return;ctx.globalAlpha=0.5+0.3*Math.sin(S.t*10);ctx.strokeStyle=KITS.tap.col;ctx.lineWidth=2/Math.min(1,z);ctx.beginPath();ctx.arc(r.x,r.y,20,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=0.35;ctx.fillStyle='#0b0e12';ctx.fill()});
-  (S._links||[]).forEach(L=>{const k=Math.max(0.15,Math.min(1,L.q.linkHp/LINK_HP)/(1+L.q.linkLen/LINK_THIN*0.5));ctx.lineCap='round';ctx.strokeStyle=KITS.link.col;ctx.globalAlpha=0.18+0.3*k;ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(L.a.x,L.a.y);ctx.lineTo(L.b.x,L.b.y);ctx.stroke();ctx.globalAlpha=0.5+0.4*k;ctx.lineWidth=1.6;ctx.stroke()});
   (S.paints||[]).forEach(P=>{if(P.t<=0)return;const k=1-P.t/PAINT_DELAY,ex=P.a.x+(P.b.x-P.a.x)*k,ey=P.a.y+(P.b.y-P.a.y)*k;ctx.lineCap='round';ctx.strokeStyle=KITS.painter.col;ctx.globalAlpha=0.12;ctx.lineWidth=PAINT_R*2;ctx.beginPath();ctx.moveTo(P.a.x,P.a.y);ctx.lineTo(P.b.x,P.b.y);ctx.stroke();
     ctx.globalAlpha=0.5;ctx.lineWidth=1.5/Math.min(1,z);ctx.setLineDash([6,6]);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=0.9;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(P.a.x,P.a.y);ctx.lineTo(ex,ey);ctx.stroke();ctx.globalAlpha=0.5+0.4*Math.sin(S.t*20);ctx.beginPath();ctx.moveTo(ex,ey);ctx.lineTo(ex-40,ey-700);ctx.stroke()});
   S.troops.forEach(t=>{if(t.hp<=0||t.hidden)return;if(t.echo&&inView(t.x,t.y,60)){const j=Math.sin(S.t*23+t.id)*1.6;ctx.lineWidth=1.4;ctx.globalAlpha=0.75;ctx.strokeStyle='#ff3a4a';ctx.beginPath();ctx.arc(t.x-2-j,t.y,(t.r||7)+3,0,Math.PI*2);ctx.stroke();ctx.strokeStyle='#4ae0ff';ctx.beginPath();ctx.arc(t.x+2+j,t.y,(t.r||7)+3,0,Math.PI*2);ctx.stroke()}
@@ -15306,9 +15309,18 @@ function unitTwist(t){const aim=t.ang||0,wr=x=>Math.atan2(Math.sin(x),Math.cos(x
   st.tw=Math.max(-TW_LIM,Math.min(TW_LIM,d));return st}
 function drawUnitNew(t){const sc=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),kind=t.kind||'troop',f=t.moving?S.t*(kind==='brawler'?1.8:NART_STEP)+((t.id||0)*0.37)%1:0;
   const G=gearLookG(t,kind),kl=kitLook(t),rl=kl?null:rankLook(t),sw=kl&&kl.kneel&&kl.k!=='mortar'?unitTwist(t):(t._tw=null),ua=sw?sw.base:t.ang||0,utw=sw?sw.tw:null,
-    b=kl&&kl.unit?NART_KIT.bakeUnitKit(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw,G):kl?NART_KIT.bake(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw,G):rl?NART_KIT.bakeRank(rl.kind,rl.r,rl.m,t.ang||0,f,sc,NART_UNIT,G):NART.bake(kind,t.ang||0,f,sc,NART_UNIT,G&&G.mech);ctx.drawImage(b.c,t.x+b.ox,t.y+b.oy,b.w,b.h);
+    b=kl&&kl.unit?NART_KIT.bakeUnitKit(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw,G):kl?NART_KIT.bake(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw,G):rl?NART_KIT.bakeRank(rl.kind,rl.r,rl.m,t.ang||0,f,sc,NART_UNIT,G):NART.bake(kind,t.ang||0,f,sc,NART_UNIT,G&&G.mech);if(t.holo)holoBlit(b,t);else ctx.drawImage(b.c,t.x+b.ox,t.y+b.oy,b.w,b.h);
   if(t.flashT>0){ctx.globalAlpha=0.8;ctx.drawImage((kl||rl?NART_KIT:NART).white(b),t.x+b.ox,t.y+b.oy,b.w,b.h);ctx.globalAlpha=1}
   if(kind==='brawler')t._pal=palState(t)} // the shield wall reads each Paladin's pose
+// Mirror Lattice copy, in the Echo glitch (as cBlit): a red and a cyan copy of the figure jittering either side, then the
+// figure itself in horizontal bands, a few slipped sideways and now and then one blinking out. Tints kept per bake.
+const HOLO_TINT=new WeakMap();
+function holoBlit(b,t){let e=HOLO_TINT.get(b);if(!e){const mk=col=>{const c=document.createElement('canvas');c.width=b.c.width;c.height=b.c.height;const x=c.getContext('2d');x.drawImage(b.c,0,0);x.globalCompositeOperation='source-in';x.fillStyle=col;x.fillRect(0,0,c.width,c.height);return c};e={red:mk(CORR.red),cyan:mk(C.ally)};HOLO_TINT.set(b,e)}
+  const id=cId(t),q=cQ(),h=k=>cHash(id,q,k),j=1.4+Math.sin(S.t*7+id)*0.7+(h(1)<0.07?1.8:0),X=t.x+b.ox,Y=t.y+b.oy,A0=ctx.globalAlpha;
+  ctx.globalAlpha=A0*0.5;ctx.drawImage(e.red,X+j,Y,b.w,b.h);ctx.globalAlpha=A0*0.4;ctx.drawImage(e.cyan,X-j,Y,b.w,b.h);ctx.globalAlpha=A0;
+  const N=8,H=b.c.height,bh=H/N,kh=b.h/H;
+  for(let i=0;i<N;i++){const y0=Math.floor(i*bh),y1=Math.floor((i+1)*bh),r=h(10+i);if(r>0.97||y1<=y0)continue;
+    const slip=r<0.2?(h(30+i)-0.5)*3.4:0;ctx.drawImage(b.c,0,y0,b.c.width,y1-y0,X+slip,Y+y0*kh,b.w,(y1-y0)*kh)}}
 // ---------- New art: kit Troopers by squad rank (Shock Rounds and Line Holders) ----------
 // From concepts/kit-troopers.html: the Shock Troopers with the picked Tesla Tower backpack and the picked
 // Belt-fed Line Holders (kneeling in their shooting posture when set up), each at the squad's rank (Green,
@@ -17340,37 +17352,43 @@ function drawPaladin(t){
 function drawPaladinWall(){
   if(NEWART&&NART.has('brawler'))return drawPaladinWallNew();
   const w=S.troops.filter(t=>t.kind==='brawler'&&t.wall&&!t.dest&&t.state!=='attack'&&!(t.jabT>0)&&t._pal);
-  if(w.length<2)return;ctx.save();ctx.strokeStyle=C.ally;ctx.lineCap='round';
+  if(w.length<2&&!S._links)return;ctx.save();ctx.strokeStyle=C.ally;ctx.lineCap='round';
   for(let i=0;i<w.length;i++)for(let j=i+1;j<w.length;j++){const a=w[i],b=w[j];if(dist(a,b)>BRAWL_WALL_GAP*1.5)continue;
     let da=a.ang-b.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)>0.45)continue;
     const ea=palShieldEnds(a),eb=palShieldEnds(b);let best=null,bd=1e9;ea.forEach(p=>eb.forEach(q=>{const d=Math.hypot(p.x-q.x,p.y-q.y);if(d<bd){bd=d;best=[p,q]}}));
     const [p,q]=best,mx=(p.x+q.x)/2+Math.cos(a.ang)*1.5,my=(p.y+q.y)/2+Math.sin(a.ang)*1.5,flick=(a._pal.flare>0||b._pal.flare>0)?0.5+0.5*Math.random():1;
     ctx.globalAlpha=(0.3+0.1*Math.sin(S.t*7+i))*flick;ctx.lineWidth=2.6*PAL_SC;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.quadraticCurveTo(mx,my,q.x,q.y);ctx.stroke();
     ctx.globalAlpha=0.9*flick;ctx.lineWidth=0.7*PAL_SC;ctx.stroke()}
+  (S._links||[]).forEach((L,i)=>{const a=L.a,b=L.b,k=linkK(L),ea=palShieldEnds(a),eb=palShieldEnds(b);let best=null,bd=1e9;ea.forEach(p=>eb.forEach(q=>{const d=Math.hypot(p.x-q.x,p.y-q.y);if(d<bd){bd=d;best=[p,q]}}));
+    const [p,q]=best;ctx.globalAlpha=(0.15+0.25*k)*(0.75+0.25*Math.sin(S.t*7+i));ctx.lineWidth=2.6*PAL_SC;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();ctx.globalAlpha=0.4+0.5*k;ctx.lineWidth=0.7*PAL_SC;ctx.stroke()});
   ctx.restore();ctx.globalAlpha=1;
 }
+const linkK=L=>Math.max(0.15,Math.min(1,L.q.linkHp/LINK_HP)/(1+L.q.linkLen/LINK_THIN*0.5)); /* a Shield Link stretch: how strong it shows (thinner the longer the line, and as it takes hits) */
 // New art: the standing Paladins' wall is a pane of hard light hung between neighbouring shields: from the ground
 // up to shield height, a little in front of each Paladin, brightest along its top edge (same pairing rules as above)
 const PALW_FWD=7, PALW_H=0.72, PALW_LEVEL=10; // how far in front of a Paladin the pane hangs (world px), and how high (share of its height)
 function drawPaladinWallNew(){
   const w=S.troops.filter(t=>t.kind==='brawler'&&t.wall&&!t.dest&&t.state!=='attack'&&!(t.jabT>0)&&t._pal&&!t.hidden);
-  if(w.length<2)return;ctx.save();ctx.lineCap='round';
+  if(w.length<2&&!S._links)return;ctx.save();ctx.lineCap='round';
   // (a pane only joins side-by-side neighbours: each Paladin links to the nearest one on its left and on its right, never
   // one standing in front or behind, so a ragged or two-deep line draws as clean strips instead of a criss-cross mesh)
   const ok=(a,b)=>{if(a===b||dist(a,b)>BRAWL_WALL_GAP*1.5)return false;let da=a.ang-b.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)>0.45)return false;
     return Math.abs((b.x-a.x)*Math.cos(a.ang)+(b.y-a.y)*Math.sin(a.ang))<PALW_LEVEL}; // (level with each other: not one a step ahead of the other)
-  const side=(a,b)=>Math.sign((b.x-a.x)*-Math.sin(a.ang)+(b.y-a.y)*Math.cos(a.ang)),links=new Set(),pairs=[];
+  const side=palSide,links=new Set(),pairs=[];
   w.forEach(a=>[-1,1].forEach(sd=>{let best=null,bd=1e9;w.forEach(b=>{if(ok(a,b)&&side(a,b)===sd){const d=dist(a,b);if(d<bd){bd=d;best=b}}});
     if(best){const i=w.indexOf(a),j=w.indexOf(best),k=Math.min(i,j)+','+Math.max(i,j);if(!links.has(k)){links.add(k);pairs.push([a,best])}}}));
-  pairs.forEach(([a,b],i)=>{
+  const drawn=new Set();pairs.forEach(([a,b],i)=>{drawn.add(Math.min(a.id,b.id)+','+Math.max(a.id,b.id));palPane(a,b,i,1)});
+  /* Shield Link: the same pane, stretched between squadmates side by side however far apart, fainter the longer and weaker it is */
+  (S._links||[]).forEach((L,i)=>{if(L.a.hidden||L.b.hidden||drawn.has(Math.min(L.a.id,L.b.id)+','+Math.max(L.a.id,L.b.id)))return;palPane(L.a,L.b,i,0.45+0.55*linkK(L))});
+  ctx.restore();ctx.globalAlpha=1;
+}
+function palPane(a,b,i,k){
     const F=t=>({x:t.x+Math.cos(t.ang)*PALW_FWD,y:t.y+Math.sin(t.ang)*PALW_FWD}),p=F(a),q=F(b),hp=unitTop(a)*PALW_H,hq=unitTop(b)*PALW_H;
-    const flick=(a._pal.flare>0||b._pal.flare>0)?0.5+0.5*Math.random():1,pulse=0.5+0.5*Math.sin(S.t*6+i);
+    const flick=k*((a._pal&&a._pal.flare>0)||(b._pal&&b._pal.flare>0)?0.5+0.5*Math.random():1),pulse=0.5+0.5*Math.sin(S.t*6+i);
     const g=ctx.createLinearGradient(0,Math.min(p.y,q.y)-Math.max(hp,hq),0,Math.max(p.y,q.y));g.addColorStop(0,'rgba(94,200,255,0.34)');g.addColorStop(1,'rgba(94,200,255,0.06)');
     ctx.globalAlpha=flick;ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.lineTo(q.x,q.y-hq);ctx.lineTo(p.x,p.y-hp);ctx.closePath();ctx.fill();
     ctx.strokeStyle=C.ally;ctx.globalAlpha=(0.55+0.3*pulse)*flick;ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(p.x,p.y-hp);ctx.lineTo(q.x,q.y-hq);ctx.stroke();
-    ctx.globalAlpha=0.25*flick;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke()});
-  ctx.restore();ctx.globalAlpha=1;
-}
+    ctx.globalAlpha=0.25*flick;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke()}
 // Role colours for the ranged units' gear, so they read apart in a fight: Troopers plain blue and
 // white, Marksmen a long moss-green cloak and hood, Grenadiers a big orange missile pod, Rocketeers a
 // violet launcher and helmet.
@@ -20429,7 +20447,7 @@ function draw(){
   try{S.troops.slice().sort((p,q)=>(p._gy??p.y)-(q._gy??q.y)).forEach(t=>{wqFlush(t._gy??t.y);if(t.hidden)return;
     if(!inView(t.x,t.y,NEWART&&NART.has(t.kind||'troop')?110:420)){if((ovOn||S.sel.troops.has(t.id))&&t.dest)drawRoute(t,'rgba(94,200,255,0.35)');return} // v4 (performance): off screen (old art reaches further: its beams are drawn with the body)
     const sel=S.sel.troops.has(t.id),gren=t.kind==='grenadier',arty=t.kind==='artillery',mech=t.kind==='mech',rock=t.kind==='rocket',brawl=t.kind==='brawler';if(sel){ctx.strokeStyle=C.ally;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(t.x,t.y,t.r+5,0,Math.PI*2);ctx.stroke()}
-    if(t.holo||t.hidQ){ctx.save();ctx.globalAlpha=t.holo?0.5+0.12*Math.sin(S.t*9+t.id):0.42;drawUnitBody(t);ctx.restore();if(t.holo){ctx.save();ctx.globalAlpha=0.5;ctx.strokeStyle=KITS.holo.col;ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(t.x,t.y+2,(t.r||7)+3,((t.r||7)+3)*0.45,0,0,Math.PI*2);ctx.stroke();ctx.restore()}}else drawUnitBody(t);const ut=unitTop(t);
+    if(t.holo||t.hidQ){ctx.save();ctx.globalAlpha=t.holo?0.72+0.12*Math.sin(S.t*9+t.id):0.42;drawUnitBody(t);ctx.restore();if(t.holo){ctx.save();ctx.globalAlpha=0.5;ctx.strokeStyle=KITS.holo.col;ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(t.x,t.y+2,(t.r||7)+3,((t.r||7)+3)*0.45,0,0,Math.PI*2);ctx.stroke();ctx.restore()}}else drawUnitBody(t);const ut=unitTop(t);
     if(t.hp<t.maxHp&&(sel||ovOn||!S.sqm||t.sq==null))hpbar(t.x,t.y-ut,16,t.hp/t.maxHp); // (squad mode: only while its squad is selected)
     const up=ut-14; // (a standing New art unit is taller: everything over its head moves up with its health bar)
     if(t.sanity<SANITY_MAX)sanityBar(t.x,t.y-10-up,16,t.sanity/SANITY_MAX);
