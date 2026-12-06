@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mining Area</title>
+<style>
+:root{--bg:#121417;--panel:#1a1d21;--ink:#d9dee3;--dim:#7f8a94;--acc:#8fd0ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "IBM Plex Mono",ui-monospace,monospace}
+.wrap{max-width:1200px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:20px;letter-spacing:.06em;margin:0 0 6px}h1 span,h3 span{color:var(--dim);font-weight:400;font-size:12px}
+h3{font-size:13px;letter-spacing:.08em;margin:28px 0 8px;color:var(--acc)}
+p{color:#b6bec6;max-width:900px;margin:6px 0}
+canvas{display:block;width:100%;border-radius:6px;background:#0d0f11}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 0}
+button{background:var(--panel);color:var(--ink);border:1px solid #2c3238;border-radius:4px;font:inherit;font-size:12px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--acc)}input[type=range]{flex:1;min-width:160px;accent-color:var(--acc)}
+#tl{color:var(--dim);font-size:12px;min-width:220px}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px;font-size:12px;color:var(--dim)}.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-2px}
+footer{margin-top:28px;color:var(--dim);font-size:12px}
+</style></head><body><div class="wrap">
+<header>
+<h1>THE MINING AREA <span>// the vein ground for drain mining, in the New art</span></h1>
+<p>The vein is no longer one knot of broken ground round a central point. The whole area is a <b>network of cracks</b>, each cut into the ground with depth (a lit lip, a shadowed lip, a dark floor), and <b>one line of light runs through all of it</b>, pulses travelling down every crack. The six reward spots are where the cracks open wider, spread across the network. Every crack breathes a <b>magical aura</b>: motes of light rising and drifting off it.</p>
+<p>All of it starts the same pale colour. When the puck <b>deciphers a spot</b>, its rarity colour blooms out along the cracks around it (grey Common, blue Rare, purple Epic, gold Legendary). Meanwhile the <b>rupture</b> creeps in from the rim along the cracks themselves, not as a ring: red patches spread crack by crack, the aura turns to embers, and the ground round them scorches.</p>
+</header>
+<h3>THE DRILL, PLAYED THROUGH <span>// 36 seconds, looping: calm, reading four spots, the rupture spreading</span></h3>
+<canvas id="main"></canvas>
+<div class="ctl"><button id="play">Pause</button><input type="range" id="scrub" min="0" max="36" step="0.01" value="0"><span id="tl"></span>
+<button data-t="2">Fresh</button><button data-t="15">Reading</button><button data-t="31">Rupturing</button></div>
+<div class="legend"><span><i style="background:#b2d6e4"></i>not yet read</span><span><i style="background:#c4ced6"></i>Common</span><span><i style="background:#5ec8ff"></i>Rare</span><span><i style="background:#b07cff"></i>Epic</span><span><i style="background:#f2b63c"></i>Legendary</span><span><i style="background:#ff3424"></i>rupture</span></div>
+<h3>THREE MOMENTS <span>// fresh · two spots read · the rupture closing in</span></h3>
+<canvas id="strip"></canvas>
+<h3>CLOSE UP <span>// a read Legendary spot with red reaching it: the cut, the lips, the aura</span></h3>
+<canvas id="close"></canvas>
+<footer>Exploration sheet only: nothing here is in the game yet. The puck, its Stabilizer beams, the heat and the reading follow the Drain mining test in the game (the debug Mining test, DRAIN). Add <code>?t=20</code> to freeze at a moment.</footer>
+</div>
+<script>
+const TAU=Math.PI*2,DPR=Math.min(2,window.devicePixelRatio||1),FREEZE=new URLSearchParams(location.search).get('t');
+const rng=(s=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296})(4242);
+const hsh=(a,b,c=0)=>{let h=(a*73856093)^(b*19349663)^(c*83492791);h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return (h>>>0)/4294967296};
+const cl=x=>x<0?0:x>1?1:x,sm=x=>{x=cl(x);return x*x*(3-2*x)},mix=(a,b,k)=>[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k],rgba=(c,a)=>`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+const W=1160,H=620,CX=580,CY=318,RX=470,RY=238,LOOP=36;
+const TIER={Common:[196,206,214],Rare:[94,200,255],Epic:[176,124,255],Legendary:[242,182,60]},PALE=[178,214,228],RED=[255,52,36],LASER=[255,179,107];
+// ---------------- the network ----------------
+const nodes=[];for(let t=0;t<6000&&nodes.length<80;t++){const a=rng()*TAU,d=Math.sqrt(rng())*1.06,x=CX+Math.cos(a)*d*RX,y=CY+Math.sin(a)*d*RY;
+  if(nodes.some(n=>Math.hypot(n.x-x,(n.y-y)*1.55)<64))continue;nodes.push({x,y,d,e:[]})}
+const edges=[],seen=new Set();
+nodes.forEach((n,i)=>{nodes.map((m,j)=>[j,Math.hypot(m.x-n.x,(m.y-n.y)*1.45)]).filter(p=>p[0]!==i).sort((a,b)=>a[1]-b[1]).slice(0,3).forEach(([j,d])=>{if(d>160)return;const k=Math.min(i,j)+'_'+Math.max(i,j);if(seen.has(k))return;seen.add(k);edges.push({a:i,b:j});n.e.push(edges.length-1);nodes[j].e.push(edges.length-1)})});
+// tails: cracks running on past the rim and thinning to nothing, so the area has no hard edge
+{const N0=nodes.length;for(let i=0;i<N0;i++){const n=nodes[i];if(n.d<0.86)continue;const a=Math.atan2((n.y-CY)/RY,(n.x-CX)/RX)+(hsh(i,1)-0.5)*0.8,L=70+hsh(i,2)*90;nodes.push({x:n.x+Math.cos(a)*L,y:n.y+Math.sin(a)*L*0.62,d:1.3,e:[],tail:true});const j=nodes.length-1;edges.push({a:i,b:j,tail:true});n.e.push(edges.length-1);nodes[j].e.push(edges.length-1)}}
+// the six spots: where cracks meet, spread out over the network
+const spots=[];{const c=nodes.map((n,i)=>({i,n})).filter(o=>!o.n.tail&&o.n.d<0.8&&o.n.d>0.12&&o.n.e.length>=3).sort((a,b)=>hsh(a.i,7)-hsh(b.i,7));
+  for(const o of c){if(spots.length>=6)break;if(spots.some(s=>Math.hypot(s.x-o.n.x,(s.y-o.n.y)*1.5)<190))continue;spots.push({x:o.n.x,y:o.n.y,ni:o.i})}}
+['Rare','Common','Legendary','Epic','Common','Rare'].forEach((t,k)=>{if(spots[k])spots[k].tier=t});
+const LABEL={Common:'Dat cache',Rare:'Fine plating',Epic:'Relay coil',Legendary:'Pristine core'};
+// each crack: a jagged polyline, wider where it nears a spot, thinning out at a tail's end
+edges.forEach((e,k)=>{const A=nodes[e.a],B=nodes[e.b],L=Math.hypot(B.x-A.x,B.y-A.y),n=Math.max(3,Math.round(L/6)),nx=-(B.y-A.y)/L,ny=(B.x-A.x)/L,P=[];
+  for(let i=0;i<=n;i++){const u=i/n,j=(i&&i<n)?(Math.sin(u*9+k)*3.2+Math.sin(u*23+k*3)*1.6)*(0.6+hsh(k,i)*0.8):0,x=A.x+(B.x-A.x)*u+nx*j,y=A.y+(B.y-A.y)*u+ny*j;
+    let near=0;spots.forEach(s=>{near=Math.max(near,1-Math.hypot(s.x-x,(s.y-y)*1.4)/95)});
+    let w=(1.3+hsh(k,3)*1.4)*(1+3.2*sm(near));if(e.tail)w*=1-u*0.95;P.push({x,y,w,s:u*L})}
+  e.P=P;e.L=L;e.seed=hsh(k,9)*100});
+// the rupture spreads along the cracks from three places on the rim: each point's time is its distance along the network
+const SEEDS=[];{const rim=nodes.map((n,i)=>({i,n})).filter(o=>!o.n.tail&&o.n.d>0.85);[0.4,2.4,4.3].forEach(a0=>{let b=null,bd=9;rim.forEach(o=>{const a=Math.atan2((o.n.y-CY)/RY,(o.n.x-CX)/RX);const da=Math.abs(Math.atan2(Math.sin(a-a0),Math.cos(a-a0)));if(da<bd){bd=da;b=o.i}});if(b!=null)SEEDS.push(b)})}
+const GD=nodes.map(()=>1e9);{const Q=[];SEEDS.forEach((s,k)=>{GD[s]=k*60;Q.push(s)});while(Q.length){Q.sort((a,b)=>GD[a]-GD[b]);const u=Q.shift();nodes[u].e.forEach(ei=>{const e=edges[ei],v=e.a===u?e.b:e.a,d=GD[u]+e.L*(e.tail?0.4:1);if(d<GD[v]){GD[v]=d;Q.push(v)}})}}
+const RUP_T0=12,RUP_SPD=26;
+edges.forEach(e=>e.P.forEach(p=>{p.tr=RUP_T0+Math.min(GD[e.a]+p.s,GD[e.b]+e.L-p.s)/RUP_SPD+hsh(Math.round(p.x),Math.round(p.y))*1.5}));
+// the puck reads four spots in turn
+const READS=[[0,3],[2,7.5],[3,12],[1,16.5]].filter(r=>spots[r[0]]).map(([i,t0])=>({i,t0,done:t0+3}));
+const READ_T=3;
+function readAt(i,t){const r=READS.find(r=>r.i===i);if(!r)return -1;return t<r.t0?-1:cl((t-r.t0)/READ_T)}
+// the colour of the network at a point, at time t: pale, the rarity colour of a read spot blooming out round it, red where it has ruptured
+function colAt(x,y,t,tr){let c=PALE,best=0;
+  spots.forEach((s,i)=>{const r=READS.find(r=>r.i===i);if(!r||t<r.done)return;const R=170*sm((t-r.done)/2.2),d=Math.hypot(s.x-x,(s.y-y)*1.4),w=cl((R-d)/50+0.2)*cl(R/20);if(w>best){best=w;c=mix(PALE,TIER[s.tier],w)}});
+  const rv=tr==null?0:sm((t-tr)/1.6);if(rv>0)c=mix(c,RED,rv);return {c,lit:best,red:rv}}
+// ---------------- the ground, with the cracks cut into it (baked once) ----------------
+function bakeGround(){const c=document.createElement('canvas');c.width=W*2;c.height=H*2;const g=c.getContext('2d');g.scale(2,2);
+  g.fillStyle='#22262b';g.fillRect(0,0,W,H);
+  for(let i=0;i<5000;i++){const x=hsh(i,1)*W,y=hsh(i,2)*H,k=0.75+hsh(i,3)*0.5;g.fillStyle=`rgba(${34*k|0},${38*k|0},${43*k|0},0.7)`;g.fillRect(x,y,1+hsh(i,4)*2.5,1+hsh(i,5)*2.5)}
+  for(let i=0;i<70;i++){const x=hsh(i,6)*W,y=hsh(i,7)*H,r=40+hsh(i,8)*120,gr=g.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,hsh(i,9)<0.5?'rgba(52,57,63,0.35)':'rgba(16,18,21,0.35)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(x-r,y-r,r*2,r*2)}
+  // hairline cracks with no light in them, for grain
+  g.strokeStyle='rgba(10,12,14,0.5)';g.lineWidth=0.7;for(let i=0;i<160;i++){let x=hsh(i,11)*W,y=hsh(i,12)*H,a=hsh(i,13)*TAU;g.beginPath();g.moveTo(x,y);for(let k=0;k<6;k++){a+=(hsh(i,k+20)-0.5)*1.2;x+=Math.cos(a)*10;y+=Math.sin(a)*7;g.lineTo(x,y)}g.stroke()}
+  // the ground breaks into lifted plates beside the wider cracks near a spot: a sunlit top, a dark edge below
+  spots.forEach((s,si)=>{for(let k=0;k<6;k++){const a=hsh(si,k,1)*TAU,d=22+hsh(si,k,2)*40,x=s.x+Math.cos(a)*d,y=s.y+Math.sin(a)*d*0.65,r=4+hsh(si,k,3)*6,n=4+(hsh(si,k,8)*3|0),P=[];
+    for(let q=0;q<n;q++){const b=a+q/n*TAU+(hsh(si,k*9+q,4)-0.5)*0.9;const rr=r*(0.6+hsh(si,k*9+q,7)*0.7);P.push([x+Math.cos(b)*rr*1.3,y+Math.sin(b)*rr*0.6])}const lift=1.5+hsh(si,k,5)*2;
+    g.fillStyle='rgba(6,7,9,0.85)';g.beginPath();P.forEach((p,i)=>i?g.lineTo(p[0]+1,p[1]+lift):g.moveTo(p[0]+1,p[1]+lift));g.closePath();g.fill();
+    g.fillStyle=`rgb(${40+hsh(si,k,6)*12|0},${44+hsh(si,k,6)*12|0},${50+hsh(si,k,6)*12|0})`;g.beginPath();P.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill();
+    g.strokeStyle='rgba(120,130,140,0.35)';g.lineWidth=0.7;g.beginPath();g.moveTo(...P[0]);g.lineTo(...P[1]);g.stroke()}});
+  // each crack cut in: a shadowed lip below, the dark floor, a sunlit lip above
+  g.lineCap='round';g.lineJoin='round';const path=(e,ox,oy,wk,col)=>{for(let i=1;i<e.P.length;i++){const a=e.P[i-1],b=e.P[i];g.strokeStyle=col;g.lineWidth=Math.max(0.3,(a.w+b.w)/2*wk);g.beginPath();g.moveTo(a.x+ox,a.y+oy);g.lineTo(b.x+ox,b.y+oy);g.stroke()}};
+  edges.forEach(e=>path(e,1.3,2.3,2.3,'rgba(0,0,0,0.5)'));edges.forEach(e=>path(e,0,0,2.1,'#08090b'));edges.forEach(e=>path(e,0.3,0.6,1.1,'#020303'));edges.forEach(e=>path(e,-1.1,-1.6,0.45,'rgba(160,170,180,0.4)'));
+  return c}
+// ---------------- the aura ----------------
+function makeAura(){return {P:[],acc:0}}
+function stepAura(A,t,dt){A.P.forEach(p=>{p.age+=dt;p.z+=p.vz*dt;p.x+=p.vx*dt+Math.sin(p.age*2+p.ph)*6*dt;p.y+=p.vy*dt});A.P=A.P.filter(p=>p.age<p.life);
+  let redN=0;edges.forEach(e=>{if(t>e.P[0].tr)redN++});const rf=redN/edges.length;
+  A.acc+=dt*(220+260*rf);while(A.acc>=1){A.acc--;const e=edges[Math.floor(rng()*edges.length)],p=e.P[Math.floor(rng()*e.P.length)];if(rng()>0.35+p.w*0.12)continue;
+    const f=colAt(p.x,p.y,t,p.tr),ember=f.red>0.5;A.P.push({x:p.x+(rng()-0.5)*p.w,y:p.y,z:0,vx:(rng()-0.5)*(ember?16:6),vy:(rng()-0.5)*3,vz:(ember?26:9)+rng()*(ember?30:16),age:0,life:(ember?0.9:1.6)+rng()*(ember?0.8:1.8),ph:rng()*9,c:f.c,sz:(ember?0.9:1.1)+rng()*(1+f.lit),ember})}
+  // a read spot sends up more, a column of its colour
+  spots.forEach((s,i)=>{const rd=readAt(i,t);const f=colAt(s.x,s.y,t,null);if(rng()<dt*(rd>=1?26:8))A.P.push({x:s.x+(rng()-0.5)*16,y:s.y+(rng()-0.5)*8,z:0,vx:(rng()-0.5)*5,vy:0,vz:14+rng()*22,age:0,life:1.6+rng()*1.6,ph:rng()*9,c:f.c,sz:1.4+rng()*1.8,ember:false})})}
+function drawAura(g,A){g.save();g.globalCompositeOperation='lighter';A.P.forEach(p=>{const k=p.age/p.life,a=Math.sin(k*Math.PI)*(p.ember?(Math.sin(p.age*40+p.ph)>0?0.95:0.4):0.75),x=p.x,y=p.y-p.z;
+  g.fillStyle=rgba(p.c,a*0.3);g.beginPath();g.arc(x,y,p.sz*2.6,0,TAU);g.fill();g.fillStyle=rgba(mix(p.c,[255,255,255],0.4),a);g.fillRect(x-p.sz/2,y-p.sz/2,p.sz,p.sz);
+  if(p.ember){g.strokeStyle=rgba(p.c,a*0.6);g.lineWidth=0.6;g.beginPath();g.moveTo(x,y);g.lineTo(x-p.vx*0.04,y+p.vz*0.05);g.stroke()}});g.restore()}
+// ---------------- the puck, its beams, the Stabilizers ----------------
+const STAB=[[CX-RX*0.95,CY+RY*0.62],[CX+RX*0.92,CY+RY*0.5],[CX+RX*0.05,CY-RY*1.08]];
+function puckAt(t){let p={x:CX,y:CY+RY*0.2};for(let k=0;k<READS.length;k++){const r=READS[k],s=spots[r.i],prev=k?spots[READS[k-1].i]:p;
+    if(t<r.t0){const t0=k?READS[k-1].done:0,u=sm((t-t0)/Math.max(0.1,r.t0-t0));return {x:prev.x+(s.x-prev.x)*u,y:prev.y+(s.y-prev.y)*u,on:false}}
+    if(t<=r.done)return {x:s.x+Math.sin(t*3)*2,y:s.y+Math.cos(t*2.6)*1.5,on:true,i:r.i}}
+  const l=spots[READS[READS.length-1].i];return {x:l.x,y:l.y,on:false}}
+// ---------------- one frame ----------------
+let GROUND=null;
+function frame(g,t,A,opt={}){if(!GROUND)GROUND=bakeGround();g.drawImage(GROUND,0,0,W,H);
+  // scorched ground round the rupture
+  g.save();edges.forEach(e=>{for(let i=0;i<e.P.length;i+=5){const p=e.P[i],rv=sm((t-p.tr)/3);if(rv<=0)continue;const r=16+p.w*4;const gr=g.createRadialGradient(p.x,p.y,0,p.x,p.y,r);gr.addColorStop(0,`rgba(28,6,4,${0.35*rv})`);gr.addColorStop(1,'rgba(28,6,4,0)');g.fillStyle=gr;g.fillRect(p.x-r,p.y-r,r*2,r*2)}});g.restore();
+  // the line of light through every crack, pulses running down it
+  g.save();g.globalCompositeOperation='lighter';g.lineCap='round';
+  edges.forEach(e=>{for(let i=1;i<e.P.length;i++){const a=e.P[i-1],b=e.P[i],f=colAt(b.x,b.y,t,b.tr),pul=Math.pow(Math.max(0,Math.sin(b.s*0.045-t*2.6+e.seed)),6),fl=f.red>0.3?0.75+0.25*Math.sin(t*23+b.s):1,w=(a.w+b.w)/2;
+    const br=(0.32+0.25*f.lit+0.35*f.red+0.55*pul)*fl;g.strokeStyle=rgba(f.c,0.13*br);g.lineWidth=w*2.2;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();
+    g.strokeStyle=rgba(mix(f.c,[255,255,255],0.25+0.35*pul),Math.min(1,0.55*br+0.15));g.lineWidth=Math.max(0.5,w*0.32);g.stroke()}});
+  g.restore();
+  // the spots: a pool of light where the cracks open, its reading, its tag
+  spots.forEach((s,i)=>{const rd=readAt(i,t),f=colAt(s.x,s.y,t,null),tr=Math.min(...nodes[s.ni].e.map(ei=>{const e=edges[ei];return e.a===s.ni?e.P[0].tr:e.P[e.P.length-1].tr})),rv=sm((t-tr)/1.6);
+    const c=mix(f.c,RED,rv*0.8),pu=0.75+0.25*Math.sin(t*2+i);g.save();g.globalCompositeOperation='lighter';const R=(rd>=1?34:24)*pu,gr=g.createRadialGradient(s.x,s.y,0,s.x,s.y,R);gr.addColorStop(0,rgba(mix(c,[255,255,255],0.5),0.65));gr.addColorStop(0.35,rgba(c,0.32));gr.addColorStop(1,rgba(c,0));g.fillStyle=gr;g.fillRect(s.x-R,s.y-R,R*2,R*2);g.restore();
+    g.fillStyle='#050607';g.beginPath();g.ellipse(s.x,s.y,7,4.2,0,0,TAU);g.fill();g.save();g.globalCompositeOperation='lighter';g.fillStyle=rgba(mix(c,[255,255,255],0.3),0.9);g.beginPath();g.ellipse(s.x,s.y-0.5,4,2.2,0,0,TAU);g.fill();g.restore();
+    if(rd>=0&&rd<1){g.strokeStyle=rgba(LASER,0.9);g.lineWidth=2;g.beginPath();g.arc(s.x,s.y,20,-Math.PI/2,-Math.PI/2+rd*TAU);g.stroke()}
+    if(rd>=1&&!opt.noTags){const tg=s.tier.toUpperCase(),nm=LABEL[s.tier];g.font='600 10px IBM Plex Mono, ui-monospace, monospace';g.textAlign='center';const wd=Math.max(g.measureText(tg).width,g.measureText(nm).width)+12;
+      g.fillStyle='rgba(10,12,14,0.78)';g.fillRect(s.x-wd/2,s.y-58,wd,28);g.fillStyle=rgba(TIER[s.tier],1);g.fillText(tg,s.x,s.y-46);g.fillStyle='#c9d1d8';g.font='10px IBM Plex Mono, ui-monospace, monospace';g.fillText(nm,s.x,s.y-34)}});
+  drawAura(g,A);
+  // Stabilizers and their beams to the puck
+  if(!opt.noPuck){const p=puckAt(t);g.save();STAB.forEach(([x,y])=>{g.globalCompositeOperation='lighter';g.strokeStyle=rgba(LASER,0.18);g.lineWidth=5;g.beginPath();g.moveTo(x,y-26);g.lineTo(p.x,p.y);g.stroke();g.strokeStyle=rgba(LASER,0.8);g.lineWidth=1.1;g.stroke();
+      g.globalCompositeOperation='source-over';g.fillStyle='#4a525b';g.fillRect(x-5,y-26,10,26);g.fillStyle='#7d8790';g.fillRect(x-5,y-28,10,3);g.fillStyle=rgba(LASER,1);g.fillRect(x-2,y-30,4,3)});
+    g.globalCompositeOperation='lighter';const gr=g.createRadialGradient(p.x,p.y,0,p.x,p.y,16);gr.addColorStop(0,rgba(LASER,0.55));gr.addColorStop(1,rgba(LASER,0));g.fillStyle=gr;g.fillRect(p.x-16,p.y-16,32,32);g.restore();
+    g.strokeStyle='#fff';g.lineWidth=1.6;g.beginPath();g.arc(p.x,p.y,13,0,TAU);g.stroke();g.strokeStyle=rgba(LASER,1);g.setLineDash([3,3]);g.beginPath();g.arc(p.x,p.y,16,0,TAU);g.stroke();g.setLineDash([])}}
+// ---------------- the page ----------------
+function setup(id,w,h){const c=document.getElementById(id);c.width=w*DPR;c.height=h*DPR;c.style.aspectRatio=`${w}/${h}`;const g=c.getContext('2d');return {c,g}}
+const M=setup('main',W,H),Sx=setup('strip',W,250),Cx=setup('close',W,420);
+const AM=makeAura();let T=FREEZE!=null?+FREEZE:0,playing=FREEZE==null,last=null;
+const scrub=document.getElementById('scrub'),tl=document.getElementById('tl'),pb=document.getElementById('play');
+pb.onclick=()=>{playing=!playing;pb.textContent=playing?'Pause':'Play'};scrub.oninput=()=>{T=+scrub.value;AM.P=[];warm(AM,T)};
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{T=+b.dataset.t;AM.P=[];warm(AM,T)});
+function warm(A,t){for(let k=Math.max(0,t-2.5);k<t;k+=1/30)stepAura(A,k,1/30)}
+function phase(t){const r=READS.find(r=>t>=r.t0&&t<r.done);return r?`reading the ${['first','second','third','fourth'][READS.indexOf(r)]} spot`:t<READS[0].t0?'calm: nothing read yet':t<RUP_T0?'a spot read':'the rupture spreading'}
+// the still moments and the close-up, drawn once
+function stills(){const ts=[2,15,31],g=Sx.g;g.setTransform(DPR,0,0,DPR,0,0);g.fillStyle='#0d0f11';g.fillRect(0,0,W,250);
+  ts.forEach((t,k)=>{const A=makeAura();warm(A,t);g.save();g.translate(k*388,0);g.beginPath();g.rect(0,0,384,250);g.clip();g.scale(384/W*1.1,250/H*1.1);g.translate(-40,-24);frame(g,t,A,{noTags:true});g.restore();
+    g.fillStyle='rgba(10,12,14,0.8)';g.fillRect(k*388+8,8,150,20);g.fillStyle='#c9d1d8';g.font='11px IBM Plex Mono, ui-monospace, monospace';g.textAlign='left';g.fillText(['fresh','two spots read','rupture closing in'][k],k*388+14,22)});
+  const s=spots[2]||spots[0],t=27,A=makeAura();warm(A,t);const g2=Cx.g;g2.setTransform(DPR,0,0,DPR,0,0);g2.save();g2.translate(W/2,210);g2.scale(2.6,2.6);g2.translate(-s.x,-s.y);frame(g2,t,A,{noPuck:true});g2.restore()}
+function loop(now){const dt=last==null?0.016:Math.min(0.05,(now-last)/1000);last=now;if(playing){T+=dt;if(T>=LOOP){T=0;AM.P=[]}}
+  stepAura(AM,T,playing?dt:0);const g=M.g;g.setTransform(DPR,0,0,DPR,0,0);frame(g,T,AM);
+  if(T>LOOP-1.5){g.fillStyle=`rgba(13,15,17,${sm((T-(LOOP-1.5))/1.5)})`;g.fillRect(0,0,W,H)}
+  scrub.value=T;tl.textContent=`${T.toFixed(1)}s · ${phase(T)}`;if(FREEZE==null)requestAnimationFrame(loop)}
+if(FREEZE!=null)warm(AM,T);stills();requestAnimationFrame(loop);
+</script></body></html>
