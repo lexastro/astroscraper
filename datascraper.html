@@ -2599,7 +2599,7 @@ const RIG_GEAR={
   deflector:{slot:'hull',name:'Deflector',tier:'Epic',col:'#b48bff',solo:'A shield dome round the Rig and every Stabilizer: Lantern beams lose 85% of their damage and shots 50%. Melee walks straight through it.',...rigFlag('deflector')},
   riftShield:{slot:'hull',name:'Rift Shielding',tier:'Epic',col:'#8fe3ff',solo:'The Rig can hover out over rifts. Time over a rift drains its Sanity, which refills on solid ground.',on:()=>{S.mods.riftShield=true;S.base.riftSan=1;S.base.riftOk=true},off:()=>{S.mods.riftShield=false}},
   overdrive:{slot:'hull',name:'Overdrive Capacitor',tier:'Legendary',col:'#ffd27a',solo:'The drill runs 40% faster.',on:()=>{S.mods.drillRateMult*=RIG_OVERDRIVE},off:()=>{S.mods.drillRateMult/=RIG_OVERDRIVE}},
-  lanternHeart:{slot:'hull',name:'Lantern Heart',tier:null,col:'#ff5c4d',solo:'Soaks up Lantern beams and other damage into a tank; once full, fire it (K) to sweep a ring of fire round the Rig. While it fills, Lanterns go for the Rig first.',on:()=>{S.mods.lanternHeart=true},off:()=>{S.mods.lanternHeart=false}},
+  lanternHeart:{slot:'hull',name:'Lantern Heart',tier:null,col:'#ff5c4d',solo:'Soaks up Lantern beams and other damage into a tank, and fills a little while the Rig drills a vein and as enemies die near the Rig; once full, fire it (K) to sweep a ring of fire round the Rig. While it fills, Lanterns go for the Rig first.',on:()=>{S.mods.lanternHeart=true},off:()=>{S.mods.lanternHeart=false}},
   wHeavy:{slot:'wall',name:'Heavy Armour Walls',tier:'Rare',col:'#f2b84b',solo:'Thick armoured slabs: 2.5 times the health and no gaps, for twice the cost and a slow rise.',...rigWall('heavy')},
   wElec:{slot:'wall',name:'Electric Fence Walls',tier:'Epic',col:'#8fe3ff',solo:'Walls that shock and stun what attacks them.',...rigWall('elec')},
   wRazor:{slot:'wall',name:'Razor Line Walls',tier:'Epic',col:'#ff8a7a',solo:'Walls that cut whatever pushes through or attacks them.',...rigWall('razor')},
@@ -7338,6 +7338,9 @@ function drawMawFx(){if(!S.mawFx||!S.mawFx.length)return;const B=S.base;S.mawFx=
 // for the Rig.
 // any other damage the Rig takes also fills it: HEART_FILL_HP of it fills the tank (8 Lantern beams are ~180)
 const HEART_FILL_HP=400;
+// it also fills while the Rig drills (HEART_MINE of the tank over a whole vein) and from kills within HEART_KILL_R of the Rig
+// (HEART_KILL each, HEART_KILL_BIG for a big one): about one sweep every 2 to 3 veins, sooner for a player fighting well
+const HEART_MINE=0.3, HEART_KILL=0.004, HEART_KILL_BIG=0.02, HEART_KILL_R=520;
 // a soaked Lantern beam still hurts the Rig, but only HEART_SOAK_TAKE of its damage (and that part doesn't also count as filling damage)
 const HEART_SOAK_TAKE=0.35;
 const HEART_BEAMS=8, HEART_DMG=240, HEART_W=20, HEART_RMIN=70, HEART_RMAX=340, HEART_OPEN=0.6, HEART_SWEEP=2.6, HEART_CLOSE=0.6, HEART_SEG=26, HEART_PULL=600;
@@ -18298,8 +18301,9 @@ function update(dt){
     // nothing burns or progresses until the strike has set the drill
     if(v.meter&&v.meter.phase==='drill'){
     // v2: the drill runs on its own power — no Dat Crystal burn, no stalling
-    v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt*(v.meter&&v.meter.board&&v.meter.board.drain?(v.meter.board.redOn?dHeat(DRAIN_CLOCK,v.meter.hv||0)*DRAIN_RED*(v.meter.board.redK||1):0):S.mods.laserTower&&ltReaches(v)?1+LT_BOOST:1); // (the Laser Tower's beam, if it reaches the vein)
+    const hp0=v.drillProg;v.drillProg+=DRILL_RATE*S.mods.drillRateMult*dt*(v.meter&&v.meter.board&&v.meter.board.drain?(v.meter.board.redOn?dHeat(DRAIN_CLOCK,v.meter.hv||0)*DRAIN_RED*(v.meter.board.redK||1):0):S.mods.laserTower&&ltReaches(v)?1+LT_BOOST:1); // (the Laser Tower's beam, if it reaches the vein)
     {const H=tutHold(v);if(H)v.drillProg=Math.min(v.drillProg,H.cap*v.richness)}
+    if(S.mods.lanternHeart&&!S.base.hfire&&v.richness>0&&v.drillProg>hp0)heartAdd((v.drillProg-hp0)/v.richness*HEART_MINE); /* drilling feeds the Lantern Heart */
     }
     if(tutCalm(v)||tutWait(v)){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30)} // (scripted: nothing comes on its own yet)
     v.waveT-=dt;
@@ -18968,6 +18972,7 @@ function update(dt){
     if(e.silent)return false;
     if(e.boss){bossDied(e);return false}
     stat('kills');
+    if(S.mods.lanternHeart&&!S.base.hfire&&dist(e,S.base)<HEART_KILL_R)heartAdd(isBigTarget(e)?HEART_KILL_BIG:HEART_KILL); /* kills near the Rig feed the Lantern Heart a little */
     if(S.mods.broodPact)broodRise(e);
     if(e.kind==='fracture')fractureBurst(e);
     if(e.shard==='colossus'){S.nodes.push({x:e.x,y:e.y,amt:COL_DAT,max:COL_DAT,found:true});burst(e.x,e.y,SH_HOT,34,200,0.8);burst(e.x,e.y,'#1a0a0c',26,150,0.9);shakeScreen(6,0.4);sndAt(e.x,e.y,()=>sfx.explode());msg(`Colossus down — it dropped ${COL_DAT} Dat.`);return false}
