@@ -5163,7 +5163,7 @@ function pickSubSites(){const bs=S.breachSite,bx=W*BARRIER_X,out=[{x:bs.x,y:bs.y
   // the ones furthest from everything picked so far (and from the Rig), so they pull your forces apart
   while(out.length<SUB_N&&cand.length){let bi=0,bd=-1;cand.forEach((q,i)=>{const d=Math.min(dist(q,S.base)*0.8,...out.map(o=>dist(o,q)));if(d>bd){bd=d;bi=i}});out.push({x:cand[bi].x,y:cand[bi].y,gate:false});cand.splice(bi,1)}
   return out}
-function raiseSubs(){S.subs=S.subSites.map((q,i)=>{const p=nearestPlain(q.x,q.y);return {x:p.x,y:p.y,gate:!!q.gate,id:i,p:0,done:false,linked:false,held:false,waveT:SUB_FIRST_WAVE,sab:false,started:false,seed:Math.floor(rnd(0,1e4))}})}
+function raiseSubs(){S.subs=S.subSites.map((q,i)=>{const p=nearestPlain(q.x,q.y);return {x:p.x,y:p.y,gate:!!q.gate,id:i,p:0,done:false,linked:false,held:false,waveT:SUB_FIRST_WAVE,sab:false,started:false,seed:Math.floor(rnd(0,1e4))}});S.subDome=pickSubDome()}
 const subsLeft=()=>S.subs?S.subs.filter(s=>!s.done).length:0;
 function subLinkRelay(s){let best=null,bd=SUB_LINK_R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false)return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
 function subWave(s){const n=Math.round((5+2*(RUN?RUN.stop:0))*(STOP_BAND==='rim'?1:1.3)),a0=rnd(0,Math.PI*2);
@@ -5178,6 +5178,7 @@ function subPowered(s){s.done=true;s.p=1;S.dat+=SUB_DAT;
   const band=STOP_SPLIT?'rim':STOP_BAND,tier=(STOP_SPLIT?SPLIT_LADDER:TIER_LADDER[band])[2]||'Rare';
   setTimeout(()=>{if(S.over)return;showRewardChoice(rewardTierFor(tier,band),band)},700)}
 function updateSubs(dt){if(!S.subs||!S.subs.length)return;
+  if(S.subDome&&S.subDome.wakeT==null&&!subsLeft())S.subDome.wakeT=S.t; // the abandoned depot wakes
   S.subs.forEach(s=>{if(s.done)return;
     const relay=subLinkRelay(s);s.linked=!!relay||dist(S.base,s)<SUB_RIG_R;
     s.held=S.troops.some(t=>t.hp>0&&dist(t,s)<SUB_HOLD_R);
@@ -5189,17 +5190,844 @@ function updateSubs(dt){if(!S.subs||!S.subs.length)return;
       for(let i=0;i<n;i++){const p=nearestPlain(Math.max(20,Math.min(W-20,relay.x+Math.cos(a)*SUB_SPAWN_D+rnd(-60,60))),Math.max(20,Math.min(H-20,relay.y+Math.sin(a)*SUB_SPAWN_D+rnd(-60,60))));spawnEnemy(p.x,p.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=relay}
       bannerAt(relay,'Saboteurs heading for the Relay feeding the substation.','danger');sfx.saboteurs()}
     if(s.p>=1)subPowered(s)})}
+// ---------- New art: the Substations stop stood up ----------
+// The substations are drawn as the Rising Shell (concepts/substations.html) and the abandoned depot stands on the map
+// as the Holed Dome among the wrecks of its yard (concepts/holed-dome.html): dark while the substations are dead, waking
+// lamp by lamp once the last one is powered, then open. HDOME is the concept sheet's own model code, kept whole and
+// closed off with its own copy of the 3D kit; each model is drawn into a cached sprite and only redrawn when what it
+// shows changes.
+const HDOME=(()=>{
+
+'use strict';
+let ctx=null;const S={t:0},C={ally:'#5ec8ff'},TAU=Math.PI*2,DPR=Math.min(2,window.devicePixelRatio||1),FREEZE=new URLSearchParams(location.search).get('t');
+const SK_TILT=0.5,SK_VIEW=[0,0.447,0.894],SK_SUN=[-0.62,-0.62,0.48],SK_SH=0.7,SK_SCALE=0.82,SK_POP_GAP=0.085,SK_POP_T=0.22;
+const SKO={x:0,y:0,lean:[0,0],shk:[0,0],s:SK_SCALE};
+const skW=p=>{const x=p[0]*SKO.s,y=p[1]*SKO.s,z=p[2]*SKO.s;return [x+SKO.lean[0]*z+SKO.shk[0],y+SKO.lean[1]*z+SKO.shk[1],z]};
+const skPJ=p=>{const q=skW(p);return [SKO.x+q[0],SKO.y+q[1]-q[2]*SK_TILT]};
+const skGJ=p=>{const q=skW(p);return [SKO.x+q[0]+q[2]*SK_SH,SKO.y+q[1]+q[2]*SK_SH]};
+const skDot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function skFace(pts,col,c,o){const u=[pts[1][0]-pts[0][0],pts[1][1]-pts[0][1],pts[1][2]-pts[0][2]],v=[pts[2][0]-pts[0][0],pts[2][1]-pts[0][1],pts[2][2]-pts[0][2]];
+  let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];const l=Math.hypot(n[0],n[1],n[2])||1;n=n.map(x=>x/l);
+  const fc=[0,0,0];pts.forEach(q=>{fc[0]+=q[0]/pts.length;fc[1]+=q[1]/pts.length;fc[2]+=q[2]/pts.length});if(skDot(n,[fc[0]-c[0],fc[1]-c[1],fc[2]-c[2]])<0)n=n.map(x=>-x);return {pts,col,n,o:o||{}}}
+function skPrism(cx,cy,z0,z1,r0,r1,n,rot,col,o={}){const A=[],B=[];for(let i=0;i<n;i++){const a=rot+i/n*Math.PI*2;A.push([cx+Math.cos(a)*r0,cy+Math.sin(a)*r0,z0]);B.push([cx+Math.cos(a)*r1,cy+Math.sin(a)*r1,z1])}
+  const c=[cx,cy,(z0+z1)/2],F=[];for(let i=0;i<n;i++){const j=(i+1)%n;F.push(skFace([A[i],A[j],B[j],B[i]],o.side||col,c,o))}if(r1>0.01)F.push(skFace(B,o.top||col,c,o));return {F,pts:A.concat(B)}}
+function skBeam(p0,p1,w,col){const d=[p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]],L=Math.hypot(d[0],d[1],d[2])||1,ax=d.map(x=>x/L),up=Math.abs(ax[2])<0.9?[0,0,1]:[1,0,0];
+  let u=[ax[1]*up[2]-ax[2]*up[1],ax[2]*up[0]-ax[0]*up[2],ax[0]*up[1]-ax[1]*up[0]];const ul=Math.hypot(u[0],u[1],u[2])||1;u=u.map(x=>x/ul*w/2);
+  const v=[ax[1]*u[2]-ax[2]*u[1],ax[2]*u[0]-ax[0]*u[2],ax[0]*u[1]-ax[1]*u[0]],P=(q,a,b)=>[q[0]+u[0]*a+v[0]*b,q[1]+u[1]*a+v[1]*b,q[2]+u[2]*a+v[2]*b];
+  const S4=[[1,1],[-1,1],[-1,-1],[1,-1]],A=S4.map(([a,b])=>P(p0,a,b)),B=S4.map(([a,b])=>P(p1,a,b)),c=[(p0[0]+p1[0])/2,(p0[1]+p1[1])/2,(p0[2]+p1[2])/2],F=[];
+  for(let i=0;i<4;i++){const j=(i+1)%4;F.push(skFace([A[i],A[j],B[j],B[i]],col,c))}F.push(skFace(B,col,c));return {F,pts:A.concat(B)}}
+function skBox(cx,cy,z0,z1,w,d,rot,col,o={}){const cs=[[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]].map(([x,y])=>[cx+x*Math.cos(rot)-y*Math.sin(rot),cy+x*Math.sin(rot)+y*Math.cos(rot)]);
+  const A=cs.map(q=>[q[0],q[1],z0]),B=cs.map(q=>[q[0],q[1],z1]),c=[cx,cy,(z0+z1)/2],F=[];for(let i=0;i<4;i++){const j=(i+1)%4;F.push(skFace([A[i],A[j],B[j],B[i]],o.side||col,c,o))}F.push(skFace(B,o.top||col,c,o));return {F,pts:A.concat(B)}}
+function skPanel(r,n,rot,i,z0,z1,frac,col,o){const a0=rot+i/n*Math.PI*2,a1=rot+(i+1)/n*Math.PI*2,P0=[Math.cos(a0)*r,Math.sin(a0)*r],P1=[Math.cos(a1)*r,Math.sin(a1)*r],M=[(P0[0]+P1[0])/2,(P0[1]+P1[1])/2];
+  const ol=Math.hypot(M[0],M[1])||1,Q=P=>[M[0]+(P[0]-M[0])*frac+M[0]/ol*0.12,M[1]+(P[1]-M[1])*frac+M[1]/ol*0.12],q0=Q(P0),q1=Q(P1);
+  const f=skFace([[q0[0],q0[1],z0],[q1[0],q1[1],z0],[q1[0],q1[1],z1],[q0[0],q0[1],z1]],col,[0,0,(z0+z1)/2],o);return {F:[f],pts:f.pts,bias:0.3}}
+function skShade(col,n,flash){const d=Math.max(0,skDot(n,SK_SUN)),rv=2*n[2]*skDot(n,SK_SUN)-SK_SUN[2],sp=Math.pow(Math.max(0,rv),12),k=0.52+0.8*d,[r,g,b]=parseCol(col),f=flash?90:0;
+  return `rgb(${Math.min(255,r*k+150*sp+f)|0},${Math.min(255,g*k+150*sp+f)|0},${Math.min(255,b*k+150*sp+f)|0})`}
+function skHull(P){P=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]),lo=[],up=[];
+  for(const q of P){while(lo.length>=2&&cr(lo[lo.length-2],lo[lo.length-1],q)<=0)lo.pop();lo.push(q)}for(let i=P.length-1;i>=0;i--){const q=P[i];while(up.length>=2&&cr(up[up.length-2],up[up.length-1],q)<=0)up.pop();up.push(q)}return lo.slice(0,-1).concat(up.slice(0,-1))}
+// a piece popping up: it springs from nothing to a touch past full size at its own foot, then settles
+function skPop(S0,u){if(u>=1)return S0;const e=u<0.6?(1-Math.pow(1-u/0.6,3))*1.15:1.15-0.15*((u-0.6)/0.4),drop=(1-Math.min(1,u*1.6))*3;
+  let cx=0,cy=0,z0=1e9;S0.pts.forEach(q=>{cx+=q[0];cy+=q[1];z0=Math.min(z0,q[2])});cx/=S0.pts.length;cy/=S0.pts.length;
+  const T=q=>[cx+(q[0]-cx)*e,cy+(q[1]-cy)*e,z0+(q[2]-z0)*e+drop*2];return {F:S0.F.map(f=>({...f,pts:f.pts.map(T)})),pts:S0.pts.map(T),bias:S0.bias}}
+function skRender(solids,flash){
+  // one shadow for the solid body; open pieces (legs, struts: grp 'each') cast their own, so a frame
+  // of legs doesn't throw one big blob
+  const sh=[],own=[];solids.forEach(S0=>{const L=S0.grp==='each'?(own.push([]),own[own.length-1]):sh;S0.pts.forEach(q=>{L.push(skGJ(q));if(q[2]<0.6)L.push(skPJ(q))})});
+  ctx.fillStyle='rgba(0,0,0,0.38)';ctx.beginPath();[sh,...own].forEach(L=>{if(L.length<3)return;const h=skHull(L);h.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath()});ctx.fill('nonzero');
+  // (each piece's depth is worked out once, not again on every comparison of the sort)
+  const key=S0=>{let y=0,z=0;S0.pts.forEach(q=>{y+=q[1];z+=q[2]});return (y+z*0.5)/S0.pts.length+(S0.bias||0)},ks=new Map();solids.forEach(S0=>ks.set(S0,key(S0)));
+  ctx.lineJoin='round';ctx.lineWidth=0.3;ctx.strokeStyle='rgba(16,19,23,0.75)';
+  solids.slice().sort((a,b)=>ks.get(a)-ks.get(b)).forEach(S0=>S0.F.forEach(f=>{if(skDot(f.n,SK_VIEW)<=0.02)return;
+    ctx.beginPath();f.pts.forEach((q,i)=>{const P=skPJ(q);i?ctx.lineTo(P[0],P[1]):ctx.moveTo(P[0],P[1])});ctx.closePath();ctx.fillStyle=skShade(f.col,f.n,flash);ctx.fill();
+    if(f.o.emit){ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=Math.min(1,f.o.emit);ctx.fillStyle=f.col;ctx.fill();ctx.restore()}ctx.stroke()}))}
+function skGlow(p3,r,col,a){if(a<=0.01)return;const [x,y]=skPJ(p3),R=r*SKO.s,[cr,cg,cb]=parseCol(col),g=ctx.createRadialGradient(x,y,0,x,y,R);g.addColorStop(0,`rgba(${cr},${cg},${cb},${Math.min(1,a)})`);g.addColorStop(1,`rgba(${cr},${cg},${cb},0)`);
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.fillStyle=g;ctx.fillRect(x-R,y-R,R*2,R*2);ctx.restore()}
+function skFrustum(p0,p1,r0,r1,n,col,o={}){const d=[p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]],L=Math.hypot(d[0],d[1],d[2])||1,ax=d.map(x=>x/L),up=Math.abs(ax[2])<0.9?[0,0,1]:[1,0,0];
+  let u=[ax[1]*up[2]-ax[2]*up[1],ax[2]*up[0]-ax[0]*up[2],ax[0]*up[1]-ax[1]*up[0]];const ul=Math.hypot(u[0],u[1],u[2])||1;u=u.map(x=>x/ul);const v=[ax[1]*u[2]-ax[2]*u[1],ax[2]*u[0]-ax[0]*u[2],ax[0]*u[1]-ax[1]*u[0]];
+  const ring=(q,r)=>Array.from({length:n},(_,i)=>{const a=i/n*Math.PI*2,c=Math.cos(a)*r,s=Math.sin(a)*r;return [q[0]+u[0]*c+v[0]*s,q[1]+u[1]*c+v[1]*s,q[2]+u[2]*c+v[2]*s]});
+  const A=ring(p0,r0),B=ring(p1,r1),cc=[(p0[0]+p1[0])/2,(p0[1]+p1[1])/2,(p0[2]+p1[2])/2],F=[];for(let i=0;i<n;i++){const j=(i+1)%n;F.push(skFace([A[i],A[j],B[j],B[i]],col,cc,o))}F.push(skFace(B,o.cap||col,cc,o));F.push(skFace(A,col,cc,o));return {F,pts:A.concat(B),bias:o.bias||0}}
+function parseCol(c){
+  c=String(c).trim();
+  if(c[0]==='#'){if(c.length===4)c='#'+c[1]+c[1]+c[2]+c[2]+c[3]+c[3];return [parseInt(c.slice(1,3),16),parseInt(c.slice(3,5),16),parseInt(c.slice(5,7),16)]}
+  const m=c.match(/[\d.]+/g);return m?[+m[0],+m[1],+m[2]]:[255,255,255];
+}
+SKO.s=1;
+let MODE='cycle',GSZ=1,RING=true;
+const G='#999',DK='#4a4f57',INS='#d9a441',MAST='#8d9aa8',MAST_T='#a9b6c4',AMB='#f2b63c',CY='#8fe3ff',DEAD='#8d9aa8';
+const OLD='#6f766c',OLD_T='#858c80',CON='#5f605c',CON_T='#74746e',RUST='#7a5a44';
+// ---------- the Relay, as the game builds its plain mast ----------
+function relaySolids(x,y){const o=[],hz=42.5,hr=9;
+  for(let i=0;i<3;i++){const a=i*TAU/3+0.3,c=Math.cos(a),s=Math.sin(a);o.push(skBeam([x+c*3,y+s*3,12],[x+c*10,y+s*10,0.8],1.6,G));o.push(skPrism(x+c*10.5,y+s*10.5,0,1.2,2.2,2,6,0,'#6f7c89'))}
+  o.push(skPrism(x,y,0,3,4.6,4,8,0,DK,{top:'#5d6670'}));o.push(skPrism(x,y,3,44,1.7,1.3,8,0,MAST,{top:MAST_T}));
+  for(let k=0;k<4;k++)o.push(skPrism(x,y,20+k*3.2,22+k*3.2,3.8-k*0.25,3.3-k*0.25,10,0,INS,{top:'#e8c06a'}));
+  for(let i=0;i<6;i++){const a=i/6*TAU,c=Math.cos(a),s=Math.sin(a);o.push(skBeam([x,y,hz],[x+c*hr,y+s*hr,hz],0.9,G));o.push(skPrism(x+c*hr,y+s*hr,hz-2.5,hz+0.5,0.9,0.7,6,0,INS))}
+  o.push(skPrism(x,y,44,45.6,2.2,1.6,8,0,DK));return o}
+function drawRelay(x,y){skRender(relaySolids(x,y));skGlow([x,y,46.2],7,C.ally,0.55);skGlow([x,y,46.2],2,'#ffffff',0.6)}
+// ---------- charge state ----------
+// cycle: 2.5s dead, 8.5s charging, 3s powered
+function st(t){if(MODE==='dead')return {m:'dead',p:0};if(MODE==='half')return {m:'charge',p:0.55};if(MODE==='done')return {m:'done',p:1};
+  const c=t%14;if(c<2.5)return {m:'dead',p:0};if(c<11)return {m:'charge',p:(c-2.5)/8.5};return {m:'done',p:1}}
+// step i of n: off, lit, or the one filling now (pulsing)
+function step(s,i,n,t){if(s.m==='done')return {col:CY,o:{emit:0.85}};if(s.m!=='charge')return {col:null,o:{}};
+  const f=s.p*n-i;if(f>=1)return {col:AMB,o:{emit:0.8}};if(f>0)return {col:AMB,o:{emit:0.25+0.35*(0.5+0.5*Math.sin(t*9))}};return {col:null,o:{}}}
+const glowOf=s=>s.m==='done'?CY:AMB;
+// ---------- scenes ----------
+function trooper(x,y,a){ctx.save();ctx.translate(x,y);ctx.fillStyle='rgba(0,0,0,0.3)';ctx.beginPath();ctx.arc(1.5,2,5,0,TAU);ctx.fill();ctx.fillStyle='#5ec8ff';ctx.strokeStyle='#10202c';ctx.lineWidth=0.8;ctx.beginPath();ctx.arc(0,0,4.6,0,TAU);ctx.fill();ctx.stroke();ctx.strokeStyle='#10202c';ctx.lineWidth=1.7;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(Math.cos(a)*7.5,Math.sin(a)*7.5);ctx.stroke();ctx.restore()}
+function hh(a,b){let h=(a*73856093)^(b*19349663);h=Math.imul(h^(h>>>15),2246822507);h^=h>>>13;return (h>>>0)/4294967296}
+function ground(w,h,seed){const c=document.createElement('canvas');c.width=w*DPR;c.height=h*DPR;const g=c.getContext('2d');g.scale(DPR,DPR);g.fillStyle='rgb(27,30,33)';g.fillRect(0,0,w,h);
+  for(let i=0;i<80;i++){const x=hh(i,seed)*w,y=hh(seed,i)*h,r=10+hh(i,i+seed)*50,gr=g.createRadialGradient(x,y,0,x,y,r),l=hh(i,3)>0.5;gr.addColorStop(0,l?'rgba(52,56,60,.35)':'rgba(10,12,14,.35)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(x-r,y-r,r*2,r*2)}
+  g.strokeStyle='rgba(0,0,0,.35)';g.lineWidth=0.7;for(let k=0;k<8;k++){let x=hh(k,seed+1)*w,y=hh(seed+1,k)*h;g.beginPath();g.moveTo(x,y);for(let s=0;s<5;s++){x+=(hh(k,s)-0.5)*70;y+=(hh(s,k)-0.5)*40;g.lineTo(x,y)}g.stroke()}
+  for(let i=0;i<160;i++){g.fillStyle=`rgba(78,82,86,${0.3+hh(i,9)*0.4})`;g.beginPath();g.arc(hh(i,seed+5)*w,hh(seed+5,i)*h,0.5+hh(i,7),0,TAU);g.fill()}return c}
+// powered: the ground round it lit for good
+function groundLight(x,y,s,R){if(s.m!=='done')return;ctx.save();ctx.globalCompositeOperation='lighter';const g=ctx.createRadialGradient(x,y,0,x,y,R);g.addColorStop(0,'rgba(143,227,255,0.22)');g.addColorStop(1,'rgba(143,227,255,0)');ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(x,y,R,R*0.9,0,0,TAU);ctx.fill();ctx.restore()}
+// today's ring: progress round it at 36
+function chargeRing(x,y,s){if(!RING||s.m==='done')return;ctx.save();ctx.lineWidth=2.4;ctx.strokeStyle='rgba(0,0,0,0.6)';ctx.beginPath();ctx.ellipse(x,y,40,36,0,0,TAU);ctx.stroke();
+  if(s.p>0){ctx.strokeStyle=AMB;ctx.beginPath();ctx.ellipse(x,y,40,36,0,-Math.PI/2,-Math.PI/2+TAU*s.p);ctx.stroke()}ctx.restore()}
+// the Relay's cable to the substation: a sagging span, a pulse running along it while it charges
+function cable(a,b,s,t){const P=skPJ(a),Q=skPJ(b),m=[(P[0]+Q[0])/2,Math.max(P[1],Q[1])+14];ctx.save();ctx.lineCap='round';
+  ctx.strokeStyle='#121416';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(P[0],P[1]);ctx.quadraticCurveTo(m[0],m[1],Q[0],Q[1]);ctx.stroke();
+  ctx.strokeStyle='#3d4247';ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(P[0],P[1]);ctx.quadraticCurveTo(m[0],m[1],Q[0],Q[1]);ctx.stroke();
+  if(s.m==='charge'){ctx.globalCompositeOperation='lighter';for(let k=0;k<3;k++){const u=(t*0.9+k/3)%1,x=(1-u)*(1-u)*P[0]+2*u*(1-u)*m[0]+u*u*Q[0],y=(1-u)*(1-u)*P[1]+2*u*(1-u)*m[1]+u*u*Q[1];ctx.fillStyle=AMB;ctx.globalAlpha=0.9;ctx.beginPath();ctx.arc(x,y,1.3,0,TAU);ctx.fill()}}
+  ctx.restore()}
+// ---------- core cells, after the reference: an armoured column, a glowing core behind an open panel ----------
+const CL='#596068',CL_T='#6c737a',CL_D='#3c4147',MET='#3f444a',MET_T='#565c63',RIM='#7d858c',RIM_T='#949ca3',CLAMP='#1b1e21',REC='#121417',UNLIT='#4a4532',OCT=Math.PI/8;
+// a panel on face i of an n-sided prism centred at cx,cy (frac of the face's width, pushed out by out)
+function fp(cx,cy,r,n,rot,i,z0,z1,frac,out,col,o,bias){const a0=rot+i/n*TAU,a1=rot+(i+1)/n*TAU,P0=[Math.cos(a0)*r,Math.sin(a0)*r],P1=[Math.cos(a1)*r,Math.sin(a1)*r],M=[(P0[0]+P1[0])/2,(P0[1]+P1[1])/2],ol=Math.hypot(M[0],M[1])||1;
+  const Q=P=>[cx+M[0]+(P[0]-M[0])*frac+M[0]/ol*out,cy+M[1]+(P[1]-M[1])*frac+M[1]/ol*out],q0=Q(P0),q1=Q(P1);
+  const f=skFace([[q0[0],q0[1],z0],[q1[0],q1[1],z0],[q1[0],q1[1],z1],[q0[0],q0[1],z1]],col,[cx,cy,(z0+z1)/2],o||{});return {F:[f],pts:f.pts,bias}}
+// the round machine base: a disc, a dark drum of machinery, a bright rim, a collar, clamp feet
+function cellBase(o,cx,cy,R){o.push(skPrism(cx,cy,0,1.6,R,R,16,0,MET,{top:MET_T}));o.push(skPrism(cx,cy,1.6,5.5,R*0.86,R*0.84,16,0,'#2f3338',{top:'#4a4f57'}));
+  o.push(skPrism(cx,cy,5.5,7.5,R*0.93,R*0.89,16,0,RIM,{top:RIM_T}));o.push(skPrism(cx,cy,7.5,11,R*0.7,R*0.62,16,0,MET,{top:'#5a6168'}));
+  for(let k=0;k<4;k++){const a=0.6+k*Math.PI/2;o.push(skBox(cx+Math.cos(a)*R,cy+Math.sin(a)*R,0,2.6,5,3.6,a,'#2f3338',{top:'#454a51'}))}
+  for(const a of [0.2,2.9]){o.push(skPrism(cx+Math.cos(a)*R*0.8,cy+Math.sin(a)*R*0.8,7.5,9.6,1.2,1,8,0,'#a9b1b8',{top:'#c9ced4'}))}
+  for(let k=0;k<5;k++){const a=1.1+k*0.32;o.push(fp(cx,cy,R*0.86,16,0,Math.round((a/TAU)*16)%16,2.2,4.8,0.5,0.08,'#565c63',{},0.3))}}
+function cellColumn(o,cx,cy,z0,z1,r,seams){o.push(skPrism(cx,cy,z0,z1,r,r,8,OCT,CL,{top:CL_T}));o.push(skPrism(cx,cy,z1,z1+1.6,r*0.92,r*0.7,8,OCT,'#4d535a',{top:'#62686f'}));
+  (seams||[]).forEach(i=>{for(let z=z0+6;z<z1-2;z+=7)o.push(fp(cx,cy,r,8,OCT,i,z,z+0.4,1,0.05,CL_D,{},0.3))})}
+function cellSkirt(o,cx,cy,zb,zt,rb,rt){o.push(skPrism(cx,cy,zb,zt,rb,rt,8,OCT,'#5b6168',{top:'#6e757c'}))}
+// an open panel on face i: a dark recess, a stack of core cells (the gauge), black clamps either side
+function cellSlot(o,cx,cy,r,i,z0,z1,s,t,cells,ord0,total,frac){frac=frac||0.8;const lit=[];o.push(fp(cx,cy,r,8,OCT,i,z0,z1,frac,0.08,REC,{},0.31));
+  const h=(z1-z0-0.8)/cells,m=OCT+(i+0.5)/8*TAU,ap=r*Math.cos(Math.PI/8),fw=2*r*Math.sin(Math.PI/8),tx=-Math.sin(m),ty=Math.cos(m),hw=fw*frac*0.47;
+  for(let k=0;k<cells;k++){const za=z0+0.4+k*h,zb=za+h-0.35,L=step(s,ord0+k,total,t);o.push(fp(cx,cy,r,8,OCT,i,za,zb,frac*0.66,0.16,L.col||UNLIT,L.col?{...L.o}:{},0.45));if(L.col)lit.push([cx+Math.cos(m)*(ap+0.4),cy+Math.sin(m)*(ap+0.4),(za+zb)/2,L.col])}
+  for(const sg of [-1,1]){const px=cx+Math.cos(m)*(ap+0.55)+tx*hw*sg,py=cy+Math.sin(m)*(ap+0.55)+ty*hw*sg,b=skBeam([px,py,z0+0.8],[px,py,z1-0.8],0.8,CLAMP);b.bias=0.5;o.push(b);
+    for(let k=0;k<3;k++){const zz=z0+2+k*(z1-z0-5)/2.2,bx=skBox(px,py,zz,zz+2.2,1.5,1.3,m,'#2a2e33',{top:'#3a3f45'});bx.bias=0.55;o.push(bx)}}
+  return lit}
+const cellGlow=L=>L.forEach(p=>skGlow([p[0],p[1],p[2]],6,p[3],0.4));
+// the thick feed cable lying on the ground, off to one side
+function groundCable(pts){const P=pts.map(q=>skPJ([q[0],q[1],0]));ctx.save();ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#0e1012';ctx.lineWidth=3.2*SKO.s;ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.stroke();
+  ctx.strokeStyle='#2b2f34';ctx.lineWidth=2*SKO.s;ctx.stroke();ctx.strokeStyle='rgba(255,250,235,0.18)';ctx.lineWidth=0.6*SKO.s;ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q[0]-0.4,q[1]-0.5):ctx.moveTo(q[0]-0.4,q[1]-0.5));ctx.stroke();ctx.restore()}
+// ---------- the Rising Shell ----------
+// s = {m:'dead'|'charge'|'paused'|'done', p:0..1}. The shell's lift is the charge; the core is bared and lit as it rises.
+const LIFT=28,SH_H=34,CORE_R=9,RAIL_R=12.6,BANDS=8;
+let CROWN='mast',GATE=false;
+function shellSolids(s,t,o){const k=s.p,lift=2+LIFT*k,z0=26,zs=z0+lift,on=s.m==='charge',pa=s.m==='paused',done=s.m==='done';
+  cellBase(o,0,0,17);cellSkirt(o,0,0,11,18,14.5,10.4);
+  // the lower housing, with hazard plates on a gate substation
+  o.push(skPrism(0,0,18,z0,10,9.8,8,OCT,CL,{top:'#4d535a'}));[0,1,2].forEach(i=>o.push(fp(0,0,10,8,OCT,i,20.5,21,1,0.05,CL_D,{},0.3)));
+  if(GATE)[0,1,2].forEach(i=>{for(let j=0;j<4;j++)o.push(fp(0,0,10,8,OCT,i,22,25,1-j*0.25,0.2+j*0.02,j%2?'#2b2f35':AMB,{},0.32+j*0.01))});
+  [0,1,2].forEach(i=>{const m=OCT+(i+0.5)/8*TAU;o.push(skBox(Math.cos(m)*10.4,Math.sin(m)*10.4,19.5,21.5,2.6,1.2,m+Math.PI/2,'#2a2e33',{top:'#3a3f45'}))});
+  // the core: bands bared as the shell climbs; the band at the top pulses while charging
+  const top=zs;for(let b=0;b<BANDS;b++){const za=z0+b*(LIFT/BANDS),zb=Math.min(za+LIFT/BANDS-0.7,top);if(za>=top)break;
+    const head=(top-za)<=LIFT/BANDS+0.01&&on;const col=done?CY:pa?'#a8853a':(on?AMB:'#2c3036');
+    const em=done?0.85:pa?0.18:on?(head?0.35+0.35*(0.5+0.5*Math.sin(t*9)):0.75):0;
+    o.push(skPrism(0,0,za,zb,CORE_R,CORE_R,12,0,col,{top:col,emit:em}));if(zb<top-0.1)o.push(skPrism(0,0,zb,Math.min(zb+0.7,top),CORE_R+0.2,CORE_R+0.2,12,0,'#1b1e21'))}
+  // the rams pushing the shell up, and the rails it rides
+  for(let i=0;i<4;i++){const a=i/4*TAU+Math.PI/4,c=Math.cos(a),sn=Math.sin(a);
+    const r1=skPrism(c*10.4,sn*10.4,z0,z0+lift*0.55,1.4,1.4,8,0,'#25292d',{top:'#3a3f45'});r1.grp='each';o.push(r1);
+    const r2=skPrism(c*10.4,sn*10.4,z0+lift*0.5,zs,0.75,0.75,8,0,'#b9c0c8',{top:'#dfe3e8'});r2.grp='each';o.push(r2);
+    const rl=skBeam([c*RAIL_R,sn*RAIL_R,17],[c*RAIL_R,sn*RAIL_R,z0+LIFT+SH_H+4],1.3,'#2f3338');rl.grp='each';o.push(rl);
+    o.push(skBox(c*RAIL_R,sn*RAIL_R,z0+LIFT+SH_H+4,z0+LIFT+SH_H+6,2.6,2.6,a,'#4a4f57',{top:'#5d6670'}));
+    o.push(skBox(c*RAIL_R,sn*RAIL_R,15,18,3,3,a,'#3a3f45',{top:'#4a4f57'}))}
+  // the shell: a flared armoured collar, plated body, a slit window, then the crown
+  o.push(skPrism(0,0,zs,zs+5,10.8,9.9,8,OCT,'#5b6168',{top:'#6e757c'}));
+  for(let i=0;i<4;i++){const a=i/4*TAU+Math.PI/4;o.push(skBox(Math.cos(a)*10.6,Math.sin(a)*10.6,zs+0.5,zs+3.5,2.2,2.2,a,'#2a2e33',{top:'#3a3f45'}))}
+  o.push(skPrism(0,0,zs+5,zs+SH_H,9.6,9.4,8,OCT,CL,{top:CL_T}));
+  [0,1,2].forEach(i=>{for(let z=zs+11;z<zs+SH_H-2;z+=8)o.push(fp(0,0,9.5,8,OCT,i,z,z+0.45,1,0.05,CL_D,{},0.3))});
+  [0,2].forEach(i=>o.push(fp(0,0,9.5,8,OCT,i,zs+8,zs+SH_H-3,0.16,0.1,'#4a5057',{},0.31)));
+  const win=done?CY:on?AMB:pa?'#a8853a':'#1b1e21';o.push(fp(0,0,9.5,8,OCT,1,zs+SH_H-9,zs+SH_H-4,0.5,0.1,win,{emit:done?0.8:on?0.5:pa?0.15:0},0.35));
+  const zt=zs+SH_H;o.push(skPrism(0,0,zt,zt+1.6,9.2,7.6,8,OCT,'#4d535a',{top:'#62686f'}));
+  if(CROWN==='mast'){o.push(skPrism(0,0,zt+1.6,zt+4,4.2,3.4,8,OCT,'#3f444a',{top:'#565c63'}));o.push(skPrism(2.4,-1.5,zt+4,zt+15,0.6,0.4,6,0,'#c9ced4'));
+    o.push(skPrism(2.4,-1.5,zt+15,zt+16.4,1,1,8,0,done?CY:on?AMB:'#3a3330',{emit:done||on?0.9:0}));o.push(skPrism(-2.6,1.2,zt+4,zt+8,1.1,0.9,8,0,'#2a2e33',{top:'#3a3f45'}))}
+  else if(CROWN==='vent'){for(let i=0;i<8;i++){const a=i/8*TAU+OCT;o.push(skBox(Math.cos(a)*5.2,Math.sin(a)*5.2,zt+1.6,zt+4.6,4,0.8,a+Math.PI/2,'#3f444a',{top:'#565c63'}))}
+    o.push(skPrism(0,0,zt+1.6,zt+6,3.4,2.2,8,OCT,done?CY:'#2a2e33',{top:done?CY:'#3a3f45',emit:done?0.7:0}))}
+  return {lift,zs,zt}}
+function drawShell(s,t){const o=[];groundCable([[-15,4],[-25,9],[-36,6],[-48,12]]);const G=shellSolids(s,t,o);skRender(o);
+  const lit=s.m==='done'?CY:s.m==='charge'?AMB:s.m==='paused'?'#a8853a':null;
+  if(lit&&G.lift>3){const a=s.m==='paused'?0.12:s.m==='done'?0.45:0.3;skGlow([0,4,26+G.lift/2],8+G.lift*0.55,lit,a)}
+  if(s.m==='done'){skGlow([0,9,G.zs+SH_H-6.5],7,CY,0.5);if(CROWN==='mast')skGlow([2.4,-1.5,G.zt+15.7],7,CY,0.7)}
+  if(s.m==='charge'&&CROWN==='mast'&&(t%1)<0.5)skGlow([2.4,-1.5,G.zt+15.7],6,AMB,0.7)}
+// the hero's cycle: dead, charging, the link lost (paused), charging again, powered
+const CYC=17;
+function cycS(t){const c=t%CYC;if(c<2)return {m:'dead',p:0};if(c<6.5)return {m:'charge',p:(c-2)/4.5*0.45};if(c<8.5)return {m:'paused',p:0.45};if(c<14)return {m:'charge',p:0.45+(c-8.5)/5.5*0.55};return {m:'done',p:1}}
+function heroS(t){const v=document.getElementById('hst').value;if(v==='cycle')return cycS(t);if(v==='dead')return {m:'dead',p:0};if(v==='done')return {m:'done',p:1};if(v==='paused')return {m:'paused',p:0.6};return {m:'charge',p:+v}}
+const capOf=s=>s.m==='dead'?'Dead: the shell sits closed':s.m==='done'?'Powered: the shell locks at the top':s.m==='paused'?'Link lost at '+Math.round(s.p*100)+'%: the shell holds, the core dims':'Charging '+Math.round(s.p*100)+'%: the shell climbs';
+// ---------- depots ----------
+// st: {m:'dormant'|'waking'|'open', w:0..1 lights coming on, d:0..1 doors open}
+let KIND='abandoned',DMODE='cycle';
+const VC='#b98cff',WARM='#ffd27a';
+function dState(t){if(KIND==='supply')return {m:'open',w:1,d:1};if(DMODE==='dormant')return {m:'dormant',w:0,d:0};if(DMODE==='open')return {m:'open',w:1,d:1};
+  const c=t%13;if(c<3.5)return {m:'dormant',w:0,d:0};if(c<5.5)return {m:'waking',w:(c-3.5)/2,d:0};return {m:'open',w:1,d:Math.min(1,(c-5.5)/1.4)}}
+// palette: abandoned is older and browner and lights cyan once woken; supply is kept up and lit warm
+const P=()=>KIND==='supply'?{wall:'#6b737b',wallT:'#7f8890',roof:'#474d55',trim:WARM,lit:WARM,door:'#4f565e',crate:'#6d6a52'}:{wall:'#5e605a',wallT:'#70726a',roof:'#3c3e3b',trim:RUST,lit:CY,door:'#4a4640',crate:'#5f5a48'};
+// a lamp: lights in order as the depot wakes; glows are queued for after the render
+function lampOn(st,i,n){return st.m==='open'||(st.m==='waking'&&st.w>=(i+1)/n)}
+function lamp(o,G,st,i,n,mk,p3,r){const on=lampOn(st,i,n),pl=P();o.push(mk(on?pl.lit:'#2a2c2e',on?{emit:0.85}:{}));if(on)G.push([p3,pl.lit,r||6,0.5])}
+const APR='#3b3d3b',APR_T='#474946';
+const padB=(S0,b)=>{S0.bias=b||-80;return S0};
+const TIER=['#5ea8ff','#b07cff','#ffc24a'];
+// stock: crates with a tier stripe on the lid
+function crate(o,x,y,z,w,d,h,rot,tier){const pl=P();o.push(skBox(x,y,z,z+h,w,d,rot,pl.crate,{top:'#77735c'}));o.push(skBox(x,y,z+h,z+h+0.35,w*0.8,d*0.3,rot,TIER[tier%3]))}
+// the vault: an armoured drum with a crystal window, violet once the depot is open
+function vault(o,G,st,x,y,r,h){o.push(skPrism(x,y,0,h,r,r*0.95,10,0,'#4a4d52',{top:'#5d6168'}));const on=st.m==='open'&&KIND!=='supply'; // (a supply depot has no vault: the drum stays shut)
+  o.push(skPrism(x,y,h*0.45,h*0.62,r*1.02,r*0.99,10,0,on?VC:'#3a3446',{emit:on?0.7:0}));o.push(skPrism(x,y,h,h+1.4,r*0.7,r*0.5,10,0,'#3a3d42'));
+  for(let i=0;i<4;i++){const a=i/4*TAU+0.4;o.push(skBox(x+Math.cos(a)*r,y+Math.sin(a)*r,0,h*0.9,1.6,1.6,a,'#2a2e33',{top:'#3a3f45'}))}if(on)G.push([[x,y+r,h*0.53],VC,r*1.4,0.45])}
+// a piece being printed: a crate flickering into being under a beam
+function printing(o,G,st,t,x,y,z,beamZ){if(st.m!=='open'||st.d<1)return;const f=(t*0.35)%1,pl=P();
+  o.push(skBox(x,y,z,z+5*f,6,5,0,pl.lit,{top:pl.lit,emit:0.35+0.3*Math.sin(t*20)}));G.push([[x,y,z+3],pl.lit,9,0.4]);if(beamZ)G.push(['beam',[x,y,beamZ],[x,y,z+5*f],pl.lit])}
+function flush(G){G.forEach(g=>{if(g[0]==='beam'){const a=skPJ(g[1]),b=skPJ(g[2]);ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle=g[3];ctx.globalAlpha=0.8;ctx.lineWidth=1.4*SKO.s;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();ctx.lineWidth=4*SKO.s;ctx.globalAlpha=0.2;ctx.stroke();ctx.restore()}else skGlow(g[0],g[2],g[1],g[3])})}
+// the light spilling out of an open door onto the ground
+function doorSpill(x,y,w,st){if(st.d<=0)return;const pl=P(),[r,g,b]=parseCol(pl.lit),P0=skPJ([x,y,0]);ctx.save();ctx.globalCompositeOperation='lighter';const gr=ctx.createRadialGradient(P0[0],P0[1],0,P0[0],P0[1],w*1.6*SKO.s);
+  gr.addColorStop(0,`rgba(${r},${g},${b},${0.3*st.d})`);gr.addColorStop(1,`rgba(${r},${g},${b},0)`);ctx.fillStyle=gr;ctx.beginPath();ctx.ellipse(P0[0],P0[1]+w*0.5*SKO.s,w*1.4*SKO.s,w*0.9*SKO.s,0,0,TAU);ctx.fill();ctx.restore()}
+const DEP={
+ hall:{name:'Print Hall',kind:'a long factory hall with a roller door',size:'80 × 52, 30 tall',intake:[-34,-8],
+  txt:'A long, low factory hall on a concrete apron with north-light windows along a sawtooth roof and a travelling crane on rails over it. The front is one big roller door; the vault is an armoured drum built onto the end, and the free stock sits in crates out front.',
+  hook:'Reads straight away as "a factory", and the door opening is a clear moment when the substations finish. Wide rather than tall, so it never hides the Rig.',tags:['clearest "factory"','door moment'],
+  draw(st,t){const o=[],G=[],pl=P();o.push(padB(skBox(0,0,0,1.2,84,54,0,APR,{top:APR_T})));
+   o.push(skBox(-4,-6,1.2,24,62,30,0,pl.wall,{top:pl.roof}));
+   for(let k=0;k<4;k++){const x=-27+k*15.5;o.push(skBox(x,-13,24,29,14,8,0,pl.roof,{top:pl.wallT}));lamp(o,G,st,k,4,(c,e)=>skBox(x,-8.7,24.4,28.6,12.5,0.5,0,c,e),[x,-8.4,26.5],7)}
+   o.push(skBox(-4,9.2,1.2,21,26,0.8,0,'#2b2f35'));const dz=1.2+st.d*16;o.push(skBox(-4,9.4,1.2,dz,22,0.3,0,st.d>0?pl.lit:'#1b1e21',{emit:st.d>0?0.6:0}));
+   const dr=skBox(-4,9.8,dz,Math.max(dz+3,19.5),22,0.7,0,pl.door,{top:'#5d6168'});dr.bias=0.4;o.push(dr);
+   for(let k=0;k<5;k++)o.push(skBox(-4,10.25,dz+0.6+k*2.6,dz+0.9+k*2.6,21,0.2,0,'#3a3833'));
+   [-21,9].forEach(y=>{const b=skBeam([-34,y,24.6],[26,y,24.6],0.9,'#3a3f45');b.grp='each';o.push(b)});const g=st.m==='open'?-6+Math.sin(t*0.4)*18:-26;
+   [[-21],[9]].forEach(([y])=>{const l=skBeam([g,y,24.6],[g,y,31],1,AMB);l.grp='each';o.push(l)});const br=skBeam([g,-21,31],[g,9,31],1.4,AMB);br.grp='each';o.push(br);o.push(skBox(g,-6,28,30.5,3,3,0,'#3a3f45'));
+   vault(o,G,st,34,-6,9,20);
+   crate(o,-30,16,1.2,7,5,4,0.1,0);crate(o,-21,18,1.2,7,5,4,-0.1,1);crate(o,-26,17,5.2,7,5,4,0.05,2);crate(o,14,17,1.2,7,5,4,0.2,0);
+   printing(o,G,st,t,-4,16,1.2,0);
+   doorSpill(-4,12,14,st);skRender(o);flush(G)}},
+ spire:{name:'Fabricator Spire',kind:'a big sister of the substation, ringed by bays',size:'82 across, 78 tall',intake:[-30,6],
+  txt:'The Rising Shell\'s family at full size: a wide armoured column whose middle is a ring of print-chamber windows, standing in a ring of four low bays. Three bays hold the free stock behind lit doors; the fourth is the vault. Its windows light floor by floor as it wakes.',
+  hook:'Matches the substations exactly, so the stop reads as one installation: three small cells feeding one big one. Tall, so it is the landmark of the map.',tags:['matches the substations','landmark'],
+  draw(st,t){const o=[],G=[],pl=P();o.push(padB(skPrism(0,0,0,1.4,42,40,8,OCT,APR,{top:APR_T})));
+   const bays=[[0.95,0],[2.2,1],[-0.5,2],[3.7,'v']];bays.forEach(([a,k])=>{const x=Math.cos(a)*29,y=Math.sin(a)*27;if(k==='v'){vault(o,G,st,x,y,7,14);return}
+     o.push(skBox(x,y,1.4,11,14,10,a+Math.PI/2,pl.wall,{top:pl.roof}));const on=st.m==='open';o.push(skBox(x+Math.cos(a)*5.2,y+Math.sin(a)*5.2,1.4,1.4+8*st.d,7,0.4,a+Math.PI/2,on?pl.lit:'#1b1e21',{emit:on?0.6:0}));
+     o.push(skBeam([x*0.55,y*0.55,8],[x*0.85,y*0.85,8],1.2,'#3a3f45'));crate(o,x+Math.cos(a)*9,y+Math.sin(a)*9,1.4,5,4,3,a,k)});
+   o.push(skPrism(0,0,1.4,10,20,18,8,OCT,MET,{top:MET_T}));o.push(skPrism(0,0,10,74,13,12,8,OCT,pl.wall,{top:pl.wallT}));
+   for(let f=0;f<3;f++)[0,1,2].forEach((i,j)=>lamp(o,G,st,f*3+j,9,(c,e)=>fp(0,0,13-f*0.33,8,OCT,i,30+f*7,35+f*7,0.7,0.12,c,e,0.32),[Math.cos(OCT+(i+0.5)/8*TAU)*13,Math.sin(OCT+(i+0.5)/8*TAU)*13,32.5+f*7],5));
+   [0,1,2].forEach(i=>{for(let z=16;z<70;z+=9)if(z<28||z>52)o.push(fp(0,0,12.6,8,OCT,i,z,z+0.45,1,0.05,CL_D,{},0.3))});
+   o.push(skPrism(0,0,74,77,13.5,11,8,OCT,'#4d535a',{top:'#62686f'}));o.push(skPrism(3,-2,77,92,0.7,0.5,6,0,'#c9ced4'));lamp(o,G,st,8,9,(c,e)=>skPrism(3,-2,92,93.6,1.1,1.1,8,0,c,e),[3,-2,92.8],8);
+   if(st.m==='open')G.push([[0,8,44],pl.lit,24,0.25+0.1*Math.sin(t*3)]);skRender(o);flush(G)}},
+ yard:{name:'Gantry Yard',kind:'an open print bed under a travelling gantry',size:'84 × 58, 36 tall',intake:[-38,0],
+  txt:'No building at all: a concrete yard with a print bed in the middle and a big gantry crane straddling it. When the depot wakes, the gantry rolls back and forth and its head prints pieces straight onto the bed under a beam of light. Containers of stock are stacked round the edge, the vault is a sunken hatch, and floodlights stand at the corners.',
+  hook:'Shows the printing happening, which no other design does. Open, so units can stand inside it and fight there.',tags:['printing on show','open ground'],
+  draw(st,t){const o=[],G=[],pl=P();o.push(padB(skBox(0,0,0,1.5,86,58,0,APR,{top:APR_T})));o.push(padB(skBox(0,0,1.5,2.6,36,26,0,'#262a2e',{top:st.m==='open'?'#25343d':'#2f3338'}),-60));
+   const g=st.m==='open'?Math.sin(t*0.6)*12:-12,hy=st.m==='open'?Math.sin(t*1.3)*7:0;
+   [[-22,-16],[22,-16],[22,16],[-22,16]].forEach(([x,y])=>{const b=skBeam([x,y,1.5],[x,y,34],1.8,AMB);b.grp='each';o.push(b);o.push(skBox(x,y,1.5,3,4,4,0,'#3a3f45'))});
+   [-16,16].forEach(y=>{const b=skBeam([-22,y,34],[22,y,34],1.8,AMB);b.grp='each';o.push(b)});const br=skBeam([g,-16,32],[g,16,32],2,'#c9a440');br.grp='each';o.push(br);
+   o.push(skBox(g,hy,27,31,5,5,0,'#3a3f45',{top:'#4a4f57'}));o.push(skPrism(g,hy,25,27,1.2,0.6,8,0,pl.lit,{emit:st.m==='open'?0.9:0}));
+   printing(o,G,st,t,g,hy,2.6,25);
+   [[-36,-22,0],[-36,-14,1],[-36,-22,2,6],[34,-22,1],[34,20,0],[25,22,2]].forEach(([x,y,tr,z])=>{o.push(skBox(x,y,1.5+(z||0),7.5+(z||0),12,6,0,['#5b4a3a','#3f4a52','#4b5240'][tr],{top:'#6b6a5c'}))});
+   o.push(skPrism(34,-4,1.5,3.2,6,5.5,8,0,'#3a3d42',{top:st.m==='open'?VC:'#3a3446',emit:st.m==='open'?0.6:0}));if(st.m==='open')G.push([[34,-4,3],VC,9,0.5]);
+   [[-41,-27],[41,-27],[41,27],[-41,27]].forEach(([x,y],i)=>{o.push(skPrism(x,y,1.5,22,0.7,0.5,6,0,'#7d8793'));lamp(o,G,st,i,4,(c,e)=>skBox(x,y,22,24,3,1.4,0,c,e),[x,y,23],10)});
+   skRender(o);flush(G)}},
+ sunk:{name:'Sunken Vault',kind:'most of it underground, a ramp down to a blast door',size:'80 × 64, 16 tall',intake:[-36,-6],
+  txt:'Only the roof shows: a low concrete mound with skylights, vent stacks, two lift heads and a crane arm, and a ramp cut down to a blast door in front. The vault is under a big round crystal skylight on top that glows violet once it opens. Waking, the skylights come on one by one; the blast door lifts.',
+  hook:'The most "abandoned" and the best fit for a vault. Hardly blocks sight, but the ramp gives the squad a natural place to stand.',tags:['abandoned','low'],
+  draw(st,t){const o=[],G=[],pl=P();
+   const R=[[-9,16],[9,16],[7,34],[-7,34]].map(([x,y])=>skPJ([x,y,0]));ctx.save();ctx.fillStyle='#16191c';ctx.beginPath();R.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.fill();ctx.restore();
+   o.push(skPrism(0,-6,0,14,40,32,8,OCT,CON,{top:CON_T}));[-1,1].forEach(sx=>o.push(skBox(sx*9.6,26,0,4-0,1.2,18,0,'#4a4c4a',{top:'#5a5c58'})));
+   o.push(fp(0,-6,40,8,OCT,1,0,12,0.38,0.1,st.d>0?pl.lit:'#121417',{emit:st.d>0?0.6:0},0.31));const dz=st.d*10;o.push(fp(0,-6,40,8,OCT,1,dz,Math.max(dz+1.5,12),0.34,0.25,pl.door,{},0.34));
+   for(let k=0;k<5;k++){const x=-24+k*10;lamp(o,G,st,k,5,(c,e)=>skBox(x,-20,14,15,6,4,0,c,e),[x,-20,15],6)}
+   o.push(skPrism(0,-4,14,15.2,9,9,16,0,'#3a3d42'));const on=st.m==='open';o.push(skPrism(0,-4,15.2,15.6,7.5,7.5,16,0,on?VC:'#2e2a38',{emit:on?0.7:0}));if(on)G.push([[0,-4,16],VC,16,0.5]);
+   [[24,-14],[28,-2]].forEach(([x,y])=>o.push(skPrism(x,y,14,22,2.2,2,8,0,'#4a4f57',{top:'#2a2e33'})));[[-24,-2],[-14,6]].forEach(([x,y])=>o.push(skBox(x,y,14,19,6,6,0,pl.wall,{top:pl.roof})));
+   const ar=skBeam([16,6,14],[30,14,30],1.4,AMB);ar.grp='each';o.push(ar);const ar2=skBeam([30,14,30],[34,24,26],1,AMB);ar2.grp='each';o.push(ar2);
+   crate(o,15,30,0,6,5,4,0.2,1);crate(o,-17,31,0,6,5,4,-0.1,0);doorSpill(0,24,10,st);printing(o,G,st,t,0,28,0,0);skRender(o);flush(G)}},
+ dome:{name:'Dome Works',kind:'a segmented dome that opens a slot to the sky',size:'72 across, 30 tall',intake:[-34,4],
+  txt:'A wide segmented dome on a ring of lamps, with storage tanks and a vault block beside it. The front segment slides up as a door. Woken, the oculus at the top lights and you can see the glow of the printer inside.',
+  hook:'A strong, simple silhouette that no other building in the game has, and it reads as "big machine inside" without showing it.',tags:['strong silhouette','mystery'],
+  draw(st,t){const o=[],G=[],pl=P(),rot=-Math.PI/16;o.push(padB(skPrism(0,0,0,1.2,40,40,16,rot,APR,{top:APR_T})));
+   [[1.2,10,34,32],[10,18,32,27],[18,24,27,20],[24,28,20,11],[28,29.5,11,6]].forEach(([a,b,r0,r1])=>o.push(skPrism(0,0,a,b,r0,r1,16,rot,pl.wall,{top:pl.wallT})));
+   const on=st.m==='open';o.push(skPrism(0,0,29.5,30,6,6,16,rot,on?pl.lit:'#1b1e21',{emit:on?0.8:0}));if(on)G.push([[0,0,31],pl.lit,14,0.5]);
+   o.push(fp(0,0,34,16,rot,4,1.2,10,1,0.1,st.d>0?pl.lit:'#121417',{emit:st.d>0?0.55:0},0.31));const dz=1.2+st.d*8;o.push(fp(0,0,34,16,rot,4,dz,Math.max(dz+1,10),0.96,0.3,pl.door,{},0.34));
+   for(let i=0;i<8;i++){const a=i/8*TAU+0.2,x=Math.cos(a)*38,y=Math.sin(a)*38;if(Math.sin(a)<-0.3)continue;lamp(o,G,st,i,8,(c,e)=>skPrism(x,y,1.2,3,1.4,1.2,8,0,c,e),[x,y,2.5],5)}
+   [[-40,-18],[-46,-6]].forEach(([x,y])=>{o.push(skPrism(x,y,0,16,5,5,12,0,'#6a6e70',{top:'#80858a'}));o.push(skPrism(x,y,16,17.5,4,2.6,12,0,'#555a5e'))});
+   vault(o,G,st,40,-14,7.5,14);crate(o,-16,38,1.2,6,5,4,0.2,2);crate(o,-8,40,1.2,6,5,4,0,0);printing(o,G,st,t,0,40,1.2,0);doorSpill(0,36,12,st);skRender(o);flush(G)}},
+ crawler:{name:'Old Crawler',kind:'an earlier crew\'s Rig, parked and turned into a depot',size:'72 × 46, 50 tall',intake:[-38,0],
+  txt:'A huge tracked machine an earlier expedition drove here and never left: two track units, a boxy hull, a superstructure with a smokestack, and the vault drum on its back deck. Waking, its windows light along the hull; open, its front ramp drops to the ground and stock rolls out.',
+  hook:'Tells a story about who was here before, and hints at what your own Rig could become. It is the depot most likely to make a player stop and look.',tags:['story','ties to the Rig'],
+  draw(st,t){const o=[],G=[],pl=P();
+   [-15,15].forEach(y=>{o.push(skBox(0,y,0,9,72,10,0,'#2c2f33',{top:'#3a3e43'}));for(let k=0;k<6;k++)o.push(skBox(-30+k*12,y+5.3*Math.sign(y),1.5,7.5,6,0.3,0,'#3d4247'))});
+   o.push(skBox(-2,0,9,28,60,30,0,pl.wall,{top:pl.roof}));for(let k=0;k<6;k++){const x=-24+k*9;lamp(o,G,st,k,7,(c,e)=>skBox(x,15.2,20,23,5,0.3,0,c,e),[x,15.4,21.5],5)}
+   o.push(skBox(-14,-2,28,42,22,18,0,pl.wall,{top:pl.wallT}));lamp(o,G,st,6,7,(c,e)=>skBox(-14,7.2,36,39.5,16,0.3,0,c,e),[-14,7.4,37.7],9);
+   o.push(skPrism(-20,-6,42,54,2.6,2.2,10,0,pl.trim,{top:'#2a2e33'}));vault(o,G,st,18,-2,8,9);
+   const rp=st.d>0.5;if(rp)o.push(skBox(36,0,0,1.2,14,16,0,'#3d4247',{top:'#555a5e'}));else o.push(skBox(29.5,0,9,26,1.4,16,0,'#3d4247',{top:'#555a5e'}));
+   if(st.d>0)o.push(skBox(28.6,0,9.5,9.5+16*st.d,0.3,14,0,pl.lit,{emit:0.6}));
+   [-20,20].forEach(x=>o.push(skBox(x,0,28,29,1,30,0,'#2a2e33')));crate(o,46,6,0,6,5,4,0.1,0);crate(o,46,-5,0,6,5,4,-0.1,2);
+   printing(o,G,st,t,40,0,1.2,0);if(st.d>0)G.push([[32,0,8],pl.lit,14,0.3*st.d]);skRender(o);flush(G)}}};
+// ---------- scenes ----------
+// ---------- depots after the references: slanted slabs, buttresses and silos, top-heavy towers ----------
+const HAZ='#d9822b',PAINT='#9c3f30',PIPE_G='#41604a',PIPE_R='#8a3a30',BLUE='#56637a',BLUE_T='#68768e',LIGHT='#9ba1a7',LIGHT_T='#b3b8bd';
+// a six-faced solid from two loops of four corners (any shape: wedges, slants, flares)
+function hexa(B,T,col,o={}){const c=[0,0,0];[...B,...T].forEach(q=>{c[0]+=q[0]/8;c[1]+=q[1]/8;c[2]+=q[2]/8});const F=[];
+  for(let i=0;i<4;i++){const j=(i+1)%4;F.push(skFace([B[i],B[j],T[j],T[i]],(o.cols&&o.cols[i])||col,c,o))}F.push(skFace(T,o.top||col,c,o));F.push(skFace(B,o.bot||col,c,o));return {F,pts:B.concat(T),bias:o.bias||0}}
+// a quad laid on a face ABCD (u runs A to B, v runs A to D), lifted off it by off
+function quadOn(A,B,C,D,u0,u1,v0,v1,off,col,o,bias,ctr){const L=(u,v)=>[0,1,2].map(k=>A[k]*(1-u)*(1-v)+B[k]*u*(1-v)+C[k]*u*v+D[k]*(1-u)*v);
+  const e1=[B[0]-A[0],B[1]-A[1],B[2]-A[2]],e2=[D[0]-A[0],D[1]-A[1],D[2]-A[2]];let n=[e1[1]*e2[2]-e1[2]*e2[1],e1[2]*e2[0]-e1[0]*e2[2],e1[0]*e2[1]-e1[1]*e2[0]];const l=Math.hypot(...n)||1;n=n.map(x=>x/l);
+  if(ctr&&skDot(n,[A[0]-ctr[0],A[1]-ctr[1],A[2]-ctr[2]])<0)n=n.map(x=>-x);
+  const pts=[L(u0,v0),L(u1,v0),L(u1,v1),L(u0,v1)].map(q=>[q[0]+n[0]*off,q[1]+n[1]*off,q[2]+n[2]*off]),m=L((u0+u1)/2,(v0+v1)/2);
+  const f=skFace(pts,col,[m[0]-n[0]*3,m[1]-n[1]*3,m[2]-n[2]*3],o||{});return {F:[f],pts,bias:bias||0.4}}
+const ext=(loop,y0,y1)=>[loop.map(([x,z])=>[x,y0,z]),loop.map(([x,z])=>[x,y1,z])]; // a loop in x,z pushed out along y
+const extX=(loop,x0,x1)=>[loop.map(([y,z])=>[x0,y,z]),loop.map(([y,z])=>[x1,y,z])]; // a loop in y,z pushed out along x
+function railing(o,x0,y0,x1,y1,z,h,col){const c=col||'#7d8793',P4=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];for(let i=0;i<4;i++){const a=P4[i],b=P4[(i+1)%4],r=skBeam([a[0],a[1],z+h],[b[0],b[1],z+h],0.35,c);r.grp='each';o.push(r);
+  const n=Math.max(1,Math.round(Math.hypot(b[0]-a[0],b[1]-a[1])/6));for(let k=0;k<n;k++){const f=k/n,p=skBeam([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,z],[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,z+h],0.3,c);p.grp='each';o.push(p)}}}
+// a ring-topped silo: plated drum, a band, an orange rim round an open top that glows when the depot is open
+function silo(o,G,st,x,y,r,h,band){const pl=P(),on=st.m==='open';o.push(skPrism(x,y,0,h,r,r,16,0,BLUE,{top:BLUE_T}));
+  const bv=band==='vault'&&KIND!=='supply';o.push(skPrism(x,y,h*0.62,h*0.72,r*1.07,r*1.07,16,0,bv&&on?VC:'#3f4a5c',{emit:bv&&on?0.7:0}));if(bv&&on)G.push([[x,y+r,h*0.67],VC,r*1.3,0.4]);
+  o.push(skPrism(x,y,h,h+3.4,r*1.12,r*1.08,16,0,HAZ,{top:HAZ}));o.push(skPrism(x,y,h+3.4,h+3.6,r*0.74,r*0.74,16,0,on?pl.lit:'#121417',{emit:on?0.55:0}));
+  o.push(skPrism(x+1,y-1,h,h+6,1.4,1.4,8,0,'#b08a3a',{top:'#c9a24a'}));if(on)G.push([[x,y,h+4],pl.lit,r*1.2,0.35])}
+function hazStrip(o,A,B,C,D,ctr){o.push(quadOn(A,B,C,D,0,1,0.02,0.06,0.12,HAZ,{},0.35,ctr))}
+// glowing seams in a tile apron (drawn under the building)
+function seams(x0,x1,y0,y1,step,z,st){if(st.m==='dormant')return;const pl=P(),[r,g,b]=parseCol(pl.lit),a=st.m==='waking'?st.w*0.5:0.5;ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle=`rgba(${r},${g},${b},${a})`;ctx.lineWidth=0.7*SKO.s;ctx.beginPath();
+  for(let x=x0+step;x<x1;x+=step){const p=skPJ([x,y0,z]),q=skPJ([x,y1,z]);ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1])}for(let y=y0+step;y<y1;y+=step){const p=skPJ([x0,y,z]),q=skPJ([x1,y,z]);ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1])}ctx.stroke();ctx.restore()}
+const DEP2={
+ slabs:{name:'Stepped Slabs',kind:'two slanted window slabs stacked on a frame of floors',size:'88 × 30, 64 tall',intake:[-30,6],
+  txt:'After the first picture: two great slanted slabs, one stepping down from the other on a round knuckle, each with rows of windows across its slanted face and a red stripe down its front. The top end rests on a side frame of open floors on stilts, with lit shopfronts and a sign. The door is at the foot of the lower slab.',
+  hook:'The most striking silhouette here, and the windows lighting row by row make waking a show. Leans across the map, so it reads as huge without being tall everywhere.',tags:['striking','windows light in rows'],
+  draw(st,t){const o=[],G=[],pl=P(),N=16;o.push(padB(skBox(8,0,0,1.2,96,40,0,APR,{top:APR_T})));
+   // the side frame of floors
+   [[-32,-12],[-10,-12],[-32,8],[-10,8]].forEach(([x,y])=>{const b=skBeam([x,y,0],[x,y,60],1.4,'#2f3338');b.grp='each';o.push(b)});o.push(skBox(-21,-11,1.2,60,22,2.4,0,'#2c2f33',{top:'#3a3e43'}));
+   [14,28,42].forEach((z,k)=>{o.push(skBox(-21,-1,z,z+1.4,26,24,0,'#3a3e43',{top:'#4a4f55'}));railing(o,-34,-13,-8,11,z+1.4,2.4);lamp(o,G,st,k,N,(c,e)=>skBox(-21,-9.6,z+1.4,z+7,18,0.4,0,c,e),[-21,-9.4,z+4],8)});
+   o.push(skBox(-21,10,48,56,18,0.8,0,PAINT,{top:'#7a3226'}));lamp(o,G,st,3,N,(c,e)=>skBox(-21,10.5,50,54,15,0.3,0,c==='#2a2c2e'?'#d8d2c4':c,e),[-21,10.6,52],8);
+   // the slabs
+   const up=[[-14,64],[8,64],[30,34],[8,34]],lo=[[8,34],[30,34],[52,4],[30,4]];[up,lo].forEach(L=>{const [B,T]=ext(L,-12,8);o.push(hexa(B,T,'#8e9296',{top:'#8a8e92'}))});
+   [[up,0],[lo,1]].forEach(([L,s])=>{const A=[L[1][0],-12,L[1][1]],B2=[L[2][0],-12,L[2][1]],C2=[L[2][0],8,L[2][1]],D2=[L[1][0],8,L[1][1]],ctr=[(L[0][0]+L[2][0])/2,-2,(L[0][1]+L[2][1])/2];
+     for(let k=0;k<6;k++){const u0=k/6+0.025,u1=(k+1)/6-0.03,i=4+s*6+k;lamp(o,G,st,i,N,(c,e)=>quadOn(A,B2,C2,D2,u0,u1,0.08,0.92,0.15,c,e,0.45,ctr),[(A[0]+(B2[0]-A[0])*(u0+u1)/2)+1,-2,A[2]+(B2[2]-A[2])*(u0+u1)/2],6)}});
+   o.push(quadOn([-2,8,64],[3,8,64],[25,8,34],[20,8,34],0,1,0,1,0.12,PAINT,{},0.4,[0,-2,50]));o.push(quadOn([18,8,34],[23,8,34],[45,8,4],[40,8,4],0,1,0,1,0.12,PAINT,{},0.4,[30,-2,20]));
+   o.push(skFrustum([30,-13,34],[30,9,34],4.2,4.2,14,'#3a3f45',{cap:'#4a4f57'}));o.push(skFrustum([52,-13,6],[52,9,6],3.6,3.6,14,'#3a3f45',{cap:'#4a4f57'}));
+   [[12,46],[36,16]].forEach(([x,z])=>o.push(skFrustum([x,8,z],[x,9.4,z],3.2,3.2,14,'#2a2e33',{cap:'#1b1e21',bias:0.5})));
+   [[-6,-6],[2,-6],[-6,2]].forEach(([x,y])=>{o.push(skBox(x,y,64,68,6,6,0,'#7d8186',{top:'#8e9296'}));o.push(skBox(x,y,68,68.3,3.6,3.6,0,'#2a2e33'))});
+   o.push(skBox(37,8.3,4,14,9,0.3,0,st.d>0?pl.lit:'#16191c',{emit:st.d>0?0.6:0}));const dz=4+st.d*9;o.push(skBox(37,8.6,dz,Math.max(dz+1,14),9,0.4,0,pl.door));
+   [[34,-8],[34,4],[48,-8],[48,4]].forEach(([x,y])=>o.push(skBox(x,y,0,4,3,3,0,'#2a2e33',{top:'#3a3f45'})));
+   vault(o,G,st,-24,22,6.5,12);crate(o,44,18,1.2,6,5,4,0.2,0);crate(o,50,20,1.2,6,5,4,-0.1,2);printing(o,G,st,t,38,16,1.2,0);doorSpill(37,12,10,st);skRender(o);flush(G)}},
+ buttress:{name:'Buttress Works',kind:'a sloped plinth, a control block and a ring-topped silo',size:'80 × 56, 56 tall',intake:[-34,10],
+  txt:'After the second picture: a heavy plinth with sloped walls like a dam, a blue control block on top with louvred windows, a railing and an antenna, and a tall silo with an orange rim round its open top. Green pipes run down into the plinth, red ones out to a side platform, and orange hazard trim runs round the base. The door is set into the slope.',
+  hook:'Reads as working industry, and the silo gives it a landmark. The silo\'s band is the vault, so the four parts are all visible and separate.',tags:['industrial','vault in the silo'],
+  draw(st,t){const o=[],G=[],pl=P(),N=6;o.push(padB(skBox(4,4,0,1.2,90,62,0,APR,{top:APR_T})));
+   const B=[[-30,-12,1.2],[6,-12,1.2],[6,24,1.2],[-30,24,1.2]],T=[[-24,-12,30],[2,-12,30],[2,4,30],[-24,4,30]],ctr=[-12,0,14];o.push(hexa(B,T,'#5d6064',{top:'#6c6f73'}));
+   const fA=B[3],fB=B[2],fC=T[2],fD=T[3];hazStrip(o,fA,fB,fC,fD,ctr);o.push(quadOn(fA,fB,fC,fD,0.55,1,0.56,0.6,0.12,'#d8dadc',{},0.36,ctr));o.push(quadOn(fA,fB,fC,fD,0.12,0.26,0.25,0.4,0.12,'#d8dadc',{},0.36,ctr));
+   o.push(quadOn(fA,fB,fC,fD,0.43,0.57,0,0.3,0.14,st.d>0?pl.lit:'#16191c',{emit:st.d>0?0.6:0},0.38,ctr));o.push(quadOn(fA,fB,fC,fD,0.44,0.56,st.d*0.26,Math.max(st.d*0.26+0.04,0.29),0.2,pl.door,{},0.42,ctr));
+   o.push(skBox(-11,-5,30,44,30,18,0,BLUE,{top:BLUE_T}));[-5,5].forEach((x,k)=>{lamp(o,G,st,k,N,(c,e)=>skBox(x-11+11,4.15,33,41,8,0.3,0,c==='#2a2c2e'?'#3a4250':c,e),[x,4.4,37],7);for(let j=0;j<5;j++)o.push(skBox(x,4.4,34+j*1.5,34.4+j*1.5,7,0.2,0,'#2a2e33'))});
+   o.push(skBox(-11,4.1,42.6,43.6,30.2,0.3,0,HAZ));railing(o,-26,-14,4,4,44.6,2.6);o.push(skPrism(-22,-12,44.6,64,0.5,0.35,6,0,'#c9ced4'));lamp(o,G,st,2,N,(c,e)=>skPrism(-22,-12,64,65.4,0.9,0.9,8,0,c,e),[-22,-12,64.7],6);
+   silo(o,G,st,18,-6,12,50,'vault');
+   [[-20],[-16]].forEach(([x])=>{o.push(skBeam([x,4,37],[x,9,37],2.2,PIPE_G));o.push(skBeam([x,9,37.6],[x,9,22],2.2,PIPE_G))});
+   o.push(skBox(36,14,1.2,5,18,16,0,'#3a3d40',{top:'#4a4d50'}));o.push(skBox(36,22.1,1.2,5,18,0.3,0,HAZ));[[32],[40]].forEach(([x])=>{o.push(skBeam([x,12,5],[x,12,11],2,PIPE_R));o.push(skBeam([x,12,11],[x-6,4,11],2,PIPE_R))});
+   [[30,20],[42,20]].forEach(([x,y],k)=>lamp(o,G,st,3+k,N,(c,e)=>skBox(x,y,5,6,1.6,1.6,0,c,e),[x,y,5.5],5));
+   crate(o,-22,30,1.2,6,5,4,0.1,1);crate(o,-4,32,1.2,6,5,4,-0.1,0);printing(o,G,st,t,-12,30,1.2,0);doorSpill(-12,26,10,st);skRender(o);flush(G)}},
+ tower:{name:'Overhang Tower',kind:'a top-heavy block on a podium of glowing bands',size:'72 × 72, 68 tall',intake:[-36,4],
+  txt:'After the third picture: a podium of stacked bands, the edges glowing as the depot wakes, a glazed lobby, and above it a pale block that flares wider as it rises, with lit fins down its front and a railed roof of machinery and chimneys. It stands on a tiled apron whose seams glow.',
+  hook:'The cleanest, most "built" design: more a company store than a ruin, which suits the supply depot best. The glowing seams draw the eye to it from across the map.',tags:['clean','best as the supply depot'],
+  draw(st,t){const o=[],G=[],pl=P(),N=8;o.push(padB(skBox(0,0,0,1.2,72,72,0,'#2a2c2e',{top:'#34373a'})));seams(-36,36,-36,36,12,1.25,st);
+   o.push(skBox(0,0,1.2,4.6,50,50,0,'#3a3c3e',{top:'#45484a'}));lamp(o,G,st,0,N,(c,e)=>skBox(0,0,4.6,5.3,52,52,0,c,e),[0,26,5],10);
+   o.push(skBox(0,0,5.3,11,44,44,0,'#2c3033',{top:'#3a3e42'}));lamp(o,G,st,1,N,(c,e)=>skBox(0,22.2,5.6,10.6,30,0.3,0,c==='#2a2c2e'?'#1e2a30':c,e),[0,22.4,8],10);
+   o.push(skBox(0,0,11,14,50,50,0,'#c3c6ca',{top:'#d2d5d8'}));lamp(o,G,st,2,N,(c,e)=>skBox(0,0,13.3,13.8,50.6,50.6,0,c,e),[0,25.3,13.5],8);
+   o.push(skBox(0,0,14,19,44,44,0,'#26292c',{top:'#2f3337'}));for(let k=0;k<6;k++)lamp(o,G,st,3+(k%3),N,(c,e)=>skBox(-15+k*6,22.15,15,18,4,0.3,0,c,e),[-15+k*6,22.4,16.5],3);
+   const B=[[-22,-22,19],[22,-22,19],[22,22,19],[-22,22,19]],T=[[-27,-27,62],[27,-27,62],[27,27,62],[-27,27,62]];o.push(hexa(B,T,LIGHT,{top:'#7d8186'}));
+   const fA=B[3],fB=B[2],fC=T[2],fD=T[3],ctr=[0,0,40];for(let k=0;k<6;k++){const u0=0.06+k*0.05;lamp(o,G,st,6,N,(c,e)=>quadOn(fA,fB,fC,fD,u0,u0+0.025,0.04,0.42,0.14,c==='#2a2c2e'?'#3a3833':c,e,0.45,ctr),[-20+k*2.4,24,26],4)}
+   [0.3,0.55,0.8].forEach(v=>o.push(quadOn(fA,fB,fC,fD,0.38,1,v,v+0.008,0.1,'#7f8489',{},0.42,ctr)));[0.62,0.38].forEach(u=>o.push(quadOn(fA,fB,fC,fD,u,u+0.006,0.3,1,0.1,'#7f8489',{},0.42,ctr)));
+   o.push(quadOn(fA,fB,fC,fD,0.8,0.9,0.78,0.9,0.14,PAINT,{},0.44,ctr));
+   railing(o,-27,-27,27,27,62,2.2,'#2f3338');[[-8,-6,10,8],[10,4,8,6],[-12,10,6,6]].forEach(([x,y,w,d])=>o.push(skBox(x,y,62,65,w,d,0,'#3a3e43',{top:'#4a4f55'})));
+   [[6,-12,72],[9,-12,76],[12,-10,70]].forEach(([x,y,h])=>o.push(skPrism(x,y,62,h,0.9,0.8,8,0,'#1f2225')));lamp(o,G,st,7,N,(c,e)=>skPrism(9,-12,76,77.2,1,1,8,0,c==='#2a2c2e'?'#3a3330':c,e),[9,-12,76.6],6);
+   vault(o,G,st,30,30,5.5,10);crate(o,-16,30,1.2,6,5,4,0.1,2);crate(o,-8,32,1.2,6,5,4,0,0);printing(o,G,st,t,6,30,1.2,0);doorSpill(0,26,14,st);skRender(o);flush(G)}},
+ hangar:{name:'Slant Hangar',kind:'one huge slanted slab over a hangar mouth',size:'84 × 50, 48 tall',intake:[-32,-8],
+  txt:'One great slab tilted toward you like a ramp, its face lined with skylights and a red stripe, resting at the front on a round knuckle and two piston legs. Underneath is the hangar; its mouth lights and a shutter lifts when it opens. A stair tower stands at one side and the vault drum at the other.',
+  hook:'Takes the first picture\'s slanted slab and makes it the whole building: simple, bold and readable from the game\'s high camera, since the slab faces straight up at it.',tags:['bold','reads from above'],
+  draw(st,t){const o=[],G=[],pl=P(),N=8;o.push(padB(skBox(0,0,0,1.2,96,60,0,APR,{top:APR_T})));
+   o.push(skBox(0,-28,1.2,48,60,5,0,'#2c2f33',{top:'#3a3e43'}));[-1,1].forEach(sx=>o.push(hexa([[sx*31-1,-26,1.2],[sx*31+1,-26,1.2],[sx*31+1,18,1.2],[sx*31-1,18,1.2]],[[sx*31-1,-26,40],[sx*31+1,-26,40],[sx*31+1,18,10],[sx*31-1,18,10]],'#4a4d50')));
+   o.push(skBox(0,17.4,1.2,10,58,0.3,0,st.d>0?pl.lit:'#121417',{emit:st.d>0?0.55:0}));const dz=1.2+st.d*8;o.push(skBox(0,17.8,dz,Math.max(dz+1,10),58,0.5,0,pl.door));
+   const L=[[-26,48],[18,18],[18,10],[-26,40]],[Bq,Tq]=extX(L,-31,31);o.push(hexa(Bq,Tq,'#8e9296',{top:'#8a8e92'}));
+   const A=[-31,-26,48],B2=[31,-26,48],C2=[31,18,18],D2=[-31,18,18],ctr=[0,-4,30];
+   for(let k=0;k<5;k++){const v0=0.08+k*0.17;lamp(o,G,st,k,N,(c,e)=>quadOn(A,B2,C2,D2,0.14,0.9,v0,v0+0.1,0.15,c,e,0.45,ctr),[2,-26+44*(v0+0.05),48-30*(v0+0.05)],8)}
+   o.push(quadOn(A,B2,C2,D2,0.04,0.1,0,1,0.14,PAINT,{},0.45,ctr));
+   o.push(skFrustum([-32,18,14],[32,18,14],4.6,4.6,14,'#3a3f45',{cap:'#4a4f57'}));[-24,24].forEach(x=>{o.push(skBox(x,20,0,10,4,4,0,'#2a2e33',{top:'#3a3f45'}));o.push(skPrism(x,20,10,13,1.2,1.2,8,0,'#b9c0c8'))});
+   o.push(skBox(-40,-4,1.2,46,9,11,0,'#4a4d50',{top:'#5a5d60'}));for(let k=0;k<3;k++)lamp(o,G,st,5+k,N,(c,e)=>skBox(-40,1.65,8+k*12,12+k*12,5,0.3,0,c,e),[-40,1.9,10+k*12],5);
+   vault(o,G,st,40,-8,7,14);crate(o,-12,26,1.2,6,5,4,0.1,0);crate(o,14,26,1.2,6,5,4,-0.1,1);printing(o,G,st,t,0,26,1.2,0);doorSpill(0,22,20,st);skRender(o);flush(G)}},
+ silos:{name:'Silo Row',kind:'three ring-topped silos behind a long sloped plinth',size:'84 × 50, 66 tall',intake:[-36,8],
+  txt:'The second picture stretched out: a long plinth with sloped walls and hazard trim, a small railed control cabin on top, and three silos of different heights standing behind it, linked by green pipes. The tallest silo\'s band is the vault. The door is in the middle of the slope.',
+  hook:'Three tall rims read from far away and echo the three substations. A wall across the map that squads can fight along.',tags:['echoes the 3 substations','a wall to hold'],
+  draw(st,t){const o=[],G=[],pl=P(),N=6;o.push(padB(skBox(0,0,0,1.2,90,56,0,APR,{top:APR_T})));
+   [[-22,-16,10,50],[22,-16,9,42],[0,-18,11,60,'vault']].forEach(([x,y,r,h,b])=>silo(o,G,st,x,y,r,h,b));
+   [[-12,36],[12,40]].forEach(([x,z])=>{const p=skBeam([x-1,-16,z],[x+1,-16,z],2,PIPE_G);o.push(p)});
+   const B=[[-38,-6,1.2],[38,-6,1.2],[38,20,1.2],[-38,20,1.2]],T=[[-34,-6,22],[34,-6,22],[34,4,22],[-34,4,22]],ctr=[0,2,10];o.push(hexa(B,T,'#5d6064',{top:'#6c6f73'}));
+   const fA=B[3],fB=B[2],fC=T[2],fD=T[3];hazStrip(o,fA,fB,fC,fD,ctr);o.push(quadOn(fA,fB,fC,fD,0.08,0.36,0.6,0.64,0.12,'#d8dadc',{},0.36,ctr));o.push(quadOn(fA,fB,fC,fD,0.64,0.92,0.6,0.64,0.12,'#d8dadc',{},0.36,ctr));
+   o.push(quadOn(fA,fB,fC,fD,0.44,0.56,0,0.4,0.14,st.d>0?pl.lit:'#16191c',{emit:st.d>0?0.6:0},0.38,ctr));o.push(quadOn(fA,fB,fC,fD,0.45,0.55,st.d*0.36,Math.max(st.d*0.36+0.04,0.39),0.2,pl.door,{},0.42,ctr));
+   o.push(skBox(-18,-1,22,31,16,10,0,BLUE,{top:BLUE_T}));lamp(o,G,st,3,N,(c,e)=>skBox(-18,4.15,25,29,12,0.3,0,c==='#2a2c2e'?'#3a4250':c,e),[-18,4.4,27],7);o.push(skBox(-18,4.1,29.8,30.6,16.2,0.3,0,HAZ));railing(o,-26,-6,-10,4,31.5,2.4);
+   o.push(skPrism(-24,-4,31.5,46,0.45,0.3,6,0,'#c9ced4'));lamp(o,G,st,4,N,(c,e)=>skPrism(-24,-4,46,47.3,0.9,0.9,8,0,c,e),[-24,-4,46.6],6);
+   o.push(skBeam([22,-8,30],[22,-2,30],2.2,PIPE_G));o.push(skBeam([22,-2,30.6],[22,-2,22],2.2,PIPE_G));
+   crate(o,-10,28,1.2,6,5,4,0.1,1);crate(o,12,28,1.2,6,5,4,-0.1,2);printing(o,G,st,t,0,28,1.2,0);doorSpill(0,24,12,st);skRender(o);flush(G)}},
+ cantilever:{name:'Cantilever Store',kind:'stacked blocks jutting forward on struts, a glowing podium',size:'64 × 64, 58 tall',intake:[-34,0],
+  txt:'The third picture\'s podium and glowing seams under the first picture\'s stacked, offset blocks: a lower block with a band of windows, and an upper block thrust out over the entrance on slanted struts. Railed roof, a chimney with a lamp, and a glazed lobby under the overhang.',
+  hook:'The overhang makes a sheltered forecourt where the stock waits and squads gather. A clear front door that faces the camera.',tags:['sheltered forecourt','clear front'],
+  draw(st,t){const o=[],G=[],pl=P(),N=7;o.push(padB(skBox(0,0,0,1.2,68,68,0,'#2a2c2e',{top:'#34373a'})));seams(-34,34,-34,34,11.3,1.25,st);
+   o.push(skBox(0,-4,1.2,4.6,48,44,0,'#3a3c3e',{top:'#45484a'}));lamp(o,G,st,0,N,(c,e)=>skBox(0,-4,4.6,5.3,50,46,0,c,e),[0,19,5],10);
+   o.push(skBox(0,-6,5.3,12,40,36,0,'#2c3033',{top:'#3a3e42'}));lamp(o,G,st,1,N,(c,e)=>skBox(0,12.2,5.6,11.6,28,0.3,0,c==='#2a2c2e'?'#1e2a30':c,e),[0,12.4,8],10);
+   o.push(skBox(0,-8,12,32,42,30,0,LIGHT,{top:LIGHT_T}));for(let k=0;k<2;k++)lamp(o,G,st,2+k,N,(c,e)=>skBox(-9+k*18,7.15,20,25,16,0.3,0,c,e),[-9+k*18,7.4,22.5],7);
+   o.push(skBox(0,4,32,52,40,34,0,'#8e9399',{top:'#a5aab0'}));for(let k=0;k<2;k++)lamp(o,G,st,4+k,N,(c,e)=>skBox(-9+k*18,21.15,40,46,16,0.3,0,c,e),[-9+k*18,21.4,43],7);
+   o.push(quadOn([-20,21,32],[20,21,32],[20,21,52],[-20,21,52],0.04,0.14,0.75,0.9,0.12,PAINT,{},0.44,[0,4,42]));
+   [-17,17].forEach(x=>{const s=skBeam([x,20,1.2],[x,20,32],1.6,'#3a3f45');s.grp='each';o.push(s);const s2=skBeam([x,20,8],[x,7,26],1,'#3a3f45');s2.grp='each';o.push(s2)});
+   railing(o,-20,-13,20,21,52,2.2,'#2f3338');o.push(skBox(-6,-2,52,55,10,8,0,'#3a3e43',{top:'#4a4f55'}));o.push(skPrism(10,-6,52,64,1.2,1,8,0,'#1f2225'));lamp(o,G,st,6,N,(c,e)=>skPrism(10,-6,64,65.4,1.3,1.3,8,0,c==='#2a2c2e'?'#3a3330':c,e),[10,-6,64.7],6);
+   vault(o,G,st,28,-24,5.5,10);crate(o,-10,20,1.2,6,5,4,0.1,0);crate(o,10,22,1.2,6,5,4,-0.1,1);printing(o,G,st,t,0,20,1.2,0);doorSpill(0,16,12,st);skRender(o);flush(G)}}};
+// ---------- depot towers after the drilling-platform picture: tall panelled slabs round a lattice truss ----------
+let PAINT3='orange';
+const TP=()=>PAINT3==='orange'?{s:'#a8552e',t:'#bd6a40',d:'#7a3b1f',mark:'#e8e2d6'}:{s:'#6d7177',t:'#80858b',d:'#4a4e53',mark:'#e8e2d6'};
+const AV='#ff4a3a';
+// a panelled slab: seams across its front and side, an optional chamfered top, a white stripe
+function slab(o,x,y,w,d,h,opt={}){const c=TP();o.push(skBox(x,y,8,h,w,d,0,c.s,{top:c.t}));
+  if(opt.cham){const z=h,f=y+d/2,b=y-d/2,L=x-w/2,R=x+w/2;o.push(hexa([[L,b,z],[R,b,z],[R,f,z],[L,f,z]],[[L,b,z+opt.cham],[R,b,z+opt.cham],[R,f-opt.cham*1.2,z+opt.cham],[L,f-opt.cham*1.2,z+opt.cham]],c.s,{top:c.t}))}
+  for(let z=20;z<h-4;z+=13){o.push(skBox(x,y+d/2+0.12,z,z+0.6,w,0.25,0,c.d));o.push(skBox(x+w/2+0.12,y,z,z+0.6,0.25,d,0,c.d))}
+  o.push(skBox(x+w*0.18,y+d/2+0.14,14,h-6,0.5,0.25,0,c.d));
+  if(opt.stripe)o.push(skBox(x+opt.stripe*w*0.3,y+d/2+0.2,h*0.12,h*0.72,2.2,0.3,0,c.mark));
+  o.push(skBox(x,y,h+(opt.cham||0),h+(opt.cham||0)+0.8,w*0.96,d*0.96,0,'#5a4a40'))}
+// the lattice truss: four posts and X bracing on the faces you can see; a lift car runs in it when the depot is open
+function truss(o,x,y,w,z0,z1,st,t,G){const P4=[[x-w/2,y-w/2],[x+w/2,y-w/2],[x+w/2,y+w/2],[x-w/2,y+w/2]],col='#b9bec4',add=b=>{b.grp='each';b.bias=0.2;o.push(b)};
+  P4.forEach(([a,b])=>add(skBeam([a,b,z0],[a,b,z1],1.1,col)));
+  for(let z=z0;z<z1-1;z+=w){const z2=Math.min(z1,z+w);[[3,2],[1,2]].forEach(([i,j])=>{const A=P4[i],B=P4[j];add(skBeam([A[0],A[1],z],[B[0],B[1],z2],0.5,col));add(skBeam([B[0],B[1],z],[A[0],A[1],z2],0.5,col));add(skBeam([A[0],A[1],z2],[B[0],B[1],z2],0.6,col))})}
+  if(st.m==='open'){const zc=z0+4+(z1-z0-14)*(0.5-0.5*Math.cos(t*0.5)),pl=P();const car=skBox(x,y,zc,zc+7,w*0.7,w*0.7,0,'#3a3f45',{top:'#4a4f57'});car.bias=0.1;o.push(car);G.push([[x,y+w/2,zc+3.5],pl.lit,7,0.5])}}
+// windows climbing the tower: lit bottom to top as it wakes
+function windows(o,G,st,specs){specs.forEach((s,i)=>lamp(o,G,st,i,specs.length,(c,e)=>skBox(s[0],s[1],s[2],s[2]+2.2,s[3],0.3,0,c==='#2a2c2e'?'#2a2420':c,e),[s[0],s[1]+0.4,s[2]+1.1],4))}
+function winCol(x,y,z0,z1,step,w){const a=[];for(let z=z0;z<z1;z+=step)a.push([x,y,z,w]);return a}
+// a red aviation light, blinking once the depot is awake
+function avLight(o,G,st,t,x,y,z){const on=st.m!=='dormant'&&(t+x*0.01)%1.4<0.5;o.push(skPrism(x,y,z,z+1.4,0.9,0.9,8,0,on?AV:'#3a2624',{emit:on?0.9:0}));if(on)G.push([[x,y,z+0.7],AV,6,0.7])}
+function antenna(o,G,st,t,x,y,z,h){o.push(skPrism(x,y,z,z+h,0.5,0.3,6,0,'#c9ced4'));avLight(o,G,st,t,x,y,z+h)}
+// painted lettering on a front face (drawn flat on the face, squashed like the camera squashes it)
+function mark(x,y,z,txt,size){const c=TP(),q=skPJ([x,y,z]);ctx.save();ctx.translate(q[0],q[1]);ctx.scale(SKO.s,SKO.s*0.5);ctx.font=`700 ${size}px ${getComputedStyle(document.body).getPropertyValue('--mono')}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=c.mark;ctx.globalAlpha=0.85;ctx.fillText(txt,0,0);ctx.restore()}
+function plinth(o,w,d){o.push(padB(skBox(0,6,0,1.2,w+30,d+40,0,APR,{top:APR_T})));o.push(padB(skBox(0,0,1.2,8,w,d,0,'#45484b',{top:'#55585b'}),-40));o.push(skBox(0,d/2+0.1,1.2,2.2,w,0.3,0,HAZ))}
+function baseDoor(o,G,st,x,y,w){const pl=P();o.push(skBox(x,y,8,22,w+2,0.6,0,'#2b2f35'));o.push(skBox(x,y+0.2,8,8+st.d*12,w,0.3,0,st.d>0?pl.lit:'#121417',{emit:st.d>0?0.6:0}));const dz=8+st.d*12;o.push(skBox(x,y+0.5,dz,Math.max(dz+1.5,21),w,0.5,0,pl.door))}
+const DEP3={
+ twin:{name:'Twin Slabs',kind:'two panelled slabs either side of a lattice truss',size:'120 × 85, 320 tall',intake:[-34,4],
+  txt:'The picture\'s tower as a depot: two tall panelled slabs, one with a chamfered top, either side of an open lattice truss. The truss is the fabricator\'s lift: when the depot opens, a car runs up and down it carrying printed stock to the door at its foot. Painted number, white stripe, antennas with red lights on top.',
+  hook:'Three times the height of a substation and the tallest thing on the map, so it is the landmark you steer by. The moving lift shows printing from anywhere you can see it.',tags:['landmark','the lift is the printer'],
+  draw(st,t){const o=[],G=[];plinth(o,70,50);slab(o,-15,0,20,26,172,{});slab(o,15,0,20,26,180,{cham:10,stripe:-1});truss(o,0,4,10,8,186,st,t,G);
+   windows(o,G,st,[...winCol(-20,13.15,26,170,26,4),...winCol(19,13.15,30,176,26,4)].sort((a,b)=>a[2]-b[2]));
+   antenna(o,G,st,t,-20,-6,173,14);antenna(o,G,st,t,-10,-8,173,8);antenna(o,G,st,t,18,-6,191,10);baseDoor(o,G,st,0,9.4,8);
+   vault(o,G,st,-30,22,7,14);crate(o,12,24,8,6,5,4,0.1,0);crate(o,20,22,8,6,5,4,-0.1,1);crate(o,16,26,12,6,5,4,0,2);doorSpill(0,14,12,st);skRender(o);mark(15,13.3,150,'04',9);flush(G)}},
+ triad:{name:'Triad Crane',kind:'three slabs round a central truss with a crane on top',size:'110 × 100, 355 tall',intake:[-34,4],
+  txt:'Three slabs stand round a central truss that carries on above them as a mast with a crane jib at the top. The jib swings slowly while the depot is open, as if lowering stock. Windows climb all three slabs as it wakes.',
+  hook:'Looks the same from every side and has the most busy, working feel. The crane gives the top of the map a moving silhouette.',tags:['moving crane','reads from any side'],
+  draw(st,t){const o=[],G=[],c=TP();plinth(o,64,56);
+   [[0,-14,22,14,176],[-14,9,16,18,160],[14,9,16,18,168]].forEach(([x,y,w,d,h],k)=>slab(o,x,y,w,d,h,{cham:k?0:8,stripe:k===2?1:0}));truss(o,0,0,9,8,206,st,t,G);
+   const a=st.m==='open'?Math.sin(t*0.3)*0.9:0.4,jx=Math.cos(a)*40,jy=Math.sin(a)*40;const j=skBeam([-Math.cos(a)*12,-Math.sin(a)*12,204],[jx,jy,204],1.4,AMB);j.grp='each';o.push(j);o.push(skBox(-Math.cos(a)*12,-Math.sin(a)*12,200,205,5,5,a,'#3a3f45'));
+   const cab=skBeam([jx,jy,204],[jx,jy,180],0.25,'#2a2e33');cab.grp='each';o.push(cab);o.push(skBox(jx,jy,177,180,4,4,a,AMB));
+   windows(o,G,st,[...winCol(-18,18.15,30,160,26,3),...winCol(18,18.15,30,168,26,3),...winCol(6,-6.85,40,176,26,4)].sort((a,b)=>a[2]-b[2]));
+   antenna(o,G,st,t,0,0,206,8);baseDoor(o,G,st,0,18.4,8);vault(o,G,st,30,-20,7,14);crate(o,-24,28,8,6,5,4,0.1,0);crate(o,24,28,8,6,5,4,-0.1,2);doorSpill(0,24,12,st);skRender(o);mark(14,18.3,140,'D3',8);flush(G)}},
+ stepped:{name:'Stepped Twin',kind:'a broad low slab and a tall thin one, bridged',size:'130 × 85, 340 tall',intake:[-38,4],
+  txt:'One broad slab stops at about half height with an operators\' cabin and railing on its roof; the other runs on up, thin and chamfered. The truss climbs between them past the low roof and on to a mast with a red light. A bridge crosses from the truss to the cabin.',
+  hook:'An uneven skyline is easier to recognise than a symmetrical one, and the low roof gives the tower a human scale.',tags:['uneven skyline','operators\' cabin'],
+  draw(st,t){const o=[],G=[],pl=P();plinth(o,76,50);slab(o,-17,0,30,28,104,{stripe:1});slab(o,17,0,18,24,184,{cham:12});truss(o,0,6,9,8,200,st,t,G);
+   o.push(skBox(-20,-2,104,116,18,14,0,BLUE,{top:BLUE_T}));lamp(o,G,st,0,1,(c,e)=>skBox(-20,5.15,107,113,14,0.3,0,c==='#2a2c2e'?'#3a4250':c,e),[-20,5.4,110],7);railing(o,-32,-14,-2,14,104.8,2.6);
+   o.push(skBox(-7,6,110,112,8,4,0,'#3a3f45',{top:'#4a4f57'}));antenna(o,G,st,t,0,6,200,10);antenna(o,G,st,t,-28,-10,116,12);
+   windows(o,G,st,[...winCol(-26,14.15,26,100,20,5),...winCol(-10,14.15,26,100,20,5),...winCol(17,12.15,30,180,22,4)].sort((a,b)=>a[2]-b[2]));
+   baseDoor(o,G,st,0,10.9,8);vault(o,G,st,34,22,7,14);crate(o,-16,24,8,6,5,4,0.1,1);crate(o,-8,26,8,6,5,4,-0.1,0);doorSpill(0,16,12,st);skRender(o);mark(17,12.3,150,'07',8);flush(G)}},
+ split:{name:'Split Spire',kind:'two slabs leaning apart round the truss, capped by a bridge',size:'135 × 70, 315 tall',intake:[-36,4],
+  txt:'Two slabs lean slightly apart as they rise, so the gap with the truss in it widens toward the top, where a heavy bridge block caps them both. The bridge carries the antennas and the lights. Seen from far off it reads as a giant tuning fork.',
+  hook:'The most unusual silhouette of the six, and the widening gap frames the lift as it climbs.',tags:['unusual silhouette','frames the lift'],
+  draw(st,t){const o=[],G=[],c=TP();plinth(o,74,46);
+   [[-1],[1]].forEach(([sx])=>{const B=[[sx*4,-12,8],[sx*24,-12,8],[sx*24,12,8],[sx*4,12,8]],T=[[sx*9,-12,170],[sx*29,-12,170],[sx*29,12,170],[sx*9,12,170]];o.push(hexa(B,T,c.s,{top:c.t}));
+     for(let z=22;z<166;z+=13){const f=(z-8)/162,x0=sx*(4+5*f),x1=sx*(24+5*f);o.push(skBox((x0+x1)/2,12.12,z,z+0.6,20,0.25,0,c.d))}});
+   truss(o,0,2,8,8,170,st,t,G);o.push(skBox(0,0,170,182,62,26,0,c.s,{top:c.t}));o.push(skBox(0,13.12,173,179,58,0.25,0,c.d));o.push(skBox(-18,13.3,171,181,2.2,0.3,0,c.mark));
+   windows(o,G,st,[...[30,56,82,108,134,156].map(z=>{const f=(z-8)/162;return [-(14+5*f),12.15,z,4]}),...[30,56,82,108,134,156].map(z=>{const f=(z-8)/162;return [14+5*f,12.15,z,4]})].sort((a,b)=>a[2]-b[2]));
+   antenna(o,G,st,t,-24,-8,182,12);antenna(o,G,st,t,22,-6,182,16);antenna(o,G,st,t,6,-8,182,8);baseDoor(o,G,st,0,6.4,7);vault(o,G,st,-32,22,7,14);crate(o,22,24,8,6,5,4,0,2);crate(o,30,22,8,6,5,4,0.2,0);doorSpill(0,12,12,st);skRender(o);mark(10,13.3,176,'NOR-04',6);flush(G)}},
+ bridged:{name:'Skybridge Pair',kind:'two slabs joined by lit bridges, the lift outside',size:'125 × 75, 300 tall',intake:[-36,4],
+  txt:'Two slabs stand apart, joined by three enclosed bridges whose windows light up as the depot wakes. The lattice lift runs up the front of the left slab, outside, so the car is always in view. The right slab carries the markings and a dish.',
+  hook:'The lit bridges are the clearest "this place is alive" signal of the six, readable at any zoom.',tags:['lit bridges','lift on show'],
+  draw(st,t){const o=[],G=[],pl=P();plinth(o,74,44);slab(o,-20,-2,20,24,168,{cham:8});slab(o,20,-2,20,24,160,{stripe:1});
+   const br=[];[54,102,146].forEach((z,k)=>{o.push(skBox(0,-2,z,z+10,20,14,0,'#5a5e63',{top:'#6a6e73'}));br.push([0,5.15,z+3,16])});windows(o,G,st,br);
+   truss(o,-20,14,8,8,176,st,t,G);o.push(skFrustum([22,-6,160],[19,-3,168],1.2,7,14,'#c9ced4',{cap:'#e1e6ea',bias:0.2}));antenna(o,G,st,t,-26,-10,176,12);avLight(o,G,st,t,28,-10,160);
+   baseDoor(o,G,st,-20,18.4,7);vault(o,G,st,34,24,7,14);crate(o,-4,22,8,6,5,4,0.1,0);crate(o,4,24,8,6,5,4,-0.1,1);doorSpill(-20,22,12,st);skRender(o);mark(20,10.3,130,'04',9);flush(G)}},
+ deck:{name:'Ring Deck',kind:'the twin tower rising through a round operations deck',size:'190 across, 325 tall',intake:[-50,4],
+  txt:'The twin tower again, but rising through a broad round deck at the height of a substation, with four cabins on yellow arms round its rim and the vault and stock underneath. The deck is where the depot\'s menu would live: operators\' cabins, lit as it wakes.',
+  hook:'The biggest footprint of the six, so it dominates its corner of the map, and the deck gives a clear middle layer between the squad at the door and the top of the tower.',tags:['biggest footprint','deck at substation height'],
+  draw(st,t){const o=[],G=[];o.push(padB(skPrism(0,0,0,1.2,64,64,16,0,APR,{top:APR_T})));o.push(padB(skPrism(0,0,1.2,6,30,28,16,0,'#45484b',{top:'#55585b'}),-40));
+   for(let i=0;i<6;i++){const a=i/6*TAU+0.3;const b=skBeam([Math.cos(a)*26,Math.sin(a)*26,6],[Math.cos(a)*14,Math.sin(a)*14,40],1.6,'#d8b030');b.grp='each';o.push(b)}
+   o.push(skPrism(0,0,40,44,46,44,24,0,'#55595e',{top:'#666a70'}));o.push(skPrism(0,0,44,46,26,24,24,0,TP().s,{top:TP().t}));
+   const cabs=[];[0.5,2.07,3.64,5.21].forEach(a=>{const x=Math.cos(a)*46,y=Math.sin(a)*46;const arm=skBeam([Math.cos(a)*38,Math.sin(a)*38,42],[x,y,42],2.2,'#d8b030');arm.grp='each';o.push(arm);o.push(skBox(x,y,38,46,10,8,a,'#8e9296',{top:'#a1a5aa'}));cabs.push([x+Math.cos(a)*5.2*0+0,y+4.2,40,6])});windows(o,G,st,cabs);
+   slab(o,-12,0,18,22,184,{});slab(o,12,0,18,22,176,{cham:9,stripe:1});truss(o,0,3,8,46,190,st,t,G);
+   windows(o,G,st,[...winCol(-16,11.15,60,180,24,4),...winCol(16,11.15,64,172,24,4)].sort((a,b)=>a[2]-b[2]));antenna(o,G,st,t,-16,-6,184,12);antenna(o,G,st,t,14,-6,185,8);
+   baseDoor(o,G,st,0,28.3,8);vault(o,G,st,-16,18,6,12);crate(o,14,30,1.2,6,5,4,0.1,0);crate(o,22,26,1.2,6,5,4,-0.2,2);doorSpill(0,32,12,st);skRender(o);mark(12,11.3,150,'04',8);flush(G)}}};
+function build3(set,host,n0){Object.values(set).forEach((d,di0)=>{const di=di0+n0,el=document.createElement('div');el.className='panel';
+  el.innerHTML=`<canvas class="tall" aria-label="${d.name}"></canvas><div><h2><span class="no">${String(di+1).padStart(2,'0')}</span>${d.name}</h2><div class="kind">${d.kind}</div><p style="margin-top:6px">${d.txt}</p><p class="hook" style="margin-top:6px">${d.hook}</p><div class="tags" style="margin-top:8px">${d.tags.map(x=>`<span>${x}</span>`).join('')}<span><b>${d.size}</b> · substation 106 · Relay 46</span></div></div>`;host.appendChild(el);
+  const sc=el.querySelector('canvas'),SC=1.15,W=600,H=460;sc.width=W*DPR;sc.height=H*DPR;const gs=sc.getContext('2d'),bg=ground(W/SC,H/SC,di*5+7);
+  const DS=1.7,dx=310,dy=262,sx=60,sy=330,rx=146,ry=352,squad=[[-10,46,-1.4],[0,50,-1.7],[10,46,-1.9],[2,58,-1.5],[-6,40,-1.3]];
+  views.push(t=>{S.t=t;const st=dState(t);ctx=gs;gs.setTransform(1,0,0,1,0,0);gs.drawImage(bg,0,0,sc.width,sc.height);gs.setTransform(DPR*SC,0,0,DPR*SC,0,0);SKO.x=0;SKO.y=0;SKO.s=1;
+    const sub={m:st.m==='dormant'?'charge':'done',p:st.m==='dormant'?0.93:1};groundLight(sx,sy,sub,60);
+    const a=[sx+12,sy-2],b=[dx+d.intake[0]*DS,dy+d.intake[1]*DS];ctx.save();ctx.lineCap='round';ctx.strokeStyle='#0e1012';ctx.lineWidth=3.4;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo((a[0]+b[0])/2,Math.max(a[1],b[1])+24,b[0],b[1]);ctx.stroke();ctx.strokeStyle='#2b2f34';ctx.lineWidth=2.2;ctx.stroke();
+    if(st.m!=='dormant'){ctx.globalCompositeOperation='lighter';for(let k=0;k<4;k++){const u=(t*0.5+k/4)%1,m=[(a[0]+b[0])/2,Math.max(a[1],b[1])+24],x=(1-u)*(1-u)*a[0]+2*u*(1-u)*m[0]+u*u*b[0],y=(1-u)*(1-u)*a[1]+2*u*(1-u)*m[1]+u*u*b[1];ctx.fillStyle=CY;ctx.beginPath();ctx.arc(x,y,1.4,0,TAU);ctx.fill()}}ctx.restore();
+    const items=[{y:sy,f:()=>at(sx,sy,1,()=>drawShell(sub,t))},{y:ry,f:()=>drawRelay(rx,ry)},{y:dy,f:()=>at(dx,dy,DS,()=>d.draw(st,t))}];squad.forEach(([qx,qy,an])=>items.push({y:dy+qy*DS,f:()=>trooper(dx+qx*DS,dy+qy*DS,an)}));
+    items.sort((p,q)=>p.y-q.y).forEach(i=>i.f());
+    const cap=KIND==='supply'?'Supply depot: staffed and open':st.m==='dormant'?'Dormant: waiting on the substations':st.m==='waking'?'Waking: the substations are all powered':'Open: free stock, printing, vault';
+    gs.setTransform(DPR,0,0,DPR,0,0);gs.font='12px '+getComputedStyle(document.body).getPropertyValue('--mono');gs.fillStyle=st.m==='dormant'&&KIND!=='supply'?'#8d9aa8':KIND==='supply'?WARM:CY;gs.textAlign='left';gs.fillText(cap,12,H-12)})})}
+// ---------- depots at a three-quarter angle, after the first three references ----------
+// Built in the building's own frame, then the whole thing (faces, normals, glows) is turned by ROT about the vertical,
+// so its front and one side face the camera.
+let ROT=Math.PI/4;
+const R3=p=>{const c=Math.cos(ROT),s=Math.sin(ROT);return [p[0]*c-p[1]*s,p[0]*s+p[1]*c,p[2]]};
+function finish(o,G){o.forEach(S0=>{S0.pts=S0.pts.map(R3);S0.F=S0.F.map(f=>({...f,pts:f.pts.map(R3),n:R3(f.n)}))});skRender(o);
+  G.forEach(g=>{if(g[0]==='beam'){g[1]=R3(g[1]);g[2]=R3(g[2])}else g[0]=R3(g[0])});flush(G)}
+function spillR(x,y,w,st){const p=R3([x,y,0]);doorSpill(p[0],p[1],w,st)}
+function seamsR(x0,x1,y0,y1,step,z,st){if(st.m==='dormant')return;const pl=P(),[r,g,b]=parseCol(pl.lit),a=st.m==='waking'?st.w*0.5:0.5;ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle=`rgba(${r},${g},${b},${a})`;ctx.lineWidth=0.7*SKO.s;ctx.beginPath();
+  const ln=(p,q)=>{const A=skPJ(R3(p)),B=skPJ(R3(q));ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1])};for(let x=x0+step;x<x1;x+=step)ln([x,y0,z],[x,y1,z]);for(let y=y0+step;y<y1;y+=step)ln([x0,y,z],[x1,y,z]);ctx.stroke();ctx.restore()}
+// windows on a box's front (+y) or right (+x) face
+const winY=(x,y,z,w,h)=>(c,e)=>skBox(x,y,z,z+h,w,0.3,0,c,e),winX=(x,y,z,w,h)=>(c,e)=>skBox(x,y,z,z+h,0.3,w,0,c,e);
+// a slanted slab pushed out along y, with window strips across its slanted face (edge 1 to 2 of the loop)
+function zSlab(o,G,st,L,y0,y1,i0,n,N,col){const [B,T]=ext(L,y0,y1);o.push(hexa(B,T,col||'#8e9296',{top:col||'#8a8e92'}));
+  const A=[L[1][0],y0,L[1][1]],B2=[L[2][0],y0,L[2][1]],C2=[L[2][0],y1,L[2][1]],D2=[L[1][0],y1,L[1][1]],ctr=[(L[0][0]+L[2][0])/2,(y0+y1)/2,(L[0][1]+L[2][1])/2];
+  for(let k=0;k<n;k++){const u0=k/n+0.03,u1=(k+1)/n-0.035;lamp(o,G,st,i0+k,N,(c,e)=>quadOn(A,B2,C2,D2,u0,u1,0.07,0.93,0.15,c,e,0.45,ctr),[A[0]+(B2[0]-A[0])*(u0+u1)/2+1,(y0+y1)/2,A[2]+(B2[2]-A[2])*(u0+u1)/2+1],7)}}
+function legs(o,pts,z0,z1){pts.forEach(([x,y])=>{o.push(skBox(x,y,z0,z1,4,4,0,'#2a2e33',{top:'#3a3f45'}));o.push(skPrism(x,y,z1,z1+3,1.4,1.4,8,0,'#b9c0c8'))})}
+function entry(o,G,st,x,y,w,d,h){const pl=P();o.push(skBox(x,y,1.2,h,w,d,0,'#55595e',{top:'#666a70'}));o.push(skBox(x,y+d/2+0.15,1.2,1.2+st.d*(h-5),w*0.6,0.3,0,st.d>0?pl.lit:'#121417',{emit:st.d>0?0.6:0}));
+  const dz=1.2+st.d*(h-5);o.push(skBox(x,y+d/2+0.45,dz,Math.max(dz+1.5,h-3.8),w*0.6,0.4,0,pl.door));o.push(skBox(x,y+d/2+0.2,h-2,h-1.4,w,0.3,0,HAZ))}
+const DEP4={
+ zig:{name:'Zigzag Block',kind:'two window slabs stepping down off a frame of floors',size:'110 × 30 slabs, 110 tall',intake:[-40,0],door:[55,10],
+  txt:'The first picture, turned so you see both its slanted window faces and its painted front: two great slabs step down off a tall frame of open floors, meeting at round knuckles, with a red stripe and fans down the front and vents on the roof. The lower slab stands on legs over an entry hall; the frame carries lit shopfronts and a sign.',
+  hook:'Turned like this, the slant finally reads from the game\'s camera, and the windows lighting row by row run diagonally across the map.',tags:['the slant reads','windows light in rows'],
+  draw(st,t){const o=[],G=[],N=18;o.push(padB(skBox(14,4,0,1.2,128,64,0,APR,{top:APR_T})));
+   [[-42,-14],[-14,-14],[-42,14],[-14,14]].forEach(([x,y])=>{const b=skBeam([x,y,0],[x,y,108],1.6,'#2f3338');b.grp='each';o.push(b)});o.push(skBox(-28,-13,1.2,108,28,2.5,0,'#2c2f33',{top:'#3a3e43'}));
+   [18,36,54,72,90].forEach((z,k)=>{o.push(skBox(-28,0,z,z+1.6,32,32,0,'#3a3e43',{top:'#4a4f55'}));railing(o,-44,-16,-12,16,z+1.6,2.6);if(k<4)lamp(o,G,st,k,N,(c,e)=>skBox(-28,-11.6,z+1.6,z+8,22,0.4,0,c,e),[-28,-11,z+5],8)});
+   o.push(skBox(-28,16,92,104,24,0.9,0,PAINT,{top:'#7a3226'}));lamp(o,G,st,4,N,(c,e)=>skBox(-28,16.6,94,102,20,0.3,0,c==='#2a2c2e'?'#d8d2c4':c,e),[-28,16.8,98],10);
+   zSlab(o,G,st,[[-20,110],[10,110],[40,66],[10,66]],-14,14,5,6,N);zSlab(o,G,st,[[10,66],[40,66],[70,22],[40,22]],-14,14,11,6,N);
+   o.push(quadOn([-4,14,110],[3,14,110],[33,14,66],[26,14,66],0,1,0,1,0.12,PAINT,{},0.4,[10,0,88]));o.push(quadOn([26,14,66],[33,14,66],[63,14,22],[56,14,22],0,1,0,1,0.12,PAINT,{},0.4,[40,0,44]));
+   o.push(skFrustum([40,-15,66],[40,15,66],5,5,14,'#3a3f45',{cap:'#4a4f57'}));o.push(skFrustum([70,-15,24],[70,15,24],4.4,4.4,14,'#3a3f45',{cap:'#4a4f57'}));
+   [[14,88],[44,44]].forEach(([x,z])=>o.push(skFrustum([x,14,z],[x,15.6,z],4,4,14,'#2a2e33',{cap:'#1b1e21',bias:0.5})));
+   [[-12,-7],[-2,-7],[-12,4]].forEach(([x,y])=>{o.push(skBox(x,y,110,115,7,7,0,'#7d8186',{top:'#8e9296'}));o.push(skBox(x,y,115,115.3,4.4,4.4,0,'#2a2e33'))});
+   legs(o,[[46,-10],[46,10],[66,-10],[66,10]],1.2,19);entry(o,G,st,55,0,16,18,18);lamp(o,G,st,17,N,(c,e)=>skPrism(-12,-7,115.3,116.6,1,1,8,0,c,e),[-12,-7,116],6);
+   vault(o,G,st,-30,30,7,13);crate(o,62,22,1.2,6,5,4,0.2,0);crate(o,48,24,1.2,6,5,4,-0.1,2);printing(o,G,st,t,55,20,1.2,0);finish(o,G);spillR(55,14,12,st)}},
+ snake:{name:'Switchback',kind:'three slabs zigzagging down a lattice spine',size:'60 × 24 slabs, 124 tall',intake:[-38,-6],door:[8,8],
+  txt:'Three slabs stacked in a switchback, each sloping the other way to the one above it, hung on a lattice spine at the back. Every slab has its row of windows, so waking lights run down the zigzag. The bottom slab stands on legs over the entry hall.',
+  hook:'The most graphic shape of the set: a lightning bolt on the map, impossible to mistake for anything else.',tags:['graphic','lights run down the zigzag'],
+  draw(st,t){const o=[],G=[],N=16;o.push(padB(skBox(0,2,0,1.2,96,56,0,APR,{top:APR_T})));truss(o,-5,-18,9,1.2,126,st,t,G);
+   zSlab(o,G,st,[[-30,120],[-5,120],[20,85],[-5,85]],-12,12,0,5,N,'#8e9296');
+   {const L=[[-5,85],[20,85],[-5,50],[-30,50]],[B,T]=ext(L,-12,12);o.push(hexa(B,T,'#878b8f',{top:'#8a8e92'}));const A=[L[3][0],-12,L[3][1]],B2=[L[0][0],-12,L[0][1]],C2=[L[0][0],12,L[0][1]],D2=[L[3][0],12,L[3][1]];
+    for(let k=0;k<5;k++){const u0=k/5+0.03,u1=(k+1)/5-0.035;lamp(o,G,st,5+k,N,(c,e)=>quadOn(A,B2,C2,D2,u0,u1,0.07,0.93,0.15,c,e,0.45,[-5,0,68]),[A[0]+(B2[0]-A[0])*(u0+u1)/2-1,0,A[2]+(B2[2]-A[2])*(u0+u1)/2+1],7)}}
+   zSlab(o,G,st,[[-30,50],[-5,50],[20,15],[-5,15]],-12,12,10,5,N,'#8e9296');
+   [[-4,12,120],[19,12,85]].forEach(([x,y,z],k)=>o.push(quadOn([x-6+k*2,12,z],[x-1+k*2,12,z],[x+(k?-23:23)-1,12,z-35],[x+(k?-23:23)-6,12,z-35],0,1,0,1,0.12,PAINT,{},0.4,[x,0,z-17])));
+   o.push(skFrustum([20,-13,85],[20,13,85],4.4,4.4,14,'#3a3f45',{cap:'#4a4f57'}));o.push(skFrustum([-30,-13,50],[-30,13,50],4.4,4.4,14,'#3a3f45',{cap:'#4a4f57'}));o.push(skFrustum([20,-13,16],[20,13,16],4,4,14,'#3a3f45',{cap:'#4a4f57'}));
+   legs(o,[[-26,-8],[-26,8],[2,-8],[2,8]],1.2,13);entry(o,G,st,8,-2,14,16,13);lamp(o,G,st,15,N,(c,e)=>skPrism(-5,-18,126,127.4,1,1,8,0,c,e),[-5,-18,127],6);
+   vault(o,G,st,34,-14,7,13);crate(o,18,18,1.2,6,5,4,0.2,1);crate(o,-2,20,1.2,6,5,4,-0.1,0);printing(o,G,st,t,8,14,1.2,0);finish(o,G);spillR(8,8,10,st)}},
+ plant:{name:'Buttress Plant',kind:'a sloped plinth, a blue block and a ring-topped silo',size:'100 × 70, 70 tall',intake:[-40,10],door:[-12,30],
+  txt:'The second picture at full size and turned: a plinth with sloped walls on three sides and orange hazard trim, a blue control block on top with louvred windows on both faces you can see, a railing and an antenna, and a tall silo with an orange rim round its glowing top; its band is the vault. Green pipes run down the slope, red ones to a side platform.',
+  hook:'Turned, the plinth\'s slopes and the silo\'s roundness give it real depth, and every part of the depot has its own shape.',tags:['depth','vault in the silo'],
+  draw(st,t){const o=[],G=[],pl=P(),N=7;o.push(padB(skBox(6,6,0,1.2,110,80,0,APR,{top:APR_T})));
+   const B=[[-38,-16,1.2],[12,-16,1.2],[12,32,1.2],[-38,32,1.2]],T=[[-30,-16,40],[4,-16,40],[4,6,40],[-30,6,40]],ctr=[-14,2,18];o.push(hexa(B,T,'#5d6064',{top:'#6c6f73'}));
+   const fA=B[3],fB=B[2],fC=T[2],fD=T[3];hazStrip(o,fA,fB,fC,fD,ctr);hazStrip(o,B[2],B[1],T[1],T[2],ctr);o.push(quadOn(fA,fB,fC,fD,0.55,1,0.56,0.6,0.12,'#d8dadc',{},0.36,ctr));o.push(quadOn(B[2],B[1],T[1],T[2],0.1,0.9,0.5,0.54,0.12,'#d8dadc',{},0.36,ctr));
+   o.push(quadOn(fA,fB,fC,fD,0.43,0.57,0,0.28,0.14,st.d>0?pl.lit:'#16191c',{emit:st.d>0?0.6:0},0.38,ctr));o.push(quadOn(fA,fB,fC,fD,0.44,0.56,st.d*0.24,Math.max(st.d*0.24+0.04,0.27),0.2,pl.door,{},0.42,ctr));
+   o.push(skBox(-13,-6,40,60,34,22,0,BLUE,{top:BLUE_T}));lamp(o,G,st,0,N,winY(-13,5.15,44,22,10),[-13,5.4,49],8);lamp(o,G,st,1,N,winX(4.15,-6,44,14,10),[4.4,-6,49],8);
+   o.push(skBox(-13,5.2,58,59,34.2,0.3,0,HAZ));railing(o,-30,-17,4,5,60,2.8);o.push(skPrism(-26,-14,60,82,0.55,0.4,6,0,'#c9ced4'));lamp(o,G,st,2,N,(c,e)=>skPrism(-26,-14,82,83.4,1,1,8,0,c,e),[-26,-14,82.7],6);
+   silo(o,G,st,26,-10,15,68,'vault');
+   [[-22],[-18]].forEach(([x])=>{o.push(skBeam([x,5,48],[x,11,48],2.6,PIPE_G));o.push(skBeam([x,11,48.8],[x,11,30],2.6,PIPE_G))});
+   o.push(skBox(44,20,1.2,6,22,18,0,'#3a3d40',{top:'#4a4d50'}));o.push(skBox(44,29.1,1.2,6,22,0.3,0,HAZ));[[38],[48]].forEach(([x])=>{o.push(skBeam([x,18,6],[x,18,14],2.4,PIPE_R));o.push(skBeam([x,18,14],[x-8,6,14],2.4,PIPE_R))});
+   [[36,28],[52,28],[52,12]].forEach(([x,y],k)=>lamp(o,G,st,3+k,N,(c,e)=>skBox(x,y,6,7,1.8,1.8,0,c,e),[x,y,6.5],5));
+   [-1,1].forEach(sx=>o.push(hexa([[-13+sx*7-2,32,1.2],[-13+sx*7+2,32,1.2],[-13+sx*7+2,40,1.2],[-13+sx*7-2,40,1.2]],[[-13+sx*7-2,32,8],[-13+sx*7+2,32,8],[-13+sx*7+2,40,1.2],[-13+sx*7-2,40,1.2]],'#55585b')));
+   crate(o,-30,40,1.2,6,5,4,0.1,1);crate(o,6,42,1.2,6,5,4,-0.1,0);printing(o,G,st,t,-13,38,1.2,0);finish(o,G);spillR(-13,34,12,st)}},
+ fortress:{name:'Silo Fortress',kind:'a two-tier sloped plinth, two silos and a bridge cabin',size:'110 × 80, 90 tall',intake:[-50,8],door:[-6,34],
+  txt:'The second picture grown into a fortress: a plinth in two sloped tiers with hazard trim on each, two silos of different heights at the back, and a blue control cabin bridging between them on top of the upper tier, with pipes in and out. The taller silo\'s band is the vault.',
+  hook:'The heaviest, most permanent-looking depot: it says "this held out for years". Its two tiers make a stepped wall for a squad to hold.',tags:['heaviest','stepped wall'],
+  draw(st,t){const o=[],G=[],pl=P(),N=6;o.push(padB(skBox(0,6,0,1.2,124,92,0,APR,{top:APR_T})));
+   const B1=[[-52,-20,1.2],[44,-20,1.2],[44,36,1.2],[-52,36,1.2]],T1=[[-46,-20,22],[38,-20,22],[38,18,22],[-46,18,22]],c1=[-4,6,10];o.push(hexa(B1,T1,'#5d6064',{top:'#6a6d71'}));hazStrip(o,B1[3],B1[2],T1[2],T1[3],c1);hazStrip(o,B1[2],B1[1],T1[1],T1[2],c1);
+   const B2=[[-40,-20,22],[30,-20,22],[30,10,22],[-40,10,22]],T2=[[-34,-20,44],[24,-20,44],[24,0,44],[-34,0,44]],c2=[-6,-4,32];o.push(hexa(B2,T2,'#64676b',{top:'#727579'}));hazStrip(o,B2[3],B2[2],T2[2],T2[3],c2);hazStrip(o,B2[2],B2[1],T2[1],T2[2],c2);
+   const fA=B1[3],fB=B1[2],fC=T1[2],fD=T1[3];o.push(quadOn(fA,fB,fC,fD,0.42,0.54,0,0.5,0.14,st.d>0?pl.lit:'#16191c',{emit:st.d>0?0.6:0},0.38,c1));o.push(quadOn(fA,fB,fC,fD,0.43,0.53,st.d*0.44,Math.max(st.d*0.44+0.05,0.49),0.2,pl.door,{},0.42,c1));
+   silo(o,G,st,-24,-28,14,84,'vault');silo(o,G,st,20,-30,12,66);
+   o.push(skBox(-2,-14,44,58,30,14,0,BLUE,{top:BLUE_T}));lamp(o,G,st,0,N,winY(-2,-6.85,47,22,8),[-2,-6.6,51],8);lamp(o,G,st,1,N,winX(13.15,-14,47,10,8),[13.4,-14,51],6);railing(o,-17,-21,13,-7,58,2.6);
+   o.push(skBeam([-17,-16,52],[-11,-24,52],2.4,PIPE_G));o.push(skBeam([13,-16,52],[10,-24,52],2.4,PIPE_G));o.push(skBeam([30,-24,30],[36,-12,30],2.4,PIPE_R));
+   o.push(skPrism(8,-18,58,78,0.5,0.35,6,0,'#c9ced4'));lamp(o,G,st,2,N,(c,e)=>skPrism(8,-18,78,79.4,1,1,8,0,c,e),[8,-18,78.7],6);
+   [[-46,34],[40,34],[40,-16]].forEach(([x,y],k)=>lamp(o,G,st,3+k,N,(c,e)=>skPrism(x,y,22,24,1.2,1,8,0,c,e),[x,y,23],6));
+   crate(o,-24,44,1.2,6,5,4,0.1,2);crate(o,14,44,1.2,6,5,4,-0.1,1);printing(o,G,st,t,-6,42,1.2,0);finish(o,G);spillR(-6,38,12,st)}},
+ inverted:{name:'Inverted Tower',kind:'a top-heavy block on a banded, glowing podium',size:'80 × 80, 110 tall',intake:[-42,0],door:[0,30],
+  txt:'The third picture turned to show two faces: a podium of stacked bands whose edges glow as it wakes, a glazed lobby, a dark level of small windows, and a pale block flaring wider as it rises, with lit fins up the lower part of both faces you see and a railed roof of plant and chimneys. Its tiled apron\'s seams glow.',
+  hook:'Turned, the flare shows on two faces and the glowing bands wrap the corner, so the podium reads as a lit base from far off. Best as the supply depot.',tags:['wrapping light','best as supply'],
+  draw(st,t){const o=[],G=[],pl=P(),N=9;o.push(padB(skBox(0,0,0,1.2,84,84,0,'#2a2c2e',{top:'#34373a'})));
+   o.push(skBox(0,0,1.2,5,54,54,0,'#3a3c3e',{top:'#45484a'}));lamp(o,G,st,0,N,(c,e)=>skBox(0,0,5,5.8,56,56,0,c,e),[20,28,5.4],12);
+   o.push(skBox(0,0,5.8,13,48,48,0,'#2c3033',{top:'#3a3e42'}));lamp(o,G,st,1,N,winY(0,24.2,6.2,34,6.2),[0,24.4,9],10);lamp(o,G,st,1,N,winX(24.2,0,6.2,34,6.2),[24.4,0,9],10);
+   o.push(skBox(0,0,13,16.5,54,54,0,'#c3c6ca',{top:'#d2d5d8'}));lamp(o,G,st,2,N,(c,e)=>skBox(0,0,15.6,16.2,54.6,54.6,0,c,e),[20,27.3,16],10);
+   o.push(skBox(0,0,16.5,23,48,48,0,'#26292c',{top:'#2f3337'}));for(let k=0;k<5;k++){lamp(o,G,st,3,N,winY(-16+k*8,24.15,17.6,4.5,3.4),[-16+k*8,24.4,19],3);lamp(o,G,st,3,N,winX(24.15,-16+k*8,17.6,4.5,3.4),[24.4,-16+k*8,19],3)}
+   const B=[[-24,-24,23],[24,-24,23],[24,24,23],[-24,24,23]],T=[[-32,-32,100],[32,-32,100],[32,32,100],[-32,32,100]],ctr=[0,0,60];o.push(hexa(B,T,LIGHT,{top:'#7d8186'}));
+   const fY=[B[3],B[2],T[2],T[3]],fX=[B[2],B[1],T[1],T[2]];
+   for(let k=0;k<7;k++){const u0=0.06+k*0.06;lamp(o,G,st,4+(k%3),N,(c,e)=>quadOn(...fY,u0,u0+0.03,0.03,0.4,0.14,c==='#2a2c2e'?'#3a3833':c,e,0.45,ctr),[-20+k*3,27,36],4);lamp(o,G,st,4+(k%3),N,(c,e)=>quadOn(...fX,1-u0-0.03,1-u0,0.03,0.4,0.14,c==='#2a2c2e'?'#3a3833':c,e,0.45,ctr),[27,20-k*3,36],4)}
+   [0.45,0.65,0.85].forEach(v=>{o.push(quadOn(...fY,0,1,v,v+0.007,0.1,'#7f8489',{},0.42,ctr));o.push(quadOn(...fX,0,1,v,v+0.007,0.1,'#7f8489',{},0.42,ctr))});
+   o.push(quadOn(...fX,0.12,0.24,0.78,0.9,0.14,PAINT,{},0.44,ctr));
+   railing(o,-32,-32,32,32,100,2.4,'#2f3338');[[-10,-8,12,10],[12,6,10,8],[-14,12,8,8]].forEach(([x,y,w,d])=>o.push(skBox(x,y,100,104,w,d,0,'#3a3e43',{top:'#4a4f55'})));
+   [[8,-16,112],[11,-16,116],[14,-14,110]].forEach(([x,y,h])=>o.push(skPrism(x,y,100,h,1,0.9,8,0,'#1f2225')));lamp(o,G,st,7,N,(c,e)=>skPrism(11,-16,116,117.4,1.1,1.1,8,0,c==='#2a2c2e'?'#3a3330':c,e),[11,-16,116.7],6);
+   vault(o,G,st,-34,34,6,11);crate(o,30,34,1.2,6,5,4,0.1,2);crate(o,34,26,1.2,6,5,4,0,0);printing(o,G,st,t,0,34,1.2,0);
+   seamsR(-42,42,-42,42,14,1.25,st);finish(o,G);spillR(0,28,16,st)}},
+ offset:{name:'Offset Stack',kind:'two blocks on a glowing podium, the upper one thrust out over the corner',size:'80 × 80, 96 tall',intake:[-42,0],door:[0,28],
+  txt:'The third picture\'s banded podium under the first picture\'s offset blocks: a lower block with window bands round two faces, and an upper block shoved out over the near corner on slanted struts, its underside lit. A railed roof with a chimney and lamp; the forecourt under the overhang holds the stock.',
+  hook:'The overhang points at the player, which makes the depot feel like it is leaning in to offer something. A sheltered corner for squads.',tags:['leans in','sheltered corner'],
+  draw(st,t){const o=[],G=[],pl=P(),N=9;o.push(padB(skBox(0,0,0,1.2,84,84,0,'#2a2c2e',{top:'#34373a'})));
+   o.push(skBox(-4,-4,1.2,5,56,56,0,'#3a3c3e',{top:'#45484a'}));lamp(o,G,st,0,N,(c,e)=>skBox(-4,-4,5,5.8,58,58,0,c,e),[16,25,5.4],12);
+   o.push(skBox(-6,-6,5.8,14,46,46,0,'#2c3033',{top:'#3a3e42'}));lamp(o,G,st,1,N,winY(-6,17.2,6.2,32,7),[-6,17.4,9.5],10);lamp(o,G,st,1,N,winX(17.2,-6,6.2,32,7),[17.4,-6,9.5],10);
+   o.push(skBox(-8,-8,14,50,48,44,0,LIGHT,{top:LIGHT_T}));[22,34].forEach((z,k)=>{lamp(o,G,st,2+k,N,winY(-8,14.15,z,40,5),[-8,14.4,z+2.5],9);lamp(o,G,st,2+k,N,winX(16.15,-8,z,36,5),[16.4,-8,z+2.5],9)});
+   o.push(skBox(6,6,50,86,46,46,0,'#8e9399',{top:'#a5aab0'}));lamp(o,G,st,4,N,(c,e)=>skBox(6,6,49.6,50.2,40,40,0,c,e),[20,20,50],12);[60,72].forEach((z,k)=>{lamp(o,G,st,5+k,N,winY(6,29.15,z,40,6),[6,29.4,z+3],9);lamp(o,G,st,5+k,N,winX(29.15,6,z,40,6),[29.4,6,z+3],9)});
+   o.push(quadOn([29,-17,50],[29,29,50],[29,29,86],[29,-17,86],0.08,0.2,0.75,0.9,0.12,PAINT,{},0.44,[6,6,68]));
+   [[26,26],[26,-12],[-12,26]].forEach(([x,y])=>{const s=skBeam([x*0.6,y*0.6,5.8],[x,y,50],1.8,'#3a3f45');s.grp='each';o.push(s)});
+   railing(o,-17,-17,29,29,86,2.4,'#2f3338');o.push(skBox(-2,-2,86,90,12,10,0,'#3a3e43',{top:'#4a4f55'}));o.push(skPrism(16,-6,86,100,1.3,1.1,8,0,'#1f2225'));lamp(o,G,st,7,N,(c,e)=>skPrism(16,-6,100,101.4,1.4,1.4,8,0,c==='#2a2c2e'?'#3a3330':c,e),[16,-6,100.7],6);
+   lamp(o,G,st,8,N,(c,e)=>skBox(-6,17.4,6.2,13,10,0.4,0,c,e),[-6,17.6,9],6);
+   vault(o,G,st,-32,30,6,11);crate(o,22,32,1.2,6,5,4,0.1,0);crate(o,30,24,1.2,6,5,4,-0.2,1);printing(o,G,st,t,8,30,1.2,0);
+   seamsR(-42,42,-42,42,14,1.25,st);finish(o,G);spillR(-6,22,14,st)}}};
+function build4(set,host,n0){Object.values(set).forEach((d,di0)=>{const di=di0+n0,el=document.createElement('div');el.className='panel';
+  el.innerHTML=`<canvas class="tall" aria-label="${d.name}"></canvas><div><h2><span class="no">${String(di+1).padStart(2,'0')}</span>${d.name}</h2><div class="kind">${d.kind}</div><p style="margin-top:6px">${d.txt}</p><p class="hook" style="margin-top:6px">${d.hook}</p><div class="tags" style="margin-top:8px">${d.tags.map(x=>`<span>${x}</span>`).join('')}<span><b>${d.size}</b> before the 1.6× scale · substation 106</span></div></div>`;host.appendChild(el);
+  const sc=el.querySelector('canvas'),SC=1.15,W=600,H=460;sc.width=W*DPR;sc.height=H*DPR;const gs=sc.getContext('2d'),bg=ground(W/SC,H/SC,di*5+11);
+  const DS=1.6,dx=320,dy=236,sx=60,sy=330,rx=140,ry=356;
+  views.push(t=>{S.t=t;const st=dState(t);ctx=gs;gs.setTransform(1,0,0,1,0,0);gs.drawImage(bg,0,0,sc.width,sc.height);gs.setTransform(DPR*SC,0,0,DPR*SC,0,0);SKO.x=0;SKO.y=0;SKO.s=1;
+    const sub={m:st.m==='dormant'?'charge':'done',p:st.m==='dormant'?0.93:1};groundLight(sx,sy,sub,60);
+    const ip=R3([d.intake[0],d.intake[1],0]),a=[sx+12,sy-2],b=[dx+ip[0]*DS,dy+ip[1]*DS];ctx.save();ctx.lineCap='round';ctx.strokeStyle='#0e1012';ctx.lineWidth=3.4;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo((a[0]+b[0])/2,Math.max(a[1],b[1])+24,b[0],b[1]);ctx.stroke();ctx.strokeStyle='#2b2f34';ctx.lineWidth=2.2;ctx.stroke();
+    if(st.m!=='dormant'){ctx.globalCompositeOperation='lighter';for(let k=0;k<4;k++){const u=(t*0.5+k/4)%1,m=[(a[0]+b[0])/2,Math.max(a[1],b[1])+24],x=(1-u)*(1-u)*a[0]+2*u*(1-u)*m[0]+u*u*b[0],y=(1-u)*(1-u)*a[1]+2*u*(1-u)*m[1]+u*u*b[1];ctx.fillStyle=CY;ctx.beginPath();ctx.arc(x,y,1.4,0,TAU);ctx.fill()}}ctx.restore();
+    const dp=R3([d.door[0],d.door[1]+16,0]),qx0=dx+dp[0]*DS,qy0=dy+dp[1]*DS;
+    const items=[{y:sy,f:()=>at(sx,sy,1,()=>drawShell(sub,t))},{y:ry,f:()=>drawRelay(rx,ry)},{y:dy,f:()=>at(dx,dy,DS,()=>d.draw(st,t))}];[[-12,0,-1.4],[0,4,-1.7],[12,0,-1.9],[2,14,-1.5],[-6,-6,-1.3]].forEach(([qx,qy,an])=>items.push({y:qy0+qy,f:()=>trooper(qx0+qx,qy0+qy,an)}));
+    items.sort((p,q)=>p.y-q.y).forEach(i=>i.f());
+    const cap=KIND==='supply'?'Supply depot: staffed and open':st.m==='dormant'?'Dormant: waiting on the substations':st.m==='waking'?'Waking: the substations are all powered':'Open: free stock, printing, vault';
+    gs.setTransform(DPR,0,0,DPR,0,0);gs.font='12px '+getComputedStyle(document.body).getPropertyValue('--mono');gs.fillStyle=st.m==='dormant'&&KIND!=='supply'?'#8d9aa8':KIND==='supply'?WARM:CY;gs.textAlign='left';gs.fillText(cap,12,H-12)})})}
+// --- ruined domes: Dome Works scaled up and left to fall apart. The dome is built panel by panel so panels can be missing, rusted or patched.
+const DR=60,DPROF=[[1.2,1],[15,1],[25,0.94],[34,0.82],[42,0.64],[47.5,0.42],[50,0.2]],NS=16,DROT=-Math.PI/16,TH=2.4,STAIN='#4d4f4a',RIB='#6b5d50',INSIDE='#1d1f22';
+const dAng=i=>DROT+i/NS*TAU;
+const ringP=(k,a,inset)=>{const [z,f]=DPROF[k],r=f*DR-(inset||0);return [Math.cos(a)*r,Math.sin(a)*r,z]};
+const panelMid=(i,k,inset)=>{const a=dAng(i+0.5),p=ringP(k,a,inset),q=ringP(k+1,a,inset);return [(p[0]+q[0])/2,(p[1]+q[1])/2,(p[2]+q[2])/2]};
+// a weathered colour for each panel: mostly the old wall, some rust, some stained, a few paler replacements
+function wcol(i,k,seed){const h=hh(i+seed*31,k+7),pl=P();return h<0.16?RUST:h<0.34?STAIN:h<0.42?'#6c6e66':pl.wall}
+function panel(i,k,col,out){const a0=dAng(i),a1=dAng(i+1),o=out||0,B=[ringP(k,a0,-o),ringP(k,a1,-o),ringP(k,a1,TH-o),ringP(k,a0,TH-o)],T=[ringP(k+1,a0,-o),ringP(k+1,a1,-o),ringP(k+1,a1,TH-o),ringP(k+1,a0,TH-o)];return hexa(B,T,col,{top:col,cols:[col,col,INSIDE,col]})}
+// a torn edge left where a panel broke away: the bottom of the panel up to a jagged line
+function shard(i,k,f0,f1,col){const a0=dAng(i),a1=dAng(i+1),L=(a,f,ins)=>{const p=ringP(k,a,ins),q=ringP(k+1,a,ins);return p.map((v,j)=>v+(q[j]-v)*f)},am=dAng(i+0.5),fm=Math.min(f0,f1)*0.4;
+  const B=[ringP(k,a0,0),ringP(k,a1,0),ringP(k,a1,TH),ringP(k,a0,TH)],T=[L(a0,f0,0),L(am,fm,0),L(am,fm,TH),L(a0,f0,TH)],T2=[L(am,fm,0),L(a1,f1,0),L(a1,f1,TH),L(am,fm,TH)],Bm=[ringP(k,am,0),ringP(k,a1,0),ringP(k,a1,TH),ringP(k,am,TH)],B1=[ringP(k,a0,0),ringP(k,am,0),ringP(k,am,TH),ringP(k,a0,TH)];
+  return [hexa(B1,T,col,{top:col,cols:[col,col,INSIDE,col]}),hexa(Bm,T2,col,{top:col,cols:[col,col,INSIDE,col]})]}
+// the dome: opt.miss(i,k) leaves a panel out, opt.ribs shows the frame behind missing panels, opt.brokenRib(i,k) snaps a rib off
+function ruinDome(o,G,st,t,opt){const pl=P(),on=st.m==='open',miss=opt.miss||(()=>false),holes=[];
+  o.push(Object.assign(skPrism(0,0,1.2,1.6,DR-TH,DR-TH,NS,DROT,'#15171a',{top:'#1b1d20'}),{bias:-2}));
+  for(let k=0;k<6;k++)for(let i=0;i<NS;i++){if(k===0&&i===4)continue;if(miss(i,k)){holes.push([i,k]);if(opt.torn!==false&&k>0&&hh(i,k+3)<(opt.torn||0.75))shard(i,k,0.15+hh(i,k)*0.35,0.1+hh(k,i)*0.4,wcol(i,k,opt.seed||1)).forEach(q=>o.push(q));continue}o.push(panel(i,k,opt.clean?(hh(i,k)<0.5?P().wall:'#666861'):wcol(i,k,opt.seed||1)))}
+  // the frame: ribs up the sector edges and rings across, only where a panel has gone
+  holes.forEach(([i,k])=>{[i,i+1].forEach(e=>{if(opt.brokenRib&&opt.brokenRib(e,k))return;const a=dAng(e),p=ringP(k,a,TH/2),q=ringP(k+1,a,TH/2);o.push(Object.assign(skBeam(p,q,1.3,RIB),{grp:'each'}))});
+    if(k>0&&!(opt.brokenRib&&opt.brokenRib(i+40,k))){const p=ringP(k,dAng(i),TH/2),q=ringP(k,dAng(i+1),TH/2);o.push(Object.assign(skBeam(p,q,1.1,RIB),{grp:'each'}))}
+    // light leaking out of the holes once the depot is awake
+    if(st.m!=='dormant'){const m=panelMid(i,k,TH),fl=st.m==='waking'?st.w*(0.6+0.4*Math.sin(t*23+i)):1;G.push([m,pl.lit,9,0.3*fl])}});
+  // oculus at the top
+  if(!opt.noCap){o.push(skPrism(0,0,50,51,DR*0.2,DR*0.17,NS,DROT,'#45474a',{top:on?pl.lit:'#1b1e21',emit:0}));if(on){o.push(skPrism(0,0,51,51.2,DR*0.13,DR*0.13,NS,DROT,pl.lit,{emit:0.8}));G.push([[0,0,52],pl.lit,18,0.5])}}
+  else{for(let i=0;i<NS;i++){if(hh(i,99)<0.3)continue;const p=ringP(6,dAng(i),TH/2),q=ringP(6,dAng(i+1),TH/2);o.push(Object.assign(skBeam(p,q,1.1,RIB),{grp:'each'}))}}
+  // the door: one drum sector slides up
+  o.push(fp(0,0,DR-TH*0.6,NS,DROT,4,1.2,15,0.98,0,st.d>0?pl.lit:'#121417',{emit:st.d>0?0.55:0},0.31));
+  const dz=1.2+st.d*(opt.jam?6:10);o.push(fp(0,0,DR,NS,DROT,4,dz,Math.max(dz+1,15),0.94,0.4,pl.door,{},0.34));
+  o.push(fp(0,0,DR,NS,DROT,4,14.2,15,1,0.7,HAZ,{},0.36));
+  // the printer inside, only seen through the holes and the door
+  [[-14,-6],[14,-6]].forEach(([x,y])=>o.push(skBox(x,y,1.6,26,2.2,2.2,0,'#3a3d40',{top:'#4a4d50'})));o.push(skBox(0,-6,26,28,30,2.4,0,'#3a3d40',{top:'#4a4d50'}));printing(o,G,st,t,0,-6,1.6,26);
+  return holes}
+// broken bits on the ground
+function plate(o,x,y,a,w,d,lift,col){const c=Math.cos(a),s=Math.sin(a),cs=[[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]].map(([u,v])=>[x+u*c-v*s,y+u*s+v*c,1.2+(u+w/2)/w*lift]);o.push(hexa(cs,cs.map(q=>[q[0],q[1],q[2]+1.1]),col,{top:col}))}
+function rubble(o,x,y,n,spread,seed){for(let j=0;j<n;j++){const h1=hh(seed,j),h2=hh(j,seed),h3=hh(seed+j,j*3);o.push(skBox(x+(h1-0.5)*spread,y+(h2-0.5)*spread*0.7,1.2,1.2+1+h3*3,2+h3*4,2+h1*3,h2*3,h3<0.3?RUST:h3<0.6?STAIN:'#5e605a',{top:h3<0.3?'#8a6a52':'#6a6c66'}))}}
+function tankUp(o,x,y,r,h,dent){o.push(skPrism(x,y,0,h,r,r,12,0,'#6a6e70',{top:'#80858a'}));o.push(skPrism(x,y,h*0.55,h*0.62,r*1.04,r*1.04,12,0,RUST));o.push(skPrism(x,y,h,h+1.5,r*0.8,dent?r*0.3:r*0.5,12,0,'#555a5e'))}
+function tankDown(o,x,y,a,r,L){o.push(skFrustum([x,y,r],[x+Math.cos(a)*L,y+Math.sin(a)*L,r],r,r,12,'#666a6c',{cap:'#7b8084'}));o.push(skFrustum([x+Math.cos(a)*L*0.5,y+Math.sin(a)*L*0.5,r],[x+Math.cos(a)*L*0.58,y+Math.sin(a)*L*0.58,r],r*1.04,r*1.04,12,RUST))}
+// lamp posts round the dome: some still work, some lean, one has fallen
+function posts(o,G,st,broken){const n=10;for(let j=0;j<n;j++){const a=j/n*TAU+0.3,x=Math.cos(a)*(DR+8),y=Math.sin(a)*(DR+8),b=broken[j];
+  if(b==='fallen'){o.push(skBeam([x,y,1.6],[x+Math.cos(a+1.3)*9,y+Math.sin(a+1.3)*9,1.6],0.9,'#3a3d40'));continue}
+  if(b==='lean'){const tx=x+Math.cos(a)*4,ty=y+Math.sin(a)*4;o.push(Object.assign(skBeam([x,y,1.2],[tx,ty,8],0.9,'#3a3d40'),{grp:'each'}));o.push(skBox(tx,ty,8,9.4,1.8,1.8,a,'#2a2c2e'));continue}
+  o.push(Object.assign(skBeam([x,y,1.2],[x,y,8.5],0.9,'#3a3d40'),{grp:'each'}));lamp(o,G,st,j,n,(c,e)=>skBox(x,y,8.5,10,1.8,1.8,a,c,e),[x,y,9.3],6)}}
+// sparks from a torn cable while there's power in it
+function sparks(G,st,t,p){if(st.m==='dormant')return;const f=Math.max(0,Math.sin(t*31+p[0])*Math.sin(t*17));if(f>0.25)G.push([p,'#fff1b8',4+4*f,0.7*f])}
+function cableDown(o,p,q){o.push(skBeam(p,[(p[0]+q[0])/2,(p[1]+q[1])/2,(p[2]+q[2])/2-3],0.7,'#1d1f22'));o.push(skBeam([(p[0]+q[0])/2,(p[1]+q[1])/2,(p[2]+q[2])/2-3],q,0.7,'#1d1f22'))}
+// cracks and scorch marks in the pad, drawn on the pad before the dome goes on top
+function scars(seed){ctx.save();ctx.lineCap='round';ctx.strokeStyle='rgba(10,11,12,0.8)';ctx.lineWidth=0.7*SKO.s;
+  for(let c=0;c<7;c++){let a=hh(seed,c)*TAU,r=DR+1;ctx.beginPath();let p=skPJ(R3([Math.cos(a)*r,Math.sin(a)*r,1.25]));ctx.moveTo(p[0],p[1]);
+    for(let s=0;s<4;s++){a+=(hh(c,s+seed)-0.5)*0.25;r+=3+hh(s,c)*4;p=skPJ(R3([Math.cos(a)*r,Math.sin(a)*r,1.25]));ctx.lineTo(p[0],p[1])}ctx.stroke()}
+  for(let c=0;c<3;c++){const a=hh(c+50,seed)*TAU,r=DR+6+hh(seed,c+9)*8,p=skPJ(R3([Math.cos(a)*r,Math.sin(a)*r,1.25])),R=(5+hh(c,c)*6)*SKO.s,g=ctx.createRadialGradient(p[0],p[1],0,p[0],p[1],R);
+    g.addColorStop(0,'rgba(8,8,8,0.55)');g.addColorStop(1,'rgba(8,8,8,0)');ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(p[0],p[1],R,R*0.6,0,0,TAU);ctx.fill()}ctx.restore()}
+function padDome(seed){finish([padB(skPrism(0,0,0,1.2,DR+20,DR+20,NS,DROT,APR,{top:APR_T}))],[]);scars(seed)}
+const DEP5={
+ holed:{name:'Holed Dome',kind:'the dome at twice the size, panels missing, wreckage round it',size:'120 across, 51 tall',intake:[-74,8],door:[0,DR],
+  txt:'Dome Works scaled up so it fills its corner of the map, then left for years. Panels have fallen out of the shell and lie where they landed, the plating is patched with rust and stains, a storage tank has toppled and two lamp posts are down. The frame shows through each hole, and once the depot wakes, light leaks out of them.',
+  hook:'The holes do two jobs: they say "abandoned" from across the map and, once it wakes, they show the light inside.',tags:['clearly abandoned','light through the holes'],
+  draw(st,t){const o=[],G=[];padDome(3);const H=new Set(['1,2','2,3','3,1','0,4','15,2','2,1']);ruinDome(o,G,st,t,{seed:1,miss:(i,k)=>H.has(i+','+k)});
+   plate(o,44,40,0.6,14,10,3,STAIN);plate(o,58,20,-0.4,12,9,0,RUST);plate(o,30,58,1.2,10,8,2,'#5e605a');rubble(o,50,32,6,14,4);
+   posts(o,G,st,{1:'lean',3:'fallen'});tankUp(o,-58,-30,6,22,true);tankDown(o,-70,-10,1.9,6,20);vault(o,G,st,58,-30,10,18);
+   cableDown(o,ringP(2,dAng(2.5),0),[54,30,1.4]);sparks(G,st,t,[54,30,2]);crate(o,-28,62,1.2,7,6,5,0.3,2);crate(o,-18,66,1.2,7,6,5,-0.2,0);finish(o,G);spillR(0,DR+4,14,st)}},
+ caved:{name:'Caved Dome',kind:'a whole wedge of the roof fallen in',size:'120 across, 51 tall',intake:[-74,8],door:[0,DR],
+  txt:'The roof over one side has caved in. A wedge of panels is gone down to the drum, the frame stands bare over the gap with a few ribs snapped off, and the fallen plating lies in a heap on the floor inside. From the high camera you look straight in at the printer gantry, dark until the depot wakes and then lit from inside.',
+  hook:'Shows the machine inside without opening anything, and the gap makes the silhouette unique.',tags:['see inside','strong silhouette'],
+  draw(st,t){const o=[],G=[];padDome(8);ruinDome(o,G,st,t,{seed:2,miss:(i,k)=>(i>=1&&i<=3&&k>=1)||(i===0&&k>=3)||(i===4&&k>=2)||(i===5&&k===4),brokenRib:(e,k)=>(e===2&&k>=3)||(e===3&&k===4)||(e===42&&k===3)});
+   rubble(o,22,22,14,22,7);plate(o,30,14,0.9,12,9,6,RUST);plate(o,18,30,2.2,12,9,5,STAIN);
+   posts(o,G,st,{2:'lean'});tankUp(o,-58,-30,6,22,false);tankUp(o,-66,-14,5,18,true);vault(o,G,st,58,-30,10,18);
+   crate(o,-30,62,1.2,7,6,5,0.3,1);printing(o,G,st,t,-20,64,1.2,0);finish(o,G);spillR(0,DR+4,14,st)}},
+ patched:{name:'Patched Dome',kind:'a breach half covered in mismatched plates, scaffold still up',size:'120 across, 51 tall',intake:[-74,8],door:[0,DR],
+  txt:'Somebody tried to fix it and gave up. A breach on the front is half covered in plates of the wrong colour and a sagging tarp, the scaffold they climbed is still standing against the dome, and their crane arm lies broken on the ground. The rest of the shell is rusted and stained, and the lamp ring is half dead.',
+  hook:'Tells a story about the last crew, and the scaffold breaks up the dome\'s round shape.',tags:['a story','scaffold'],
+  draw(st,t){const o=[],G=[];padDome(5);const H=new Set(['0,1','1,1','0,2','1,2','2,2','1,3']);ruinDome(o,G,st,t,{seed:3,miss:(i,k)=>H.has(i+','+k)});
+   [[0,1,'#7b6a4c'],[1,2,'#68776b'],[0,2,'#7b6a4c']].forEach(([i,k,c])=>o.push(panel(i,k,c,0.6)));
+   // a tarp tied over one hole
+   o.push(panel(1,1,'#8a5a35',0.9));
+   // scaffold against the breach
+   const sa=dAng(1),sr=DR+7,sx=Math.cos(sa)*sr,sy=Math.sin(sa)*sr,tx=-Math.sin(sa),ty=Math.cos(sa);
+   [-10,0,10].forEach(u=>[[0,30]].forEach(([z0,z1])=>{const b=Object.assign(skBeam([sx+tx*u,sy+ty*u,z0],[sx+tx*u,sy+ty*u,z1],0.8,'#8d8f86'),{grp:'each'});o.push(b)}));
+   [8,16,24,30].forEach(z=>{o.push(Object.assign(skBeam([sx-tx*10,sy-ty*10,z],[sx+tx*10,sy+ty*10,z],0.7,'#8d8f86'),{grp:'each'}));o.push(Object.assign(skBox(sx,sy,z,z+0.5,20,3,sa+Math.PI/2,'#6a5a44'),{grp:'each'}))});
+   o.push(Object.assign(skBeam([sx-tx*10,sy-ty*10,0],[sx+tx*10,sy+ty*10,24],0.6,'#8d8f86'),{grp:'each'}));
+   // the crane, fallen
+   o.push(skBox(-40,52,1.2,5,10,10,0.4,'#7a6a3a',{top:'#8a7a4a'}));o.push(skBeam([-40,52,5],[-14,74,2],2.2,'#b0923e'));o.push(skBeam([-14,74,2],[-4,80,1.6],1.6,'#b0923e'));
+   posts(o,G,st,{0:'lean',4:'fallen',6:'lean'});tankUp(o,-58,-30,6,22,false);vault(o,G,st,58,-30,10,18);sparks(G,st,t,ringP(2,dAng(2),0));
+   crate(o,30,64,1.2,7,6,5,0.2,0);crate(o,40,60,1.2,7,6,5,-0.3,1);finish(o,G);spillR(0,DR+4,14,st)}},
+ bare:{name:'Bare Ribs',kind:'the upper dome stripped to its frame',size:'120 across, 51 tall',intake:[-74,8],door:[0,DR],
+  txt:'Only the drum and the first ring of plating are left; above that the dome is a cage of ribs, some snapped, with the odd panel still hanging on. The plating it lost is scattered round the outside. The printer gantry stands in the open in the middle, and when the depot wakes the whole cage lights up from inside.',
+  hook:'The most ruined of the four, and the most readable: a skeleton dome with a machine in it is "salvage here" at a glance.',tags:['skeleton','see inside'],
+  draw(st,t){const o=[],G=[];padDome(11);ruinDome(o,G,st,t,{seed:4,noCap:true,miss:(i,k)=>k>=2&&hh(i,k+20)>0.14||(k===1&&hh(i,k+5)<0.25),brokenRib:(e,k)=>hh(e,k+60)<0.12});
+   [[64,22,0.3,RUST],[48,48,1.1,STAIN],[-30,64,2.2,'#5e605a'],[-62,30,0.8,RUST],[14,70,1.7,STAIN],[66,-6,2.8,'#5e605a']].forEach(([x,y,a,c],j)=>plate(o,x,y,a,12,9,j%2?3:0,c));
+   rubble(o,40,52,6,14,13);posts(o,G,st,{1:'fallen',2:'lean',7:'lean'});tankDown(o,-64,-24,0.5,6,20);vault(o,G,st,58,-30,10,18);
+   if(st.m!=='dormant')G.push([[0,-6,20],P().lit,40,0.25*(st.m==='waking'?st.w:1)]);crate(o,-26,64,1.2,7,6,5,0.3,2);finish(o,G);spillR(0,DR+4,14,st)}}};
+// --- the Holed Dome, worked up
+const HOLES={light:['2,3','15,2'],medium:['1,2','2,3','3,1','0,4','15,2','2,1'],heavy:['1,2','2,3','3,1','0,4','15,2','2,1','1,3','2,2','3,2','14,3','0,3','3,3','13,1','5,4','2,4','14,2']};
+const DSET={light:{posts:{3:'lean'},plates:1,rubble:2,tankDown:false},medium:{posts:{1:'lean',3:'fallen'},plates:3,rubble:6,tankDown:true},heavy:{posts:{0:'lean',1:'lean',3:'fallen',5:'fallen'},plates:6,rubble:12,tankDown:true},repaired:{posts:{},plates:0,rubble:0,tankDown:false}};
+const PLATES=[[44,40,0.6,3,STAIN],[58,20,-0.4,0,RUST],[30,58,1.2,2,'#5e605a'],[64,-4,2.2,1,STAIN],[-58,40,0.9,2,RUST],[20,72,1.9,0,'#5e605a']];
+// the entrance: a canopy on two legs over the door, hazard edge, a worn apron
+function canopy(o,G,st){const y0=DR-2,y1=DR+10;[-11,11].forEach(x=>o.push(skBox(x,y1-1,1.2,17,2.4,2.4,0,'#3c3f43',{top:'#4c4f53'})));
+  o.push(skBox(0,(y0+y1)/2,17,18.6,26,y1-y0,0,'#4f5257',{top:'#5d6066'}));o.push(skBox(0,y1+0.2,17,18.6,26,0.4,0,HAZ));
+  o.push(padB(skBox(0,DR+12,1.2,1.45,22,14,0,'#45474a',{top:'#4f5154'}),-60));[-8,-2,4].forEach(x=>o.push(padB(skBox(x,DR+18.5,1.45,1.6,3,1,0,HAZ),-58)))}
+function holedDome(st,t,dmg){const o=[],G=[],D=DSET[dmg],H=new Set(HOLES[dmg]||[]),clean=dmg==='repaired';padDome(clean?99:3);
+  ruinDome(o,G,st,t,{seed:1,clean,miss:(i,k)=>H.has(i+','+k),brokenRib:dmg==='heavy'?(e,k)=>hh(e,k+60)<0.18:null});canopy(o,G,st);
+  PLATES.slice(0,D.plates).forEach(([x,y,a,l,c])=>plate(o,x,y,a,13,9,l,c));if(D.rubble)rubble(o,50,32,D.rubble,dmg==='heavy'?22:14,4);if(dmg==='heavy')rubble(o,-40,46,6,14,9);
+  posts(o,G,st,D.posts);tankUp(o,-58,-30,6,22,!clean);if(D.tankDown)tankDown(o,-70,-10,1.9,6,20);else tankUp(o,-70,-12,6,20,false);vault(o,G,st,58,-30,10,18);
+  if(!clean){cableDown(o,ringP(2,dAng(2.5),0),[54,30,1.4]);sparks(G,st,t,[54,30,2])}
+  crate(o,-28,62,1.2,7,6,5,0.3,2);crate(o,-19,66,1.2,7,6,5,-0.2,0);if(clean){crate(o,26,66,1.2,7,6,5,0.1,1);crate(o,34,62,1.2,7,6,5,-0.3,2)}
+  finish(o,G);spillR(0,DR+8,16,st)}
+// --- the yard round the dome: wrecked Square Gantries (after the Design II yard) and dead Rigs, laid out from a seed
+const WM='#3b4045',WMT='#4b5056',BURN='#2a2d31',BURNT='#34383d',RBODY='#4b535b',RBODY_T='#5d666f',RLEG='#6a737c';
+function rotSolids(o,th){const c=Math.cos(th),s=Math.sin(th),R=p=>[p[0]*c-p[1]*s,p[0]*s+p[1]*c,p[2]];o.forEach(S0=>{S0.pts=S0.pts.map(R);S0.F=S0.F.map(f=>({...f,pts:f.pts.map(R),n:R(f.n)}))})}
+function makeYard(seed,opt){let sd=seed%2147483646+1;const R=()=>{sd=(sd*16807)%2147483647;return (sd-1)/2147483646},RR=(a,b)=>a+R()*(b-a),pick=a=>a[Math.floor(R()*a.length)];
+  const s=opt.s,wind=R()*TAU,W=[],drifts=[],chunks=[],scorch=[],pebbles=[],placed=[];
+  const blocked=(x,y,r)=>{const dy=y-opt.cy;if(Math.hypot(x-opt.cx,dy*(dy<0?0.7:1))<opt.R+r)return true;
+    if((opt.clear||[]).some(([x0,y0,x1,y1,w])=>{const vx=x1-x0,vy=y1-y0,tt=Math.max(0,Math.min(1,((x-x0)*vx+(y-y0)*vy)/(vx*vx+vy*vy)));return Math.hypot(x-(x0+vx*tt),y-(y0+vy*tt))<r+w}))return true;
+    return placed.some(p=>Math.hypot(p.x-x,(p.y-y)*1.5)<p.r+r+4*s)};
+  const drift=(x,y,r,cover)=>{const n=6+Math.floor(R()*5),pts=[];for(let i=0;i<n;i++){const d=R()*r*0.6,a=R()*TAU;pts.push([x+Math.cos(a)*d+Math.cos(wind)*d*0.8,y+Math.sin(a)*d*0.55+Math.sin(wind)*d*0.4,r*RR(0.35,0.65)])}
+    drifts.push({x,y,r,pts,cover});for(let i=0;i<r*1.2;i++){const a=R()*TAU,d=Math.sqrt(R())*r*1.2;pebbles.push([x+Math.cos(a)*d+Math.cos(wind)*d*0.5,y+Math.sin(a)*d*0.55,RR(0.3,1.1)*s,R()])}};
+  const lump=(o,x,y,q)=>o.push(Object.assign(skPrism(x,y,0,q*RR(0.4,0.9),q*RR(0.8,1.2),q*RR(0.25,0.55),5+Math.floor(R()*3),R()*TAU,R()<0.5?WM:BURN,{top:R()<0.5?WMT:BURNT}),{grp:'each'}));
+  const beam=(o,p,q,w,c=WM)=>{const b=skBeam(p,q,w,c);b.grp='each';o.push(b)};
+  function stump(o,x,y,h,r=4.6){cellBase(o,x,y,8.5);o.push(skPrism(x,y,5.5,14,7,4.8,8,OCT,'#4a4f55',{top:'#5a6066'}));if(h>14){o.push(skPrism(x,y,14,h,r,r,8,OCT,WM,{top:WMT}));
+    for(let i=0;i<3;i++){const a=i*2.1+h,q=1+(i*h)%3;o.push(skPrism(x+Math.cos(a)*r*0.45,y+Math.sin(a)*r*0.45,h,h+1.2+q,1.6+q*0.4,0.4,5,a,BURN,{top:BURNT}))}}}
+  // the Square Gantry, broken in the Design II ways
+  const GANTRY={
+   stumps(o,T,th){o.push(skBox(0,0,0,1.6,34,34,th,BURN,{top:BURNT}));let fell=false;[[-12,-12],[12,-12],[-12,12],[12,12]].forEach(([x,y])=>{const h=pick([0,15,18,24,32,40,46]),[X,Y2]=T(x,y);if(h===0){lump(o,X,Y2,4);return}stump(o,X,Y2,h);
+     if(!fell&&h<26&&R()<0.6){fell=true;const a=R()*TAU,L=RR(24,38);beam(o,[X,Y2,h],[X+Math.cos(a)*L,Y2+Math.sin(a)*L,2.2],4.2)}})},
+   toppled(o,T,th){o.push(skBox(0,0,0,1.6,30,30,th,BURN,{top:BURNT}));const L=RR(32,42),p=(x,y,z)=>{const q=T(x,y);return [q[0],q[1],z]};
+     beam(o,p(-10,-6,3),p(L-10,-6,3),4.6);beam(o,p(-10,8,3),p(L-12,8,3),4.6);beam(o,p(L-10,-6,4),p(L-12,8,4),2.4,CL);if(R()<0.6)beam(o,p(-8,-6,6),p(-8,8,6),2.4,CL)},
+   buried(o,T,th){const [X,Y2]=T(-6,-4),h=RR(36,56);stump(o,X,Y2,h);o.push(skPrism(X,Y2,h,h+1.6,4.2,3.2,8,OCT,'#4d535a',{top:'#62686f'}));const a=R()*TAU;beam(o,[X,Y2,h-3],[X+Math.cos(a)*18,Y2+Math.sin(a)*18,8],2.6,CL);return 'cover'},
+   half(o,T,th){o.push(skBox(0,0,0,1.6,34,34,th,BURN,{top:BURNT}));const A=T(-12,-12),B=T(12,-12),C2=T(-12,12),D=T(12,12);stump(o,A[0],A[1],58);stump(o,B[0],B[1],58);
+     o.push(skBox((A[0]+B[0])/2,(A[1]+B[1])/2,52,55.5,20,3,th,CL,{top:CL_T}));const h=pick([0,15,20]);if(h)stump(o,C2[0],C2[1],h);else lump(o,C2[0],C2[1],4);
+     beam(o,[B[0],B[1],52],[D[0]+RR(-4,6),D[1]+RR(0,8),2],2.8,'#4d535a');beam(o,[(A[0]+B[0])/2,(A[1]+B[1])/2,49],[RR(-6,6),RR(4,10),2],0.9,'#3a3f45')}};
+  // a dead Rig: the game's six-legged walker, its hull fallen, legs snapped or splayed, burnt
+  function rig(o,kind){const roll=kind==='slumped'?RR(0.12,0.22)*(R()<0.5?-1:1):0,pitch=kind==='standing'?RR(-0.08,0.08):0,base=kind==='standing'?13:kind==='buried'?-3:1.2,
+     zf=(x,y)=>base+roll*y+pitch*x,col=()=>R()<0.25?RUST:R()<0.4?BURN:RBODY;
+    const seg=(xa,xb,wa,wb,z0,h,c,ct)=>{const B=[[xa,-wa],[xb,-wb],[xb,wb],[xa,wa]].map(([x,y])=>[x,y,zf(x,y)+z0]),T=B.map(q=>[q[0],q[1],q[2]+h]);o.push(hexa(B,T,c,{top:ct||c}))};
+    const split=kind==='split',gap=split?RR(10,16):0;
+    seg(-46,-14,13,13,0,9,col(),RBODY_T);seg(-14+gap,14+gap,13,13,0,9,col(),RBODY_T);seg(14+gap,30+gap,13,14,0,9,col(),RBODY_T);seg(30+gap,48+gap,14,6,0,9,RBODY,RBODY_T);
+    seg(-40,-16,3,3,9,1.6,'#2a2e33','#3a3f45');seg(-12+gap,22+gap,3,3,9,1.6,'#2a2e33','#3a3f45');
+    seg(22+gap,42+gap,9,5,9,4,'#33383d','#40464c');o.push(skBox(36+gap,0,zf(36+gap,0)+13,zf(36+gap,0)+13.4,8,6.4,0,'#3a1f1c'));seg(-14,-12,13.4,13.4,0,9.3,'#2a2e33');seg(14+gap,16+gap,13.4,13.6,0,9.3,'#2a2e33');
+    if(kind!=='split'||R()<0.5){const z=zf(-34,0)+9;o.push(skPrism(-34,0,z,z+4,9,8.5,12,0,'#2f3338',{top:'#3a3f45'}));o.push(skPrism(-34,0,z+4,z+4.4,4.6,4.6,10,0,'#1b1d20'))}
+    else{o.push(skFrustum([-60,18,5],[-60,30,9],8.5,8.5,12,'#2f3338',{cap:'#3a3f45'}))}
+    if(split)for(let j=0;j<5;j++)o.push(skBox(-14+gap*RR(0.1,0.9),RR(-10,10),zf(-14,0),zf(-14,0)+RR(1,3),RR(2,4),RR(2,4),R()*3,BURN,{top:BURNT}));
+    for(const sd of [-1,1])for(let i=0;i<3;i++){const hx=-26+i*26+(i>0?gap:0),hip=[hx,sd*12,zf(hx,sd*12)+3],st=kind==='buried'?pick(['gone','tip']):kind==='standing'?pick(['up','up','snap','gone']):pick(['flat','flat','snap','gone']);
+      if(st==='gone')continue;
+      if(st==='tip'){beam(o,[hx+(i-1)*10,sd*34,-1],[hx+(i-1)*12,sd*36,RR(6,12)],3.8,RLEG);continue}
+      const kz=st==='up'?hip[2]+6:st==='flat'?2.2:hip[2]+3,knee=[hx+(i-1)*7,sd*28,kz],foot=st==='flat'?[hx+(i-1)*20,sd*48,1.6]:[hx+(i-1)*16,sd*44,1.2];
+      beam(o,hip,knee,4.2,RLEG);o.push(skPrism(knee[0],knee[1],knee[2]-2,knee[2]+2,2.6,2.6,8,0,'#3a3f45'));if(st==='snap'){beam(o,[foot[0]+RR(-4,4),foot[1]+sd*RR(2,8),1.8],[foot[0]+RR(-10,10),foot[1]+sd*RR(10,18),1.8],3.6,RLEG);continue}
+      beam(o,knee,foot,3.6,RLEG);o.push(skPrism(foot[0],foot[1],0,1.8,3.6,3,8,0,'#3a3f45',{top:'#4a5057'}))}
+    if(kind==='buried')return 'cover'}
+  // a wrecked Outrigger Stilts: the pod down in the grit with its cab knocked off, its jack legs standing, snapped, toppled or gone,
+  // the box arms lying where they fell, and the laser's barrel on its side with its lens cracked and dark
+  function outrigger(o){const px=RR(-8,8),py=RR(-6,6),col=()=>R()<0.3?RUST:R()<0.45?BURN:RBODY,RAMD='#7d848b';
+    o.push(skPrism(px,py,-2,12,19,18,6,0.5,col(),{top:RBODY_T}));o.push(skPrism(px,py,12,14.5,15,10,6,0.9,BURN,{top:BURNT}));
+    const ca=R()*TAU,cx=px+Math.cos(ca)*26,cy=py+Math.sin(ca)*26;o.push(skBox(cx,cy,0,8,11,17,ca+RR(-0.5,0.5),RBODY,{top:RBODY_T}));o.push(skBox(cx+Math.cos(ca)*5.6,cy+Math.sin(ca)*5.6,3,6,0.6,13,ca,'#1a1c1f'));
+    const ea=ca+Math.PI+RR(-0.7,0.7),ex=px+Math.cos(ea)*18,ey=py+Math.sin(ea)*18;o.push(Object.assign(skFrustum([ex,ey,6],[ex+Math.cos(ea)*20,ey+Math.sin(ea)*20,5],8.5,6,8,'#2f3338',{cap:'#3a3f45'}),{grp:'each'}));
+    o.push(Object.assign(skFrustum([ex+Math.cos(ea)*20,ey+Math.sin(ea)*20,5],[ex+Math.cos(ea)*23,ey+Math.sin(ea)*23,5],4.2,3.6,8,'#1b1d20',{cap:'#26292d'}),{grp:'each'}));
+    for(let k=0;k<3;k++){const a=k/3*TAU+0.5+RR(-0.3,0.3),L=RR(44,52),x=Math.cos(a)*L,y=Math.sin(a)*L,st=k===0?'up':pick(['fallen','stub','fallen','gone','up']);
+      o.push(skPrism(x,y,0,2.4,10,8,8,0.4,'#2a2e33',{top:'#3a3f45'}));
+      if(st==='up'){const h=RR(48,62);o.push(Object.assign(skPrism(x,y,2.4,30,3.6,3.6,8,0,RAMD),{grp:'each'}));o.push(Object.assign(skPrism(x,y,30,32,6.4,6.4,8,0,'#9a6232'),{grp:'each'}));o.push(Object.assign(skPrism(x,y,32,h,5.6,5.6,8,0,col(),{top:RBODY_T}),{grp:'each'}));
+        o.push(Object.assign(skBox(x,y,h,h+9,11,11,a,'#2a2e33',{top:'#3a3f45'}),{grp:'each'}));beam(o,[x,y,h+5],[x-Math.cos(a)*RR(10,18),y-Math.sin(a)*RR(10,18),h+5-RR(0,8)],7.5,RLEG);
+        beam(o,[x-Math.cos(a)*6,y-Math.sin(a)*6,h+1],[x-Math.cos(a)*RR(8,12)+RR(-3,3),y-Math.sin(a)*RR(8,12),RR(1,4)],0.6,'#1d1f22')}
+      else if(st==='fallen'){const b=a+RR(-0.9,0.9),q=(d,z)=>[x+Math.cos(b)*d,y+Math.sin(b)*d,z];beam(o,q(2,3.6),q(28,3.6),7,RAMD);beam(o,q(28,5.6),q(52,5.6),11,col());o.push(Object.assign(skBox(q(57,0)[0],q(57,0)[1],0,10,11,11,b+0.3,'#2a2e33',{top:'#3a3f45'}),{grp:'each'}))}
+      else if(st==='stub'){const h=RR(12,24);o.push(Object.assign(skPrism(x,y,2.4,h,3.6,3.6,8,0,RAMD),{grp:'each'}));for(let j=0;j<3;j++){const aa=j*2.1+h;o.push(skPrism(x+Math.cos(aa)*1.5,y+Math.sin(aa)*1.5,h,h+RR(1.5,4),2,0.4,5,aa,BURN,{top:BURNT}))}}
+      else lump(o,x+RR(-6,6),y+RR(-6,6),RR(3,5));
+      if(st!=='up'&&R()<0.8)beam(o,[px+Math.cos(a)*16,py+Math.sin(a)*16,4],[Math.cos(a+RR(-0.3,0.3))*RR(30,40),Math.sin(a)*RR(30,40),3.8],7.5,col())}
+    return R()<0.3?'cover':undefined}
+  // a wrecked Kneeling Crawler: the low hull burnt and tipped, its tarp torn, the folded legs snapped or gone, the drill boom bent over
+  function crawler(o){const roll=RR(0.06,0.16)*(R()<0.5?-1:1),zf=(x,y)=>0.8+roll*y,col=()=>R()<0.3?RUST:R()<0.45?BURN:RBODY;
+    const seg=(xa,xb,wa,wb,z0,h,c,ct)=>{const B=[[xa,-wa],[xb,-wb],[xb,wb],[xa,wa]].map(([x,y])=>[x,y,zf(x,y)+z0]),T=B.map(q=>[q[0],q[1],q[2]+h]);o.push(hexa(B,T,c,{top:ct||c}))};
+    seg(-22,-2,15,15,0,12,col(),RBODY_T);seg(-2,30,15,15,0,12,col(),RBODY_T);seg(30,46,15,8,0,13,RBODY,RBODY_T);seg(-2,0,15.4,15.4,0,12.3,'#2a2e33');
+    if(R()<0.6)seg(-40,-22,12,14,-3,9,BURN,BURNT);else seg(-36,-22,14,15,0,12,col(),RBODY_T);
+    seg(-14,22,4,4,12,2,'#2a2e33','#3a3f45');seg(28,48,18,17,13.2,0.6,'#5e503a','#6b5a40');o.push(skBox(40,roll<0?-19:19,RR(2,6),RR(9,12),10,0.6,RR(-0.3,0.3),'#5e503a'));
+    o.push(skBox(4,0,zf(4,0)+12,zf(4,0)+19,9,9,0.3,'#33383d',{top:'#40464c'}));beam(o,[4,0,zf(4,0)+19],[4+RR(-14,14),RR(-14,14),RR(24,32)],2.6,'#2a2e33');
+    for(const sd of [-1,1])for(let i=0;i<3;i++){const hx=-14+i*20,st=pick(['fold','fold','snap','gone','fold']),hip=[hx,sd*14,zf(hx,sd*14)+8];if(st==='gone'){beam(o,hip,[hx+2,sd*17,hip[2]+3],3.6,RLEG);continue}
+      const knee=[hx+4,sd*21,zf(hx,sd*21)+21];beam(o,hip,knee,4,RLEG);o.push(skPrism(knee[0],knee[1],knee[2]-2,knee[2]+2,2.6,2.6,8,0,'#3a3f45'));
+      if(st==='snap'){const fx=hx+RR(-6,10),fy=sd*RR(32,40);beam(o,[fx,fy,1.6],[fx+RR(-14,14),fy+sd*RR(4,12),1.6],3.4,RLEG);continue}
+      const foot=[hx+8,sd*31,0.8];beam(o,knee,foot,3.4,RLEG);o.push(skPrism(foot[0],foot[1],0,1.6,3.4,2.8,8,0,'#3a3f45',{top:'#4a5057'}))}
+    [[-30,-24],[-30,24],[52,-22],[52,22]].forEach(([x,y])=>{if(R()<0.3)return;o.push(skPrism(x,y,0,RR(2,4),0.9,0.6,6,0,'#2a2e33'));if(R()<0.6)beam(o,[x*0.86,y*0.8,zf(x*0.86,y*0.8)+5],[x,y,2],0.6,'#6f767d')});
+    return R()<0.35?'cover':undefined}
+  const n=opt.n||7,nRig=opt.rigs==null?2:opt.rigs;
+  for(let i=0,tries=0;i<n&&tries<600;tries++){const isRig=i<nRig,x=RR(18*s,opt.W-18*s),y=RR(22*s,opt.H-14*s),r=(isRig?52:30)*s;if(blocked(x,y,r))continue;let z=0;if(opt.ground){z=opt.ground(x,y,r*0.55);if(z==null)continue}
+    placed.push({x,y,r});const th=R()*TAU,c=Math.cos(th),sn=Math.sin(th),T=(u,v)=>[u*c-v*sn,u*sn+v*c],o=[];let cov;
+    if(isRig){const kd=['outrigger','walker','crawler'][i%3];cov=kd==='outrigger'?outrigger(o):kd==='crawler'?crawler(o):rig(o,pick(['slumped','standing','split','buried','slumped']));if(kd!=='walker')o.forEach(b=>b.grp='each');rotSolids(o,th)} // (scattered pieces each cast their own shadow)else cov=GANTRY[pick(Object.keys(GANTRY))](o,T,th);
+    for(let j=0;j<3+Math.floor(R()*5);j++){const a=R()*TAU,d=RR(14,isRig?44:26);lump(o,Math.cos(a)*d,Math.sin(a)*d*0.8,RR(1.6,3.2))}
+    W.push({x,y,o,rig:isRig,z});scorch.push([x,y,RR(36,62)*s*(isRig?1.3:1)]);if(cov==='cover')drift(x+RR(-4,6)*s,y+RR(2,8)*s,RR(18,26)*s,{x,y});else if(R()<0.7)drift(x+RR(-14,14)*s,y+RR(4,12)*s,RR(9,16)*s,null);i++}
+  for(let i=0;i<6;i++){const x=RR(10,opt.W-10),y=RR(10,opt.H-10);if(blocked(x,y,10*s))continue;drift(x,y,RR(8,20)*s,null)}
+  for(let i=0;i<22;i++){const x=RR(8,opt.W-8),y=RR(8,opt.H-8);if(blocked(x,y,4*s))continue;let z=0;if(opt.ground){z=opt.ground(x,y,3);if(z==null)continue}const o=[];lump(o,0,0,RR(1.4,3));chunks.push({x,y,o,z})}
+  return {W,drifts,chunks,scorch,pebbles,wind,s,spark:W.length?W[Math.floor(R()*W.length)]:null}}
+function yardDrift(Y,d){ctx.save();d.pts.forEach(([x,y,r])=>{const gr=ctx.createRadialGradient(x,y-r*0.15,0,x,y,r);gr.addColorStop(0,'rgba(44,47,51,0.95)');gr.addColorStop(0.6,'rgba(36,39,43,0.85)');gr.addColorStop(1,'rgba(30,33,36,0)');ctx.fillStyle=gr;ctx.beginPath();ctx.ellipse(x,y,r,r*0.6,Y.wind*0.3,0,TAU);ctx.fill()});
+  d.pts.forEach(([x,y,r])=>{const gr=ctx.createRadialGradient(x-r*0.3,y-r*0.3,0,x-r*0.3,y-r*0.3,r*0.6);gr.addColorStop(0,'rgba(78,83,88,0.28)');gr.addColorStop(1,'rgba(78,83,88,0)');ctx.fillStyle=gr;ctx.beginPath();ctx.ellipse(x-r*0.3,y-r*0.3,r*0.6,r*0.36,0,0,TAU);ctx.fill()});ctx.restore()}
+// the ground layer: scorch, loose drifts, pebbles (before anything stands on it)
+function yardUnder(Y){Y.scorch.forEach(([x,y,r])=>{const gr=ctx.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,'rgba(8,9,11,0.5)');gr.addColorStop(1,'rgba(8,9,11,0)');ctx.fillStyle=gr;ctx.beginPath();ctx.ellipse(x,y,r,r*0.55,0,0,TAU);ctx.fill()});
+  Y.drifts.filter(d=>!d.cover).forEach(d=>yardDrift(Y,d));Y.pebbles.forEach(([x,y,r,c])=>{ctx.fillStyle=c<0.5?'rgba(70,75,80,0.7)':'rgba(16,18,20,0.8)';ctx.beginPath();ctx.ellipse(x,y,r,r*0.6,0,0,TAU);ctx.fill()})}
+// the standing layer: wrecks and chunks, sorted with everything else by y
+function yardItems(Y,items){[...Y.W,...Y.chunks].forEach(w=>items.push({y:w.y,f:()=>at(w.x,w.y,Y.s,()=>skRender(w.o))}));Y.drifts.filter(d=>d.cover).forEach(d=>items.push({y:d.cover.y+0.5,f:()=>yardDrift(Y,d)}))}
+// sparks off one wreck's cut cables, while there's power about
+function yardSpark(Y,t,on){if(!on||!Y.spark||Math.sin(t*3.1)<0.4)return;const P=[Y.spark.x,Y.spark.y-10*Y.s];ctx.save();ctx.globalCompositeOperation='lighter';for(let i=0;i<6;i++){const a=t*9+i*1.7,d=(t*7+i)%3;ctx.fillStyle='rgba(255,200,120,0.85)';ctx.fillRect(P[0]+Math.cos(a)*d*2,P[1]+Math.sin(a)*d+d*d,0.9,0.9)}ctx.restore()}
+function at(x,y,s,f){SKO.x=x;SKO.y=y;SKO.s=s;f();SKO.x=0;SKO.y=0;SKO.s=1}
+function shellAt(g,x,y,s,t,gate){ctx=g;GATE=!!gate;SKO.x=x;SKO.y=y;SKO.s=1;try{drawShell(s,t)}finally{SKO.x=0;SKO.y=0}}
+function domeAt(g,x,y,st,t,rot){ctx=g;ROT=rot;KIND='abandoned';SKO.x=x;SKO.y=y;SKO.s=1.6;try{holedDome(st,t,'medium')}finally{SKO.x=0;SKO.y=0;SKO.s=1}}
+function doorAt(DS,cx,cy,off){const p=R3([0,DR+(off||22),0]);return [cx+p[0]*DS,cy+p[1]*DS]}
+function door(x,y,rot,off){ROT=rot;return doorAt(1.6,x,y,off)}
+function yardAt(g,Y,ox,oy,front,cy){ctx=g;g.save();g.translate(ox,oy);try{if(!front)yardUnder(Y);const items=[];yardItems(Y,items);items.filter(i=>front?i.y>=cy:i.y<cy).sort((a,b)=>a.y-b.y).forEach(i=>i.f())}finally{g.restore();SKO.x=0;SKO.y=0;SKO.s=1}}
+return {shellAt,domeAt,door,yard:makeYard,yardAt,padR:()=>(DR+20)*1.6};
+})();
+// sprite caches for these, kept off the game objects
+const SD_SPR=new WeakMap();
+function sdSprite(obj,key,x,y,ax,ay,w,h,cap,f){let e=SD_SPR.get(obj);if(!e){e={c:document.createElement('canvas'),k:null};SD_SPR.set(obj,e)}
+  const sc=Math.min(cap,Math.ceil(cam.z*gDpr()*4)/4),k=key+'|'+sc,c=e.c;
+  if(e.k!==k){const Wd=Math.ceil(w*sc),Hd=Math.ceil(h*sc);if(c.width!==Wd||c.height!==Hd){c.width=Wd;c.height=Hd}const g=c.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,Wd,Hd);g.setTransform(sc,0,0,sc,0,0);f(g,ax,ay);e.k=k}
+  ctx.drawImage(c,x-ax,y-ay,w,h)}
+// a substation as the Rising Shell: dead and dark; charging, its shell climbing the core as the charge fills, amber;
+// paused (link or hold lost) with the charge kept, dimmed; powered, at the top and lit cyan
+function drawSubShell(s){const st=s.done?{m:'done',p:1}:s.on?{m:'charge',p:s.p}:s.p>0?{m:'paused',p:s.p}:{m:'dead',p:0};
+  const key=st.m+'|'+Math.round(st.p*40)+'|'+(st.m==='charge'?Math.floor(S.t*6)%12:st.m==='done'?Math.floor(S.t*3)%6:0)+'|'+(s.gate?1:0);
+  sdSprite(s,key,s.x,s.y,64,84,118,110,3,(g,ax,ay)=>HDOME.shellAt(g,ax,ay,st,S.t,s.gate))}
+// where the abandoned depot stands on a Substations stop: on your side of the barrier, a walk from the gate substation,
+// on open ground with room round it for its yard, its door turned toward where you landed (none if there's no room)
+function pickSubDome(){const g=S.subs.find(s=>s.gate)||S.subs[0];if(!g)return null;const rr=seededRng((Math.imul(mapSeed|0,7919)+311)>>>0),xmax=W*BARRIER_X-BARRIER_HALF-200;
+  const open=(x,y,r)=>{for(let k=0;k<20;k++){const a=k/20*Math.PI*2;for(const d of [0,r*0.5,r]){const t=terrainAt(x+Math.cos(a)*d,y+Math.sin(a)*d);if(t>1)return false}}return true};
+  for(const f of [1,0.8,0.65,0.5])for(let i=0;i<300;i++){const a=rr()*Math.PI*2,d=(300+rr()*480)*f,x=g.x+Math.cos(a)*d,y=g.y+Math.sin(a)*d,q={x,y}; // (stricter first, then closer in on a small or crowded map)
+    if(x<240||y<240||x>W-240||y>H-240||frameAB(x,y).a>xmax||dist(S.base,q)<560*f)continue;
+    if(S.subs.some(s=>dist(s,q)<Math.max(290,300*f))||S.sites.some(t=>dist(t,q)<360*f)||(S.contractSite&&dist(S.contractSite,q)<360*f))continue;
+    if(!open(x,y,170))continue;const face=Math.atan2(S.base.y-y,S.base.x-x)-Math.PI/2;return {x,y,rot:Math.round(face/(Math.PI/8))*(Math.PI/8),seed:Math.floor(rr()*1e5),wakeT:null}}
+  return null}
+// dormant until the last substation is powered, then the lamps light one by one (3s) and it opens
+function subDomeState(D){if(D.wakeT==null)return {m:'dormant',w:0,d:0};const u=S.t-D.wakeT;return u<3?{m:'waking',w:u/3,d:0}:{m:'open',w:1,d:Math.min(1,(u-3)/1.4)}}
+// drawn under walls and units: the yard behind the dome, the dome (rock standing in front laid back over it), the yard in front
+function drawSubDome(){const D=S.subDome;if(!D||!NEWART||!inView(D.x,D.y,520))return;
+  if(!D.Y){const ox=D.x-450,oy=D.y-320,a=HDOME.door(D.x,D.y,D.rot,30),b=HDOME.door(D.x,D.y,D.rot,240);
+    D.Y=HDOME.yard(D.seed,{cx:450,cy:320,R:HDOME.padR()+8,s:1,W:900,H:640,n:13,rigs:4,clear:[[a[0]-ox,a[1]-oy,b[0]-ox,b[1]-oy,34]],
+      ground:(x,y,r)=>{for(let k=0;k<8;k++){const t=terrainAt(ox+x+Math.cos(k*0.785)*r,oy+y+Math.sin(k*0.785)*r);if(t>1)return null}return 0}});D.back={};D.front={}}
+  const st=subDomeState(D),t=S.t,pr=HDOME.padR();
+  sdSprite(D.back,'b',D.x,D.y,450,390,900,710,2,(g,ax,ay)=>HDOME.yardAt(g,D.Y,ax-450,ay-320,false,320));
+  const key=st.m+'|'+Math.round(st.w*12)+'|'+Math.round(st.d*10)+'|'+(st.m==='dormant'?0:Math.floor(t*(st.m==='waking'?8:3)));
+  sdSprite(D,key,D.x,D.y,220,240,440,430,3,(g,ax,ay)=>HDOME.domeAt(g,ax,ay,st,t,D.rot));
+  isoHide(D.x,D.y+pr*0.95,pr+30,260);
+  sdSprite(D.front,'f',D.x,D.y,450,390,900,710,2,(g,ax,ay)=>HDOME.yardAt(g,D.Y,ax-450,ay-320,true,320))}
 // A substation: a hexagonal pad with a pylon and a coil. Dead: grey and dark. Charging: amber, a ring filling
 // round it. Powered: cyan, humming. Drawn over the fog (they are marked from the start), with a line saying what
 // it still needs.
 function drawSubs(){if(!S.subs||!S.subs.length)return;const t=S.t,z=1/cam.z;
   S.subs.forEach(s=>{const col=s.done?'#8fe3ff':s.on?'#f2b63c':'#8d9aa8',x=s.x,y=s.y;ctx.save();
+    if(NEWART)drawSubShell(s);else{
     // pad
     ctx.fillStyle='rgba(16,22,29,0.9)';ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();for(let k=0;k<6;k++){const a=k*Math.PI/3+Math.PI/6;ctx.lineTo(x+Math.cos(a)*26,y+Math.sin(a)*26*0.72)}ctx.closePath();ctx.fill();ctx.stroke();
     // coil rings up the pylon
     for(let k=0;k<3;k++){const yy=y-10-k*11,rr=13-k*3,lit=s.done||s.on&&((t*3+k)%3)<1.2;ctx.globalAlpha=lit?1:0.45;ctx.strokeStyle=col;ctx.lineWidth=2.2;ctx.beginPath();ctx.ellipse(x,yy,rr,rr*0.42,0,0,Math.PI*2);ctx.stroke()}
     ctx.globalAlpha=1;ctx.strokeStyle='#39424d';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y-42);ctx.stroke();
-    ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y-44,s.done?5+Math.sin(t*4):4,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y-44,s.done?5+Math.sin(t*4):4,0,Math.PI*2);ctx.fill();}
     if(s.done){ctx.globalAlpha=0.25+0.15*Math.sin(t*3);ctx.strokeStyle=col;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,40+Math.sin(t*2)*3,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1}
     else{
       // where to stand and how close a Relay must be
@@ -5214,7 +6042,7 @@ function drawSubs(){if(!S.subs||!S.subs.length)return;const t=S.t,z=1/cam.z;
     const lab=s.done?'POWERED':s.on?`CHARGING ${Math.floor(s.p*100)}%`:!s.linked?'NEEDS A RELAY LINK':!s.held?'NEEDS UNITS BESIDE IT':'';
     const head=(s.gate?'GATE SUBSTATION':'SUBSTATION')+(s.p>0&&!s.on&&!s.done?` ${Math.floor(s.p*100)}%`:'');
     ctx.lineWidth=3*z;ctx.strokeStyle='rgba(0,0,0,0.75)';ctx.fillStyle=col;
-    ctx.strokeText(head,x,y-54-f*1.15);ctx.fillText(head,x,y-54-f*1.15);ctx.strokeText(lab,x,y-54);ctx.fillText(lab,x,y-54);
+    const ly=y-(NEWART?72:54);ctx.strokeText(head,x,ly-f*1.15);ctx.fillText(head,x,ly-f*1.15);ctx.strokeText(lab,x,ly);ctx.fillText(lab,x,ly);
     ctx.restore()})}
 // ---------- v4: the sector map ----------
 // A run's stops are laid out as a small branching map: every stop but the last offers a choice of
@@ -20971,6 +21799,7 @@ function draw(){
   // the heal ring: faint and green, while the Rig or any units are selected (units inside it mend: UNIT_REGEN_R)
   if(!B.lance&&(S.sel.base||S.sel.troops.size)){ctx.save();ctx.setLineDash([3,9]);ctx.strokeStyle='rgba(127,216,138,0.28)';ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(B.x,B.y,UNIT_REGEN_R,0,Math.PI*2);ctx.stroke();ctx.restore()}
   if(buildMode||ovOn)S.relays.forEach(r=>{if(!r.built)return;ctx.setLineDash([6,10]);ctx.strokeStyle='rgba(242,182,60,0.35)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,BUILD_R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])});
+  drawSubDome(); // (New art: the abandoned depot on a Substations stop)
   // walls
   drawManHover();
   drawLanceScars();
