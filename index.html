@@ -761,6 +761,7 @@ body.alInP .alFilt .alIc[aria-pressed="true"]{background:rgba(255,255,255,0.06);
   padding:8px 10px;border-radius:6px;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:2px;
   box-shadow:0 2px 8px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.04)}
 .unitActions button:hover{background:var(--panel2)}
+#bDeselect{display:none!important} /* (Esc, a right-click or a click on empty ground clears the selection) */
 .unitActions button.on{border-color:var(--accent);background:var(--panel2)}
 .unitActions button:disabled{opacity:.45;cursor:default}
 .unitActions button .key{font-family:var(--mono);font-size:10px;color:var(--muted)}
@@ -928,6 +929,9 @@ body.mapPreview :is(.tlPanel,.callDock,.drillIdle){display:none!important}
   .bottomBar{left:max(16px,env(safe-area-inset-left,0px));right:auto;bottom:calc(max(12px,env(safe-area-inset-bottom,0px)) + 228px)} /* (the unit orders stand above the minimap's buttons) */
   .bottomBar .build{padding:0}
   .unitActions{padding-left:0;max-width:340px}
+  /* centre-console layout: the selected units' orders sit in the bottom-right corner, right-aligned */
+  body.hudB .bottomBar{left:auto;right:max(16px,env(safe-area-inset-right,0px));bottom:max(12px,env(safe-area-inset-bottom,0px));align-items:flex-end}
+  body.hudB .unitActions{justify-content:flex-end;max-width:286px}body.hudB .unitActions button{white-space:nowrap}
   body #sqBar{left:calc(max(16px,env(safe-area-inset-left,0px)) + 302px);right:calc(max(16px,env(safe-area-inset-right,0px)) + 302px)}
   body.hudB #sqBar{left:calc(max(16px,env(safe-area-inset-left,0px)) + 196px);right:calc(max(16px,env(safe-area-inset-right,0px)) + 196px)}
   /* the Rig's tools: small round buttons in the top bar, right of the Rig; the stock shows under each, the full card on hover */
@@ -1381,6 +1385,7 @@ async function run(d){
       <button id="bFabArtillery" data-unit="artillery" hidden><span class="icon">☄</span><span>Artillery</span><span class="cost" id="cf_artillery">●</span></button>
       <button id="bFabRocket" data-unit="rocket" hidden><span class="icon">➶</span><span>Rocketeer</span><span class="cost" id="cf_rocket">●●</span></button>
       <button id="bFabMech" data-unit="mech" hidden><span class="icon">◫</span><span>Mech</span><span class="cost" id="cf_mech">●</span></button>
+      <button id="bFabCaptain" hidden><span class="icon"></span><span>Captain</span><span class="cost" id="cf_captain"></span></button>
     </div>
     <div class="build" id="buildMain">
       <button id="bStab" data-mode="stabilizer"><span class="icon">◈</span><span>Stabilizer</span><span class="cost" id="cStab">●●●</span><span class="key">E</span></button>
@@ -2891,7 +2896,8 @@ function capTick(){const el=capBtnEl();if(!S.sqm||tutorial||tutorialMap||!RUN){S
     m.forEach(t=>{if(!t.captain)t.escort=true});S._cap=c||null;S._capOn=q.capCmdL>0;
     /*VOX*/if(capHit){if(capHit.u!==c||S.t-capHit.t>1)capHit=null;else if(capHit.e.hp<=0){squadSay(c,'kill');capHit=null}}}else{S._cap=null;S._capOn=false}
   if(el){const show=!q&&!S.landing&&!S.over;el.style.display=show?'block':'none';if(show)el.textContent=`Call a Captain  ◆${CAP_DAT}`}}
-let capBtn=null;function capBtnEl(){if(capBtn)return capBtn;if(typeof document==='undefined')return null;const b=document.createElement('button');b.type='button';b.id='capBtn';b.style.cssText='display:none;position:fixed;left:10px;bottom:196px;z-index:40;padding:6px 10px;font:600 12px ui-monospace,monospace;color:#1a1408;background:#ffd27a;border:1px solid #8a6a1a;border-radius:6px;cursor:pointer';b.title='A Green Captain lands at the Rig';b.addEventListener('click',e=>{e.stopPropagation();capBuy()});document.body.appendChild(b);return capBtn=b}
+let capBtn=null;function capBtnEl(){return null; // (the Captain is called from the recruit tiles now: see bFabCaptain)
+  if(capBtn)return capBtn;if(typeof document==='undefined')return null;const b=document.createElement('button');b.type='button';b.id='capBtn';b.style.cssText='display:none;position:fixed;left:10px;bottom:196px;z-index:40;padding:6px 10px;font:600 12px ui-monospace,monospace;color:#1a1408;background:#ffd27a;border:1px solid #8a6a1a;border-radius:6px;cursor:pointer';b.title='A Green Captain lands at the Rig';b.addEventListener('click',e=>{e.stopPropagation();capBuy()});document.body.appendChild(b);return capBtn=b}
 function drawCaptain(){const c=S._cap;if(!c||c.hp<=0||c.hidden)return;ctx.save();ctx.strokeStyle='#ffd27a';
   const q=S.sqs.find(x=>x.cap),sel=S.sel&&S.sel.troops&&q&&sqMembers(q).some(t=>S.sel.troops.has(t.id)); // (the ring shows only while his squad is selected, or with the Alt overlay)
   const on=!!S._capOn;if(on||sel||ovOn){ctx.globalAlpha=on?0.05:0.02;ctx.fillStyle='#ffd27a';ctx.beginPath();ctx.arc(c.x,c.y,CAP_R,0,Math.PI*2);ctx.fill(); /* (bright while Command runs, faint while it does not) */
@@ -11390,8 +11396,10 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 // troopers vs other combat units (e.g. grenadiers) are distinct "select all of kind" groups, even
 // though they share one "Troopers" selection button/hotkey (T) and one production category.
 // a double-click (or double-tap) on a unit selects every unit of its kind on screen (the one clicked always)
+// the Captain's squad (the Captain and his escorts): not Troopers, so picking "all Troopers" leaves them out
+function capSet(){const q=S.sqs&&S.sqs.find(x=>x.cap);return new Set(q?sqMembers(q):[])}
 function selectAllOfKind(t,h,bu){const vis=x=>inView(x.x,x.y,0);
-  if(t){const kind=t.kind||'troop';S.troops.forEach(x=>{if((x.kind||'troop')===kind&&(x===t||vis(x)))S.sel.troops.add(x.id)})}
+  if(t){const kind=t.kind||'troop',cs=capSet(),isCap=cs.has(t);S.troops.forEach(x=>{if((x.kind||'troop')===kind&&cs.has(x)===isCap&&(x===t||vis(x)))S.sel.troops.add(x.id)})}
   else if(h)S.harvesters.forEach(x=>{if(x===h||vis(x))S.sel.harv.add(x.id)});
   else if(bu)S.builders.forEach(x=>{if(x===bu||vis(x))S.sel.bu.add(x.id)});
 }
@@ -11626,6 +11634,7 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false;keys[e.key]=false});
 document.querySelectorAll('#buildBar button[data-mode]').forEach(b=>b.addEventListener('click',()=>{setBuild(buildMode===b.dataset.mode?null:b.dataset.mode);sfx.click()}));
 document.querySelectorAll('#buildBar button[data-unit]').forEach(b=>b.addEventListener('click',()=>fabUnit(b.dataset.unit)));
+document.getElementById('bFabCaptain').addEventListener('click',()=>{if(!S||S.sqs.some(q=>q.cap))return;capBuy();updateBuildBar()});
 // v4: right-click any build button to buy one more charge of it with Dat (a Trooper button buys a
 // Trooper outright). Stocks top out at their usual size.
 function buyCharge(k){
@@ -11705,7 +11714,7 @@ function selectAllUnitsOfKind(kind){
   if(kind!=='harv')S.sel.harv.clear();
   if(kind!=='bu')S.sel.bu.clear();
   if(kind==='base')prodMenuOpen=true; else closeProdMenu();
-  if(kind==='troops')S.troops.forEach(t=>S.sel.troops.add(t.id));
+  if(kind==='troops'){const cs=capSet();S.troops.forEach(t=>{if(!cs.has(t))S.sel.troops.add(t.id)})}
   else if(kind==='harv')S.harvesters.forEach(h=>S.sel.harv.add(h.id));
   else if(kind==='bu')S.builders.forEach(bu=>S.sel.bu.add(bu.id));
 }
@@ -12699,7 +12708,8 @@ function alignFolder(row,btn){
   if(row._ml!==ml){row._ml=ml;row.style.marginLeft=ml+'px'}}
 // desktop: the recruit tiles stand above the recruit card at the end of the squad bar (or above the bar's middle)
 function alignRecruit(){const row=document.getElementById('fold_units');if(row._top!=null){row._top=null;row.style.top=''}if(row._ml!=null){row._ml=null;row.style.marginLeft=''}
-  if(!row._ic){row._ic=1;row.querySelectorAll('button[data-unit]').forEach(b=>{const k=b.dataset.unit,ic=b.querySelector('.icon');if(SQ_BAN_SVG[k]&&ic)ic.innerHTML=gtSvg(SQ_BAN_SVG[k]);if(SQ_COL[k])b.style.setProperty('--kc',SQ_COL[k])})}
+  if(!row._ic){row._ic=1;row.querySelectorAll('button[data-unit]').forEach(b=>{const k=b.dataset.unit,ic=b.querySelector('.icon');if(SQ_BAN_SVG[k]&&ic)ic.innerHTML=gtSvg(SQ_BAN_SVG[k]);if(SQ_COL[k])b.style.setProperty('--kc',SQ_COL[k])});
+    {const b=document.getElementById('bFabCaptain');b.querySelector('.icon').innerHTML=gtSvg(SQ_BAN_SVG.captain);b.style.setProperty('--kc','#ffd27a')}}
   const add=document.querySelector('#sqBar:not([hidden]) .sqAdd'),r=add?add.getBoundingClientRect():null,z=uiZ(),w=row.offsetWidth*z;
   const cx=r?r.left+r.width/2:innerWidth/2,left=Math.round(Math.max(8,Math.min(innerWidth-w-8,cx-w/2))/z),bottom=Math.round(r?(innerHeight-r.top)/z+8:150);
   if(row._lx!==left){row._lx=left;row.style.left=left+'px'}if(row._by!==bottom){row._by=bottom;row.style.bottom=bottom+'px'}}
@@ -12738,6 +12748,9 @@ function updateBuildBar(){
     b._ds=false;b.classList.toggle('dry',S.fab[k].n<=0);
     document.getElementById('cf_'+k)._tc=fabPips(k);
   });
+  {const cb=document.getElementById('bFabCaptain'),has=!!(S.sqs&&S.sqs.some(q=>q.cap)),av=!!(S.sqm&&!tutorial&&!tutorialMap&&RUN);cb._hd=!av; // the Captain: one at a time
+    if(av){cb._ds=has||S.over||!!S.landing;cb.classList.toggle('dry',!has&&S.dat<CAP_DAT);document.getElementById('cf_captain')._tc=has?'in the field':'◆'+CAP_DAT;
+      const t=has?'You already have a Captain in the field':`Call a Captain to the Rig (◆${CAP_DAT})`;if(cb.title!==t)cb.title=t}}
   {const rb=document.getElementById('bRig'),r=S.rig;
     rb._hd=!(r&&r.seen&&!r.online&&!r.vein.done);
     if(!rb.hidden){const ok=rigLinked()&&S.dat>=RIG_DAT;rb.classList.toggle('dry',!ok);
@@ -21496,7 +21509,7 @@ function hud(){
   }
   updateMeterUI();
   updateSurveyUI();
-  $('cntTroops2')._tc=S.troops.length;
+  $('cntTroops2')._tc=S.troops.length-capSet().size;
   document.getElementById('selBaseBtn2').classList.toggle('sel',S.sel.base);
   document.getElementById('selTroopsBtn2').classList.toggle('sel',S.sel.troops.size>0);
   updateTouchCtrls();
