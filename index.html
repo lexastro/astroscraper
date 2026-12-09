@@ -4803,7 +4803,7 @@ function reset(landing){
   // v2: hive vein sites, cleared and connected like the rest
   S.hiveSites=tutorialMap?[]:pickHiveSites(startPicks);
   S.rigSite=tutorialMap?null:pickRigSite(startPicks);
-  S.subSites=!tutorialMap&&S.breachSite&&subStop()?pickSubSites():[]; // v4: the Substations stop
+  S.gwall=null;S.subSites=!tutorialMap&&S.breachSite&&subStop()?pickSubSites():[]; // v4: the Substations stop
   const allSites=[...S.sites,S.contractSite,...S.hiveSites,...(S.breachSite?[S.breachSite]:[]),...(S.rigSite?[S.rigSite]:[]),...S.subSites];
   allSites.forEach(v=>clearDisk(v.x,v.y,ZONE_R+40));
   if(S.megaSite)megaArena();
@@ -4896,16 +4896,19 @@ function pickBreachSite(){
 }
 // Paints the barrier down the whole height of the map: a wandering band, rift or crystal.
 function paintBarrier(breach){
-  const type=STOP_BAND==='rim'?RIFT:2, bx=W*BARRIER_X, p1=rnd(0,6), p2=rnd(0,6);
+  const wall=!!(S.subSites&&S.subSites.length), type=STOP_BAND==='rim'&&!wall?RIFT:2, bx=W*BARRIER_X, p1=rnd(0,6), p2=rnd(0,6); // (a Substations stop: a straight, solid band for the gate wall)
   const mask=new Uint8Array(TGX*TGY);
   // the band runs across the stop (b) and wanders in a (toward the exit); B.y and B.centre are in that frame
-  const centre=gb=>bx+Math.sin(gb*0.045+p1)*70+Math.sin(gb*0.13+p2)*30;
+  const centre=gb=>wall?bx:bx+Math.sin(gb*0.045+p1)*70+Math.sin(gb*0.13+p2)*30;
   for(let gy=0;gy<TGY;gy++)for(let gx=0;gx<TGX;gx++){
-    const c=frameAB(gx*TCELL+TCELL/2,gy*TCELL+TCELL/2), gb=Math.floor(c.b/TCELL), half=BARRIER_HALF+Math.sin(gb*0.29+p2)*22;
+    const c=frameAB(gx*TCELL+TCELL/2,gy*TCELL+TCELL/2), gb=Math.floor(c.b/TCELL), half=wall?BARRIER_HALF:BARRIER_HALF+Math.sin(gb*0.29+p2)*22;
     if(Math.abs(c.a-centre(gb))<=half){const id=gy*TGX+gx;terrain[id]=type;mask[id]=1}
   }
   const bb=frameAB(breach.x,breach.y).b;
   S.barrier={type,open:false,mask,y:bb,centre:centre(Math.floor(bb/TCELL))};
+  if(wall){const c=S.barrier.centre,p0=frameXY(c,bb),pb=frameXY(c,bb+1),pa=frameXY(c-1,bb),Hb=EXIT_DIR==='N'||EXIT_DIR==='S'?W:H; // (the wall runs along b; its face looks back toward the landing)
+    const fl=pa.y-p0.y<-0.5?-1:1; // (its detailed face always toward the camera when it runs across the screen)
+    S.gwall={M:{ox:p0.x,oy:p0.y,ux:[pb.x-p0.x,pb.y-p0.y],uy:[(pa.x-p0.x)*fl,(pa.y-p0.y)*fl]},XL:-bb-40,XR:Hb-bb+40,openT:null,key:null,ch:null,spr:{}}}
 }
 // Each side of the barrier must hang together on its own: everything west reachable from the
 // landing, everything east reachable from where the breach comes out, both on foot and for the
@@ -4940,7 +4943,7 @@ function carveBreach(B,mask){
 // The breach vein is drained: blast the barrier open across its line.
 function openBreach(v,why){
   const B=S.barrier;if(!B||B.open)return;
-  B.open=true;carveBreach(B,B.mask);
+  B.open=true;carveBreach(B,B.mask);if(S.gwall)S.gwall.openT=S.t; // (the gate wall's gate slides open)
   const cx=B.centre, cols=B.type===RIFT?['#b28cff','#8fe3ff']:['#9fe8ff','#e8fbff'];
   for(let i=0;i<14;i++){const q=frameXY(cx+rnd(-BARRIER_HALF,BARRIER_HALF),B.y+rnd(-BREACH_GAP,BREACH_GAP));burst(q.x,q.y,cols[i%2],18,220,0.9)}
   shakeScreen(9,0.7);sfx.win();
@@ -6001,13 +6004,126 @@ function yardUnder(Y){Y.scorch.forEach(([x,y,r])=>{const gr=ctx.createRadialGrad
 function yardItems(Y,items){[...Y.W,...Y.chunks].forEach(w=>items.push({y:w.y,f:()=>at(w.x,w.y,Y.s,()=>skRender(w.o))}));Y.drifts.filter(d=>d.cover).forEach(d=>items.push({y:d.cover.y+0.5,f:()=>yardDrift(Y,d)}))}
 // sparks off one wreck's cut cables, while there's power about
 function yardSpark(Y,t,on){if(!on||!Y.spark||Math.sin(t*3.1)<0.4)return;const P=[Y.spark.x,Y.spark.y-10*Y.s];ctx.save();ctx.globalCompositeOperation='lighter';for(let i=0;i<6;i++){const a=t*9+i*1.7,d=(t*7+i)%3;ctx.fillStyle='rgba(255,200,120,0.85)';ctx.fillRect(P[0]+Math.cos(a)*d*2,P[1]+Math.sin(a)*d+d*d,0.9,0.9)}ctx.restore()}
+// ---- the gate wall: the abandoned Buttress Dam (concepts/gate-wall.html) ----
+// ================= the gate wall =================
+// Everything is built in the wall's own frame: it runs along x, its face toward you (where you land) is +y, its back -y.
+// Then it is turned to lie the way the barrier lies on the map: across the screen (exit north) or down it (exit east, the usual).
+const GW=340,WH=100; // the gap (the game's breach gap) and the wall's height
+let WXL=-650,WXR=650,WR=900; // (the wall's ends either side of the gate, and how far its lamps wake from)
+const CON1='#6b6c66',CON1T='#7d7e77',GRL='#1b1f22',STEEL='#3a3f45',STEELT='#4b5157',RED='#b04a3a',REDT='#c45a48';
+// a lamp along the wall: dim red while sealed; lights amber from the ends toward the gate as the wall wakes; cyan once the gate moves
+function lampCol(st,x){if(st.m==='sealed')return null;if(st.m==='waking'){const k=1-Math.min(1,Math.abs(x)/WR);return st.w>=k*0.95?AMB:null}return CY}
+function wLamp(o,Q,st,x,mk,p3,r){const c=lampCol(st,x);o.push(gp(mk(c||'#4a201c',c?{emit:0.9}:{emit:0.18})));if(c)Q.push([p3,c,r||10,0.5]);else Q.push([p3,'#ff4a30',(r||10)*0.5,0.12])}
+const gp=(S0,b)=>{S0.grp='each';if(b!=null)S0.bias=b;return S0};
+// a solid made by pushing a flat outline (y,z: convex) along x from x0 to x1
+function exX(x0,x1,prof,col,op={}){const A=prof.map(([y,z])=>[x0,y,z]),B=prof.map(([y,z])=>[x1,y,z]);let cy=0,cz=0;prof.forEach(([y,z])=>{cy+=y;cz+=z});
+  const c=[(x0+x1)/2,cy/prof.length,cz/prof.length],F=[];for(let i=0;i<prof.length;i++){const j=(i+1)%prof.length;F.push(skFace([A[i],A[j],B[j],B[i]],col,c,op))}
+  F.push(skFace(A,col,c,op));F.push(skFace(B,col,c,op));F.forEach(f=>{if(f.n[2]>0.7&&op.top)f.col=op.top});return gp({F,pts:A.concat(B)},op.bias)}
+// a flat plate lying on a face: corners given in the wall frame
+function wPlate(pts,col,op){const c=pts.reduce((a,q)=>[a[0]+q[0]/4,a[1]+q[1]/4,a[2]+q[2]/4],[0,0,0]),f=skFace(pts,col,[c[0],c[1]-5,c[2]-5],op);return gp({F:[f],pts},0.5)}
+const mv=(S0,dx,dy,dz)=>{const T=q=>[q[0]+dx,q[1]+dy,q[2]+(dz||0)];S0.pts=S0.pts.map(T);S0.F=S0.F.map(f=>({...f,pts:f.pts.map(T)}));return S0};
+// turn the whole build (and its glows) to lie on the map
+function turn(o,Q,rot){const c=Math.cos(rot),s=Math.sin(rot),T=q=>[q[0]*c-q[1]*s,q[0]*s+q[1]*c,q[2]];
+  o.forEach(S0=>{S0.pts=S0.pts.map(T);S0.F=S0.F.map(f=>({...f,pts:f.pts.map(T),n:[f.n[0]*c-f.n[1]*s,f.n[0]*s+f.n[1]*c,f.n[2]]}))});Q.forEach(g=>{g[0]=T(g[0])})}
+// the wall's runs either side of the gate, cut into lengths so they sort cleanly against what stands in front
+function runs(L,inner,step,f){[[WXL,-inner],[inner,WXR]].forEach(([a,b])=>{for(let x=a;x<b-0.1;x+=step)f(x,Math.min(b,x+step))})}
+// the light through the gate as it opens, on the ground on your side
+function gateSpill(Q,st,y,col){if(st.d<=0)return;Q.push([[0,y+30,2],col||CY,GW*0.55,0.28*st.d]);Q.push([[0,y,30],col||CY,GW*0.4,0.18*st.d])}
+
+const WALLS={
+ ruin:{name:'Buttress Dam, abandoned',kind:'the Buttress Dam left to rot: cracked, stained, broken in places, its bridge snapped',
+  txt:'The same dam, long abandoned. Every cast section is a slightly different shade, with joints, shuttering lines and grime along the foot. Rust and damp run down from the grilles, some grilles are torn open, cracks climb the face, parts of the crest have broken away with rebar sticking out, and some fins have snapped off and lie at the foot. The bridge over the gate has snapped and sags in the middle. Many lamps are dead, and some of the rest flicker.',
+  hook:'Rubble at its foot and broken edges read from any distance. The snapped bridge makes the gate the most wrecked part, so the eye goes straight to it.',tags:['abandoned','texture','snapped bridge'],
+  build(st,t,L){const o=[],Q=[],D=[],PW=86,inner=GW/2+PW,hs=(a,b)=>{const s=Math.sin(a*127.1+b*311.7)*43758.5453;return s-Math.floor(s)};
+   const tn=(col,k)=>{const [r,g,b]=parseCol(col);return `rgb(${Math.min(255,r*k)|0},${Math.min(255,g*k)|0},${Math.min(255,b*k)|0})`};
+   const sy=z=>40+(WH-z)*0.52+1.2,SEAM='#4a4b46',RUST='#5a4434',DAMP='#45453f';
+   // a lamp: some are dead for good, some flicker once lit
+   const rl=(i,x,mk,p3,r)=>{if(hs(i,9)<0.35){o.push(gp(mk('#2a2422',{})));return}if(lampCol(st,x)&&hs(i,10)<0.25&&(Math.floor(t*7+i*3)%4===0)){o.push(gp(mk('#4a201c',{emit:0.1})));return}wLamp(o,Q,st,x,mk,p3,r)};
+   const rubble=(i,x0,x1,y0,y1,n,k)=>{for(let j=0;j<n;j++){const x=x0+hs(i,20+j)*(x1-x0),y=y0+hs(i,40+j)*(y1-y0),s=2.5+Math.pow(hs(i,60+j),2)*11,kk=((k||0.85)-0.18)+hs(i,70+j)*0.16;o.push(gp(skBox(x,y,0,s*(0.3+hs(i,85+j)*0.35),s,s*(0.5+hs(i,80+j)*0.7),hs(i,90+j)*3,tn(CON1,kk),{top:tn(CON1T,kk*0.92)})))}D.push([(x0+x1)/2,(y0+y1)/2,(x1-x0)*0.6+8,(y1-y0)*0.6+6,0.3])};
+   const streak=(x,z0,len,w,col)=>{const z1=Math.max(1,z0-len);o.push(wPlate([[x-w/2,sy(z0)+0.3,z0],[x+w/2,sy(z0)+0.3,z0],[x+w*0.15,sy(z1)+0.3,z1],[x-w*0.15,sy(z1)+0.3,z1]],col))};
+   runs(L,inner,72,(a,b)=>{const i=Math.round(a/72)+50,k=0.88+hs(i,1)*0.2,col=tn(CON1,k),top=tn(CON1T,k),xm=(a+b)/2,broke=hs(i,2)<0.24,dz=16+hs(i,3)*20,cut=a+(b-a)*(0.25+hs(i,4)*0.4);
+     if(!broke)o.push(exX(a,b,[[-100,0],[92,0],[40,WH],[-42,WH]],col,{top}));
+     else{o.push(exX(a,cut,[[-100,0],[92,0],[40,WH],[-42,WH]],col,{top}));o.push(exX(cut,b,[[-100,0],[92,0],[40+dz*0.52,WH-dz],[-42,WH-dz]],tn(CON1,k*0.94),{top:tn(CON1T,k*0.9)}));
+       for(let j=0;j<3;j++){const x=cut+3+hs(i,100+j)*10,y=-36+j*26+hs(i,110+j)*10,h=6+hs(i,120+j)*(dz-6);o.push(gp(skBox(x,y,WH-dz,WH-dz+h,6+hs(i,130+j)*5,20+hs(i,140+j)*8,0,tn(CON1,k*0.94),{top:tn(CON1T,k*0.86)})))}
+       for(let j=0;j<3;j++){const x=cut+2+hs(i,160+j)*(b-cut-4),y=-20+hs(i,170+j)*50;o.push(gp(skBeam([x,y,WH-dz],[x+(hs(i,180+j)-0.5)*10,y+(hs(i,190+j)-0.5)*8,WH-dz+10+hs(i,200+j)*8],0.9,'#3a2a22')))}
+       rubble(i,cut,b,92,150,9,0.8)}
+     // crest: parapets, with gaps where they've fallen
+     const pe=broke?cut:b;if(hs(i,5)>0.2)o.push(exX(a,pe,[[34,WH],[42,WH],[42,WH+6],[34,WH+6]],tn('#5c5d58',k),{top:tn('#70716b',k)}));else o.push(exX(a,a+(pe-a)*0.4,[[34,WH],[42,WH],[42,WH+6],[34,WH+6]],tn('#5c5d58',k),{top:tn('#70716b',k)}));
+     if(hs(i,6)>0.15)o.push(exX(a,pe,[[-44,WH],[-36,WH],[-36,WH+6],[-44,WH+6]],tn('#5c5d58',k),{top:tn('#70716b',k)}));
+     // joints, stains and cracks on the crest
+     o.push(gp(skBox(a,-1,WH,WH+0.3,1.4,78,0,SEAM),0.2));for(let j=0;j<2;j++){const x=a+8+hs(i,210+j)*(pe-a-16),y=-30+hs(i,220+j)*56;o.push(gp(skBox(x,y,WH,WH+0.25,14+hs(i,230+j)*26,3+hs(i,240+j)*5,(hs(i,250+j)-0.5)*0.15,tn(CON1T,0.86)),0.1))}
+     if(hs(i,7)<0.5){let x=a+10+hs(i,260)*(pe-a-20),y=-38;for(let j=0;j<4;j++){const x2=x+(hs(i,270+j)-0.5)*14,y2=y+16+hs(i,280+j)*6;o.push(gp(skBeam([x,y,WH+0.3],[x2,y2,WH+0.3],0.8,'#33342f'),0.3));x=x2;y=y2}}
+     // the face: shuttering lines, the joint, grime along the foot, cracks
+     [WH*0.22,WH*0.93].forEach(z=>o.push(gp(skBeam([a,sy(z),z],[b,sy(z),z],0.7,SEAM),0.5)));o.push(gp(skBeam([a,sy(WH-1),WH-1],[a,sy(0),0],0.8,SEAM),0.5));
+     o.push(wPlate([[a,sy(14)+0.2,14],[b,sy(14)+0.2,14],[b,sy(0)+0.2,0],[a,sy(0)+0.2,0]],tn(CON1,0.66)));
+     if(hs(i,8)<0.55){let x=a+12+hs(i,300)*(b-a-24),z=WH-4-hs(i,301)*20;for(let j=0;j<5;j++){const x2=x+(hs(i,310+j)-0.5)*16,z2=z-10-hs(i,320+j)*10;if(z2<2)break;o.push(gp(skBeam([x,sy(z)+0.4,z],[x2,sy(z2)+0.4,z2],0.8,'#2e2f2b'),0.6));x=x2;z=z2}}
+     // grilles: rust and damp running down from them, some torn open
+     const z0=WH*0.4,z1=WH*0.84;[[a+6,xm-8,0],[xm+8,b-6,1]].forEach(([xa,xb,s2])=>{if(xb-xa<=10||(broke&&xb>cut))return;const torn=hs(i,330+s2)<0.3;
+       o.push(wPlate([[xa,sy(z1),z1],[xb,sy(z1),z1],[xb,sy(z0),z0],[xa,sy(z0),z0]],torn?'#0a0b0c':GRL));
+       for(let kk=1;kk<4;kk++){const z=z0+(z1-z0)*kk/4;if(torn){if(hs(i,340+kk+s2*5)<0.5)o.push(gp(skBeam([xa,sy(z)+0.6,z],[xa+(xb-xa)*(0.3+hs(i,350+kk)*0.4),sy(z-6)+3,z-6-hs(i,360+kk)*6],1.3,'#30353a'),0.6))}
+         else o.push(gp(skBeam([xa,sy(z)+0.6,z],[xb,sy(z)+0.6,z],1.3,'#30353a'),0.6))}
+       for(let j=0;j<2;j++)if(hs(i,370+j+s2*3)<0.7)streak(xa+4+hs(i,380+j+s2*3)*(xb-xa-8),z0,14+hs(i,390+j)*22,3+hs(i,395+j)*4,j?DAMP:RUST)});
+     // the fin, sometimes snapped off and lying at the foot
+     if(hs(i,11)<0.26&&!broke){const zc=40+hs(i,12)*30,f=(WH+4-zc)/(WH+4);o.push(exX(xm-5,xm+5,[[33+57*f,zc],[45+79*f,zc-6],[124,0],[90,0]],tn('#62635e',k),{top:tn('#74756f',k)}));
+       o.push(gp(skBox(xm+(hs(i,13)-0.5)*30,150+hs(i,14)*14,0,9,40,10,0.3+hs(i,15)*0.8,tn('#62635e',k*0.95),{top:tn('#74756f',k*0.95)})));rubble(i+500,xm-20,xm+20,120,150,4,0.85)}
+     else o.push(exX(xm-5,xm+5,[[33,WH+4],[45,WH+4],[124,0],[90,0]],tn('#62635e',k),{top:tn('#74756f',k)}));
+     if(!broke&&hs(i,16)<0.5)rubble(i+900,a+4,b-4,96,128,2+Math.floor(hs(i,17)*3),0.85);
+     if(!broke)rl(i,xm,(c,e)=>skBox(xm,38,WH+6,WH+9,4,3,0,c,e),[xm,40,WH+8],9)});
+   [-1,1].forEach(sg=>{const x0=sg*GW/2,x1=sg*inner,lo=Math.min(x0,x1),hi=Math.max(x0,x1),xc=(lo+hi)/2,i=sg>0?7:3,k=0.9+hs(i,1)*0.12,py=z=>72+(WH+44-z)*(60/(WH+44))+1.2;
+     o.push(exX(lo,hi,[[-118,0],[132,0],[72,WH+44],[-62,WH+44]],tn('#666761',k),{top:tn('#7a7b74',k)}));
+     // the crown, its outer corner broken away
+     o.push(gp(skBox(xc,4,WH+44,WH+54,PW-18,110,0,tn('#55565a',k),{top:tn('#68696d',k)})));o.push(gp(skBox(xc-sg*6,14,WH+54,WH+58,PW-40,60,0,STEEL,{top:STEELT})));
+     o.push(gp(skBox(xc+sg*(PW/2-14),52,WH+44,WH+47,16,14,0.4,tn('#55565a',k*0.9),{top:tn('#68696d',k*0.9)})));
+     // stains, grime, a scorch mark and the lamp strip with a dead lamp
+     o.push(wPlate([[lo,py(16)+0.2,16],[hi,py(16)+0.2,16],[hi,py(0)+0.2,0],[lo,py(0)+0.2,0]],tn('#666761',0.62)));
+     for(let j=0;j<3;j++){const x=lo+10+hs(i,400+j)*(PW-20),z0=WH+38-hs(i,410+j)*30,z1=z0-30-hs(i,420+j)*30,w=3+hs(i,430+j)*5;o.push(wPlate([[x-w/2,py(z0)+0.3,z0],[x+w/2,py(z0)+0.3,z0],[x+w*0.1,py(z1)+0.3,z1],[x-w*0.1,py(z1)+0.3,z1]],j?DAMP:RUST))}
+     
+     for(let j=0;j<5;j++){const z=18+j*22,xs=sg*(GW/2+12);if(sg<0&&j===2){o.push(wPlate([[xs-4,py(z+8),z+8],[xs+4,py(z+8),z+8],[xs+4,py(z),z],[xs-4,py(z),z]],'#2a2422'));continue}
+       rl(i*10+j,xs*0.2,(c,e)=>wPlate([[xs-4,py(z+8),z+8],[xs+4,py(z+8),z+8],[xs+4,py(z),z],[xs-4,py(z),z]],c,e),[xs,py(z+4)+2,z+4],12)}
+     for(let j=0;j<3;j++)o.push(gp(skBox(xc+(hs(i,800+j)-0.5)*(PW-30),-40+hs(i,810+j)*90,WH+54,WH+54.3,10+hs(i,820+j)*18,3+hs(i,830+j)*6,(hs(i,840+j)-0.5)*0.3,tn('#68696d',0.8)),0.1));
+     {let x=xc-sg*20,y=-48;for(let j=0;j<5;j++){const x2=x+(hs(i,850+j)-0.5)*16,y2=y+16+hs(i,860+j)*8;o.push(gp(skBeam([x,y,WH+54.4],[x2,y2,WH+54.4],0.8,'#33342f'),0.3));x=x2;y=y2}}
+     rubble(i+1200,lo,hi,135,175,7,0.8)});
+   // the bridge: the back girder holds; the front one has snapped and both halves sag; most cross members have fallen
+   o.push(gp(skBox(0,-22,WH+22,WH+36,GW+30,9,0,'#5a5b57',{top:'#6d6e69'})));
+   o.push(gp(skBeam([-GW/2-15,30,WH+29],[-14,32,WH+10],10,'#5a5b57')));o.push(gp(skBeam([GW/2+15,30,WH+29],[22,33,WH+15],10,'#5a5b57')));
+   [-4,-3,3,4].forEach(kk=>o.push(gp(skBox(kk*40,4,WH+30,WH+34,4,46,0,STEEL,{top:STEELT}))));
+   o.push(gp(skBox(-60,70,0,4,48,5,0.5,STEEL,{top:STEELT})));o.push(gp(skBox(40,62,0,4,46,5,2.2,STEEL,{top:STEELT})));
+   o.push(gp(skBeam([-14,32,WH+10],[-10,40,WH-14],0.9,'#2b2f33')));o.push(gp(skBeam([22,33,WH+15],[18,38,WH-8],0.9,'#2b2f33')));
+   [-2,2].forEach(kk=>rl(700+kk,0,(c,e)=>skBox(kk*60+(kk<0?-40:40),36.5,WH+24,WH+30,14,1,0,c,e),[kk*60+(kk<0?-40:40),38,WH+27],10));
+   // the leaves: shades, dents, rust and a worn hazard band
+   const w=(GW/2)*(1-st.d);if(w>1)[-1,1].forEach(sg=>{const xo=sg*GW/2,xc=xo-sg*w/2,i=sg>0?31:17;o.push(gp(skBox(xc,8,0,WH+12,w,30,0,tn('#8a9094',0.92+hs(i,1)*0.1),{top:'#9a7f3a'})));
+     for(let k2=1;k2<6;k2++)o.push(gp(skBox(xc,23.6,k2*19-2,k2*19+1,w,1.4,0,'#6a7074'),0.4));
+     for(let x=0;x<w-6;x+=12)if(hs(i,500+x)>0.3)o.push(gp(skBox(xo-sg*(x+6),23.7,4,12,6,1.2,0,hs(i,600+x)<0.3?'#8a7a4a':'#d9a441'),0.45));
+     if(w>8)o.push(gp(skBox(xc-sg*(w/2-3),23.8,0,WH+12,3,1.2,0,'#2b2f33'),0.4));
+     for(let j=0;j<4;j++){const u=hs(i,700+j)*(GW/2-30)+10;if(u>w-8)continue;const x=xo-sg*u,z0=20+hs(i,710+j)*70,z1=z0-14-hs(i,720+j)*24,ww=4+hs(i,730+j)*6;
+       o.push(gp(skBox(x,23.9,Math.max(1,z1),z0,ww,0.6,0,j%2?RUST:DAMP),0.5))}
+     {const u=20+hs(i,740)*(GW/2-60);if(u<w-20)o.push(gp(skBox(xo-sg*u,24,30+hs(i,750)*30,48+hs(i,750)*30,20,0.8,0,tn('#8a9094',0.7)),0.5))}});
+   if(w>1)rl(800,0,(c,e)=>skBox(0,24.5,WH-10,WH-4,6,1,0,c,e),[0,26,WH-7],12);
+   rubble(1500,-GW/2+20,GW/2-20,70,120,6,0.8);D.push([0,120,90,30,0.25],[-GW/2-40,150,50,24,0.35],[GW/2+60,140,40,20,0.3]);
+   gateSpill(Q,st,40);return {o,Q,D}}},
+};
+// the wall in the game: built in its own frame, then laid on the map (M: where the gate's centre is, which way the wall runs and which way
+// its face looks) and split into lengths along it, each drawn into its own cached sprite
+function gwBuild(st,XL,XR,M){WXL=XL;WXR=XR;WR=Math.max(-XL,XR);const {o,Q,D}=WALLS.ruin.build(st,0,XR-XL),U=M.ux,V=M.uy,
+  T=q=>[M.ox+q[0]*U[0]+q[1]*V[0],M.oy+q[0]*U[1]+q[1]*V[1],q[2]],N=n=>[n[0]*U[0]+n[1]*V[0],n[0]*U[1]+n[1]*V[1],n[2]],CH=360,out=new Map(),get=k=>{let c=out.get(k);if(!c)out.set(k,c={k,o:[],Q:[],D:[]});return c};
+  o.forEach(S0=>{let cx=0;S0.pts.forEach(q=>cx+=q[0]);cx/=S0.pts.length;S0.pts=S0.pts.map(T);S0.F=S0.F.map(f=>({...f,pts:f.pts.map(T),n:N(f.n)}));get(Math.floor((cx-XL)/CH)).o.push(S0)});
+  Q.forEach(g=>{get(Math.floor((g[0][0]-XL)/CH)).Q.push([T(g[0]),g[1],g[2],g[3]])});
+  D.forEach(([x,y,rx,ry,a])=>{const p=T([x,y,0]);get(Math.floor((x-XL)/CH)).D.push([p[0],p[1],Math.abs(rx*U[0])+Math.abs(ry*V[0]),Math.abs(rx*U[1])+Math.abs(ry*V[1]),a])});
+  SKO.x=0;SKO.y=0;SKO.s=1;
+  out.forEach(c=>{let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;const add=(x,y,m)=>{x0=Math.min(x0,x-m);y0=Math.min(y0,y-m);x1=Math.max(x1,x+m);y1=Math.max(y1,y+m)};
+    c.o.forEach(S0=>S0.pts.forEach(q=>{const a=skPJ(q),b=skGJ(q);add(a[0],a[1],2);add(b[0],b[1],2)}));c.Q.forEach(g=>{const a=skPJ(g[0]);add(a[0],a[1],g[2])});c.D.forEach(d=>{add(d[0],d[1],Math.max(d[2],d[3]))});
+    c.bb={x0:Math.floor(x0),y0:Math.floor(y0),x1:Math.ceil(x1),y1:Math.ceil(y1)}});
+  return [...out.values()].sort((a,b)=>(a.bb.y0+a.bb.y1)-(b.bb.y0+b.bb.y1))}
+function gwRender(g,c,ox,oy){ctx=g;SKO.x=-ox;SKO.y=-oy;SKO.s=1;try{
+  c.D.forEach(([x,y,rx,ry,a])=>{const P=skPJ([x,y,0]);g.save();g.translate(P[0],P[1]);g.scale(1,ry/rx);const gr=g.createRadialGradient(0,0,0,0,0,rx);gr.addColorStop(0,`rgba(8,9,10,${a})`);gr.addColorStop(1,'rgba(8,9,10,0)');g.fillStyle=gr;g.beginPath();g.arc(0,0,rx,0,TAU);g.fill();g.restore()});
+  skRender(c.o);c.Q.forEach(q=>skGlow(q[0],q[2],q[1],q[3]))}finally{SKO.x=0;SKO.y=0}}
 function at(x,y,s,f){SKO.x=x;SKO.y=y;SKO.s=s;f();SKO.x=0;SKO.y=0;SKO.s=1}
 function shellAt(g,x,y,s,t,gate){ctx=g;GATE=!!gate;SKO.x=x;SKO.y=y;SKO.s=1;try{drawShell(s,t)}finally{SKO.x=0;SKO.y=0}}
 function domeAt(g,x,y,st,t,rot){ctx=g;ROT=rot;KIND='abandoned';SKO.x=x;SKO.y=y;SKO.s=1.6;try{holedDome(st,t,'medium')}finally{SKO.x=0;SKO.y=0;SKO.s=1}}
 function doorAt(DS,cx,cy,off){const p=R3([0,DR+(off||22),0]);return [cx+p[0]*DS,cy+p[1]*DS]}
 function door(x,y,rot,off){ROT=rot;return doorAt(1.6,x,y,off)}
 function yardAt(g,Y,ox,oy,front,cy){ctx=g;g.save();g.translate(ox,oy);try{if(!front)yardUnder(Y);const items=[];yardItems(Y,items);items.filter(i=>front?i.y>=cy:i.y<cy).sort((a,b)=>a.y-b.y).forEach(i=>i.f())}finally{g.restore();SKO.x=0;SKO.y=0;SKO.s=1}}
-return {shellAt,domeAt,door,yard:makeYard,yardAt,padR:()=>(DR+20)*1.6};
+return {shellAt,domeAt,door,yard:makeYard,yardAt,padR:()=>(DR+20)*1.6,gwBuild,gwRender};
 })();
 // sprite caches for these, kept off the game objects
 const SD_SPR=new WeakMap();
@@ -6041,6 +6157,20 @@ function subDomePush(o,rad){const D=subDomeOn();if(!D)return;let dx=o.x-D.x,dy=o
 function subDomeState(D){if(D.wakeT==null){const B=S.subBoot;return B&&B.on?{m:'waking',w:Math.min(1,B.p),d:0}:{m:'dormant',w:0,d:0}} // (its lamps come on as the reboot runs)
   const u=S.t-D.wakeT;return u<3?{m:'waking',w:u/3,d:0}:{m:'open',w:1,d:Math.min(1,(u-3)/1.4)}}
 // drawn under walls and units: the yard behind the dome, the dome (rock standing in front laid back over it), the yard in front
+// ---------- New art: the gate wall ----------
+// On a Substations stop the barrier is a long abandoned dam built across the map (HDOME.gwBuild), its gate where the breach is. Sealed
+// and dark but for red warning lamps; its lamps light from both ends toward the gate as the depot reboot runs; the gate slides open
+// when the barrier opens. The barrier's cells stay solid rock underneath; the terrain painter just paints them as plain ground.
+function gwallState(){const G=S.gwall,B=S.subBoot;
+  if(S.barrier&&S.barrier.open){if(G.openT==null)G.openT=-1e9;const u=Math.min(1,(S.t-G.openT)/4);return {m:u<1?'opening':'open',w:1,d:u*u*(3-2*u)}} // (a save resumed after: open)
+  if(B&&B.on)return {m:'waking',w:Math.min(1,B.p*1.25),d:0};return {m:'sealed',w:0,d:0}}
+function drawGateWall(){const G=S.gwall;if(!G||!NEWART)return;const st=gwallState(),key=st.m+'|'+Math.round(st.w*20)+'|'+Math.round(st.d*30);
+  if(G.key!==key){G.key=key;G.ch=HDOME.gwBuild(st,G.XL,G.XR,G.M)}
+  const sc=Math.min(1.5,Math.ceil(cam.z*gDpr()*4)/4),V=S._view;
+  G.ch.forEach(c=>{const b=c.bb;if(V&&(b.x1<V.x0||b.x0>V.x1||b.y1<V.y0||b.y0>V.y1))return;let e=G.spr[c.k];if(!e)e=G.spr[c.k]={c:document.createElement('canvas'),k:null,bb:null};
+    const k=key+'|'+sc;if(e.k!==k){const w=b.x1-b.x0,h=b.y1-b.y0,Wd=Math.ceil(w*sc),Hd=Math.ceil(h*sc);if(e.c.width!==Wd||e.c.height!==Hd){e.c.width=Wd;e.c.height=Hd}
+      const g=e.c.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,Wd,Hd);g.setTransform(sc,0,0,sc,0,0);HDOME.gwRender(g,c,b.x0,b.y0);e.k=k;e.bb={...b}}
+    ctx.drawImage(e.c,e.bb.x0,e.bb.y0,e.bb.x1-e.bb.x0,e.bb.y1-e.bb.y0)})}
 function drawSubDome(){const D=S.subDome;if(!D||!NEWART||!inView(D.x,D.y,520))return;
   if(!D.Y){const ox=D.x-450,oy=D.y-320,a=HDOME.door(D.x,D.y,D.rot,30),b=HDOME.door(D.x,D.y,D.rot,240);
     D.Y=HDOME.yard(D.seed,{cx:450,cy:320,R:HDOME.padR()+8,s:1,W:900,H:640,n:13,rigs:4,clear:[[a[0]-ox,a[1]-oy,b[0]-ox,b[1]-oy,34]],
@@ -21204,7 +21334,7 @@ try{terrainWorker=new Worker(URL.createObjectURL(new Blob([document.getElementBy
 const TPAINT={id:0,items:null,buckets:null,todo:0,got:0,focusT:-9,NTX:1,done:null,on:false};
 const TP_TS=256,TP_L={x:-0.62,y:-0.62,z:0.48};
 function terrainKinds(){const K=new Uint8Array(TGX*TGY),B=S.barrier;
-  for(let i=0;i<K.length;i++){const v=terrain[i];K[i]=(S.glass&&S.glass[i])?5:v===1?1:v===RIFT?3:v===2?((B&&B.type===2&&B.mask&&B.mask[i])?4:2):0}return K}
+  for(let i=0;i<K.length;i++){const v=terrain[i];K[i]=(S.glass&&S.glass[i])?5:(NEWART&&S.gwall&&B&&B.mask&&B.mask[i])?0:v===1?1:v===RIFT?3:v===2?((B&&B.type===2&&B.mask&&B.mask[i])?4:2):0}return K}
 // New art: which of the Rim's three grounds this run has (rust and ash, permafrost or slate), picked at random once per run
 function rimVariant(){if(!RUN)return 2;if(RUN.rimVar==null)RUN.rimVar=Math.floor(Math.random()*3);return RUN.rimVar}
 function startTerrainPaint(loading){
@@ -21856,7 +21986,7 @@ function draw(){
   // the heal ring: faint and green, while the Rig or any units are selected (units inside it mend: UNIT_REGEN_R)
   if(!B.lance&&(S.sel.base||S.sel.troops.size)){ctx.save();ctx.setLineDash([3,9]);ctx.strokeStyle='rgba(127,216,138,0.28)';ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(B.x,B.y,UNIT_REGEN_R,0,Math.PI*2);ctx.stroke();ctx.restore()}
   if(buildMode||ovOn)S.relays.forEach(r=>{if(!r.built)return;ctx.setLineDash([6,10]);ctx.strokeStyle='rgba(242,182,60,0.35)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,BUILD_R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])});
-  drawSubDome(); // (New art: the abandoned depot on a Substations stop)
+  drawGateWall();drawSubDome(); // (New art: the gate wall and the abandoned depot on a Substations stop)
   // walls
   drawManHover();
   drawLanceScars();
