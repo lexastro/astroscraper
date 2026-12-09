@@ -6114,6 +6114,13 @@ function gwBuild(st,XL,XR,M){WXL=XL;WXR=XR;WR=Math.max(-XL,XR);const {o,Q,D}=WAL
     c.o.forEach(S0=>S0.pts.forEach(q=>{const a=skPJ(q),b=skGJ(q);add(a[0],a[1],2);add(b[0],b[1],2)}));c.Q.forEach(g=>{const a=skPJ(g[0]);add(a[0],a[1],g[2])});c.D.forEach(d=>{add(d[0],d[1],Math.max(d[2],d[3]))});
     c.bb={x0:Math.floor(x0),y0:Math.floor(y0),x1:Math.ceil(x1),y1:Math.ceil(y1)}});
   return [...out.values()].sort((a,b)=>(a.bb.y0+a.bb.y1)-(b.bb.y0+b.bb.y1))}
+// the wall's depth: every visible face painted flat with the ground line of its piece (its front foot), so a unit
+// can tell which parts of the wall stand in front of it (as the terrain's depth map does for rock)
+function gwDepth(c){const b=c.bb,w=b.x1-b.x0,h=b.y1-b.y0,cv=document.createElement('canvas');cv.width=w;cv.height=h;const g=cv.getContext('2d');
+  ctx=g;SKO.x=-b.x0;SKO.y=-b.y0;SKO.s=1;try{const key=S0=>{let y=0,z=0;S0.pts.forEach(q=>{y+=q[1];z+=q[2]});return (y+z*0.5)/S0.pts.length+(S0.bias||0)},ks=new Map();c.o.forEach(S0=>ks.set(S0,key(S0)));
+    c.o.slice().sort((a,b)=>ks.get(a)-ks.get(b)).forEach(S0=>{let fy=0;S0.pts.forEach(q=>{if(q[1]>fy)fy=q[1]});fy=Math.max(1,Math.min(65535,Math.round(fy)));g.fillStyle=`rgb(${fy>>8},${fy&255},255)`;
+      S0.F.forEach(f=>{if(skDot(f.n,SK_VIEW)<=0.02)return;g.beginPath();f.pts.forEach((q,i)=>{const P=skPJ(q);i?g.lineTo(P[0],P[1]):g.moveTo(P[0],P[1])});g.closePath();g.fill()})})}finally{SKO.x=0;SKO.y=0}
+  const d=g.getImageData(0,0,w,h).data,F=new Uint16Array(w*h);for(let i=0;i<F.length;i++){const j=i*4;if(d[j+3]===255&&d[j+2]===255)F[i]=d[j]*256+d[j+1]}return {x0:b.x0,y0:b.y0,w,h,F}}
 function gwRender(g,c,ox,oy){ctx=g;SKO.x=-ox;SKO.y=-oy;SKO.s=1;try{
   c.D.forEach(([x,y,rx,ry,a])=>{const P=skPJ([x,y,0]);g.save();g.translate(P[0],P[1]);g.scale(1,ry/rx);const gr=g.createRadialGradient(0,0,0,0,0,rx);gr.addColorStop(0,`rgba(8,9,10,${a})`);gr.addColorStop(1,'rgba(8,9,10,0)');g.fillStyle=gr;g.beginPath();g.arc(0,0,rx,0,TAU);g.fill();g.restore()});
   skRender(c.o);c.Q.forEach(q=>skGlow(q[0],q[2],q[1],q[3]))}finally{SKO.x=0;SKO.y=0}}
@@ -6123,7 +6130,7 @@ function domeAt(g,x,y,st,t,rot){ctx=g;ROT=rot;KIND='abandoned';SKO.x=x;SKO.y=y;S
 function doorAt(DS,cx,cy,off){const p=R3([0,DR+(off||22),0]);return [cx+p[0]*DS,cy+p[1]*DS]}
 function door(x,y,rot,off){ROT=rot;return doorAt(1.6,x,y,off)}
 function yardAt(g,Y,ox,oy,front,cy){ctx=g;g.save();g.translate(ox,oy);try{if(!front)yardUnder(Y);const items=[];yardItems(Y,items);items.filter(i=>front?i.y>=cy:i.y<cy).sort((a,b)=>a.y-b.y).forEach(i=>i.f())}finally{g.restore();SKO.x=0;SKO.y=0;SKO.s=1}}
-return {shellAt,domeAt,door,yard:makeYard,yardAt,padR:()=>(DR+20)*1.6,gwBuild,gwRender};
+return {shellAt,domeAt,door,yard:makeYard,yardAt,padR:()=>(DR+20)*1.6,gwBuild,gwRender,gwDepth};
 })();
 // sprite caches for these, kept off the game objects
 const SD_SPR=new WeakMap();
@@ -6166,11 +6173,26 @@ function gwallState(){const G=S.gwall,B=S.subBoot;
   if(B&&B.on)return {m:'waking',w:Math.min(1,B.p*1.25),d:0};return {m:'sealed',w:0,d:0}}
 function drawGateWall(){const G=S.gwall;if(!G||!NEWART)return;const st=gwallState(),key=st.m+'|'+Math.round(st.w*20)+'|'+Math.round(st.d*30);
   if(G.key!==key){G.key=key;G.ch=HDOME.gwBuild(st,G.XL,G.XR,G.M)}
-  const sc=Math.min(1.5,Math.ceil(cam.z*gDpr()*4)/4),V=S._view;
+  const sc=Math.min(1.5,Math.ceil(cam.z*gDpr()*4)/4),V=S._view;G.drawn=[];G.live=[];if(!G.dep)G.dep={};
   G.ch.forEach(c=>{const b=c.bb;if(V&&(b.x1<V.x0||b.x0>V.x1||b.y1<V.y0||b.y0>V.y1))return;let e=G.spr[c.k];if(!e)e=G.spr[c.k]={c:document.createElement('canvas'),k:null,bb:null};
     const k=key+'|'+sc;if(e.k!==k){const w=b.x1-b.x0,h=b.y1-b.y0,Wd=Math.ceil(w*sc),Hd=Math.ceil(h*sc);if(e.c.width!==Wd||e.c.height!==Hd){e.c.width=Wd;e.c.height=Hd}
       const g=e.c.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,Wd,Hd);g.setTransform(sc,0,0,sc,0,0);HDOME.gwRender(g,c,b.x0,b.y0);e.k=k;e.bb={...b}}
-    ctx.drawImage(e.c,e.bb.x0,e.bb.y0,e.bb.x1-e.bb.x0,e.bb.y1-e.bb.y0)})}
+    ctx.drawImage(e.c,e.bb.x0,e.bb.y0,e.bb.x1-e.bb.x0,e.bb.y1-e.bb.y0);G.drawn.push(e);if(TPAINT.depth)G.live.push(gwDepthFor(c,st))})}
+// units, enemies and the Rig behind the wall are hidden by it (and ghosted) like behind rock: isoHide and isoGhost ask the wall
+// too. Each length of wall on screen keeps a depth map, redrawn only when its gate moves.
+function gwDepthFor(c,st){const G=S.gwall,k0=G.XL+c.k*360,gate=k0<GW_GATE&&k0+360>-GW_GATE,gk=gate?Math.round(st.d*30):-1;let e=G.dep[c.k];
+  if(!e||e.gk!==gk){e=G.dep[c.k]=HDOME.gwDepth(c);e.gk=gk}return e}
+const GW_GATE=200;
+// the wall's depth maps that overlap a box, as a lookup of the foot of whatever wall is drawn at a point (0 for none)
+function gwCover(x0,y0,x1,y1){const G=S.gwall;if(!G||!NEWART||!G.live)return null;const L=[];G.live.forEach(e=>{if(e.x0<x1&&e.x0+e.w>x0&&e.y0<y1&&e.y0+e.h>y0)L.push(e)});if(!L.length)return null;
+  return (px,py)=>{let f=0;for(const e of L){const ix=px-e.x0|0,iy=py-e.y0|0;if(ix>=0&&iy>=0&&ix<e.w&&iy<e.h){const v=e.F[iy*e.w+ix];if(v>f)f=v}}return f}}
+// lay the wall back over the given strips ([x,y,w,h,...]) of what was just drawn
+function gwLay(st){const G=S.gwall;if(!G||!st.length)return;ctx.save();ctx.beginPath();for(let j=0;j<st.length;j+=4)ctx.rect(st[j],st[j+1],st[j+2],st[j+3]);ctx.clip();
+  (G.drawn||[]).forEach(e=>ctx.drawImage(e.c,e.bb.x0,e.bb.y0,e.bb.x1-e.bb.x0,e.bb.y1-e.bb.y0));ctx.restore()}
+// the minimap: the wall's footprint, its gate a hazard-yellow bar while shut (drawn under the fog, so it shows once explored)
+function gwMini(g,s){const G=S.gwall;if(!G)return;const M=G.M,P=(x,y)=>[(M.ox+x*M.ux[0]+y*M.uy[0])*s,(M.oy+x*M.ux[1]+y*M.uy[1])*s],quad=(x0,x1,y0,y1,col)=>{const a=P(x0,y0),b=P(x1,y0),c=P(x1,y1),d=P(x0,y1);g.fillStyle=col;g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.lineTo(c[0],c[1]);g.lineTo(d[0],d[1]);g.closePath();g.fill()};
+  const inner=170+86;quad(G.XL,-inner,-100,92,'#8a8b84');quad(inner,G.XR,-100,92,'#8a8b84');quad(-inner,-170,-118,132,'#9fa098');quad(170,inner,-118,132,'#9fa098');
+  if(!(S.barrier&&S.barrier.open))quad(-170,170,-7,23,'#c9a444')}
 function drawSubDome(){const D=S.subDome;if(!D||!NEWART||!inView(D.x,D.y,520))return;
   if(!D.Y){const ox=D.x-450,oy=D.y-320,a=HDOME.door(D.x,D.y,D.rot,30),b=HDOME.door(D.x,D.y,D.rot,240);
     D.Y=HDOME.yard(D.seed,{cx:450,cy:320,R:HDOME.padR()+8,s:1,W:900,H:640,n:13,rigs:4,clear:[[a[0]-ox,a[1]-oy,b[0]-ox,b[1]-oy,34]],
@@ -9154,8 +9176,9 @@ function drawLancerStand(e){glUse();const k=Math.min(1,e.charge/LANCE_CHARGE),t=
 function glUp(fn,e){GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}if(TPAINT.depth&&e)isoGhost(e.x,e.y,(e.r||8)*1.7,(e.r||8)*4.5,C.enemy,()=>{GL_ZK=ZST;try{fn(e)}finally{GL_ZK=1}},e)}
 // New art: hide whatever part of something standing at (x,y) is behind rock that stands in front of it, by drawing that rock
 // back over it. TPAINT.depth says, for each pixel of the painted ground, how far forward the thing shown there really stands.
-function isoHide(x,y,hw,hh){const D=TPAINT.depth;if(!D||!NEWART)return;const yu=Math.round(y);if(yu<2||yu>=H)return;const ts=terrainCv.width/W,xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw));
-  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&D[(yu-n)*W+sx]>n+2)n++;if(n>0)ctx.drawImage(terrainCv,sx*ts,(yu-n+1)*ts,2*ts,n*ts,sx,yu-n+1,2,n)}}
+function isoHide(x,y,hw,hh){const D=TPAINT.depth;if(!D||!NEWART)return;const yu=Math.round(y);if(yu<2||yu>=H)return;const ts=terrainCv.width/W,xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw)),WF=gwCover(x-hw,y-hh,x+hw,y),ws=[];
+  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&(D[(yu-n)*W+sx]>n+2||(WF&&WF(sx,yu-n)>yu+2)))n++;if(n>0){ctx.drawImage(terrainCv,sx*ts,(yu-n+1)*ts,2*ts,n*ts,sx,yu-n+1,2,n);if(WF)ws.push(sx,yu-n+1,2,n)}}
+  if(ws.length)gwLay(ws)} // (the gate wall too)
 // New art: like isoHide, but what is hidden still shows as a faint flat fill of colour on the rock, so a squad (or an enemy) behind a
 // cliff isn't lost. The thing is drawn once more onto a scratch canvas, flattened to one colour, and laid over only the part the rock covers.
 const ISO_GH=document.createElement('canvas'),ISO_GX=ISO_GH.getContext('2d');let isoGhosting=false;
@@ -9167,12 +9190,13 @@ const ISO_GC=new WeakMap();
 function isoGhost(x,y,hw,hh,col,draw,o){const D=TPAINT.depth;if(!D||!NEWART||isoGhosting)return;const yu=Math.round(y);if(yu<2||yu>=H)return;
   if(!inView(x,y-hh/2,Math.max(hw,hh/2)+24))return;
   const ts=terrainCv.width/W,k=Math.max(1,Math.min(3,Math.ceil(cam.z*gDpr()*2)/2)),x0=x-hw-4,y0=y-hh-4,w=Math.ceil((hw*2+8)*k),h=Math.ceil((hh+14)*k);
-  const lay=(st,cv)=>{for(let j=0;j<st.length;j+=4)ctx.drawImage(terrainCv,st[j]*ts,st[j+1]*ts,st[j+2]*ts,st[j+3]*ts,st[j],st[j+1],st[j+2],st[j+3]);
+  const WF=gwCover(x-hw,y-hh,x+hw,y); // (the gate wall hides things too)
+  const lay=(st,cv)=>{for(let j=0;j<st.length;j+=4)ctx.drawImage(terrainCv,st[j]*ts,st[j+1]*ts,st[j+2]*ts,st[j+3]*ts,st[j],st[j+1],st[j+2],st[j+3]);if(WF)gwLay(st);
     const a=ctx.globalAlpha;ctx.globalAlpha=ISO_GHOST_A;ctx.drawImage(cv,0,0,w,h,x0,y0,w/k,h/k);ctx.globalAlpha=a};
   let c=o?ISO_GC.get(o):null;
   if(c&&c.ok&&c.x===x&&c.y===y&&c.k===k&&c.col===col&&c.hw===hw&&c.hh===hh&&c.D===D&&S.t>=c.t&&S.t-c.t<c.life){if(c.st.length)lay(c.st,c.cv);return}
   const xa=Math.max(0,Math.round(x-hw)),xb=Math.min(W-1,Math.round(x+hw)),st=[];let pn=0;
-  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&D[(yu-n)*W+sx]>n+2)n++;if(n>0&&n===pn)st[st.length-2]+=2;else if(n>0)st.push(sx,yu-n+1,2,n);pn=n}
+  for(let sx=xa;sx<=xb;sx+=2){let n=0;while(n<hh&&yu-n>0&&(D[(yu-n)*W+sx]>n+2||(WF&&WF(sx,yu-n)>yu+2)))n++;if(n>0&&n===pn)st[st.length-2]+=2;else if(n>0)st.push(sx,yu-n+1,2,n);pn=n}
   const still=!!(c&&c.x===x&&c.y===y);
   if(o){if(!c){c={cv:null,gx:null};ISO_GC.set(o,c)}c.x=x;c.y=y;c.k=k;c.col=col;c.hw=hw;c.hh=hh;c.D=D;c.t=S.t;c.life=0.3+Math.random()*0.2;c.st=st;c.ok=still||!st.length}
   if(!st.length)return;
@@ -22333,6 +22357,7 @@ function hpbar(x,y,w,f){ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(x-w/2,y,w,3
 function sanityBar(x,y,w,f){ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(x-w/2,y,w,3);ctx.fillStyle=f>0.3?C.zone:C.enemy;ctx.fillRect(x-w/2,y,w*Math.max(0,f),3)}
 function drawMini(){const s=mini.width/W;mctx.fillStyle='#10151b';mctx.fillRect(0,0,mini.width,mini.height);
   mctx.drawImage(terrainCv,0,0,W,H,0,0,mini.width,mini.height);
+  if(NEWART)gwMini(mctx,s); // (the gate wall)
   if(!debugNoFog){mctx.save();mctx.scale(s,s);mctx.drawImage(dimSoftC,0,0,W,H);mctx.restore()}
   // sighted veins in their tier colour (drained/collapsed ones faint), live strays, and bearing beams
   S.veins.forEach(v=>{if(!debugNoFog&&(v.contract?!v.mine.found:!v.seen))return;mctx.strokeStyle=v.contract?C.living:tierBlendCol(v);mctx.fillStyle=mctx.strokeStyle;mctx.globalAlpha=veinAlive(v)?1:0.3;mctx.beginPath();mctx.arc(v.x*s,v.y*s,v.hive?4.5:2.5,0,Math.PI*2);mctx.fill();mctx.globalAlpha=1});
