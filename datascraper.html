@@ -1042,11 +1042,17 @@ async function run(d){
   const id=d.id,W=d.W,H=d.H,TC=d.TC,GX=d.GX,GY=d.GY,K=d.kind,NP=W*H;
   const N=mkNoise(mulberry(d.seed*7+5)),rand=mulberry(d.seed*131+1);
   const IP=d.iso?[IPAL_RIM[((d.rimVar|0)%3+3)%3],IPAL_DENSE,IPAL_CORE]:null,WCA=Math.cos(0.3),WSA=Math.sin(0.3);
-  const bandAt=(x,y)=>{if(d.band!=null)return d.band;const r=Math.hypot(x-d.epi.x,y-d.epi.y);return r<=d.coreR?2:r<=d.denseR?1:0};
+  // zones blend into each other: the line between two wanders (gZB) and the ground cross-fades over ZBW either side of it
+  // (MA/MB the inner and outer zone at a point, MT how far toward the outer one); FB, when set, forces one zone while shading
+  const ZBW=150;let MA=0,MB=0,MT=0,FB=-1;
+  const bandMix=(x,y)=>{if(d.band!=null){MA=MB=d.band;MT=0;return}const r=Math.hypot(x-d.epi.x,y-d.epi.y)+smp(gZB,x,y);
+    if(Math.abs(r-d.coreR)<Math.abs(r-d.denseR)){MA=2;MB=1;MT=ss(-ZBW,ZBW,r-d.coreR)}else{MA=1;MB=0;MT=ss(-ZBW,ZBW,r-d.denseR)}};
+  const bandAt=(x,y)=>{if(FB>=0)return FB;if(d.band!=null)return d.band;bandMix(x,y);return MT<0.5?MA:MB};
   // ---- coarse noise grids (every GS px, sampled bilinearly) — the slow, low-frequency noise
   const GS=4,GW=Math.ceil(W/GS)+2,GH=Math.ceil(H/GS)+2;
   const grid=f=>{const a=new Float32Array(GW*GH);for(let j=0;j<GH;j++)for(let i=0;i<GW;i++)a[j*GW+i]=f(i*GS,j*GS);return a};
   const smp=(a,x,y)=>{const gx=x/GS,gy=y/GS,ix=gx|0,iy=gy|0,tx=gx-ix,ty=gy-iy,o=iy*GW+ix,A=a[o],B=a[o+1],C=a[o+GW],D=a[o+GW+1];return A+(B-A)*tx+(C-A)*ty+(A-B-C+D)*tx*ty};
+  const gZB=grid((x,y)=>(N.fbm(x/300+70,y/300-30,3)-0.5)*400+(N.fbm(x/60,y/60,2)-0.5)*120); // (the wander of the line between zones)
   const gWX=grid((x,y)=>(N.fbm(x/80,y/80,3)-0.5)*WARP),gWY=grid((x,y)=>(N.fbm(x/80+40,y/80+40,3)-0.5)*WARP);
   const gE=grid((x,y)=>(N.fbm(x/34,y/34,3)-0.5)*0.28),gMud=grid((x,y)=>(N.fbm(x/22,y/22,2)-0.5)*0.22),gRift=grid((x,y)=>(N.fbm(x/30+50,y/30,2)-0.5)*0.3);
   // ---- materials: the cells, roughened by noise, cut crisply
@@ -1259,7 +1265,9 @@ async function run(d){
   const VC2=13,vor=(x,y)=>{const cx=Math.floor(x/VC2),cy=Math.floor(y/VC2);let d1=1e9,d2=1e9;for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const px=(cx+i+hash(cx+i,cy+j))*VC2,py=(cy+j+hash(cy+j+91,cx+i-37))*VC2,dd=Math.hypot(x-px,y-py);if(dd<d1){d2=d1;d1=dd}else if(dd<d2)d2=dd}return d2-d1};
   const flat=0.35+0.85*(Lz/0.9);
   let SR=0,SG=0,SB=0;
-  const shadeAt=(x,y)=>{const i=y*W+x,m=mat[i],h=Hh[i],P=PAL[bandAt(x,y)];
+  const shadeAt=(x,y)=>{if(d.band!=null){shade1(x,y);return}bandMix(x,y);if(MT<=0.002||MT>=0.998){FB=MT<0.5?MA:MB;shade1(x,y);FB=-1;return}
+    const t=MT,b2=MB;FB=MA;shade1(x,y);const r0=SR,g0=SG,b0=SB;FB=b2;shade1(x,y);FB=-1;SR=r0+(SR-r0)*t;SG=g0+(SG-g0)*t;SB=b0+(SB-b0)*t}; // (two zones cross-fade)
+  const shade1=(x,y)=>{const i=y*W+x,m=mat[i],h=Hh[i],P=PAL[bandAt(x,y)];
       const xl=x>0?i-1:i,xr=x<W-1?i+1:i,yu=y>0?i-W:i,yd=y<H-1?i+W:i;
       const dx=(Hh[xr]-Hh[xl])*HS*0.5,dy=(Hh[yd]-Hh[yu])*HS*0.5,nl=Math.hypot(dx,dy,1),nx=-dx/nl,ny=-dy/nl,nz=1/nl;
       let lit=0.35+0.85*Math.max(0,nx*Lx+ny*Ly+nz*Lz)/0.9;
@@ -11981,8 +11989,8 @@ function buildTerrainCanvas(){
   }
   // v4: a stop is one zone — tint the whole map by it instead of in rings
   if(STOP_BAND){const c={rim:null,dense:'rgba(178,100,255,0.24)',core:'rgba(255,90,40,0.36)'}[STOP_BAND];
-    if(c){x2.save();if(STOP_SPLIT){const P=[[W*SPLIT_A,0],[W,0],[W,H],[W*SPLIT_A,H]].map(([a,b])=>frameXY(a,b));x2.beginPath();P.forEach((p,i)=>i?x2.lineTo(p.x,p.y):x2.moveTo(p.x,p.y));x2.closePath();x2.clip()}
-      x2.globalCompositeOperation='overlay';x2.fillStyle=c;x2.fillRect(0,0,W,H);x2.restore()}
+    if(c){x2.save();let fs=c;if(STOP_SPLIT){const p0=frameXY(W*SPLIT_A-180,H/2),p1=frameXY(W*SPLIT_A+180,H/2);fs=x2.createLinearGradient(p0.x,p0.y,p1.x,p1.y);fs.addColorStop(0,'rgba(0,0,0,0)');fs.addColorStop(1,c)} // (the split's Dense half fades in)
+      x2.globalCompositeOperation='overlay';x2.fillStyle=fs;x2.fillRect(0,0,W,H);x2.restore()}
     return cv2}
   // depth-band tint radiating out from the Black Flame epicenter in rings — the whole reason this
   // is "a zone"
