@@ -1485,7 +1485,6 @@ async function run(d){
 <div class="tutPanel" id="tutPanel" hidden><b id="tutTitle"></b><p id="tutText"></p></div>
 <div class="tutLogHd" id="tutLogHd">
   <div class="tutHead"><span id="tutStep"></span><button id="tutExit" class="tutLink">Exit tutorial</button></div>
-  <div class="tutMedals" id="tutMedals"></div>
   <div class="tutBtns"><button id="tutSkipStep" class="tutLink">Skip this step</button><button id="tutAlt" class="secondary" hidden></button><button id="tutNext" hidden>Next</button></div>
 </div>
 <!-- a tutorial step pointing at something in the HUD (tutUiTick) -->
@@ -8462,7 +8461,6 @@ function renderTutorialStep(){
   const next=document.getElementById('tutNext'), alt=document.getElementById('tutAlt');
   next._hd=!!st.done; next._tc='Next';alt._hd=!(st.alt&&(!st.alt.show||st.alt.show()));if(st.alt)alt._tc=st.alt.label;
   document.getElementById('tutSkipStep')._hd=!st.done;
-  document.getElementById('tutMedals')._ih=L.medals.map(m=>tutMedalHtml(m,false,tutorial.failed.has(m.id))).join('');
   tutLogStep(st);
   voxTut(st)/*VOX*/;
 }
@@ -8500,7 +8498,7 @@ function tutTick(){
   if(st.alt)document.getElementById('tutAlt')._hd=!(!st.alt.show||st.alt.show()); // (a step's own button can come and go)
   if(L.rigFixed){S.base.dest=null;S.base.queue=null;if(S.sel.base)S.sel.base=false} // (the Rig stays put this lesson)
   if(L.noSel&&S.sel.troops.size)S.sel.troops.clear(); // (the crew is on guard duty: not yours to order this time)
-  L.medals.forEach(m=>{if(m.fail&&!tutorial.failed.has(m.id)&&m.fail()){tutorial.failed.add(m.id);document.getElementById('tutMedals')._ih=L.medals.map(m=>tutMedalHtml(m,false,tutorial.failed.has(m.id))).join('');note(`Medal missed: ${m.name}`)}});
+  L.medals.forEach(m=>{if(m.fail&&!tutorial.failed.has(m.id)&&m.fail()){tutorial.failed.add(m.id);note(`Medal missed: ${m.name}`)}});
   if((L.id==='troops'||L.id==='dense')&&!S.troops.some(t=>t.hp>0)){tutFail('Your squads were wiped out.');return}
   if(VOX.on&&((VOXQ.cur&&VOXQ.cur.key==='tut')||VOXQ.q.some(x=>x.key==='tut')))tutorial.talkT=now;
   if(st.afterTalk&&tutorial.afterDone!==tutorial.step&&now-tutorial.shownT>=tutorial.readT&&now-tutorial.talkT>=TUT_READ_AFTER){tutorial.afterDone=tutorial.step;st.afterTalk()} // (once its line is over)
@@ -22599,6 +22597,7 @@ var chOpen=true; // (open from the start: closed with its ✕ or the trophy)
 function chSetOpen(on){chOpen=!!on;const el=document.getElementById('chSheet');el._key=null;const b=document.getElementById('chIc');if(b)b.setAttribute('aria-pressed',String(chOpen));updateChallenges()}
 document.getElementById('chHead').onclick=()=>{chSetOpen(false);sfx.click()};
 function updateChallenges(){const el=document.getElementById('chSheet');if(!el)return;
+  if(tutorial&&S&&!tutorial.over&&!menuOpen){tutChallenges(el);return}
   const live=RUN&&S&&!tutorial&&!tutorialMap&&!S.over&&!(S.landing&&!S.landing.touch);
   if(live&&!S.ch)chInit();
   const show=live&&!menuOpen&&!S.rewardChoice;
@@ -22614,6 +22613,18 @@ function updateChallenges(){const el=document.getElementById('chSheet');if(!el)r
     document.getElementById('chList').innerHTML=C.list.length||C.done.length?C.list.concat(C.done).map(c=>{const d=c.doneT!=null,past=C.done.includes(c);
       return `<div class="chRow${d?' done':''}${past?' past':''}"><div class="chT"><span>${d?'✓ ':''}${c.text}</span><span class="chP">${c.got}/${c.n}</span></div><div class="chBar"><i style="width:${(100*c.got/c.n).toFixed(0)}%"></i></div><div class="chR">${d?'Done':'Reward'}: <b>${CH_REWARDS[c.rw.k].label(c.rw)}</b></div></div>`}).join('')
       :'<div class="chEmpty">No challenges left on this stop.</div>'}}
+// a lesson's rewards as its challenges: finishing it, then each medal; a missed medal greys out, one won on an earlier try
+// says so (it doesn't pay twice)
+function tutChallenges(el){const L=tutorial.lvl,rec=tutRec(L.id),N=TUTORIAL_STEPS.length,st=Math.min(tutorial.step,N);
+  el._hd=!chOpen;{const b=document.getElementById('chIc');if(b){b._hd=false;b.lastChild._tc='';b.dataset.name='Challenges · this lesson'}}
+  const rows=[{name:'Complete the lesson',desc:'Finish every step',got:st,n:N,lost:false,pay:TUT_REWARD,paid:rec.done},
+    ...L.medals.map(m=>({name:m.name,desc:m.desc,lost:tutorial.failed.has(m.id),pay:TUT_MEDAL_PAY,paid:rec.medals.includes(m.id)}))];
+  const key='tut|'+chOpen+'|'+L.id+'|'+st+'|'+[...tutorial.failed].join(',');if(el._key===key)return;el._key=key;
+  const open=rows.filter(r=>!r.lost).length;
+  document.getElementById('chN').textContent=`${open} open`;
+  document.getElementById('chList').innerHTML=rows.map(r=>`<div class="chRow${r.lost?' past':''}"><div class="chT"><span>${r.lost?'✕ ':''}${r.name}</span>${r.n?`<span class="chP">${r.got}/${r.n}</span>`:''}</div>`
+    +(r.n?`<div class="chBar"><i style="width:${(100*r.got/r.n).toFixed(0)}%"></i></div>`:`<div class="chR">${r.desc}</div>`)
+    +`<div class="chR">${r.lost?'Missed this time':r.paid?'Already won: pays once':'Reward'}${r.lost?'':`: <b>+${r.pay} ⬢</b>`}</div></div>`).join('')}
 // (a feed like the old alert cards: each new step slides in on top, the earlier ones dim below it, GUIDE_FEED at most;
 // a step that comes back moves to the top instead of showing twice)
 const GUIDE_FEED=3;
