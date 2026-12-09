@@ -78,6 +78,9 @@ body.lowGfx #fogGrain{display:none}
 .storePanel .stL{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto}
 .storePanel .stI{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px}.storePanel .stI small{display:block;color:var(--muted);font-size:10px}
 .storePanel .stI .gT{--z:30px}
+.storePanel .stI>span{flex:1;min-width:0}
+.storePanel .stD{flex:none;font:11px var(--mono);color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:3px 7px;cursor:pointer}
+.storePanel .stD:hover{color:var(--fg);border-color:#d9b27a}.storePanel .stD.ask{color:#ff8a5c;border-color:#ff8a5c}
 .storePanel i.stE{color:var(--muted);font-size:11px}
 .hud .cur{font-size:15px}.hud .cur .ci{font-size:13px}
 .hudObj{display:none} /* (the stop's objective box is hidden; it still fills in, so it can come back by removing this) */
@@ -2692,8 +2695,8 @@ function seedBand(v,i){if(!bandsOn(v)||!veinAlive(v)||v.meter||S.activeVein===v)
 function bandPay(v,m){const o=veinOffer(v),tot=m.tot||{},T=m.totT||0,share=k=>T>0?(tot[k]||0)/T:0;
   const give=(s,ql)=>{const b=s>=0?o[s]:null;
     if(!b||b.k==='dat'){const a=TIER_TRADE_DAT[b?b.tier:m.strip.floor]||60;S.dat+=a;floatText(v.x,v.y-52,'+'+a+' Dat',C.dat);return a+' Dat Crystal'}
-    if(b.k==='rig'){rigGain(b.id,true);return RIG_GEAR[b.id].name+' (Rig gear, in the Rig’s stash)'}
-    if(b.k==='gear'){gearGain(b.id,ql,true);return gearName(b.id,ql)+' (gear, in the Rig’s stash)'}
+    if(b.k==='rig'){return RIG_GEAR[b.id].name+(rigGain(b.id,true)?' (Rig gear, in the Rig’s stash)':' (storage full: traded for Dat)')}
+    if(b.k==='gear'){return gearName(b.id,ql)+(gearGain(b.id,ql,true,{x:v.x,y:v.y+(v.r||40)+20})?' (gear, in the Rig’s stash)':' (storage full: left on the ground by the vein)')}
     const u=bandCard(b);if(!u)return 'nothing';u.apply();noteCard({id:u.id,tier:b.tier,name:u.name});seeCard({id:u.id,tier:b.tier});return String(u.name)};
   const s=m.yieldSlot==null?-1:m.yieldSlot,sh=share(s),ql=sh>=BAND_PRISTINE?2:sh>=BAND_FINE?1:0;
   let txt=s<0?`The needle spent most of the drill on bare rock: ${give(-1,0)}.`:`Pulled from the vein: ${give(s,ql)}. You held its band for ${Math.round(sh*100)}% of the drill.`;
@@ -2874,7 +2877,7 @@ function rigApply(){const M=S.mods,was=M.rigOn||[],now=rigWorn(M);
   was.filter(id=>!now.includes(id)).forEach(id=>{try{if(RIG_GEAR[id])RIG_GEAR[id].off()}catch(e){console.warn('rig gear off',id,e)}});
   now.filter(id=>!was.includes(id)).forEach(id=>{try{RIG_GEAR[id].on()}catch(e){console.warn('rig gear on',id,e)}});
   M.rigOn=now.slice();updateBuildBar()}
-function rigGain(id,quiet){if(!RIG_GEAR[id])return;rigStashOf(S.mods).push(id);if(!quiet)note(`${RIG_GEAR[id].name}: Rig gear, in the Rig's stash. Fit it between stops.`)}
+function rigGain(id,quiet){if(!RIG_GEAR[id])return false;if(storeFull()){const a=TIER_TRADE_DAT[RIG_GEAR[id].tier]||60;S.dat+=a;note(`Storage full: ${RIG_GEAR[id].name} traded for ${a} Dat.`);return false}rigStashOf(S.mods).push(id);if(!quiet)note(`${RIG_GEAR[id].name}: Rig gear, in the Rig's stash. Fit it between stops.`);return true}
 // a spare piece goes on (what was in that slot comes back to the spares); a fitted piece comes off
 function rigFit(M,id,key){const R=rigOf(M),st=rigStashOf(M),i=st.indexOf(id),sl=RIG_SLOTS.find(x=>x[0]===key);if(i<0||!RIG_GEAR[id]||!sl||sl[2]!==RIG_GEAR[id].slot)return false;
   st.splice(i,1);if(R[key])st.push(R[key]);R[key]=id;return true}
@@ -3028,7 +3031,14 @@ const sqGearFix=q=>{if(q.gear&&KITS[q.gear]&&!KITS[q.gear].kind){if(!q.uni){q.un
 function sqWear(q,id,ql){const out=[],k=gearSlotOf(id),o=k==='gear'?'uni':'gear',take=s=>{if(q[s]){out.push({id:q[s],ql:q[s+'Q']||0});q[s]=null;q[s+'Q']=0}};
   take(k);if(sqSlots(q)<2)take(o);q[k]=id;q[k+'Q']=ql||0;return out}
 const gearFor=K=>K.kind?sqKindName(K.kind):'Any squad';
-function gearGain(id,ql,quiet){(S.stash||(S.stash=[])).push({id,ql:ql||0});S.mods.kitGot=true;if(!quiet)note(`${gearName(id,ql)}: in the Rig's stash. Fit it between stops.`);updateBuildBar()}
+// The Rig's storage holds STORE_CAP pieces of gear (squad gear and Rig gear together). Full, a new piece of squad gear is left on the
+// ground where it was won (at = {x,y}, else beside the Rig) for a squad to fetch or wear, and a piece of Rig gear is traded for its
+// grade's Dat. Returns false when it didn't go into storage. The storage panel (top bar) can dump pieces mid-stop to make room
+const STORE_CAP=8;
+const storeCount=M=>{M=M||S;return M?(M.stash||[]).length+(M.mods&&M.mods.rigStash?M.mods.rigStash.length:0):0};
+const storeFull=M=>storeCount(M)>=STORE_CAP;
+function gearGain(id,ql,quiet,at){if(storeFull()&&S.base){const p=at||{x:S.base.x+rnd(-30,30),y:S.base.y+S.base.r+24};gearDrop(id,p.x,p.y,null,ql);note(`Storage full: ${gearName(id,ql)} is left on the ground. Dump something from storage (top bar) and fetch it, or have a squad wear it.`);return false}
+  (S.stash||(S.stash=[])).push({id,ql:ql||0});S.mods.kitGot=true;if(!quiet)note(`${gearName(id,ql)}: in the Rig's stash. Fit it between stops.`);updateBuildBar();return true}
 function setKit(id){const K=KITS[id];S.kits[K.kind]=id;S.mods.kitGot=true;S.troops.forEach(u=>{if((u.kind||'troop')===K.kind){u._bkPunch=0}});updateBuildBar()}
 function kitCard(id){const K=KITS[id],nm=FABS[K.kind]?FABS[K.kind].name:'Trooper';
   return {id:'kit_'+id,name:K.name,kit:id,get desc(){const cur=S&&S.kits&&S.kits[K.kind],on=K.on();
@@ -3524,8 +3534,8 @@ function drainLabel(z){return z.read>=1?bandName(z):z.read>=0.66?tierName(z.tier
 function drainTake(v,z,why){if(z.gone)return;z.gone=true;z.goneT=S.t;z.why=why;const ql=drainQl(z),x=v.x+z.x*v.r,y=v.y+z.y*v.r;
   if(ql<0){if(why==='red'&&z.read>0)floatText(x,y-14,'lost to the red',C.enemy);return}
   let txt;if(z.k==='dat'){const a=Math.max(1,Math.round((TIER_TRADE_DAT[z.tier]||60)*z.d));S.dat+=a;txt=a+' Dat'}
-  else if(z.k==='rig'){rigGain(z.id,true);txt=RIG_GEAR[z.id].name}
-  else if(z.k==='gear'){gearGain(z.id,ql,true);txt=gearName(z.id,ql)}
+  else if(z.k==='rig'){txt=RIG_GEAR[z.id].name+(rigGain(z.id,true)?'':' (storage full: traded for Dat)')}
+  else if(z.k==='gear'){txt=gearName(z.id,ql)+(gearGain(z.id,ql,true,{x,y:y+30})?'':' (storage full: on the ground)')}
   else{const u=bandCard(z);if(!u)return;u.apply();noteCard({id:u.id,tier:z.tier,name:u.name});seeCard({id:u.id,tier:z.tier});txt=String(u.name)}
   z.read=1;z.got=txt;z.ql=ql;floatText(x,y-14,'+'+txt,drainZC(z));burst(x,y,drainZC(z),why==='done'?26:12,160,0.7);
   if(why==='done')sfx.win();else tone(520,0.12,'sine',0.06);
@@ -4977,7 +4987,7 @@ function openBreach(v,why){
 const sqCarryKey=(k,v)=>k==='gRef'||k[0]==='_'?undefined:v;
 function captureCarry(){
   return {cards:(S.cards||[]).map(c=>({...c})),dat:S.dat,living:S.living,condensed:S.condensed,rerollCount:S.rerollCount,mods:{...S.mods},runUnlock:{...S.runUnlock},
-    fab:JSON.parse(JSON.stringify(S.fab)),stabCharges:S.stabCharges,probeCharges:S.probeCharges,calls:{...S.calls},callUnlock:{...S.callUnlock},capAdd:{...S.capAdd},kits:{...S.kits},stash:[...(S.stash||[]),...(S.gearCarry||[]).map(c=>({id:c.id,ql:c.ql||0}))].map(g=>({...gearN(g)})),patterns:(S.patterns||[]).slice(),salvage:S.salvage||0,
+    fab:JSON.parse(JSON.stringify(S.fab)),stabCharges:S.stabCharges,probeCharges:S.probeCharges,calls:{...S.calls},callUnlock:{...S.callUnlock},capAdd:{...S.capAdd},kits:{...S.kits},stash:(S.stash||[]).map(g=>({...gearN(g)})),patterns:(S.patterns||[]).slice(),salvage:S.salvage||0,
     sqs:S.sqm?JSON.parse(JSON.stringify(S.sqs,sqCarryKey)):null,sqSeq:S.sqSeq||0,sqMax:S.sqMax||0,hp:S.base.hp,maxHp:S.base.maxHp,drones:S.drones.length,squadCap:S.squadCap,troops:S.troops.map(t=>({kind:t.kind||'troop',hp:t.hp,maxHp:t.maxHp,grp:t.grp,fr:!!t.fr,sq:t.sq,captain:t.captain?1:undefined}))};
 }
 function applyCarry(c){
@@ -6496,6 +6506,7 @@ function renderDepot(){if(!DP)return;const C=RUN.carry,st=DP.st,vault=DP.kind===
   el.querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>{const a=b.dataset.a,i=+b.dataset.i;
     if(a==='salv'){C.dat=(C.dat||0)+(C.salvage||0)*DEPOT_SALVAGE;C.salvage=0}
     else if(a==='sell'){const g=stash[i];if(!g)return;C.dat=(C.dat||0)+Math.round(depotGearPrice(g.id,g.ql)*DEPOT_SELL);stash.splice(i,1);secGearSel=null}
+    else if((a==='print'||a==='gear')&&storeFull(C)){note(`Storage is full (${STORE_CAP}): sell or fit something first.`);return}
     else if(a==='print'){const id=b.dataset.id,ql=vault?1:0,pr=Math.round(depotGearPrice(id,ql)*DEPOT_PRINT/5)*5;if(!KITS[id]||!can(pr,'dat'))return;pay(pr,'dat');stash.push({id,ql})}
     else if(a==='gear'){const g=st.gear[i];if(!g||g.sold||!can(g.price,g.cur))return;pay(g.price,g.cur);g.sold=true;stash.push({id:g.id,ql:g.ql})}
     else if(a==='card'){const c=st.cards[i];if(!c||c.sold||!can(c.price,c.cur))return;pay(c.price,c.cur);c.sold=true;C.buy.push({id:c.id,tier:c.tier})}
@@ -13207,8 +13218,8 @@ function sqTick(dt){if(!S.sqm)return;
 // Gear on the ground. A squad that is wiped drops what it wore where it last stood (S.gearDrops). Right-click a piece with units
 // selected and they go to it (rightClick sets g.by); the nearest of them to reach it takes it: if its own squad can wear it and has an empty slot, the squad puts it on there and then (the one time
 // gear is fitted during a stop); otherwise that unit carries it (S.gearCarry) and hands it to the Rig's stash when it next
-// comes close to the Rig. A carrier that dies drops it again. Pieces still being carried when you leave come with you;
-// pieces left on the ground are lost.
+// comes close to the Rig (or puts it down beside it if storage is full). A carrier that dies drops it again. Pieces still being
+// carried when you leave are lost, like pieces left on the ground: only what is in storage or worn comes with you.
 const GEAR_PICK_R=44, GEAR_HAND_R=46; // (GEAR_PICK_R: a squad sent to a piece stops in formation round it, so the nearest of them reaches for it)
 function gearDrop(id,x,y,who,ql){(S.gearDrops||(S.gearDrops=[])).push({id,ql:ql||0,x,y,t:S.t});burst(x,y,KITS[id].col,14,120,0.6);
   bannerAt({x,y},`${who?who+' dropped':'Dropped:'} ${KITS[id].name}. Right-click it with a squad selected to fetch it before you leave.`,'warning')}
@@ -13216,7 +13227,7 @@ function gearTick(){const D=S.gearDrops||(S.gearDrops=[]),Cy=S.gearCarry||(S.gea
   for(let i=Cy.length-1;i>=0;i--){const c=Cy[i],u=S.troops.find(t=>t.id===c.tid&&t.hp>0);
     if(!u){Cy.splice(i,1);gearDrop(c.id,c.x,c.y,'The carrier',c.ql);continue}
     c.x=u.x;c.y=u.y;
-    if(dist(u,B)<B.r+GEAR_HAND_R){Cy.splice(i,1);(S.stash||(S.stash=[])).push({id:c.id,ql:c.ql||0});note(`${KITS[c.id].name} handed in to the Rig's stash`);burst(u.x,u.y,KITS[c.id].col,8,80,0.4);sfx.click()}}
+    if(dist(u,B)<B.r+GEAR_HAND_R){Cy.splice(i,1);if(storeFull()){gearDrop(c.id,u.x,u.y,null,c.ql);note(`Storage full: ${KITS[c.id].name} put down by the Rig. Dump something from storage (top bar) to make room.`);continue}(S.stash||(S.stash=[])).push({id:c.id,ql:c.ql||0});note(`${KITS[c.id].name} handed in to the Rig's stash`);burst(u.x,u.y,KITS[c.id].col,8,80,0.4);sfx.click()}}
   for(let i=D.length-1;i>=0;i--){const g=D[i];let u=null,ud=GEAR_PICK_R;
     if(!g.by)continue;S.troops.forEach(t=>{if(t.hp<=0||t.hidden||t.sq==null||!g.by.includes(t.id)||Cy.some(c=>c.tid===t.id))return;const d=dist(t,g);if(d<ud){ud=d;u=t}});
     if(!u)continue;const q=sqOf(u);D.splice(i,1);burst(g.x,g.y,KITS[g.id].col,10,90,0.4);sfx.click();
@@ -15941,16 +15952,22 @@ document.getElementById('crewPanel').addEventListener('keydown',e=>{e.stopPropag
 document.getElementById('crewSlider').addEventListener('input',e=>{const N=S.drones.length;if(!N)return;meta.droneRigK=(N-e.target.value)/N;saveMeta();crewPanelSync()});
 addEventListener('pointerdown',e=>{if(!document.getElementById('crewPanel').hidden&&!e.target.closest('#crewBtn'))crewPanel(false)},true);
 // The Rig's storage: gear picked up at a stop (squad gear and Rig gear) rides here until it is fitted between stops.
-// STORE_CAP is how much it is meant to hold; it is only shown for now (more than that turns the count orange, nothing is refused)
-const STORE_CAP=8;
-const storeItems=()=>S?[...(S.stash||[]).map(g=>({id:gearN(g).id,ql:gearN(g).ql|0,rig:false})),...(S.mods?rigStashOf(S.mods):[]).map(id=>({id,ql:0,rig:true}))].filter(it=>it.rig?RIG_GEAR[it.id]:KITS[it.id]):[];
+// STORE_CAP (see gearGain) is how much it holds; the count turns orange when it is full
+const storeItems=()=>S?[...(S.stash||[]).map((g,i)=>({id:gearN(g).id,ql:gearN(g).ql|0,rig:false,i})),...(S.mods?rigStashOf(S.mods):[]).map((id,i)=>({id,ql:0,rig:true,i}))].filter(it=>it.rig?RIG_GEAR[it.id]:KITS[it.id]):[];
+let storeAsk=null; // a Rig-gear dump waiting for its second click
 let storeSig='';
-function storePanelSync(){const L=storeItems(),sig=L.map(it=>it.id+':'+it.ql+':'+it.rig).join(',');if(sig===storeSig&&$('storePanel').innerHTML)return;storeSig=sig;
-  $('storePanel').innerHTML=`<b>Storage · ${L.length} / ${STORE_CAP}</b>`+(L.length?`<div class="stL">${L.map(it=>{const P=it.rig?RIG_GEAR[it.id]:KITS[it.id];return `<div class="stI"${gearTipAttr(it.id,it.ql,it.rig)}>${gearTile(it.id,{ql:it.ql,rig:it.rig,z:30})}<span>${it.rig?P.name:gearName(it.id,it.ql)}<small>${it.rig?'Rig gear · '+RIG_SLOT_NAME[P.slot]:gearFor(P)}</small></span></div>`}).join('')}</div>`:'<i class="stE">Empty. Gear you pick up rides here until you fit it between stops.</i>')}
-function storePanel(open){const p=$('storePanel');open=open==null?p.hidden:open;p.hidden=!open;$('storeBtn').classList.toggle('open',open);$('storeBtn').setAttribute('aria-expanded',open);if(open){storeSig='';storePanelSync()}}
+function storePanelSync(){const L=storeItems(),sig=L.map(it=>it.id+':'+it.ql+':'+it.rig).join(',')+'|'+storeAsk;if(sig===storeSig&&$('storePanel').innerHTML)return;storeSig=sig;
+  $('storePanel').innerHTML=`<b>Storage · ${L.length} / ${STORE_CAP}</b>`+(L.length?`<div class="stL">${L.map(it=>{const P=it.rig?RIG_GEAR[it.id]:KITS[it.id];return `<div class="stI"${gearTipAttr(it.id,it.ql,it.rig)}>${gearTile(it.id,{ql:it.ql,rig:it.rig,z:30})}<span>${it.rig?P.name:gearName(it.id,it.ql)}<small>${it.rig?'Rig gear · '+RIG_SLOT_NAME[P.slot]:gearFor(P)}</small></span><button type="button" class="stD${storeAsk===(it.rig?'r':'g')+it.i?' ask':''}" data-dr="${it.rig?1:0}" data-di="${it.i}" title="${it.rig?'Dump it: Rig gear is lost for good':'Dump it: it is put down beside the Rig, where a squad can fetch it or wear it'}">${storeAsk===(it.rig?'r':'g')+it.i?'Lose it?':'Dump'}</button></div>`}).join('')}</div>`:'<i class="stE">Empty. Gear you pick up rides here until you fit it between stops.</i>')}
+function storePanel(open){const p=$('storePanel');open=open==null?p.hidden:open;storeAsk=null;p.hidden=!open;$('storeBtn').classList.toggle('open',open);$('storeBtn').setAttribute('aria-expanded',open);if(open){storeSig='';storePanelSync()}}
 document.getElementById('storeBtn').addEventListener('click',e=>{if(e.target.closest('#storePanel'))return;storePanel()});
 document.getElementById('storeBtn').addEventListener('keydown',e=>{if(e.target===document.getElementById('storeBtn')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();storePanel()}});
 ['pointerdown','mousedown','wheel'].forEach(t=>document.getElementById('storePanel').addEventListener(t,e=>e.stopPropagation()));
+// dumping: squad gear is put down beside the Rig (fetch it back, or a squad of its type with a free slot wears it); Rig gear has nowhere
+// to lie, so it asks once more and is then gone
+document.getElementById('storePanel').addEventListener('click',e=>{e.stopPropagation();const b=e.target.closest('.stD');if(!b||!S)return;const rig=b.dataset.dr==='1',i=+b.dataset.di,k=(rig?'r':'g')+i;
+  if(rig){const st=rigStashOf(S.mods),id=st[i];if(!RIG_GEAR[id])return;if(storeAsk!==k){storeAsk=k;storePanelSync();return}st.splice(i,1);note(`Dumped ${RIG_GEAR[id].name}.`)}
+  else{const g=S.stash&&S.stash[i];if(!g)return;const G=gearN(g);S.stash.splice(i,1);const a=rnd(0,Math.PI*2),R=S.base.r+34;gearDrop(G.id,S.base.x+Math.cos(a)*R,S.base.y+Math.sin(a)*R*0.7+10,null,G.ql)}
+  storeAsk=null;sfx.click();storePanelSync();updateBuildBar()});
 addEventListener('pointerdown',e=>{if(!document.getElementById('storePanel').hidden&&!e.target.closest('#storeBtn'))storePanel(false)},true);
 function droneJobAlive(o){
   if(!S.stabs.includes(o)&&(o.droneSkipUntil||0)>S.t)return false;
@@ -22579,7 +22596,7 @@ function updateGuide(){const g=document.getElementById('guide');if(g)g._hd=true;
 function hud(){
   const B=S.base;updateGuide();updateCursorCost();updateChallenges();
   $('hDat')._tc=Math.floor(S.dat);$('hLiving')._tc=S.living;$('hCondensed')._tc=S.condensed;
-  $('hBase')._tc=Math.ceil(B.hp)+' / '+B.maxHp;{const N=S.drones.length,n=droneRigN();$('hDrones')._tc=N?`${N}${n?' · '+n+' on Rig':''}`:'0';if(!$('crewPanel').hidden)crewPanelSync()}{const n=storeItems().length;$('hStore')._tc=n+' / '+STORE_CAP;$('storeBtn').classList.toggle('full',n>STORE_CAP);if(!$('storePanel').hidden)storePanelSync()}$('hBaseBar')._sw=(100*B.hp/B.maxHp).toFixed(1)+'%';
+  $('hBase')._tc=Math.ceil(B.hp)+' / '+B.maxHp;{const N=S.drones.length,n=droneRigN();$('hDrones')._tc=N?`${N}${n?' · '+n+' on Rig':''}`:'0';if(!$('crewPanel').hidden)crewPanelSync()}{const n=storeItems().length;$('hStore')._tc=n+' / '+STORE_CAP;$('storeBtn').classList.toggle('full',n>=STORE_CAP);if(!$('storePanel').hidden)storePanelSync()}$('hBaseBar')._sw=(100*B.hp/B.maxHp).toFixed(1)+'%';
   $('hBaseBar').classList.toggle('low',B.hp/B.maxHp<0.25);
   if(B.locked&&S.activeVein){
     const v=S.activeVein;
