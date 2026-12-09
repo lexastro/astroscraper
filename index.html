@@ -354,6 +354,12 @@ body:has(#tutPanel:not([hidden])) #rewardOverlay{justify-content:flex-start;padd
   width:min(440px,calc(calc(100vw / var(--uiz,1)) - 32px));background:var(--panel);border:1px solid var(--accent);border-radius:6px;
   padding:10px 14px 12px;font-size:13px;line-height:1.5;color:var(--fg);box-shadow:0 4px 18px rgba(0,0,0,.5)}
 .tutPanel[hidden]{display:none}
+.tutLogHd{display:none}.alHd .tutLogHd{display:flex;flex-direction:column;gap:4px;width:100%;font-size:12px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--fg)}
+.alHd .tutLogHd .tutHead{margin:0}.alHd .tutLogHd .tutMedals{margin:0}.alHd .tutLogHd .tutMedals:empty{display:none}
+.alHd .tutLogHd .tutBtns{display:flex;gap:8px;align-items:center;justify-content:flex-end}.alHd .tutLogHd .tutBtns button:not(.tutLink){padding:4px 12px;font-size:12px}
+body.tutLog .alSide,body.tutLog.alInP .alSide{width:400px}body.tutLog .alL{max-height:min(calc(58vh / var(--uiz,1)),520px)}
+.alRow.tutRow{font-family:var(--sans);font-size:13px;line-height:1.5}.alHd .tutLogHd{font-family:var(--sans)}.alHd .tutLogHd .tutHead{font-family:var(--mono)}.alRow.tutRow .tutRT{display:block;color:var(--accent);font-weight:600;font-size:13.5px;margin-bottom:2px}.alRow.tutRow.old .tutRT{color:var(--fg)}
+.alRow.tutRow .dat{color:var(--dat)}
 .tutUiMark{position:fixed;z-index:22;pointer-events:none;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;color:var(--mk,#6ff0ff);font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.08em;text-shadow:0 0 6px rgba(0,0,0,.9),0 0 2px #000;animation:tutBob .9s ease-in-out infinite}
 .tutUiMark[hidden]{display:none}.tutUiMark span{transform:translateY(-100%);position:absolute;top:0;white-space:nowrap;padding:1px 6px;border:1px solid var(--mk,#6ff0ff);border-radius:3px;background:rgba(8,20,26,.9)}
 .tutUiMark.up span{top:auto;bottom:0;transform:translateY(100%)}.tutUiMark.up i::after{bottom:auto;top:-2px;border-top:0;border-bottom:7px solid var(--mk,#6ff0ff)}
@@ -1475,10 +1481,10 @@ async function run(d){
 </div>
 
 <!-- Guided tutorial: one instruction at a time, advancing on its own as the player does each thing. -->
-<div class="tutPanel" id="tutPanel" hidden>
+<!-- a lesson's steps go to the alert log under Guides (tutLogStep): this block is its header there, the step's own text a row -->
+<div class="tutPanel" id="tutPanel" hidden><b id="tutTitle"></b><p id="tutText"></p></div>
+<div class="tutLogHd" id="tutLogHd">
   <div class="tutHead"><span id="tutStep"></span><button id="tutExit" class="tutLink">Exit tutorial</button></div>
-  <b id="tutTitle"></b>
-  <p id="tutText"></p>
   <div class="tutMedals" id="tutMedals"></div>
   <div class="tutBtns"><button id="tutSkipStep" class="tutLink">Skip this step</button><button id="tutAlt" class="secondary" hidden></button><button id="tutNext" hidden>Next</button></div>
 </div>
@@ -8442,13 +8448,13 @@ function startTutLevel(id){
 }
 function startTutorial(){startTutLevel(tutLast||TUT_LEVELS[0].id)} // (the pause menu's Restart)
 function endTutorialState(){
-  tutorial=null; tutorialMap=false;
+  tutorial=null; tutorialMap=false;document.body.classList.remove('tutLog');alertLog=alertLog.filter(a=>a.tutStep==null);if(alertOpen)setAlertsOpen(false);document.body.appendChild(document.getElementById('tutLogHd'));
   document.getElementById('tutPanel')._hd=true;document.querySelectorAll('.tutUiMark').forEach(m=>m._hd=true);
   if(RUN&&RUN.tut)RUN=null;
 }
 function renderTutorialStep(){
   const st=TUTORIAL_STEPS[tutorial.step],L=tutorial.lvl,n=TUT_LEVELS.indexOf(L)+1;
-  document.getElementById('tutPanel')._hd=false;
+  document.getElementById('tutPanel')._hd=true;document.body.classList.add('tutLog');
   document.getElementById('tutStep')._tc=`Lesson ${n} · ${L.name} · ${tutorial.step+1} / ${TUTORIAL_STEPS.length}`;
   document.getElementById('tutTitle')._tc=st.title;
   if(st.enter&&!st.entered){st.entered=true;st.enter()}
@@ -8457,8 +8463,21 @@ function renderTutorialStep(){
   next._hd=!!st.done; next._tc='Next';alt._hd=!(st.alt&&(!st.alt.show||st.alt.show()));if(st.alt)alt._tc=st.alt.label;
   document.getElementById('tutSkipStep')._hd=!st.done;
   document.getElementById('tutMedals')._ih=L.medals.map(m=>tutMedalHtml(m,false,tutorial.failed.has(m.id))).join('');
+  tutLogStep(st);
   voxTut(st)/*VOX*/;
 }
+// A lesson's steps live in the alert log under Guides: each new step goes on top (the earlier ones dim below it, a step you
+// come back to moves up again), the log opens on Guides for it, and the lesson's header (step count, medals, Skip, Next,
+// Exit) sits at the top of the log. A step whose text changes while it's up (a % drilled) updates in place.
+const tutLogHtml=st=>`<span class="tutRT">${st.title}</span>${st.text()}`;
+function tutLogStep(st){if(!S||!tutorial)return;
+  if(tutorial.logOf!==tutorial){tutorial.logOf=tutorial;alertLog=alertLog.filter(a=>a.cat!=='guide')} // (a new lesson starts a fresh list)
+  const i=alertLog.findIndex(a=>a.tutStep===tutorial.step&&a.cat==='guide');let a;
+  if(i>=0){a=alertLog.splice(i,1)[0];a.t=S.t||0;a.text=tutLogHtml(st)}
+  else a={t:S.t||0,text:tutLogHtml(st),html:true,cat:'guide',type:'guide',n:1,at:null,ax:null,ay:null,tutStep:tutorial.step};
+  alertLog.unshift(a);while(alertLog.length>ALERT_MAX)alertLog.pop();tutorial.logA=a;
+  setAlertsOpen(true,'guide')}
+function tutLogText(st){const a=tutorial&&tutorial.logA;if(!a)return;const h=tutLogHtml(st);if(a.text===h)return;a.text=h;if(alertOpen&&alertFilter==='guide')renderAlerts()}
 function tutGoto(i){if(!tutorial)return;const st=TUTORIAL_STEPS[tutorial.step];if(st&&st.leave)st.leave();tutorial.step=i;VOXQ.tutStep=-1;renderTutorialStep()}
 function advanceTutorial(){
   if(!tutorial)return;
@@ -8476,7 +8495,7 @@ function tutTick(){
   // have gone by, nor before the text has been up long enough to read (tutReadT, from its length). TUT_READ_MAX caps
   // the wait after the job is done.
   const now=performance.now()/1000;if(tutorial.shown!==tutorial.step){tutorial.shown=tutorial.step;tutorial.shownT=now;tutorial.ok=false;tutorial.okT=0;tutorial.talkT=now;tutorial.readT=st.read??tutReadT(st)} // (read: a step's own reading time)
-  {const tx=st.text();if(tutorial.tx!==tx){tutorial.tx=tx;document.getElementById('tutText')._ih=tx}} // (a step's text can change while it's up)
+  {const tx=st.text();if(tutorial.tx!==tx){tutorial.tx=tx;document.getElementById('tutText')._ih=tx;tutLogText(st)}} // (a step's text can change while it's up)
   tutUiTick(st);if(st.tick)st.tick();
   if(st.alt)document.getElementById('tutAlt')._hd=!(!st.alt.show||st.alt.show()); // (a step's own button can come and go)
   if(L.rigFixed){S.base.dest=null;S.base.queue=null;if(S.sel.base)S.sel.base=false} // (the Rig stays put this lesson)
@@ -11385,10 +11404,11 @@ function renderAlertIcons(){const I=document.getElementById('alIcons');
   const badge=(b,n)=>{b.lastChild.textContent=n?(n>99?'99+':String(n)):''};
   I.querySelectorAll('.alIc').forEach(b=>{const k=b.dataset.cat,n=k==='all'?sum:(alertNew[k]||0);badge(b,n);b.setAttribute('aria-pressed',alertOpen&&(inP?k==='all':k===alertFilter)?'true':'false')});
   F.querySelectorAll('.alIc').forEach(b=>{const k=b.dataset.cat;let n=alertNew[k]||0;if(k==='all')for(const j in alertNew)if(j!=='guide'&&j!==k)n+=alertNew[j];badge(b,n);b.setAttribute('aria-pressed',alertOpen&&k===alertFilter?'true':'false')})}
-function renderAlerts(){const L=document.getElementById('alL'),sc=L.scrollTop;L.innerHTML='';
+function renderAlerts(){const L=document.getElementById('alL'),sc=L.scrollTop;L.innerHTML='';{const th=document.getElementById('tutLogHd');if(th&&th.parentNode&&th.parentNode.id==='alHd')document.body.appendChild(th)}
   const H=document.getElementById('alHd');H.textContent=(ALERT_CATS.find(c=>c[0]===alertFilter)||['','All'])[1]+' · '+alertLog.filter(alertPass).length;
   let any=false,pend=false,gi=0;
-  if(alertFilter==='guide'){const on=guideOn(),b=document.createElement('button');b.type='button';b.className='alGuideSw';
+  if(alertFilter==='guide'&&tutorial&&!tutorial.over){H.textContent='';H.appendChild(document.getElementById('tutLogHd'))}
+  else if(alertFilter==='guide'){const on=guideOn(),b=document.createElement('button');b.type='button';b.className='alGuideSw';
     b.textContent=on?'Hide guide ✕':'Show guide ↺';b.title=on?'Stop the next-step tips':'Bring the next-step tips back';
     b.addEventListener('click',()=>{guideSwitch(!on);sfx.click()});H.appendChild(b)}
   alertLog.forEach(a=>{if(a.div){pend=any;return}if(!alertPass(a))return;
@@ -11396,7 +11416,7 @@ function renderAlerts(){const L=document.getElementById('alL'),sc=L.scrollTop;L.
     const r=document.createElement('div'),tm=document.createElement('span'),tx=document.createElement('span'),ct=document.createElement('span');r.className='alRow '+a.type;tm.className='alTm';tm.textContent=alertTime(a.t);
     if(a.ax!=null){r.classList.add('go');r.title='Click to look at it';r.addEventListener('click',()=>alertGo(a))}
     ct.className='alCt';ct.textContent=(ALERT_CATS.find(c=>c[0]===a.cat)||['',''])[1];
-    if(a.html){tx.innerHTML=a.text;if(a.sub){const q=document.createElement('span');q.className='alSub';q.innerHTML=a.sub;tx.appendChild(q)}if(gi++||!guideOn())r.classList.add('old');else ct.textContent='Guide · next step'}else tx.textContent=a.text+(a.n>1?'  ×'+a.n:'');tx.prepend(ct);r.appendChild(tm);r.appendChild(tx);L.appendChild(r);any=true});
+    if(a.html){tx.innerHTML=a.text;if(a.sub){const q=document.createElement('span');q.className='alSub';q.innerHTML=a.sub;tx.appendChild(q)}if(a.tutStep!=null){r.classList.add('tutRow');if(gi++)r.classList.add('old');else ct.textContent='Tutorial · step '+(a.tutStep+1)}else if(gi++||!guideOn())r.classList.add('old');else ct.textContent='Guide · next step'}else tx.textContent=a.text+(a.n>1?'  ×'+a.n:'');tx.prepend(ct);r.appendChild(tm);r.appendChild(tx);L.appendChild(r);any=true});
   if(!any){const d=document.createElement('div');d.className='alNone';d.textContent=alertFilter==='guide'?'No guide tips yet.':alertLog.length&&alertFilter!=='all'?'No alerts of this kind yet.':'No alerts yet.';L.appendChild(d)}
   L.scrollTop=sc}
 function setAlertsOpen(on,k){if(k)alertFilter=k;alertOpen=!!on;document.getElementById('alerts').classList.toggle('open',alertOpen);document.getElementById('alBody').hidden=!alertOpen;
