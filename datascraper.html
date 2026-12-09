@@ -4985,7 +4985,7 @@ function saveRun(carry){if(!RUN||tutorialMap||RUN.custom)return;try{localStorage
 // seed (the crack network, the glass geometry) aren't stored, nor are effects and cached pictures.
 // Taken every LIVE_SAVE_T seconds of play and whenever the window is closed or hidden.
 const LIVE_SAVE_T=30;
-const SNAP_SKIP=new Set(['crackNet','crackDepth','crackId','glass','glassB','glassCov','glassFine','mapSeed','mapType','mapLayout','routeFixes',
+const SNAP_SKIP=new Set(['crackNet','crackDepth','crackId','glass','glassB','glassCov','glassCovE','glassFine','mapSeed','mapType','mapLayout','routeFixes',
   'particles','floaters','tracers','datFx','callFx','smears','surgeWaves','pingRing','shake','sel','rewardChoice','unitSig','landing']);
 const SNAP_SKIP_DEEP=new Set(['pd','pi']); // a vein's pulse index: rebuilt from the crack network
 function b64enc(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)}
@@ -10688,9 +10688,10 @@ function closeHoles(sx,sy){
 // shards a fine grid steers each unit (see waypointFor), searching wider if it gets hung up.
 // Formations never touch open ground, the barrier, or anything placed on the map.
 const GLASS_DENSITY=0.22, GLASS_CLEAR=150, GLASS_PAD=14, GLASS_BLOCK=0.8, GF=8, GF_CLEAR=7, GF_WIN=260;
+const GF_FILL=3; // enemies see a clump of crystal as one solid mass: gaps between its shards up to twice this many fine squares across are filled for them
 const GLASS_HIT_NEW=1.35; // New art draws each chunk GLASS_BIG times the size, so the solid part of a shard grows with it (not the full 1.6: a chunk is ragged, and stands up off its foot)
 function placeGlass(){
-  S.glass=null;S.glassShards=[];S.glassB=null;S.glassCov=null;S.glassFine=null;
+  S.glass=null;S.glassShards=[];S.glassB=null;S.glassCov=null;S.glassCovE=null;S.glassFine=null;
   if(!S.barrier&&!STOP_BAND)return false;
   const N=TGX*TGY, g=new Uint8Array(N), B=S.barrier, bx=B?B.centre:-1e9;
   const pts=[S.base,S.breachSite,S.contractSite,S.rigSite,...S.sites,...(S.hiveSites||[]),...S.wrecks,...S.beacons,...S.enemies,...S.troops].filter(Boolean);
@@ -10750,11 +10751,27 @@ function indexGlass(){const N=TGX*TGY,shards=S.glassShards||[];
     for(let fy=Math.max(0,Math.floor((sh.y-e)/GF));fy<=Math.min(FY-1,Math.floor((sh.y+e)/GF));fy++)
       for(let fx=Math.max(0,Math.floor((sh.x-e)/GF));fx<=Math.min(FX-1,Math.floor((sh.x+e)/GF));fx++)
         if(Math.hypot((fx+0.5)*GF-sh.x,(fy+0.5)*GF-sh.y)<e)fine[fy*FX+fx]=1});
-  S.glassB=bk;S.glassCov=cov;S.glassFine={a:fine,FX,FY};
+  // the enemies' grid: the same, with the gaps inside each clump closed (grown out GF_FILL squares, then shrunk back), but only
+  // on the clump's own squares, so a lane between two clumps stays open. They used to thread through a clump's cracks
+  const sw=(src,k,mx)=>{const t=new Uint8Array(src.length),o=new Uint8Array(src.length); /* (mx: grow; else shrink, the map edge counting as crystal) */
+    for(let y=0;y<FY;y++)for(let x=0;x<FX;x++){let v=mx?0:1;for(let d=-k;d<=k;d++){const xx=x+d;if(xx<0||xx>=FX)continue;const q=src[y*FX+xx];if(mx&&q){v=1;break}if(!mx&&!q){v=0;break}}t[y*FX+x]=v}
+    for(let y=0;y<FY;y++)for(let x=0;x<FX;x++){let v=mx?0:1;for(let d=-k;d<=k;d++){const yy=y+d;if(yy<0||yy>=FY)continue;const q=t[yy*FX+x];if(mx&&q){v=1;break}if(!mx&&!q){v=0;break}}o[y*FX+x]=v}
+    return o};
+  const shut=sw(sw(fine,GF_FILL,true),GF_FILL,false),fe=new Uint8Array(FX*FY),covE=new Float32Array(N),cnt=new Uint16Array(N);
+  for(let fy=0;fy<FY;fy++)for(let fx=0;fx<FX;fx++){const i=fy*FX+fx,cx=Math.floor((fx+0.5)*GF/TCELL),cy=Math.floor((fy+0.5)*GF/TCELL),id=cy*TGX+cx;
+    if(cx>=TGX||cy>=TGY)continue;fe[i]=fine[i]||(shut[i]&&S.glass[id])?1:0;cnt[id]++;if(fe[i])covE[id]++}
+  for(let id=0;id<N;id++)if(cnt[id])covE[id]/=cnt[id];
+  S.glassB=bk;S.glassCov=cov;S.glassFine={a:fine,e:fe,FX,FY};S.glassCovE=covE;
 }
+// set while an enemy's route is worked out (waypointFor, enemyApproachPoint): the fine checks then use the filled grid
+let fineE=false;
+// an enemy that's ended up in a filled gap (shoved in by the crowd, or spawned there) steps out to the nearest open square
+function glassFillPush(o){const F=S.glassFine;if(!F||!F.e)return;const fx=Math.floor(o.x/GF),fy=Math.floor(o.y/GF);if(fx<0||fy<0||fx>=F.FX||fy>=F.FY||!F.e[fy*F.FX+fx]||F.a[fy*F.FX+fx])return;
+  for(let r=1;r<=6;r++){let bx=0,by=0,bd=1e9;for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;const x=fx+dx,y=fy+dy;if(x<0||y<0||x>=F.FX||y>=F.FY||F.e[y*F.FX+x])continue;const d=dx*dx+dy*dy;if(d<bd){bd=d;bx=x;by=y}}
+    if(bd<1e9){const tx=(bx+0.5)*GF,ty=(by+0.5)*GF,d=Math.hypot(tx-o.x,ty-o.y),m=Math.min(d,4);if(d>0.01){o.x+=(tx-o.x)/d*m;o.y+=(ty-o.y)/d*m}return}}}
 // Local route around the crystal on the fine grid, inside a window around start and goal. Returns
 // waypoints (already straightened), or null if there's no way through in the window.
-function fineBlocked(fx,fy){const F=S.glassFine;if(fx<0||fy<0||fx>=F.FX||fy>=F.FY)return true;if(F.a[fy*F.FX+fx])return true;
+function fineBlocked(fx,fy){const F=S.glassFine;if(fx<0||fy<0||fx>=F.FX||fy>=F.FY)return true;if((fineE&&F.e?F.e:F.a)[fy*F.FX+fx])return true;
   return terrain[Math.floor(fy*GF/TCELL)*TGX+Math.floor(fx*GF/TCELL)]===2}
 // v4 (performance): ninety enemies closing through Dense glass ran four of these a frame at 2.5 ms each, most of them finding
 // no way through and asking again 0.4s later. The searches a frame are now limited by the work they do (fineIt: squares
@@ -10960,7 +10977,7 @@ function tcost(cx,cy,forBastion,forEnemy){
   if(cx<0||cy<0||cx>=TGX||cy>=TGY)return Infinity;
   const v=terrain[cy*TGX+cx];
   if(v===2||(forBastion&&((v===RIFT&&!riftOpen())||rigEdge(cx,cy))))return Infinity;
-  if(S.glassCov){const c=S.glassCov[cy*TGX+cx];if(c>=GLASS_BLOCK)return Infinity;if(c>0)return (v===1||(v===RIFT&&!forEnemy)?2.4:1)*(1+c*2)}
+  if(S.glassCov){const c=S.glassCov[cy*TGX+cx];if(c>=GLASS_BLOCK||(forEnemy&&S.glassCovE&&S.glassCovE[cy*TGX+cx]>=GLASS_BLOCK))return Infinity;if(c>0)return (v===1||(v===RIFT&&!forEnemy)?2.4:1)*(1+c*2)}
   return (v===1||(v===RIFT&&!forEnemy))?2.4:1;
 }
 // v4: clear of crystal-wall glass too (a solid glass cell, or inside a shard) — spawns used to land
@@ -11087,7 +11104,7 @@ function enemyApproachPoint(e,tgt){
   const p={x:tgt.x+Math.cos(a)*R,y:tgt.y+Math.sin(a)*R};
   // Re-checked a few times a second rather than every frame — a couple of line tests per enemy.
   if(e._flChk===undefined||S.t-e._flChk>FLANK_RECHECK||e._flTgt!==tgt){
-    e._flChk=S.t; e._flTgt=tgt;
+    e._flChk=S.t;fineE=true; e._flTgt=tgt;
     e._flOk=inMap(p.x,p.y,20)&&lineClear(e.x,e.y,p.x,p.y,false)&&lineClear(p.x,p.y,tgt.x,tgt.y,false)&&(!S.glassFine||fineLineClear(e.x,e.y,p.x,p.y)&&fineLineClear(p.x,p.y,tgt.x,tgt.y));
   }
   return e._flOk?p:waypointFor(e,tgt.x,tgt.y);
@@ -11097,6 +11114,7 @@ function glassLineHit(x0,y0,x1,y1){const d=Math.hypot(x1-x0,y1-y0),n=Math.max(1,
 let wideAt=-9;const WIDE_GAP=0.25;
 function enemyWideOk(u){if(!u._enemy)return true;if(S.t<wideAt)wideAt=-9;if(S.t-wideAt<WIDE_GAP||!fineRoom(u))return false;wideAt=S.t;return true}
 function waypointFor(u,tx,ty){
+  fineE=!!u._enemy;
   if(!S.glassFine||u===S.base)return coarseWaypoint(u,tx,ty);
   // hung up (barely moved for a moment while still short of the goal)? search wider, straight to the goal
   // (v4: enemies too — one pinned against crystal used to stay there for good; a couple of them a frame at most)
@@ -19493,7 +19511,7 @@ function update(dt){
   }
   // v4: nothing walks through glass crystal — push anything that's stepped into a shard back out
   if(S.glassB){S.troops.forEach(u=>glassPush(u,u.r*0.8));S.harvesters.forEach(u=>glassPush(u,u.r*0.8));S.builders.forEach(u=>glassPush(u,u.r*0.8));
-    S.enemies.forEach(e=>{if(e.kind!=='nest'&&!(e.air>0))glassPush(e,(e.r||8)*0.8)})}
+    S.enemies.forEach(e=>{if(e.kind!=='nest'&&!(e.air>0)){glassPush(e,(e.r||8)*0.8);glassFillPush(e)}})}
   S.tracers=S.tracers.filter(t=>(t.t-=dt)>0);if(S.amFx)S.amFx=S.amFx.filter(f=>(f.t+=dt)<0.6);
   if(!S.shardShots)S.shardShots=[];updateShardShots(dt);
   if(!S.lances)S.lances=[];updateLances(dt);updatePointDefence(dt);
