@@ -3989,15 +3989,17 @@ function overdrillChoice(go){const v=S.activeVein,m=v&&v.meter;if(!m||m.over!=='
   if(!go){m.over='bank';sfx.click();return}
   m.over='run';m.overT=0;sfx.wave();shakeScreen(5,0.4);spawnVeinWave(v,{hulks:tutorial||tutorialMap?0:HULK_OVER[v.band]||0});
   banner(`OVERDRILL — stay out of the red for ${OVER_T}s. A rupture loses everything.`,'danger')}
-function beginStrike(v){if(HUB_UI&&BOARD_DRAIN&&!tutorial&&!tutorialMap){beginDial(v);return}if(BOARD_ON&&!tutorial&&!tutorialMap){beginBoard(v);return}v.meter={phase:'strike',strip:buildStrip(v),p:rnd(0,1),dir:rnd(0,1)<0.5?1:-1,t:0};updateMeterUI()}
+function beginStrike(v){if(HUB_UI&&BOARD_DRAIN&&!tutorial&&!tutorialMap){beginDial(v);return}if(BOARD_ON&&!tutorial&&!tutorialMap){beginBoard(v);return}if(HUB_UI&&!tutorial&&!tutorialMap){beginZd(v);return}v.meter={phase:'strike',strip:buildStrip(v),p:rnd(0,1),dir:rnd(0,1)<0.5?1:-1,t:0};updateMeterUI()}
 function strikeReady(){const v=S.activeVein;return !!(v&&v.meter&&v.meter.phase==='strike'&&!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike())&&!S.paused&&!S.tacPause&&!S.rewardChoice&&!S.over)}
 function doStrike(){
   const v=S.activeVein; if(!strikeReady())return;
   if(v.meter.dial){dialPress(v);return} // (Rig hub UI: hold F, let go to drop the puck)
-  const m=v.meter, hit=stripAt(m.strip,m.p);
+  if(v.meter.zd&&!v.meter.zd.go){zdPress(v);return}
+  const m=v.meter, hit=m.zd?zdAt(m,m.zd.c):stripAt(m.strip,m.p);
   if(hit.red){if(tutHold(v)){tutorial.reds=(tutorial.reds||0)+1;note('That was red: in a real run the vein would rupture. Try again');tone(240,0.18,'square',0.06);return}ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
+  if(m.zd){v.meter.zd=m.zd;v.meter.seamDone=true;m.zd.phase='drill'} // (the hub's disc has no groove)
   if(m.strip.bands){const sl=hit.slot==null?-1:hit.slot,b=sl>=0?v.offer[sl]:null;Object.assign(v.meter,{yieldSlot:sl,hereSlot:sl,tot:{},totT:0,seamDone:true});
     msg(b?`Struck the ${tierName(b.tier)} band${b.shown?': '+bandName(b):''}. Hold the needle in it: the longer you hold it, the better the piece.`:'Struck bare rock. Steer the needle onto a band, or the vein pays Dat only.');sfx.resume();return}
   if(hit.jackpot){msg(`JACKPOT — struck the ${tierName(tier)} sliver! The vein is overcharged. Hold the Stabilizers to keep it.`);sfx.win();shakeScreen(5,0.3);burst(v.mine.x,v.mine.y,TIER_COLOR[tier],30,180,0.8)}
@@ -4005,7 +4007,7 @@ function doStrike(){
 }
 function updateMeter(v,dt){
   const m=v.meter; if(!m)return;
-  if(m.phase==='strike'){if(m.dial){dialAim(v,m,dt);return}
+  if(m.phase==='strike'){if(m.dial){dialAim(v,m,dt);return}if(m.zd){zdAim(v,m,dt);return}
     m.p+=m.dir*dt/STRIKE_SWEEP_T; if(m.p>1){m.p=2-m.p;m.dir=-1} if(m.p<0){m.p=-m.p;m.dir=1}
     if(!tutHold(v))m.t+=dt; // (the tutorial's first strike waits for you: no shrinking)
     const k=Math.max(STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);
@@ -4021,7 +4023,7 @@ function updateMeter(v,dt){
   // v4: the Stabilizers take a while to bring the needle round — it's pulled toward m.aim, which
   // only catches up with where the weight points over STEER_LAG seconds, so a last-second swing
   // of the weight can't flip the payout
-  let here;if(m.dial)here=dialStep(v,m,dt);else if(m.board)here=boardStep(v,m,sv,K,sig,dt);else{
+  let here;if(m.dial)here=dialStep(v,m,dt);else if(m.zd)here=zdStep(v,m,sv,K,sig,dt);else if(m.board)here=boardStep(v,m,sv,K,sig,dt);else{
   if(m.aim==null)m.aim=sv.target;
   m.aim+=(sv.target-m.aim)*Math.min(1,dt/STEER_LAG);
   // v4: the turbulence is a smooth swaying (a slowly wandering push, NEEDLE_SWAY_T seconds to turn
@@ -7115,6 +7117,67 @@ function dialDraw(c,v,m){const D=m.dial,W=c.width,x=c.getContext('2d'),R=W/2,TAU
   if(m.inRed){x.fillStyle=`rgba(255,60,40,${0.2+0.15*Math.sin(performance.now()/70)})`;x.fillRect(0,0,W,W)}
   if(drill){const pg=Math.min(1,v.drillProg/v.richness);x.strokeStyle='#26303a';x.lineWidth=W/50;x.beginPath();x.arc(R,R,R-W/100,0,TAU);x.stroke();x.strokeStyle=HUB_GOLD;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*0.75+TAU*pg);x.stroke()}
   x.restore()}
+// ---- the zoomed strike: the usual drill on the hub's disc (Rig hub UI on, no Drain test) ----
+// The vein's own strip is laid out on the disc: every band is a spot, every rupture patch a red one. Strike by holding F
+// and letting go; the disc then zooms in on the struck point (only the vein zooms). From there the needle is the
+// meter's needle in two directions, with the same spring, lag and turbulence, and the weight in the Stabilizer triangle
+// is where it comes to rest. What the needle sits on goes through the game's own yield and payout code.
+const ZD_ZOOM=3,ZD_R=0.84;
+function beginZd(v){const strip=buildStrip(v),zs=[];
+  strip.segs.slice().sort((a,b)=>(b.b-b.a)-(a.b-a.a)).forEach(q=>{const r0=q.red?0.115:0.06+(q.b-q.a)*1.1;
+    for(let t=0;t<800;t++){const a=rnd(0,Math.PI*2),d=rnd(0.12,0.9-r0),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.03))continue;zs.push({x,y,r0,r:r0,q});break}});
+  v.meter={phase:'strike',strip,p:0.5,dir:1,t:0,zd:{zs,phase:'aim1',ang:rnd(0,Math.PI*2),u:0,dir:1,go:false,c:{x:0,y:0},n:{x:0,y:0},aim:{x:0,y:0},wn:{x:0,y:0},flash:0,t:0}};updateMeterUI();
+  msg('Hold F (or press on the dial) while the line points at a spot, and let go to drop the needle on it. Red ruptures the vein.')}
+const zdRay=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
+// what is at a point of the vein: a rupture patch (or off the vein's edge), a band, or bare rock
+function zdAt(m,p){const D=m.zd,inz=z=>Math.hypot(p.x-z.x,p.y-z.y)<z.r;if(Math.hypot(p.x,p.y)>0.98||D.zs.some(z=>z.q.red&&inz(z)))return {red:true};
+  const z=D.zs.find(z=>!z.q.red&&inz(z));return z?z.q:{tier:m.strip.floor}}
+function zdAim(v,m,dt){const D=m.zd;m.t+=dt;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);const k=Math.max(STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);D.zs.forEach(z=>{if(!z.q.red)z.r=z.r0*k});
+  if(D.phase==='aim1')D.ang+=2.3*dt;else{D.u+=D.dir*1.2*dt;if(D.u>=1){D.u=1;D.dir=-1}if(D.u<=0){D.u=0;D.dir=1}}}
+function zdPress(v){const D=v.meter.zd;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;tone(660,0.06,'sine',0.05)}}
+function zdRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D)return;D.drag=false;if(m.phase!=='strike'||D.phase!=='aim2')return;
+  D.c=zdRay(D,D.u);D.go=true;D.flash=1;doStrike();if(v.meter&&v.meter.phase==='strike'&&v.meter.zd){D.go=false;D.phase='aim1'}}
+function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);
+  const tx=m.w&&sh.cs.length>=3?(m.w.x-sh.cx)/v.r*ZD_R:0,ty=m.w&&sh.cs.length>=3?(m.w.y-sh.cy)/v.r*ZD_R:0,la=Math.min(1,dt/STEER_LAG);A.x+=(tx-A.x)*la;A.y+=(ty-A.y)*la;
+  const se=sig/(1+STAB_CALM*stabHold(v)*(m.over==='run'?OVER_CALM:1)),sw=se*Math.sqrt(K/2),g=Math.sqrt(2*dt/NEEDLE_SWAY_T);
+  W.x+=-W.x*dt/NEEDLE_SWAY_T+sw*g*gauss();W.y+=-W.y*dt/NEEDLE_SWAY_T+sw*g*gauss();
+  N.x+=(-K*(N.x-A.x)+W.x)*dt;N.y+=(-K*(N.y-A.y)+W.y)*dt;const nr=Math.hypot(N.x,N.y);if(nr>0.9){N.x*=0.9/nr;N.y*=0.9/nr}
+  m.x=N.x;return zdAt(m,{x:D.c.x+N.x/ZD_ZOOM,y:D.c.y+N.y/ZD_ZOOM})}
+function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
+function zdDraw(c,v,m){const D=m.zd,W=c.width,x=c.getContext('2d'),R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>q*R,strike=m.phase==='strike',drill=m.phase==='drill';
+  let e=strike?0:m.phase==='zoom'?Math.min(1,m.t/ZOOM_T):1;e=e*e*(3-2*e);const Z=1+(ZD_ZOOM-1)*e,C={x:D.c.x*e,y:D.c.y*e},vx=q=>R+(q-C.x)*Z*R,vy=q=>R+(q-C.y)*Z*R,vr=r=>r*Z*R;
+  x.clearRect(0,0,W,W);x.save();x.beginPath();x.arc(R,R,R,0,TAU);x.clip();x.fillStyle='#07090c';x.fillRect(0,0,W,W);
+  // the vein: the only layer that zooms
+  x.beginPath();x.arc(vx(0),vy(0),vr(1),0,TAU);x.fillStyle='#0b0f14';x.fill();x.strokeStyle='#1d252e';x.lineWidth=W/280;
+  [0.165,0.33,0.495,0.66,0.8,HUB_RIM].forEach((r,i)=>{if(i%2===0&&Z<1.6)return;x.beginPath();x.arc(vx(0),vy(0),vr(r),0,TAU);x.stroke()});
+  for(let i=0,n=Z<1.6?4:12;i<n;i++){const a=i*TAU/n;x.beginPath();x.moveTo(vx(0),vy(0));x.lineTo(vx(Math.cos(a)),vy(Math.sin(a)));x.stroke()}
+  x.textAlign='center';x.textBaseline='middle';
+  D.zs.forEach(z=>{const cx=vx(z.x),cy=vy(z.y),r=vr(z.r);if(cx<-r||cy<-r||cx>W+r||cy>W+r)return;x.beginPath();x.arc(cx,cy,r,0,TAU);
+    if(z.q.red){x.fillStyle='rgba(200,48,36,.5)';x.fill();x.strokeStyle='#ff5c4d';x.lineWidth=W/200;x.stroke();return}
+    const col=CARD_TIER_COLOR[z.q.tier]||'#b3bcc6',b=z.q.slot!=null&&v.offer?v.offer[z.q.slot]:null,mine=!strike&&z.q.slot!=null&&z.q.slot===m.yieldSlot;
+    x.fillStyle=col+(mine?'5c':'38');x.fill();x.strokeStyle=col;x.lineWidth=mine?W/110:W/170;x.stroke();
+    x.fillStyle=b&&b.shown?'#fff':col;x.font=`700 ${r*1.05}px ui-monospace,Consolas,monospace`;x.fillText(b?(b.shown?(b.k==='dat'?'◆':b.k==='rig'?'R':b.k==='gear'?'G':'✦'):'?'):z.q.jackpot?'★':'',cx,cy+r*0.06)});
+  // everything from here keeps its size: the Stabilizer triangle (centred, north up), the weight, the needle
+  const sh=steerShape(v),tri=sh.cs.length>=3,ox=tri?sh.cx:0,oy=tri?sh.cy:0,hx=q=>px((q-ox)/v.r*ZD_R),hy=q=>px((q-oy)/v.r*ZD_R);
+  if(tri){x.beginPath();sh.cs.forEach((q,i)=>i?x.lineTo(hx(q.x),hy(q.y)):x.moveTo(hx(q.x),hy(q.y)));x.closePath();x.fillStyle='rgba(94,200,255,.08)';x.fill();x.strokeStyle='#5d7f9c';x.lineWidth=W/200;x.stroke()}
+  (v.hot||[]).forEach(h=>{if(h.stab)return;x.beginPath();x.arc(hx(h.x-v.x),hy(h.y-v.y),sc(0.05),0,TAU);x.fillStyle='#141a21';x.fill();x.strokeStyle=HUB_GOLD;x.lineWidth=W/240;x.stroke()});
+  sh.cs.forEach(q=>{const f=q.st.hp/q.st.maxHp;x.beginPath();x.arc(hx(q.x),hy(q.y),sc(0.058),0,TAU);x.fillStyle=f>0.6?'#7fd88a':f>0.3?'#e8c46a':'#ff5c4d';x.fill();x.strokeStyle='#e9f7ea';x.lineWidth=W/220;x.stroke()});
+  const pr=sc(0.075),puck=(cx,cy,glow)=>{if(glow){x.strokeStyle=glow;x.lineWidth=W/90;x.beginPath();x.arc(cx,cy,pr*1.55,0,TAU);x.stroke()}
+    x.fillStyle=HUB_GOLD;x.strokeStyle='#fff3d0';x.lineWidth=W/170;x.beginPath();x.arc(cx,cy,pr,0,TAU);x.fill();x.stroke();x.fillStyle='#0b0f14';x.beginPath();x.arc(cx,cy,pr*0.28,0,TAU);x.fill()};
+  let PX=R,PY=R;
+  if(strike){const en=zdRay(D,1);
+    for(let i=1;i<=6&&D.phase==='aim1';i++){const a=D.ang-i*0.07;x.strokeStyle=`rgba(242,182,60,${0.16-i*0.024})`;x.lineWidth=W/110;x.beginPath();x.moveTo(R,R);x.lineTo(px(Math.cos(a)*HUB_RIM),px(Math.sin(a)*HUB_RIM));x.stroke()}
+    x.strokeStyle=HUB_GOLD;x.lineWidth=W/150;x.beginPath();x.moveTo(R,R);x.lineTo(px(en.x),px(en.y));x.stroke();x.fillStyle=HUB_GOLD;x.beginPath();x.arc(R,R,W/110,0,TAU);x.fill();
+    if(D.phase==='aim2'){const q=zdRay(D,D.u);PX=px(q.x);PY=px(q.y);puck(PX,PY,null)}}
+  else{if(drill){PX=px(D.n.x);PY=px(D.n.y)}else{PX=vx(D.c.x);PY=vy(D.c.y)}
+    if(drill&&tri&&m.w){const wx=hx(m.w.x),wy=hy(m.w.y),wr=sc(0.055); // the weight: where the needle comes to rest
+      x.strokeStyle='rgba(242,182,60,.5)';x.lineWidth=W/260;x.setLineDash([W/110,W/110]);x.beginPath();x.moveTo(wx,wy);x.lineTo(PX,PY);x.stroke();x.setLineDash([]);
+      x.beginPath();x.arc(wx,wy,wr,0,TAU);x.fillStyle='rgba(13,18,23,.85)';x.fill();x.strokeStyle='#cfe9ff';x.lineWidth=W/130;x.stroke();x.fillStyle='#cfe9ff';x.beginPath();x.arc(wx,wy,wr*0.3,0,TAU);x.fill()}
+    puck(PX,PY,drill&&!m.inRed&&m.hereTier?CARD_TIER_COLOR[m.hereTier]:null)}
+  if(D.flash>0){x.strokeStyle=`rgba(255,243,208,${D.flash})`;x.lineWidth=W/120;x.beginPath();x.arc(PX,PY,pr+sc(0.3)*(1-D.flash),0,TAU);x.stroke()}
+  if(m.inRed){x.fillStyle=`rgba(255,60,40,${0.2+0.15*Math.sin(performance.now()/70)})`;x.fillRect(0,0,W,W)}
+  if(drill){const pg=Math.min(1,v.drillProg/v.richness);x.strokeStyle='#26303a';x.lineWidth=W/50;x.beginPath();x.arc(R,R,R-W/100,0,TAU);x.stroke();x.strokeStyle=HUB_GOLD;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*0.75+TAU*pg);x.stroke()}
+  x.restore()}
 // ---- the hub itself ----
 const HUB_IC={stab:'<path d="M4 40 C4 6 44 6 44 40" fill="none" stroke="currentColor" stroke-width="4"/><path d="M24 22 V40" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="24" cy="18" r="5" fill="currentColor"/><path d="M2 44 H46" fill="none" stroke="currentColor" stroke-width="3.5"/>',
   probe:'<path d="M3 24 C12 10 36 10 45 24 C36 38 12 38 3 24Z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><circle cx="24" cy="24" r="9" fill="currentColor"/><circle cx="27" cy="21" r="3" fill="#0d1217"/>',
@@ -7169,14 +7232,17 @@ function hubDock(on){if(on===!!hubS.moved)return;
   else{hubS.moved.forEach(([n,p,nx])=>{n.style.left=n.style.top='';p.insertBefore(n,nx)});hubSep.remove();hubS.moved=null}}
 function hubRigPic(){const ids=S&&S.mods?Object.keys(S.mods).filter(k=>S.mods[k]===true&&RIG_GEAR[k]).sort():[],key=rigClassId()+'|'+ids.join(',');if(hubS.rigK===key)return;
   const u=ldRigUrl(ids);if(!u)return;hubS.rigK=key;const d=document.getElementById('hubDisc');d.style.backgroundImage=`url(${u})`;d.style.backgroundSize=HUB_RIG_FIT;d.style.backgroundPosition=HUB_RIG_POS}
-function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&&v.meter,dial=!!(m&&m.dial&&S.base&&S.base.locked&&!v.done),show=(HUB_UI||dial)&&!!S&&document.getElementById('tlPanel').offsetParent!==null;
+function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&&v.meter,dial=!!(m&&(m.dial||m.zd)&&S.base&&S.base.locked&&!v.done),show=(HUB_UI||dial)&&!!S&&document.getElementById('tlPanel').offsetParent!==null;
   document.body.classList.toggle('hubUI',show);document.body.classList.toggle('hubDial',show&&dial);hubDock(show);if(hubEl.hidden===show)hubEl.hidden=!show;if(!show)return;
   const hub=hubEl.firstChild,folded=hubS.folded&&!dial;hub.classList.toggle('folded',folded);hub.classList.toggle('steer',dial);
-  const cv=document.getElementById('hubCv');if(cv.hidden===dial)cv.hidden=!dial;if(dial)dialDraw(cv,v,m);
+  const cv=document.getElementById('hubCv');if(cv.hidden===dial)cv.hidden=!dial;if(dial)(m.zd?zdDraw:dialDraw)(cv,v,m);
   if(!dial&&!folded&&(hubS.rigF=(hubS.rigF|0)+1)%30===1)hubRigPic(); // (the Rig as it is fitted now, redrawn when its gear changes)
   // health ring and plate
   const hp=S.base&&S.base.maxHp?Math.max(0,Math.min(1,S.base.hp/S.base.maxHp)):1,arc=document.getElementById('hubHpArc'),da=(223.8*hp).toFixed(1)+' 999';if(arc._d!==da){arc._d=da;arc.setAttribute('stroke-dasharray',da);arc.setAttribute('stroke',hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a')}
-  let pt,pc='#cfe9ff';if(dial){const D=m.dial;if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.over==='offer'){pt='F BANK · O OVERDRILL';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
+  let pt,pc='#cfe9ff';if(dial&&m.zd){const D=m.zd;if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.phase==='zoom'){pt='STRUCK';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
+    else if(m.strip.bands){const sl=m.hereSlot,b=sl>=0&&v.offer?v.offer[sl]:null;if(b){pt=String(b.shown?bandName(b):tierName(b.tier)).toUpperCase()+' · '+Math.round((m.tot[sl]||0)/(m.totT||1)*100)+'%';pc=CARD_TIER_COLOR[b.tier]||pc}else{pt='BARE ROCK';pc='#9fb3c6'}}
+    else{pt=String(tierName(m.hereTier||m.strip.floor)).toUpperCase();pc=CARD_TIER_COLOR[m.hereTier]||pc}}
+  else if(dial){const D=m.dial;if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.over==='offer'){pt='F BANK · O OVERDRILL';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
     else if(D.cur){pt=String(drainLabel(D.cur)).toUpperCase()+' '+Math.round(D.cur.d*100)+'%';pc=drainZC(D.cur)}else{pt='BARE ROCK';pc='#9fb3c6'}}
   else pt=S.base?String(Math.round(S.base.hp)):'';
   const plate=document.getElementById('hubPlate');if(plate._t!==pt+pc){plate._t=pt+pc;plate.textContent=pt;plate.style.color=pc}
@@ -7199,13 +7265,14 @@ document.getElementById('hubBtns').addEventListener('contextmenu',e=>{const q=e.
 document.getElementById('hubFold').addEventListener('click',e=>{e.stopPropagation();hubS.folded=!hubS.folded;hubS.open=false;try{localStorage.setItem('hubFold',hubS.folded?'1':'0')}catch(_){}sfx.click()});
 document.getElementById('hubDisc').addEventListener('dblclick',()=>{if(S&&S.base&&!hubDial()){cam.x=S.base.x;cam.y=S.base.y}});
 {const cv=document.getElementById('hubCv'),pos=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*2-1,y:(e.clientY-r.top)/r.height*2-1}};
-  cv.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();const v=S&&S.activeVein,m=v&&v.meter;if(!m||!m.dial)return;try{cv.setPointerCapture(e.pointerId)}catch(_){}
+  cv.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();const v=S&&S.activeVein,m=v&&v.meter;if(!m||!(m.dial||m.zd))return;try{cv.setPointerCapture(e.pointerId)}catch(_){}
+    if(m.zd){if(m.phase==='strike'){if(strikeReady())zdPress(v)}else if(m.phase==='drill'){m.zd.drag=true;zdSetW(v,m,pos(e))}return}
     if(m.phase==='strike'){if(strikeReady())dialPress(v)}else m.dial.target=pos(e)});
-  cv.addEventListener('pointermove',e=>{const D=hubDial();if(D&&D.target)D.target=pos(e)});
-  const up=()=>{const D=hubDial();if(D)D.target=null;dialRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
-  addEventListener('keyup',e=>{if(e.key==='f'||e.key==='F')dialRelease()})}
+  cv.addEventListener('pointermove',e=>{const D=hubDial();if(D&&D.target)D.target=pos(e);const v=S&&S.activeVein,m=v&&v.meter;if(m&&m.zd&&m.zd.drag&&m.phase==='drill')zdSetW(v,m,pos(e))});
+  const up=()=>{const D=hubDial();if(D)D.target=null;dialRelease();zdRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  addEventListener('keyup',e=>{if(e.key==='f'||e.key==='F'){dialRelease();zdRelease()}})}
 function setHubUI(on){HUB_UI=!!on;try{localStorage.setItem('dbgHubUI',HUB_UI?'1':'0')}catch(e){}hubS.sig='';hubUiBtn.textContent=hubMenuBtn.textContent='Rig hub UI: '+(HUB_UI?'on':'off');hubUiBtn.style.background=HUB_UI?'#5a2a12':'#2a1a12';
-  msg(HUB_UI?'Debug: Rig hub UI on. The Rig\'s controls are on the hub at the lower right, and with Mining test: DRAIN the next vein is mined on its dial.':'Debug: Rig hub UI off.'+(hubDial()?' The vein being drilled keeps the dial until it is done.':''))}
+  msg(HUB_UI?'Debug: Rig hub UI on. The Rig\'s controls are on the hub at the lower right, and the next vein is drilled on its dial (Mining test: DRAIN swaps in the Drain version).':'Debug: Rig hub UI off.'+(hubDial()||S&&S.activeVein&&S.activeVein.meter&&S.activeVein.meter.zd?' The vein being drilled keeps the dial until it is done.':''))}
 const hubUiBtn=dbgButton('Rig hub UI: '+(HUB_UI?'on':'off'),()=>setHubUI(!HUB_UI));if(HUB_UI)hubUiBtn.style.background='#5a2a12';
 const hubMenuBtn=document.createElement('button');hubMenuBtn.className='secondary';hubMenuBtn.textContent='Rig hub UI: '+(HUB_UI?'on':'off');hubMenuBtn.onclick=()=>setHubUI(!HUB_UI);document.getElementById('menuDbgRow').appendChild(hubMenuBtn);
 requestAnimationFrame(hubFrame);
