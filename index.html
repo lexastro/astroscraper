@@ -7128,7 +7128,7 @@ function beginZd(v){const strip=buildStrip(v),zs=[];
   strip.segs.slice().sort((a,b)=>(b.b-b.a)-(a.b-a.a)).forEach(q=>{const r0=q.red?0.115:0.06+(q.b-q.a)*1.1;
     for(let t=0;t<800;t++){const a=rnd(0,Math.PI*2),d=rnd(0.12,0.9-r0),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.03))continue;zs.push({x,y,r0,r:r0,q});break}});
   v.meter={phase:'strike',strip,p:0.5,dir:1,t:0,zd:{zs,phase:'aim1',ang:rnd(0,Math.PI*2),u:0,dir:1,go:false,c:{x:0,y:0},n:{x:0,y:0},aim:{x:0,y:0},wn:{x:0,y:0},flash:0,t:0}};updateMeterUI();
-  msg('Hold F (or press on the dial) while the line points at a spot, and let go to drop the needle on it. Red ruptures the vein.')}
+  msg('Hold F (or press on the dial) while the line points at a spot, and let go to drop the needle on it. Red ruptures the vein. Hold Tab to mine on the ground itself.')}
 const zdRay=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
 // what is at a point of the vein: a rupture patch (or off the vein's edge), a band, or bare rock
 function zdAt(m,p){const D=m.zd,inz=z=>Math.hypot(p.x-z.x,p.y-z.y)<z.r;if(Math.hypot(p.x,p.y)>0.98||D.zs.some(z=>z.q.red&&inz(z)))return {red:true};
@@ -7145,11 +7145,31 @@ function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+
   N.x+=(-K*(N.x-A.x)+W.x)*dt;N.y+=(-K*(N.y-A.y)+W.y)*dt;const nr=Math.hypot(N.x,N.y);if(nr>0.9){N.x*=0.9/nr;N.y*=0.9/nr}
   m.x=N.x;return zdAt(m,{x:D.c.x+N.x/ZD_ZOOM,y:D.c.y+N.y/ZD_ZOOM})}
 function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
-function zdDraw(c,v,m){const D=m.zd,W=c.width,x=c.getContext('2d'),R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>q*R,strike=m.phase==='strike',drill=m.phase==='drill';
+// On the ground (hold Tab while drilling: the drill view): the same picture is drawn on the vein itself, at the size where
+// the Stabilizer triangle falls on the real Stabilizers. The weight is then a spot of ground between them, dragged with
+// the mouse, and the needle comes to rest on it.
+let zdWDrag=false;
+const zdLive=()=>{const v=S&&S.activeVein,m=v&&v.meter;return m&&m.zd&&S.base.locked&&!v.done?m:null};
+function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3)return;v.meter.w=clampToShape(sh.cs,w.x-v.x,w.y-v.y)}
+function zdWorldDown(w){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(strikeReady()){zdPress(S.activeVein);zdWDrag=true}}else if(m.phase==='drill'){zdWDrag=true;zdWorldSet(w)}}
+function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill')zdWorldSet(w)}
+function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
+function zdPlate(v,m){const D=m.zd;let pt,pc='#cfe9ff';if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.phase==='zoom'){pt='STRUCK';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
+  else if(m.strip.bands){const sl=m.hereSlot,b=sl>=0&&v.offer?v.offer[sl]:null;if(b){pt=String(b.shown?bandName(b):tierName(b.tier)).toUpperCase()+' \u00b7 '+Math.round((m.tot[sl]||0)/(m.totT||1)*100)+'%';pc=CARD_TIER_COLOR[b.tier]||pc}else{pt='BARE ROCK';pc='#9fb3c6'}}
+  else{pt=String(tierName(m.hereTier||m.strip.floor)).toUpperCase();pc=CARD_TIER_COLOR[m.hereTier]||pc}
+  return [pt,pc]}
+function zdDrawWorld(v,m){const sh=steerShape(v),tri=sh.cs.length>=3,Rw=v.r/ZD_R,cx=v.x+(tri?sh.cx:0),cy=v.y+(tri?sh.cy:0),z=cam.z||1,[pt,pc]=zdPlate(v,m);
+  ctx.save();ctx.translate(cx-Rw,cy-Rw);zdPaint(ctx,Rw*2,v,m,true);ctx.restore();
+  ctx.save();ctx.strokeStyle='#5d7f9c';ctx.lineWidth=1.5/z;if(m.phase!=='drill'){ctx.beginPath();ctx.arc(cx,cy,Rw,0,Math.PI*2);ctx.stroke()}
+  ctx.textAlign='center';ctx.textBaseline='top';ctx.font=`700 ${15/z}px ui-monospace,Consolas,monospace`;ctx.fillStyle=pc;ctx.fillText(pt,cx,cy+Rw+8/z);
+  const hint=m.phase==='strike'?'hold F or the mouse, let go on a spot':tri?'drag the white weight between your Stabilizers':'pin 3 Stabilizers to steer';
+  ctx.font=`${12/z}px ui-monospace,Consolas,monospace`;ctx.fillStyle='#9fb3c6';ctx.fillText(hint,cx,cy+Rw+28/z);ctx.restore()}
+function zdDraw(c,v,m){zdPaint(c.getContext('2d'),c.width,v,m,false)}
+function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>q*R,strike=m.phase==='strike',drill=m.phase==='drill';
   let e=strike?0:m.phase==='zoom'?Math.min(1,m.t/ZOOM_T):1;e=e*e*(3-2*e);const Z=1+(ZD_ZOOM-1)*e,C={x:D.c.x*e,y:D.c.y*e},vx=q=>R+(q-C.x)*Z*R,vy=q=>R+(q-C.y)*Z*R,vr=r=>r*Z*R;
-  x.clearRect(0,0,W,W);x.save();x.beginPath();x.arc(R,R,R,0,TAU);x.clip();x.fillStyle='#07090c';x.fillRect(0,0,W,W);
+  if(!wd)x.clearRect(0,0,W,W);x.save();x.beginPath();x.arc(R,R,R,0,TAU);x.clip();x.fillStyle=wd?'rgba(7,9,12,.55)':'#07090c';x.fillRect(0,0,W,W);
   // the vein: the only layer that zooms
-  x.beginPath();x.arc(vx(0),vy(0),vr(1),0,TAU);x.fillStyle='#0b0f14';x.fill();x.strokeStyle='#1d252e';x.lineWidth=W/280;
+  x.beginPath();x.arc(vx(0),vy(0),vr(1),0,TAU);x.fillStyle=wd?'rgba(11,15,20,.5)':'#0b0f14';x.fill();x.strokeStyle='#1d252e';x.lineWidth=W/280;
   [0.165,0.33,0.495,0.66,0.8,HUB_RIM].forEach((r,i)=>{if(i%2===0&&Z<1.6)return;x.beginPath();x.arc(vx(0),vy(0),vr(r),0,TAU);x.stroke()});
   for(let i=0,n=Z<1.6?4:12;i<n;i++){const a=i*TAU/n;x.beginPath();x.moveTo(vx(0),vy(0));x.lineTo(vx(Math.cos(a)),vy(Math.sin(a)));x.stroke()}
   x.textAlign='center';x.textBaseline='middle';
@@ -7161,8 +7181,8 @@ function zdDraw(c,v,m){const D=m.zd,W=c.width,x=c.getContext('2d'),R=W/2,TAU=Mat
   // everything from here keeps its size: the Stabilizer triangle (centred, north up), the weight, the needle
   const sh=steerShape(v),tri=sh.cs.length>=3,ox=tri?sh.cx:0,oy=tri?sh.cy:0,hx=q=>px((q-ox)/v.r*ZD_R),hy=q=>px((q-oy)/v.r*ZD_R);
   if(tri){x.beginPath();sh.cs.forEach((q,i)=>i?x.lineTo(hx(q.x),hy(q.y)):x.moveTo(hx(q.x),hy(q.y)));x.closePath();x.fillStyle='rgba(94,200,255,.08)';x.fill();x.strokeStyle='#5d7f9c';x.lineWidth=W/200;x.stroke()}
-  (v.hot||[]).forEach(h=>{if(h.stab)return;x.beginPath();x.arc(hx(h.x-v.x),hy(h.y-v.y),sc(0.05),0,TAU);x.fillStyle='#141a21';x.fill();x.strokeStyle=HUB_GOLD;x.lineWidth=W/240;x.stroke()});
-  sh.cs.forEach(q=>{const f=q.st.hp/q.st.maxHp;x.beginPath();x.arc(hx(q.x),hy(q.y),sc(0.058),0,TAU);x.fillStyle=f>0.6?'#7fd88a':f>0.3?'#e8c46a':'#ff5c4d';x.fill();x.strokeStyle='#e9f7ea';x.lineWidth=W/220;x.stroke()});
+  if(!wd)(v.hot||[]).forEach(h=>{if(h.stab)return;x.beginPath();x.arc(hx(h.x-v.x),hy(h.y-v.y),sc(0.05),0,TAU);x.fillStyle='#141a21';x.fill();x.strokeStyle=HUB_GOLD;x.lineWidth=W/240;x.stroke()});
+  if(!wd)sh.cs.forEach(q=>{const f=q.st.hp/q.st.maxHp;x.beginPath();x.arc(hx(q.x),hy(q.y),sc(0.058),0,TAU);x.fillStyle=f>0.6?'#7fd88a':f>0.3?'#e8c46a':'#ff5c4d';x.fill();x.strokeStyle='#e9f7ea';x.lineWidth=W/220;x.stroke()});
   const pr=sc(0.075),puck=(cx,cy,glow)=>{if(glow){x.strokeStyle=glow;x.lineWidth=W/90;x.beginPath();x.arc(cx,cy,pr*1.55,0,TAU);x.stroke()}
     x.fillStyle=HUB_GOLD;x.strokeStyle='#fff3d0';x.lineWidth=W/170;x.beginPath();x.arc(cx,cy,pr,0,TAU);x.fill();x.stroke();x.fillStyle='#0b0f14';x.beginPath();x.arc(cx,cy,pr*0.28,0,TAU);x.fill()};
   let PX=R,PY=R;
@@ -7240,9 +7260,7 @@ function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&
   if(!dial&&!folded&&(hubS.rigF=(hubS.rigF|0)+1)%30===1)hubRigPic(); // (the Rig as it is fitted now, redrawn when its gear changes)
   // health ring and plate
   const hp=S.base&&S.base.maxHp?Math.max(0,Math.min(1,S.base.hp/S.base.maxHp)):1,arc=document.getElementById('hubHpArc'),da=(223.8*hp).toFixed(1)+' 999';if(arc._d!==da){arc._d=da;arc.setAttribute('stroke-dasharray',da);arc.setAttribute('stroke',hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a')}
-  let pt,pc='#cfe9ff';if(dial&&m.zd){const D=m.zd;if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.phase==='zoom'){pt='STRUCK';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
-    else if(m.strip.bands){const sl=m.hereSlot,b=sl>=0&&v.offer?v.offer[sl]:null;if(b){pt=String(b.shown?bandName(b):tierName(b.tier)).toUpperCase()+' · '+Math.round((m.tot[sl]||0)/(m.totT||1)*100)+'%';pc=CARD_TIER_COLOR[b.tier]||pc}else{pt='BARE ROCK';pc='#9fb3c6'}}
-    else{pt=String(tierName(m.hereTier||m.strip.floor)).toUpperCase();pc=CARD_TIER_COLOR[m.hereTier]||pc}}
+  let pt,pc='#cfe9ff';if(dial&&m.zd){[pt,pc]=zdPlate(v,m)}
   else if(dial){const D=m.dial;if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.over==='offer'){pt='F BANK · O OVERDRILL';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
     else if(D.cur){pt=String(drainLabel(D.cur)).toUpperCase()+' '+Math.round(D.cur.d*100)+'%';pc=drainZC(D.cur)}else{pt='BARE ROCK';pc='#9fb3c6'}}
   else pt=S.base?String(Math.round(S.base.hp)):'';
@@ -12993,7 +13011,7 @@ cv.addEventListener('pointerdown',e=>{
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
   const w=toWorld(e.clientX,e.clientY);mouse.wx=w.x;mouse.wy=w.y;
   if(drainGrab(e,w))return;
-  if(drillView){if(e.button===0&&drainB()){const v=S.activeVein;if(Math.hypot(w.x-v.x,w.y-v.y)<=v.r*1.1){drainDrag=true;drainAim(w)}}return} // (drill view: the puck is the only thing to click)
+  if(drillView){if(e.button===0&&drainB()){const v=S.activeVein;if(Math.hypot(w.x-v.x,w.y-v.y)<=v.r*1.1){drainDrag=true;drainAim(w)}}else if(e.button===0)zdWorldDown(w);return} // (drill view: the puck is the only thing to click)
   if(e.pointerType==='touch'){
     touchPts.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(touchPts.size>=3){ // a three-finger tap: deselect everything
@@ -13058,10 +13076,10 @@ cv.addEventListener('pointerdown',e=>{
   }
 });
 // v4: a formation drag can't get stuck following the cursor: losing the pointer (alt-tab, a cancelled touch) drops it
-cv.addEventListener('pointercancel',()=>{mouse.form=null;drainDrag=false});cv.addEventListener('lostpointercapture',()=>{if(mouse.form&&!mouse.form.touch){const f=mouse.form;mouse.form=null;if(f.moved)formOrder(f)}});
+cv.addEventListener('pointercancel',()=>{mouse.form=null;drainDrag=false;zdWorldUp(false)});cv.addEventListener('lostpointercapture',()=>{if(mouse.form&&!mouse.form.touch){const f=mouse.form;mouse.form=null;if(f.moved)formOrder(f)}});
 cv.addEventListener('pointermove',e=>{
   const w=toWorld(e.clientX,e.clientY);mouse.wx=w.x;mouse.wy=w.y;
-  if(drainDrag){drainAim(w);return}
+  if(drainDrag){drainAim(w);return}if(zdWDrag){zdWorldMove(w);return}
   // click-and-drag wall building: each new grid cell the pointer crosses while held down gets its
   // own wall queued — tryBuild already no-ops quietly on a cell that's taken, out of range, etc.
   if(mouse.wallDraw){moveWallDraw(w);if(e.pointerType==='touch'&&touchPts.has(e.pointerId))touchPts.set(e.pointerId,{x:e.clientX,y:e.clientY});return}
@@ -13088,7 +13106,7 @@ cv.addEventListener('pointermove',e=>{
   if(mouse.drag){mouse.drag.x1=w.x;mouse.drag.y1=w.y;if(Math.abs(w.x-mouse.drag.x0)+Math.abs(w.y-mouse.drag.y0)>6)mouse.drag.moved=true}
 });
 cv.addEventListener('pointerup',e=>{
-  if(drainDrag){drainDrag=false;return}
+  if(drainDrag){drainDrag=false;return}if(zdWDrag){zdWorldUp(true);return}
   if(drillView)return;
   if(mouse.wallDraw){const d=mouse.wallDraw;
     // a click (no drag) on a wall end or Turret starts the wall there: it follows the cursor until the next click
@@ -22951,13 +22969,13 @@ function setDrillView(on,say){const can=!!S&&!menuOpen&&!!(S.activeVein&&S.activ
   [...document.body.children].forEach(el=>{if(el===cv||el===dm||el.contains(dm)||el.contains(cv)||/^(SCRIPT|STYLE|LINK)$/.test(el.tagName))return;
     if(on){if(el.dataset.dv==null){el.dataset.dv=el.style.opacity+'|'+el.style.pointerEvents;el.style.opacity='0.1';el.style.pointerEvents='none'}}
     else if(el.dataset.dv!=null){const q=el.dataset.dv.split('|');el.style.opacity=q[0];el.style.pointerEvents=q[1];delete el.dataset.dv}});
-  if(on){mouse.drag=null;mouse.form=null} // (the camera stays where it is, like the Tab overlay)
+  if(on){mouse.drag=null;mouse.form=null}else zdWorldUp(false); // (the camera stays where it is, like the Tab overlay)
   if(say||on)note(on?'Drill view: let go of Tab to leave':'Drill view off');sfx.click()}
 // the dark over the world, lightest on the vein itself; the drain test's spots and beams are drawn again on top of it
 function drawDrillView(){if(!drillView)return;const v=S.activeVein;if(!v||!v.meter||!S.base.locked){setDrillView(false);return}
   const g=ctx.createRadialGradient(v.x,v.y,v.r*0.2,v.x,v.y,v.r*1.5);g.addColorStop(0,'rgba(4,6,9,0.5)');g.addColorStop(0.75,'rgba(4,6,9,0.72)');g.addColorStop(1,'rgba(4,6,9,0.9)');
   ctx.save();ctx.fillStyle=g;ctx.fillRect(cam.x-6000,cam.y-6000,12000,12000);ctx.restore();
-  if(drainB()){drawDrainGround();drawDrainBeams(v)}}
+  if(drainB()){drawDrainGround();drawDrainBeams(v)}else if(v.meter.zd)zdDrawWorld(v,v.meter)}
 let ovOn=false;
 function ovShow(v){ovOn=!!v&&!!S&&!menuOpen}
 addEventListener('keyup',e=>{if(e.key==='Alt')ovShow(false)});addEventListener('blur',()=>ovShow(false));
