@@ -3989,10 +3989,11 @@ function overdrillChoice(go){const v=S.activeVein,m=v&&v.meter;if(!m||m.over!=='
   if(!go){m.over='bank';sfx.click();return}
   m.over='run';m.overT=0;sfx.wave();shakeScreen(5,0.4);spawnVeinWave(v,{hulks:tutorial||tutorialMap?0:HULK_OVER[v.band]||0});
   banner(`OVERDRILL — stay out of the red for ${OVER_T}s. A rupture loses everything.`,'danger')}
-function beginStrike(v){if(BOARD_ON&&!tutorial&&!tutorialMap){beginBoard(v);return}v.meter={phase:'strike',strip:buildStrip(v),p:rnd(0,1),dir:rnd(0,1)<0.5?1:-1,t:0};updateMeterUI()}
+function beginStrike(v){if(HUB_UI&&!tutorial&&!tutorialMap){beginDial(v);return}if(BOARD_ON&&!tutorial&&!tutorialMap){beginBoard(v);return}v.meter={phase:'strike',strip:buildStrip(v),p:rnd(0,1),dir:rnd(0,1)<0.5?1:-1,t:0};updateMeterUI()}
 function strikeReady(){const v=S.activeVein;return !!(v&&v.meter&&v.meter.phase==='strike'&&!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike())&&!S.paused&&!S.tacPause&&!S.rewardChoice&&!S.over)}
 function doStrike(){
   const v=S.activeVein; if(!strikeReady())return;
+  if(v.meter.dial){dialPress(v);return} // (Rig hub UI: hold F, let go to drop the puck)
   const m=v.meter, hit=stripAt(m.strip,m.p);
   if(hit.red){if(tutHold(v)){tutorial.reds=(tutorial.reds||0)+1;note('That was red: in a real run the vein would rupture. Try again');tone(240,0.18,'square',0.06);return}ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
   const tier=hit.tier;
@@ -4004,7 +4005,7 @@ function doStrike(){
 }
 function updateMeter(v,dt){
   const m=v.meter; if(!m)return;
-  if(m.phase==='strike'){
+  if(m.phase==='strike'){if(m.dial){dialAim(v,m,dt);return}
     m.p+=m.dir*dt/STRIKE_SWEEP_T; if(m.p>1){m.p=2-m.p;m.dir=-1} if(m.p<0){m.p=-m.p;m.dir=1}
     if(!tutHold(v))m.t+=dt; // (the tutorial's first strike waits for you: no shrinking)
     const k=Math.max(STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);
@@ -4020,7 +4021,7 @@ function updateMeter(v,dt){
   // v4: the Stabilizers take a while to bring the needle round — it's pulled toward m.aim, which
   // only catches up with where the weight points over STEER_LAG seconds, so a last-second swing
   // of the weight can't flip the payout
-  let here;if(m.board)here=boardStep(v,m,sv,K,sig,dt);else{
+  let here;if(m.dial)here=dialStep(v,m,dt);else if(m.board)here=boardStep(v,m,sv,K,sig,dt);else{
   if(m.aim==null)m.aim=sv.target;
   m.aim+=(sv.target-m.aim)*Math.min(1,dt/STEER_LAG);
   // v4: the turbulence is a smooth swaying (a slowly wandering push, NEEDLE_SWAY_T seconds to turn
@@ -7041,6 +7042,170 @@ function renderDbgLoad(){if(!S)return;const b2='padding:3px 9px;background:#2a1a
 const dbgGearBtn=dbgButton('Give gear',()=>dbgPaneShow(dbgGear,dbgGearBtn,dbgGear.hidden,renderDbgGear));
 const dbgLoadBtn=dbgButton('Loadout',()=>dbgPaneShow(dbgLoad,dbgLoadBtn,dbgLoad.hidden,renderDbgLoad));
 
+// ===== Rig hub UI (debug test): the top bar's Rig controls move to a round hub at the lower right, the currencies sit
+// in the top-left panel, and a vein is mined on the hub's own dial. The dial is the vein from above: reward spots (the
+// Drain test's, with its payout) and red ground. One gold puck is the needle and the steering weight: hold F while the
+// line points where you want, let go to drop it, then drag it to stay on a spot while the ground pushes it about.
+// Stabilizers standing on the vein pin the hotspots that push. Off by default: Debug bar or the main menu's debug row.
+let HUB_UI=false;try{HUB_UI=localStorage.getItem('dbgHubUI')==='1'}catch(e){}
+const HUB_RIM=0.93,HUB_GOLD='#f2b63c';
+const hubDial=()=>{const v=S&&S.activeVein,m=v&&v.meter;return m&&m.dial?m.dial:null};
+function beginDial(v){const strip=buildStrip(v);strip.segs=[];const zs=[],skip=new Set(),L=bandLadder(v),N=6;
+  for(let i=0;i<N;i++){const li=Math.min(L.length-1,Math.floor(i*L.length/N)),tier=L[li],r=bandRoll(tier,skip),r0=Math.max(0.125,0.2-0.035*li);skip.add(r.k+':'+r.id);
+    for(let t=0;t<600;t++){const a=rnd(0,Math.PI*2),d=rnd(0.3,0.72),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.07))continue;
+      zs.push({x,y,r0,r:r0,tier,li,k:r.k,id:r.id,read:0,d:0,seed:Math.floor(Math.random()*9999)});break}}
+  const reds=[];zs.filter(z=>z.li>0).sort((a,b)=>b.li-a.li).forEach(p=>{if(reds.length>=3)return;for(let t=0;t<300;t++){const a=rnd(0,Math.PI*2),rr=rnd(0.1,0.13),d=p.r0+rr+rnd(0.03,0.09),x=p.x+Math.cos(a)*d,y=p.y+Math.sin(a)*d;
+      if(Math.hypot(x,y)>0.82||zs.some(z=>Math.hypot(x-z.x,y-z.y)<z.r0+rr+0.02)||reds.some(z=>Math.hypot(x-z.x,y-z.y)<z.r+rr))continue;reds.push({x,y,r:rr});break}});
+  const a0=rnd(0,Math.PI*2),hots=[0,1,2].map(i=>({a:a0+i*Math.PI*2/3+rnd(-0.4,0.4),s:rnd(0.5,0.9),f:rnd(0.5,1.1),ph:rnd(0,Math.PI*2),w:rnd(-0.12,0.12),pin:0}));
+  const D={zs,reds,hots,phase:'aim1',ang:rnd(0,Math.PI*2),u:0,dir:1,k:1,t:0,puck:{x:0,y:0,vx:0,vy:0},target:null,flash:0,cur:null,clean:null,pins:0};
+  v.meter={phase:'strike',dial:D,strip,p:0.5,dir:1,t:0};updateMeterUI();
+  msg('Hold F (or press on the dial) while the line points at a spot, and let go to drop the puck on it. Red ruptures the vein.')}
+const dialAt=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
+const dialRed=(D,p)=>D.reds.some(s=>Math.hypot(p.x-s.x,p.y-s.y)<s.r);
+const dialSpot=(D,p)=>D.zs.find(z=>!z.gone&&Math.hypot(p.x-z.x,p.y-z.y)<z.r);
+const dialHot=h=>({x:Math.cos(h.a)*0.84,y:Math.sin(h.a)*0.84});
+function dialAim(v,m,dt){const D=m.dial;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);D.k=Math.max(0.6,D.k-0.022*dt);D.zs.forEach(z=>z.r=z.r0*D.k);
+  if(D.phase==='aim1')D.ang+=2.3*dt;else{D.u+=D.dir*1.2*dt;if(D.u>=1){D.u=1;D.dir=-1}if(D.u<=0){D.u=0;D.dir=1}}}
+function dialPress(v){const D=v.meter.dial;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;tone(660,0.06,'sine',0.05)}}
+function dialRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.dial;if(!D||m.phase!=='strike'||D.phase!=='aim2')return;
+  const p=dialAt(D,D.u);D.puck={x:p.x,y:p.y,vx:0,vy:0};D.flash=1;
+  if(dialRed(D,p)){ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
+  const z=dialSpot(D,p),floor=m.strip.floor;D.clean=z&&Math.hypot(p.x-z.x,p.y-z.y)<z.r*0.45?z:null;D.phase='drill';D.t=0;
+  v.meter={phase:'drill',dial:D,strip:m.strip,anchor:0.5,x:0,t:0,anchorTier:floor,yieldTier:floor,share:{[floor]:1},hereTier:floor,seamAt:2,yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true};
+  v.startT=S.t;sfx.resume();updateMeterUI();
+  msg(z?(D.clean?'Clean strike on the ':'Struck the ')+tierName(z.tier)+' spot'+(D.clean?': it drains faster':'')+'. Drag the puck on the dial to hold it there.':'Struck bare rock. Drag the puck onto a spot.')}
+function dialStep(v,m,dt){const D=m.dial,P=D.puck;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);
+  const st=veinStabs(v);D.hots.forEach((h,i)=>{h.pin=st[i]?st[i].hp/st[i].maxHp:0});
+  if(st.length>D.pins){const q=D.zs.filter(z=>!z.gone&&z.read<1).sort((a,b)=>Math.hypot(a.x-P.x,a.y-P.y)-Math.hypot(b.x-P.x,b.y-P.y))[0];if(q)q.read=1}D.pins=st.length;
+  const prog=Math.min(1,v.drillProg/v.richness),ramp=(0.55+0.7*prog)*(m.over==='run'?1.6:1);let fx=0,fy=0;
+  D.hots.forEach(h=>{const push=1-h.pin;if(push<=0.02)return;h.a+=h.w*dt;const q=dialHot(h),dx=P.x-q.x,dy=P.y-q.y,d=Math.hypot(dx,dy)||1,f=h.s*push*(0.55+0.45*Math.sin(D.t*h.f+h.ph));fx+=dx/d*f;fy+=dy/d*f});
+  fx=fx*ramp*0.55+Math.sin(D.t*2.3)*0.05;fy=fy*ramp*0.55+Math.cos(D.t*1.7)*0.05;
+  if(D.target){const dx=D.target.x-P.x,dy=D.target.y-P.y,d=Math.hypot(dx,dy)||1,mm=Math.min(1,d*5)*1.5;fx+=dx/d*mm;fy+=dy/d*mm}
+  P.vx+=fx*dt;P.vy+=fy*dt;const dm=Math.exp(-3*dt);P.vx*=dm;P.vy*=dm;P.x+=P.vx*dt;P.y+=P.vy*dt;
+  const pr=Math.hypot(P.x,P.y),mx=HUB_RIM-0.05;if(pr>mx){const nx=P.x/pr,ny=P.y/pr,vn=P.vx*nx+P.vy*ny;P.x=nx*mx;P.y=ny*mx;if(vn>0){P.vx-=vn*nx;P.vy-=vn*ny}}
+  D.reds.forEach(r=>r.r+=0.0035*dt*(m.over==='run'?2:1));
+  const z=dialSpot(D,P);D.cur=z||null;
+  if(z){z.read=1;z.d=Math.min(1,z.d+dt/8*(z===D.clean?1.3:1));z.r=z.r0*D.k*(1-0.4*z.d);if(z.d>=1){drainTake(v,z,'done');D.cur=null}}
+  return dialRed(D,P)?{red:true}:{tier:m.strip.floor}}
+function dialPay(v,m){const D=m.dial;D.zs.forEach(z=>drainTake(v,z,'end'));const got=D.zs.filter(z=>z.got).map(z=>z.got);
+  bannerAt(v,got.length?`Vein drained. ${got.length} taken: ${got.join(', ')}.`:'Vein drained. Nothing was drained far enough to keep.','success');sfx.win();updateBuildBar()}
+function dialDraw(c,v,m){const D=m.dial,W=c.width,x=c.getContext('2d'),R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>q*R,drill=m.phase==='drill';x.clearRect(0,0,W,W);x.save();x.beginPath();x.arc(R,R,R,0,TAU);x.clip();
+  x.fillStyle='#0b0f14';x.fillRect(0,0,W,W);x.strokeStyle='#1d252e';x.lineWidth=W/280;[0.33,0.66,HUB_RIM].forEach(r=>{x.beginPath();x.arc(R,R,sc(r),0,TAU);x.stroke()});
+  x.beginPath();x.moveTo(R,0);x.lineTo(R,W);x.moveTo(0,R);x.lineTo(W,R);x.stroke();
+  D.reds.forEach(r=>{x.beginPath();x.arc(px(r.x),px(r.y),sc(r.r),0,TAU);x.fillStyle='rgba(200,48,36,.5)';x.fill();x.strokeStyle='#ff5c4d';x.lineWidth=W/200;x.stroke()});
+  x.textAlign='center';x.textBaseline='middle';
+  D.zs.forEach(z=>{const C0=drainZC(z),cx=px(z.x),cy=px(z.y),r=sc(z.gone?z.r0*0.6:z.r);x.globalAlpha=z.gone?0.3:1;
+    x.beginPath();x.arc(cx,cy,r,0,TAU);x.fillStyle=C0+'38';x.fill();x.strokeStyle=C0;x.lineWidth=W/170;x.stroke();
+    if(z.d>0){x.beginPath();x.moveTo(cx,cy);x.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+TAU*z.d);x.closePath();x.fillStyle=C0+'8c';x.fill()}
+    x.fillStyle=z.read>=1?'#fff':C0;x.font=`700 ${r*1.05}px ui-monospace,Consolas,monospace`;x.fillText(z.read>=1?(z.k==='dat'?'◆':z.k==='rig'?'R':z.k==='gear'?'G':'▲'):'?',cx,cy+r*0.06);x.globalAlpha=1});
+  {const H=D.hots.map(dialHot);x.strokeStyle='#3d5266';x.lineWidth=W/260;x.beginPath();H.forEach((q,i)=>i?x.lineTo(px(q.x),px(q.y)):x.moveTo(px(q.x),px(q.y)));x.closePath();x.stroke();
+    D.hots.forEach((h,i)=>{const q=H[i],cx=px(q.x),cy=px(q.y),pin=h.pin>0,pu=drill&&!pin?0.55+0.45*Math.sin(D.t*h.f+h.ph):0,r=sc(0.062)*(1+0.25*pu),col=!pin?HUB_GOLD:h.pin>0.6?'#7fd88a':h.pin>0.3?'#e8c46a':'#ff5c4d';
+      x.beginPath();x.arc(cx,cy,r,0,TAU);x.fillStyle=pin?col:'#141a21';x.fill();x.strokeStyle=pin?'#e9f7ea':HUB_GOLD;x.lineWidth=W/220;x.stroke();
+      x.fillStyle=pin?col:'#cfd8e0';x.font=`700 ${sc(0.095)}px ui-monospace,Consolas,monospace`;x.fillText('S'+(i+1),px(q.x*0.78),px(q.y*0.78))})}
+  const P=D.puck,pr=sc(0.075),puck=(cx,cy,glow)=>{if(glow){x.strokeStyle=glow;x.lineWidth=W/90;x.beginPath();x.arc(cx,cy,pr*1.55,0,TAU);x.stroke()}
+    x.fillStyle=HUB_GOLD;x.strokeStyle='#fff3d0';x.lineWidth=W/170;x.beginPath();x.arc(cx,cy,pr,0,TAU);x.fill();x.stroke();x.fillStyle='#0b0f14';x.beginPath();x.arc(cx,cy,pr*0.28,0,TAU);x.fill()};
+  if(!drill){const e=dialAt(D,1);
+    for(let i=1;i<=6&&D.phase==='aim1';i++){const a=D.ang-i*0.07;x.strokeStyle=`rgba(242,182,60,${0.16-i*0.024})`;x.lineWidth=W/110;x.beginPath();x.moveTo(R,R);x.lineTo(px(Math.cos(a)*HUB_RIM),px(Math.sin(a)*HUB_RIM));x.stroke()}
+    x.strokeStyle=HUB_GOLD;x.lineWidth=W/150;x.beginPath();x.moveTo(R,R);x.lineTo(px(e.x),px(e.y));x.stroke();x.fillStyle=HUB_GOLD;x.beginPath();x.arc(R,R,W/110,0,TAU);x.fill();
+    if(D.phase==='aim2'){const q=dialAt(D,D.u);puck(px(q.x),px(q.y),null)}}
+  else{x.strokeStyle='rgba(242,182,60,.55)';x.lineWidth=W/190;x.beginPath();x.moveTo(R,R);x.lineTo(px(P.x),px(P.y));x.stroke();
+    if(D.target){x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=W/260;x.setLineDash([W/100,W/100]);x.beginPath();x.moveTo(px(P.x),px(P.y));x.lineTo(px(D.target.x),px(D.target.y));x.stroke();x.setLineDash([])}
+    puck(px(P.x),px(P.y),D.cur&&drainZC(D.cur))}
+  if(D.flash>0){x.strokeStyle=`rgba(255,243,208,${D.flash})`;x.lineWidth=W/120;x.beginPath();x.arc(px(P.x),px(P.y),pr+sc(0.3)*(1-D.flash),0,TAU);x.stroke()}
+  if(m.inRed){x.fillStyle=`rgba(255,60,40,${0.2+0.15*Math.sin(performance.now()/70)})`;x.fillRect(0,0,W,W)}
+  if(drill){const pg=Math.min(1,v.drillProg/v.richness);x.strokeStyle='#26303a';x.lineWidth=W/50;x.beginPath();x.arc(R,R,R-W/100,0,TAU);x.stroke();x.strokeStyle=HUB_GOLD;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*0.75+TAU*pg);x.stroke()}
+  x.restore()}
+// ---- the hub itself ----
+const HUB_IC={stab:'<path d="M4 40 C4 6 44 6 44 40" fill="none" stroke="currentColor" stroke-width="4"/><path d="M24 22 V40" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="24" cy="18" r="5" fill="currentColor"/><path d="M2 44 H46" fill="none" stroke="currentColor" stroke-width="3.5"/>',
+  probe:'<path d="M3 24 C12 10 36 10 45 24 C36 38 12 38 3 24Z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><circle cx="24" cy="24" r="9" fill="currentColor"/><circle cx="27" cy="21" r="3" fill="#0d1217"/>',
+  build:'<rect x="5" y="5" width="16" height="16" rx="2" fill="currentColor"/><rect x="27" y="5" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="4"/><rect x="5" y="27" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="4"/><rect x="27" y="27" width="16" height="16" rx="2" fill="currentColor"/>',
+  buildx:'<path d="M12 12 L36 36 M36 12 L12 36" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>',
+  turret:'<path d="M8 42 H40 L35 30 H13Z" fill="currentColor"/><rect x="15" y="17" width="18" height="12" rx="2" fill="currentColor"/><path d="M24 19 V4" stroke="currentColor" stroke-width="6"/>',
+  wall:'<path d="M4 12 H44 V40 H4Z M4 26 H44 M17 12 V26 M31 12 V26 M24 26 V40" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>',
+  relay:'<path d="M9 36 L24 12 L39 36" fill="none" stroke="currentColor" stroke-width="4"/><circle cx="9" cy="37" r="7" fill="currentColor"/><circle cx="24" cy="11" r="7" fill="currentColor"/><circle cx="39" cy="37" r="7" fill="currentColor"/>',
+  heart:'<path d="M24 5 L31 17 L24 29 L17 17Z" fill="currentColor"/><path d="M9 21 L18 25 L16 41 L7 34Z" fill="currentColor"/><path d="M39 21 L30 25 L32 41 L41 34Z" fill="currentColor"/><circle cx="24" cy="38" r="4" fill="currentColor" opacity=".7"/>',
+  lance:'<path d="M24 3 L35 17 H28 V29 H20 V17 H13Z" fill="currentColor"/><path d="M21 33 H27 L26 45 H22Z" fill="currentColor" opacity=".6"/>'};
+const HUB_REAL={stab:'bStab',probe:'bPing',build:'bFoldBuild',turret:'bTurret',wall:'bWall',relay:'bRelay',heart:'bHeart',lance:'bLance'},HUB_COST={stab:'cStab',probe:'cProbe',build:'cFoldBuild',turret:'cf_turret',wall:'cWall',relay:'cf_relay',heart:'cHeart',lance:'cLance'},HUB_OPT=['turret','wall','relay'];
+const HUB_CX=92,HUB_CY=92,HUB_RB=67,hubSpot=(d,r=HUB_RB)=>{const a=d*Math.PI/180;return [HUB_CX+Math.cos(a)*r-11,HUB_CY+Math.sin(a)*r-11]};
+const hubEl=document.createElement('div');hubEl.id='rigHub';hubEl.hidden=true;
+hubEl.innerHTML=`<div class="rhHub"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="47.5" fill="none" stroke="#1c232c" stroke-width="2.6" stroke-dasharray="223.8 999" transform="rotate(135 50 50)" stroke-linecap="round"/><circle id="hubHpArc" cx="50" cy="50" r="47.5" fill="none" stroke="#7fd88a" stroke-width="2.6" stroke-dasharray="223.8 999" transform="rotate(135 50 50)" stroke-linecap="round"/></svg>
+  <div class="disc" id="hubDisc" title="The Rig: double-click to find it"><canvas id="hubCv" width="560" height="560" hidden></canvas></div><div id="hubBtns"></div>
+  <button type="button" class="rhFold" id="hubFold" title="Fold the Rig hub"><svg viewBox="0 0 48 48"><path d="M12 18 L24 30 L36 18" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <span class="hpN"><b id="hubPlate"></b></span></div>`;
+const hubCss=document.createElement('style');hubCss.textContent=`
+#rigHub{position:fixed;right:10px;bottom:8px;z-index:15;pointer-events:none;font-family:var(--mono)}#rigHub[hidden]{display:none}body.inMenu #rigHub{visibility:hidden}
+#rigHub .rhHub{position:relative;width:166px;height:154px;zoom:1.2;transform-origin:100% 100%;transition:transform .2s;pointer-events:none;user-select:none}
+#rigHub .rhHub.steer{transform:scale(1.75)}
+#rigHub .ring{position:absolute;left:36px;top:36px;width:112px;height:112px}
+#rigHub .disc{position:absolute;left:42px;top:42px;width:100px;height:100px;border-radius:50%;overflow:hidden;box-sizing:border-box;border:1.5px solid #2c3742;background:#0d1217 url(icons/rig-hub.webp) 50% 0/116% auto no-repeat;pointer-events:auto;cursor:pointer}
+#rigHub .disc canvas{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}#rigHub .disc canvas[hidden]{display:none}
+#rigHub .hpN{position:absolute;left:22px;width:140px;top:137px;text-align:center;font-size:7.5px;letter-spacing:.04em;white-space:nowrap;z-index:2;color:#cfe9ff}
+#rigHub .hpN b{background:#0d1217;padding:0 4px;border-radius:2px;border:1px solid #2c3742}
+#rigHub .hbB{position:absolute;z-index:3;width:22px;height:22px;box-sizing:border-box;padding:0;border-radius:50%;background:#1c242e;border:1px solid #3a4653;color:#93a4b3;cursor:pointer;display:flex;align-items:center;justify-content:center;transform:scale(.86);pointer-events:auto;font:inherit}
+#rigHub .hbB:hover{background:#26303a;border-color:#93a4b3}#rigHub .hbB svg{width:13px;height:13px;display:block}
+#rigHub .hbB.act{background:#26303a;border-color:#cfd8e0;color:#fff}#rigHub .hbB.cd{opacity:.5}
+#rigHub .hbB.opt{transform:scale(1.25);z-index:4;color:#cfd8e0}
+#rigHub .hbB span{position:absolute;right:-2px;bottom:-2px;font-size:7px;line-height:9px;font-weight:700;padding:0 2px;border-radius:5px;background:#0d1217;color:#cfd8e0}#rigHub .hbB span:empty{display:none}
+#rigHub .hbB em{position:absolute;left:-2px;top:-2px;font-style:normal;font-size:6.5px;line-height:8px;font-weight:700;min-width:8px;text-align:center;border-radius:4px;background:#f2b63c;color:#141a21}
+#rigHub .rhFold{position:absolute;z-index:3;width:14px;height:14px;margin:4px;padding:0;background:transparent;border:0;color:#9fb3c6;cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:auto}
+#rigHub .rhFold:hover{color:#fff}#rigHub .rhFold svg{width:12px;height:12px}
+#rigHub .hBtn{position:absolute;z-index:3;width:22px;height:22px;min-width:0;box-sizing:border-box;padding:0;margin:0;border-radius:50%;background:#0d1217;border:1px solid #2c3742;color:#7f8b98;display:flex;align-items:center;justify-content:center;transform:scale(.86);pointer-events:auto;cursor:pointer;font-size:7px;gap:0}
+#rigHub .hBtn:hover{background:#1c242e;color:#cfd8e0}#rigHub .hBtn>svg,#rigHub .hBtn .dr>svg{width:12px;height:12px}
+#rigHub .hBtn .dr{display:flex}#rigHub #hDrones,#rigHub #hStore{position:absolute;right:-3px;bottom:-2px;font-size:7px;line-height:9px;font-weight:600;padding:0 2px;border-radius:5px;background:#0d1217;color:#cfd8e0;white-space:nowrap}
+#rigHub .crewPanel{left:auto;right:0;top:auto;bottom:calc(100% + 6px);font-family:var(--sans)}
+#rigHub .rhHub.folded{width:76px;height:64px}#rigHub .rhHub.folded .ring{left:14px;top:2px;width:58px;height:58px}#rigHub .rhHub.folded .disc{left:19px;top:7px;width:48px;height:48px}
+#rigHub .rhHub.folded .hpN,#rigHub .rhHub.folded #hubBtns,#rigHub .rhHub.folded .hBtn{display:none}#rigHub .rhHub.folded .rhFold{left:0!important;top:40px!important}
+body.hubUI .hud{display:none!important}body.hubDial #drillMeter,body.hubDial #dmPad{display:none!important}
+#tlPanel .stat.currencies{display:flex;flex-direction:row;align-items:center;gap:10px;margin:0 2px 0 0;padding:0;background:none;border:0;min-width:0}
+#tlPanel .stat.currencies .cur{font-size:14px}#tlPanel .stat.currencies .ci{font-size:12px}`;
+document.head.appendChild(hubCss);document.body.appendChild(hubEl);
+const hubS={open:false,folded:false,sig:'',moved:null,ang:{}};try{hubS.folded=localStorage.getItem('hubFold')==='1'}catch(e){}
+const hubSep=document.createElement('span');hubSep.className='tlSep';
+// the pieces of the top bar the hub keeps: the currencies go to the top-left panel, the drone and storage buttons to the hub
+function hubDock(on){if(on===!!hubS.moved)return;
+  if(on){hubS.moved=['crewBtn','storeBtn'].map(id=>{const n=document.getElementById(id);return [n,n.parentNode,n.nextSibling]});const cu=document.querySelector('.hud .stat.currencies');hubS.moved.push([cu,cu.parentNode,cu.nextSibling]);
+    const tl=document.getElementById('tlPanel');tl.appendChild(hubSep);tl.appendChild(cu);const hub=hubEl.firstChild;[[0,24],[1,47]].forEach(([i,a])=>{const n=hubS.moved[i][0],[x,y]=hubSpot(a);n.style.left=x+'px';n.style.top=y+'px';hub.appendChild(n)})}
+  else{hubS.moved.forEach(([n,p,nx])=>{n.style.left=n.style.top='';p.insertBefore(n,nx)});hubSep.remove();hubS.moved=null}}
+function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&&v.meter,dial=!!(m&&m.dial&&S.base&&S.base.locked&&!v.done),show=(HUB_UI||dial)&&!!S&&document.getElementById('tlPanel').offsetParent!==null;
+  document.body.classList.toggle('hubUI',show);document.body.classList.toggle('hubDial',show&&dial);hubDock(show);if(hubEl.hidden===show)hubEl.hidden=!show;if(!show)return;
+  const hub=hubEl.firstChild,folded=hubS.folded&&!dial;hub.classList.toggle('folded',folded);hub.classList.toggle('steer',dial);
+  const cv=document.getElementById('hubCv');if(cv.hidden===dial)cv.hidden=!dial;if(dial)dialDraw(cv,v,m);
+  // health ring and plate
+  const hp=S.base&&S.base.maxHp?Math.max(0,Math.min(1,S.base.hp/S.base.maxHp)):1,arc=document.getElementById('hubHpArc'),da=(223.8*hp).toFixed(1)+' 999';if(arc._d!==da){arc._d=da;arc.setAttribute('stroke-dasharray',da);arc.setAttribute('stroke',hp<0.35?'#ff4a3d':hp<0.65?'#e8c46a':'#7fd88a')}
+  let pt,pc='#cfe9ff';if(dial){const D=m.dial;if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.over==='offer'){pt='F BANK · O OVERDRILL';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
+    else if(D.cur){pt=String(drainLabel(D.cur)).toUpperCase()+' '+Math.round(D.cur.d*100)+'%';pc=drainZC(D.cur)}else{pt='BARE ROCK';pc='#9fb3c6'}}
+  else pt=S.base?String(Math.round(S.base.hp)):'';
+  const plate=document.getElementById('hubPlate');if(plate._t!==pt+pc){plate._t=pt+pc;plate.textContent=pt;plate.style.color=pc}
+  // the buttons: each stands in for a real one in the (hidden) top bar, and shows its count and state
+  const real=k=>document.getElementById(HUB_REAL[k]),keys=['stab','probe','build'];if(hubS.open)keys.push(...HUB_OPT);['heart','lance'].forEach(k=>{const b=real(k);if(b&&!b.hidden&&b.style.display!=='none')keys.push(k)});
+  let ang=140,prev=0;const parts=keys.map(k=>{const b=real(k),c=document.getElementById(HUB_COST[k]),txt=c?c.textContent.trim():'',dots=(txt.match(/●/g)||[]).length,hasDots=/[●○]/.test(txt),opt=HUB_OPT.includes(k),h=opt?13.5:10;ang+=prev?prev+h:0;prev=h;
+    const key=(b.querySelector('.key')||{}).textContent||'',badge=opt?key:hasDots?String(dots):/^\d+s$/.test(txt)?txt:k==='build'?(txt.match(/\d+/)||[''])[0]:'',chg=opt&&hasDots?String(dots):'';
+    const cls=(opt?' opt':'')+(k==='build'&&hubS.open||b.classList.contains('active')||b.classList.contains('on')?' act':'')+(b.disabled||b.classList.contains('dry')?' cd':'');
+    return {k,a:ang,opt,badge,chg,cls,tip:(b.dataset.tip||b.title||b.textContent.trim().split(/\s+/)[0]||'')}});
+  const sig=folded?'f':parts.map(p=>p.k+p.a+p.badge+p.chg+p.cls).join('|');
+  if(sig!==hubS.sig){hubS.sig=sig;const box=document.getElementById('hubBtns'),old=hubS.ang;hubS.ang={};
+    box.innerHTML=folded?'':parts.map(p=>{const [x,y]=hubSpot(p.a,p.opt?HUB_RB+4:HUB_RB);hubS.ang[p.k]=p.a;return `<button type="button" class="hbB${p.cls}" data-k="${p.k}" style="left:${x}px;top:${y}px" title="${String(p.tip).replace(/"/g,'&quot;')}"><svg viewBox="0 0 48 48" aria-hidden="true">${HUB_IC[p.k==='build'&&hubS.open?'buildx':p.k]}</svg><span>${p.badge}</span>${p.chg?`<em>${p.chg}</em>`:''}</button>`}).join('');
+    box.querySelectorAll('.hbB').forEach(q=>{const k=q.dataset.k,o=old[k],a1=hubS.ang[k];if(!q.animate)return;
+      if(o!=null&&o!==a1){const [x1,y1]=hubSpot(a1),kf=[];for(let i=0;i<=10;i++){const [x,y]=hubSpot(o+(a1-o)*i/10);kf.push(`${x-x1}px ${y-y1}px`)}q.animate({translate:kf},{duration:260,easing:'ease-out'})}
+      else if(o==null&&Object.keys(old).length)q.animate({opacity:[0,1],scale:[0.4,1]},{duration:260,easing:'ease-out'})})}
+  const fb=document.getElementById('hubFold'),[fx,fy]=hubSpot(119);fb.style.left=fx+'px';fb.style.top=fy+'px';fb.style.display=dial?'none':'';fb.firstChild.style.transform=folded?'rotate(180deg)':''}
+document.getElementById('hubBtns').addEventListener('click',e=>{const q=e.target.closest('.hbB');if(!q)return;e.stopPropagation();const k=q.dataset.k;
+  if(k==='build'){hubS.open=!hubS.open;sfx.click();return}const b=document.getElementById(HUB_REAL[k]);if(b)b.click();if(HUB_OPT.includes(k))hubS.open=false});
+document.getElementById('hubBtns').addEventListener('contextmenu',e=>{const q=e.target.closest('.hbB');if(!q)return;e.preventDefault();const b=document.getElementById(HUB_REAL[q.dataset.k]);if(b)b.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))});
+document.getElementById('hubFold').addEventListener('click',e=>{e.stopPropagation();hubS.folded=!hubS.folded;hubS.open=false;try{localStorage.setItem('hubFold',hubS.folded?'1':'0')}catch(_){}sfx.click()});
+document.getElementById('hubDisc').addEventListener('dblclick',()=>{if(S&&S.base&&!hubDial()){cam.x=S.base.x;cam.y=S.base.y}});
+{const cv=document.getElementById('hubCv'),pos=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*2-1,y:(e.clientY-r.top)/r.height*2-1}};
+  cv.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();const v=S&&S.activeVein,m=v&&v.meter;if(!m||!m.dial)return;try{cv.setPointerCapture(e.pointerId)}catch(_){}
+    if(m.phase==='strike'){if(strikeReady())dialPress(v)}else m.dial.target=pos(e)});
+  cv.addEventListener('pointermove',e=>{const D=hubDial();if(D&&D.target)D.target=pos(e)});
+  const up=()=>{const D=hubDial();if(D)D.target=null;dialRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  addEventListener('keyup',e=>{if(e.key==='f'||e.key==='F')dialRelease()})}
+function setHubUI(on){HUB_UI=!!on;try{localStorage.setItem('dbgHubUI',HUB_UI?'1':'0')}catch(e){}hubS.sig='';hubUiBtn.textContent=hubMenuBtn.textContent='Rig hub UI: '+(HUB_UI?'on':'off');hubUiBtn.style.background=HUB_UI?'#5a2a12':'#2a1a12';
+  msg(HUB_UI?'Debug: Rig hub UI on. The Rig\'s controls are on the hub at the lower right, and the next vein is mined on its dial.':'Debug: Rig hub UI off.'+(hubDial()?' The vein being drilled keeps the dial until it is done.':''))}
+const hubUiBtn=dbgButton('Rig hub UI: '+(HUB_UI?'on':'off'),()=>setHubUI(!HUB_UI));if(HUB_UI)hubUiBtn.style.background='#5a2a12';
+const hubMenuBtn=document.createElement('button');hubMenuBtn.className='secondary';hubMenuBtn.textContent='Rig hub UI: '+(HUB_UI?'on':'off');hubMenuBtn.onclick=()=>setHubUI(!HUB_UI);document.getElementById('menuDbgRow').appendChild(hubMenuBtn);
+requestAnimationFrame(hubFrame);
+// ===== end of the Rig hub UI =====
 document.body.appendChild(dbgBar);
 // the way out: a band of gold chevrons along the east edge once the breach is open
 function drawExit(){
@@ -20196,7 +20361,7 @@ function update(dt){
         }
         if(v.hive)tail=' The hive is broken.'+tail;
         logAt(v,`${v.hive?'Hive vein':'Vein'} drained at ${tierName(tier)} grade — +${datEarned} Dat Crystal and +${condensedEarned} Condensed Crystal.${tail}`);
-        if(v.meter&&v.meter.strip&&v.meter.strip.bands){shakeScreen(4,0.3);if(v.meter.board&&v.meter.board.drain)drainPay(v,v.meter);else bandPay(v,v.meter)}else{
+        if(v.meter&&v.meter.strip&&v.meter.strip.bands){shakeScreen(4,0.3);if(v.meter.dial)dialPay(v,v.meter);else if(v.meter.board&&v.meter.board.drain)drainPay(v,v.meter);else bandPay(v,v.meter)}else{
         if(S.bonusPick){S.bonusPick=false;v.bonus=(v.bonus||0)+1;msg('The supply cache adds an extra card.')}
         shakeScreen(4,0.3);S.rewardQueue=[];for(let i=0;i<(v.bonus||0);i++)S.rewardQueue.push({tier:rewardTierFor(tier,v.band),band:v.band});showRewardChoice(rewardTierFor(tier,v.band),v.band)}
       }
