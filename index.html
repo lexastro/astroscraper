@@ -3803,7 +3803,7 @@ function drainField(v,B){const F=NEWART&&v.site&&v.site._field;if(!F)return null
 // across most of the spot and gone exactly at its edge (what the needle is tested against), so the glow itself is the spot's outline and never promises more than the spot gives. Called again whenever the spots move.
 function dfAssign(L,v,B){const R=v.r,zs=B.zs.map(z=>({x:v.x+z.x*R,y:v.y+z.y*R,k:z.fk||1,fr:z.fr||0})),nz=zs.length;
   for(let j=0;j<L.n;j++){const x=L.X[j],y=L.Y[j];let ns=0,nd=1e9;for(let q=0;q<nz;q++){const p=zs[q];let dd=Math.hypot(p.x-x,p.y-y);dd=p.fr?(dd<p.fr*0.86?38*dd/p.fr:40+(dd-p.fr*0.86)/(p.fr*0.14)*75):dd*p.k;if(dd<nd){nd=dd;ns=q}}
-    L.NS[j]=ns;L.ND[j]=nd;const cf=nd<40?1:nd>115?0:(115-nd)/75;L.BI[j]=(zs[ns].fr?0.1+1.05*cf:0.3+0.55*Math.exp(-nd*nd/4000))*L.K[j]*DF_GLOW;L.CF[j]=cf;L.SP[j]=nd*0.075+L.PH[j]} // (with fr the bare cracks between the spots are left dim, so the spots stand out)
+    L.NS[j]=ns;L.ND[j]=nd;const cf=nd<40?1:nd>115?0:(115-nd)/75;L.BI[j]=(zs[ns].fr?0.34+0.8*cf:0.3+0.55*Math.exp(-nd*nd/4000))*L.K[j]*DF_GLOW;L.CF[j]=cf;L.SP[j]=nd*0.075+L.PH[j]} // (with fr the bare cracks between the spots are plain white, a little dimmer than the spots)
   L.t=-1}
 // the colour (into DF_LC) and strength of the light at lit pixel k
 function dfLight(L,k,B){const z=B.zs[L.NS[k]],nd=L.ND[k],t=S.t,ph=L.PH[k],cf=nd<40?1:nd>115?0:(115-nd)/75;let r=DF_PALE[0],g=DF_PALE[1],b=DF_PALE[2];
@@ -7167,7 +7167,7 @@ function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+
   m.x=N.x;zdFieldStep(v,m,dt);return zdAt(m,flat?{x:N.x,y:N.y}:{x:D.c.x+N.x/ZD_ZOOM,y:D.c.y+N.y/ZD_ZOOM})}
 // The dial's view: the wheel zooms it in about the pointer (1 to ZD_VIEW_MAX), a right or middle drag slides it. It is only a
 // way of looking: the whole picture is scaled as one, and a press on the dial is read back through the same view.
-const ZD_VIEW_MAX=4, ZD_FLAT_BIG=1.6, ZD_FLAT_MIN=0.6;
+const ZD_VIEW_MAX=4, ZD_FLAT_BIG=1.6, ZD_FLAT_MIN=0.6, ZD_PULSE=170, ZD_READ=0.9;
 const zdView=D=>D.view||(D.view={z:1,x:0,y:0});
 const zdUnview=(D,p)=>{const V=zdView(D);return {x:V.x+p.x/V.z,y:V.y+p.y/V.z}};
 function zdViewClamp(V){const lim=1-1/V.z,d=Math.hypot(V.x,V.y);if(d>lim){const k=d?lim/d:0;V.x*=k;V.y*=k}}
@@ -7203,16 +7203,25 @@ let zdGI=null;function zdGearImg(){if(!zdGI){zdGI=new Image();zdGI.src='icons/ge
 // The field code is Drain's own (drainField, drawDrainField, drainFieldStep), fed a stand-in for its board: D.F.
 const zdFieldOn=v=>{const m=v&&v.meter;return !!(m&&m.zd&&m.zd.fld&&S.activeVein===v&&S.base.locked&&!v.done)};
 function zdFieldOf(v,m){const D=m.zd;let e=m.phase==='strike'||D.fld===2?0:m.phase==='zoom'?Math.min(1,m.t/ZOOM_T):1;e=e*e*(3-2*e); // (the same ease as the hub dial's zoom; FIELD ALT never zooms the ground)
-  if(!D.F){const zs=D.zs.map((z,i)=>{const b=z.q.slot!=null&&v.offer?v.offer[z.q.slot]:null;return {z,x:0,y:0,r:0,r0:0,fr:1,seed:i*7.31+1.7,gone:false,d:0,read:z.q.red||!b||b.shown?1:0,revealT:-99,tier:z.q.tier,fc:z.q.red?'#ff5c4d':null}});
+  if(!D.F){const zs=D.zs.map((z,i)=>{const b=z.q.slot!=null&&v.offer?v.offer[z.q.slot]:null;return z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:i*7.31+1.7,gone:false,d:0,read:z.q.red?1:0,arr:null,revealT:-99,tier:z.q.tier,fc:z.q.red?'#ff5c4d':null}}); // (z._fs: the dial reads what the ground knows)
     if(!zs.length)zs.push({z:null,x:9,y:9,r:0,r0:0,fk:1,seed:1,gone:false,d:0,read:0,revealT:-99,tier:null,fc:null}); // (a vein of bare rock: the cracks stay pale)
-    D.F={key:'',zs,ring:v.r*DRAIN_RING[0],h:{x:0,y:0},pow:0,on:null,pg:v.drillProg/v.richness}}
+    D.F={key:'',zs,pulses:[],stSeen:new Set(),ring:v.r*DRAIN_RING[0],h:{x:0,y:0},pow:0,on:null,pg:v.drillProg/v.richness}}
   const F=D.F;if(e===0)D.fc=null;else if(!D.fc){const sh=steerShape(v),tri=sh.cs.length>=3;D.fc={x:tri?sh.cx:0,y:tri?sh.cy:0}}
   const fc=D.fc||{x:0,y:0},M=F.M={ox:fc.x*e,oy:fc.y*e,cx:D.c.x*e,cy:D.c.y*e,s:v.r*(1+(ZD_ZOOM/ZD_R-1)*e)},nr=D.zs.find(z=>!z.q.red),kq=nr?Math.round(nr.r/nr.r0*50):50,key=e.toFixed(3)+'|'+kq+'|'+Math.round(fc.x)+','+Math.round(fc.y);
   if(key!==F.key){F.key=key;F.zs.forEach(q=>{const z=q.z;if(!z)return;const rp=(z.q.red?z.r0:z.r0*kq/50)*M.s;q.x=(M.ox+(z.x-M.cx)*M.s)/v.r;q.y=(M.oy+(z.y-M.cy)*M.s)/v.r;q.r=q.r0=rp/v.r;q.fr=Math.max(6,rp)});if(F._fl)dfAssign(F._fl,v,F)} // (the spots moved or shrank: light the cracks again)
   if(m.phase!=='drill')F.h={x:M.ox+(D.c.x-M.cx)*M.s,y:M.oy+(D.c.y-M.cy)*M.s};
   return F}
 function zdFieldStep(v,m,dt){const D=m.zd;if(!D.fld)return;const F=zdFieldOf(v,m),M=F.M;
-  F.zs.forEach(s=>{if(!s.z||s.read)return;const b=v.offer&&v.offer[s.z.q.slot];if(b&&b.shown){s.read=1;s.revealT=S.t}}); // (a band revealed while you watch spreads its colour)
+  // The survey. Every spot starts unread: white, like the bare cracks. Each Stabilizer, as it lands (or, for those already
+  // standing when the Rig locks on, one after another at the start), sends a pulse out through the ground at ZD_PULSE px a
+  // second. When a pulse reaches a spot whose band that vein's Stabilizers have revealed, the spot flickers through the grades
+  // (Drain's reading) for ZD_READ seconds and then takes its colour: its grade's, or Dat's green.
+  veinStabs(v).forEach(q=>{if(F.stSeen.has(q))return;F.stSeen.add(q);const last=F.pulses[F.pulses.length-1];F.pulses.push({x:q.x,y:q.y,t0:Math.max(S.t,last?last.t0+0.35:0)})});
+  F.zs.forEach(s=>{if(!s.z||s.read>=1)return;const b=s.z.q.slot!=null&&v.offer?v.offer[s.z.q.slot]:null;if(b&&!b.shown)return;
+    if(s.arr==null){if(!F.pulses.length){if(b)return;s.arr=S.t} // (a spot with no band to reveal needs no Stabilizer)
+      else{const sx=v.x+s.x*v.r,sy=v.y+s.y*v.r,at=F.pulses.map(p=>p.t0+Math.hypot(sx-p.x,sy-p.y)/ZD_PULSE),live=at.filter(t=>t>=S.t-0.05);s.arr=live.length?Math.min(...live):S.t}}
+    if(S.t>=s.arr+ZD_READ){s.read=1;s.revealT=s.arr+ZD_READ;if(b&&b.k==='dat')s.fc=C.dat}else if(S.t>=s.arr)s.read=0.2});
+  F.pulses=F.pulses.filter(p=>S.t-p.t0<3*v.r/ZD_PULSE);
   if(m.phase==='drill'){F.h=D.fld===2?{x:D.n.x*v.r,y:D.n.y*v.r}:{x:M.ox+D.n.x*v.r/ZD_R,y:M.oy+D.n.y*v.r/ZD_R};F.pow=0;const flat=D.fld===2,px=flat?D.n.x:D.c.x+D.n.x/ZD_ZOOM,py=flat?D.n.y:D.c.y+D.n.y/ZD_ZOOM,pg=v.drillProg/v.richness;
     F.on=F.zs.find(s=>s.z&&!s.z.q.red&&Math.hypot(px-s.z.x,py-s.z.y)<s.z.r)||null;if(F.on)F.on.d=Math.min(1,F.on.d+Math.max(0,pg-F.pg));F.pg=pg;F.ring=m.inRed?0:v.r*DRAIN_RING[0];zdRuptureStep(v,m,F,dt)}
   else{F.pow=0;F.on=null}
@@ -7222,7 +7231,7 @@ function zdFieldStep(v,m,dt){const D=m.zd;if(!D.fld)return;const F=zdFieldOf(v,m
       F.motes.push({x:hx+Math.cos(a)*r,y:hy+Math.sin(a)*r*0.62,vx:Math.cos(a)*(6+Math.random()*26),vy:-(26+Math.random()*60),life:0,max:0.7+Math.random()*1.1,c:[c[0]|0,c[1]|0,c[2]|0],len:3+Math.random()*4,ph:Math.random()*6.283,ember:m.inRed})}}}
 // on the ground, under the units: the lit cracks, each spot's edge and mark, the Stabilizer triangle and the weight, the needle's burn
 function drawZdGround(view){const v=S&&S.activeVein;if(!zdFieldOn(v))return;const m=v.meter,D=m.zd,F=zdFieldOf(v,m),M=F.M,z=cam.z||1,R=v.r,now=performance.now(),TAU=Math.PI*2,strike=m.phase==='strike',drill=m.phase==='drill';
-  ctx.save();const FL=drainField(v,F);if(FL){drawDrainField(v,F,FL);if(F.R&&drill)zdScorch(F.R,m);if(drill)zdUnderBeam(v,m,F,FL)}
+  ctx.save();const FL=drainField(v,F);if(FL){drawDrainField(v,F,FL);zdPulses(v,F,FL);if(F.R&&drill)zdScorch(F.R,m);if(drill)zdUnderBeam(v,m,F,FL)}
   ctx.textAlign='center';ctx.textBaseline='middle';
   if(!FL)F.zs.forEach(s=>{const q=s.z;if(!q)return;const x=v.x+s.x*R,y=v.y+s.y*R,r=s.r*R,b=q.q.slot!=null&&v.offer?v.offer[q.q.slot]:null,col=q.q.red?'#ff5c4d':!b||b.shown?CARD_TIER_COLOR[q.q.tier]||'#b3bcc6':'#dfe8f2';
     ctx.globalCompositeOperation='lighter';const gr=ctx.createRadialGradient(x,y,0,x,y,r*1.15);gr.addColorStop(0,col);gr.addColorStop(0.8,col);gr.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=0.4;ctx.fillStyle=gr;ctx.beginPath();ctx.arc(x,y,r*1.15,0,TAU);ctx.fill();ctx.globalCompositeOperation='source-over'});
@@ -7263,10 +7272,20 @@ function zdScorch(R,m){const g=R.g;if(g<=0.01)return;const L=(a,b)=>a+(b-a)*g,q1
   ctx.globalCompositeOperation='lighter';ctx.strokeStyle=m.inRed?'#ff3a1a':'#ff6a2a';ctx.globalAlpha=0.5*fl;ctx.lineWidth=1.3;ctx.stroke();ctx.strokeStyle='#ffe6b8';ctx.globalAlpha=0.65*fl;ctx.lineWidth=0.5;ctx.stroke();
   if(g<1){const tg=ctx.createRadialGradient(ex,ey,0,ex,ey,7);tg.addColorStop(0,'#ffe6b8');tg.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=0.8;ctx.fillStyle=tg;ctx.beginPath();ctx.arc(ex,ey,7,0,Math.PI*2);ctx.fill()} // (the burning tip, while it is still running out)
   ctx.restore()}
-function zdUnderBeam(v,m,F,L){const Fd=L.F,SZ=Fd.size,t=S.t,Bs=S.base;
+function zdPulses(v,F,L){if(!F.pulses.length)return;const Fd=L.F,SZ=Fd.size,x=zdSheet(L);let any=false;
+  x.setTransform(1,0,0,1,0,0);x.globalCompositeOperation='source-over';x.clearRect(0,0,SZ,SZ);x.translate(-Fd.x,-Fd.y);
+  F.pulses.forEach(p=>{const age=S.t-p.t0;if(age<=0)return;const r=age*ZD_PULSE,a=Math.max(0,1-r/(2.6*v.r));if(a<=0)return;any=true;
+    x.strokeStyle='#ffffff';x.globalAlpha=0.35*a;x.lineWidth=26;x.beginPath();x.arc(p.x,p.y,r,0,Math.PI*2);x.stroke();x.globalAlpha=a;x.lineWidth=9;x.stroke()});
+  if(!any)return;
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=0.1;ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.restore(); // (faintly through the rock, bright in the cracks)
+  x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='destination-in';x.drawImage(L.mk,0,0);x.globalCompositeOperation='source-over';
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.restore()}
+function zdSheet(L){const Fd=L.F,SZ=Fd.size;
   if(!L.mk){const mk=document.createElement('canvas');mk.width=mk.height=SZ;const x=mk.getContext('2d'),im=x.createImageData(SZ,SZ),D=im.data;for(let i=0;i<Fd.k.length;i++){const k=Fd.k[i];if(k>3){D[i*4]=D[i*4+1]=D[i*4+2]=255;D[i*4+3]=Math.min(255,k*2.2)}}x.putImageData(im,0,0);L.mk=mk;
     L.bm=document.createElement('canvas');L.bm.width=L.bm.height=SZ;L.bx=L.bm.getContext('2d')}
-  const x=L.bx,{ax,ay,bx,by,cx,cy,st}=zdArc(v,F),
+  return L.bx}
+function zdUnderBeam(v,m,F,L){const Fd=L.F,SZ=Fd.size,t=S.t,Bs=S.base;
+  const x=zdSheet(L),{ax,ay,bx,by,cx,cy,st}=zdArc(v,F),
     col=m.inRed?'#ff5a3a':m.hereTier?CARD_TIER_COLOR[m.hereTier]||'#ffb36b':'#ffb36b',fl=0.8+0.2*Math.sin(t*21);
   x.setTransform(1,0,0,1,0,0);x.globalCompositeOperation='source-over';x.clearRect(0,0,SZ,SZ);x.translate(-Fd.x,-Fd.y);x.lineCap='round';x.lineJoin='round';
   const arc=()=>{x.beginPath();x.moveTo(ax,ay);x.quadraticCurveTo(cx,cy,bx,by)};
@@ -7294,7 +7313,8 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
   x.textAlign='center';x.textBaseline='middle';
   D.zs.forEach(z=>{const cx=vx(z.x),cy=vy(z.y),r=vr(z.r);if(cx<-r||cy<-r||cx>W+r||cy>W+r)return;x.beginPath();x.arc(cx,cy,r,0,TAU);
     if(z.q.red){x.fillStyle='rgba(200,48,36,.5)';x.fill();x.strokeStyle='#ff5c4d';x.lineWidth=W/200;x.stroke();return}
-    const col=CARD_TIER_COLOR[z.q.tier]||'#b3bcc6',b=z.q.slot!=null&&v.offer?v.offer[z.q.slot]:null,mine=!strike&&z.q.slot!=null&&z.q.slot===m.yieldSlot;
+    const b=z.q.slot!=null&&v.offer?v.offer[z.q.slot]:null,fs=D.fld?z._fs:null,white=fs?fs.read<0.33:false,col=white?'#dfe8f2':b&&b.shown&&b.k==='dat'?drainZC({k:'dat'}):CARD_TIER_COLOR[z.q.tier]||'#b3bcc6',mine=!strike&&z.q.slot!=null&&z.q.slot===m.yieldSlot;
+    if(white){x.fillStyle='#dfe8f224';x.fill();x.strokeStyle=fs.read>0?CARD_TIER_COLOR[DF_FLICK[(S.t*9+z.x*40|0)%4]]:col;x.lineWidth=W/170;x.stroke();return} // (not yet read: a white ring, flickering through the grades while the pulse reads it)
     x.fillStyle=col+(mine?'5c':'38');x.fill();x.strokeStyle=col;x.lineWidth=mine?W/110:W/170;x.stroke();
     const gi=b&&b.shown&&b.k==='gear'?GT_IDS.indexOf(b.id):-1,im=gi>=0?zdGearImg():null; // (gear shows its own picture, from the gear tiles' sheet)
     if(im){const rows=Math.ceil(GT_IDS.length/GT_N),sw=im.naturalWidth/GT_N,sh=im.naturalHeight/rows,q=r*0.9;x.save();x.beginPath();x.arc(cx,cy,r-x.lineWidth/2,0,TAU);x.clip();x.drawImage(im,(gi%GT_N)*sw,Math.floor(gi/GT_N)*sh,sw,sh,cx-q,cy-q,q*2,q*2);x.restore();return}
