@@ -7185,7 +7185,7 @@ function zdPreStep(v,dt){if(!BOARD_FIELD||v.done||v.meter||tutorial||tutorialMap
   zdPreSize(v,v._zdPre);zdFieldStep(v,v._zdPre,dt)}
 function beginZd(v){const P=BOARD_FIELD&&v._zdPre&&v._zdPre.zd.fld===(BOARD_FALT?2:1)?v._zdPre:null,L=P?null:zdLayout(v);let D;
   if(P){zdPreSize(v,P);D=Object.assign(P.zd,zdNew(P.zd.zs,P.zd.fld),{F:P.zd.F,view:null})}else D=zdNew(L.zs,BOARD_FIELD?(BOARD_FALT?2:1):0);
-  D.drain=BOARD_FDRAIN;D.ring=DRAIN_RING[0];D.redOn=false;D.fin=false;D.on=null;D.zs.forEach(z=>{z.d=0;z.gone=false;z.rs=null;z.got=null});
+  D.drain=BOARD_FDRAIN;D.ring=DRAIN_RING[0];D.redOn=false;D.fin=false;D.on=null;D.zs.forEach(z=>{z.d=0;z.gone=false;z.rs=null;z.got=null;z.paid=0;z.payT=0;z.payN=0});
   v.meter={phase:'strike',strip:P?P.strip:L.strip,p:0.5,dir:1,t:0,zd:D};updateMeterUI();
   msg('Hold F (or press on the dial) while the line points at a spot, and let go to drop the needle on it. Red ruptures the vein. Hold Tab to mine on the ground itself.')}
 const zdRay=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
@@ -7218,7 +7218,11 @@ const zdRedIn=D=>D.drain&&!D.redOn?Math.max(0,(D.redT==null?ZD_RED_FIRST:D.redT)
 const zdBankOk=()=>{const v=S&&S.activeVein,m=v&&v.meter;return !!(m&&m.zd&&m.zd.drain&&m.phase==='drill'&&S.base.locked&&!v.done&&!m.zd.fin&&!S.paused&&!S.over)};
 function zdBank(){if(!zdBankOk())return;const v=S.activeVein,D=v.meter.zd;D.fin=true;D.banked=true;v.drillProg=Math.max(v.drillProg,v.richness);tone(660,0.1,'sine',0.06);note('Banked')}
 function zdDrainTake(v,z,why){if(z.gone)return;z.gone=true;const b=v.offer&&z.q.slot!=null?v.offer[z.q.slot]:null,fs=z._fs;if(fs){fs.gone=true;fs.goneT=S.t;fs.why=why}if(!b)return;
+  if(b.k==='dat'){zdDatPay(v,z,b,true);const x=v.x+z.x*v.r,y=v.y+z.y*v.r;if(z.paid>0){z.got=z.paid+' Dat';b.shown=true;burst(x,y,C.dat,why==='done'?26:12,160,0.7);if(why==='done')sfx.win();logAt({x,y},why==='done'?`Drained: ${z.got}.`:why==='red'?`The red took a zone: ${z.got} already drained from it.`:`Left in the vein, part drained: ${z.got}.`)}else if(why==='red')floatText(x,y-14,'lost to the red',C.enemy);updateBuildBar();return} // (Dat is paid as it drains, see zdDatPay: nothing more is owed here)
   const q={x:z.x,y:z.y,tier:b.tier,k:b.k,id:b.id,d:z.d||0,read:fs?fs.read:1,fc:fs?fs.fc:null};drainTake(v,q,why);z.got=q.got||null;z.ql=q.ql;if(z.got)b.shown=true}
+// A Dat zone pays as it drains: what has been drained of it so far, less what was already paid. A float shows the sum about once a second.
+function zdDatPay(v,z,b,flush){const due=Math.round((TIER_TRADE_DAT[b.tier]||60)*(z.d||0))-(z.paid||0);if(due>0){S.dat+=due;z.paid=(z.paid||0)+due;z.payN=(z.payN||0)+due}
+  if(z.payN>0&&(flush||S.t>=(z.payT||0))){floatText(v.x+z.x*v.r,v.y+z.y*v.r-14,'+'+z.payN+' Dat',C.dat);z.payN=0;z.payT=S.t+1;updateBuildBar()}}
 function zdDrainPay(v,m){const D=m.zd,zs=D.zs.filter(z=>!z.q.red);zs.forEach(z=>zdDrainTake(v,z,'end'));const got=zs.filter(z=>z.got).map(z=>z.got);
   bannerAt(v,got.length?`Vein drained. ${got.length} taken: ${got.join(', ')}.`:'Vein drained. Nothing was drained far enough to keep.','success');sfx.win();updateBuildBar()}
 // The red does not close in from the rim here. Patches of it break through inside the vein: the first ZD_RED_FIRST seconds
@@ -7243,7 +7247,7 @@ function zdDrainStep(v,m,dt){const D=m.zd,N=D.n;let k=DRAIN_RED_TIER[0];D.on=nul
     D.zs.forEach(q=>{if(!q.q.red&&!q.gone&&Math.hypot(q.x-z.x,q.y-z.y)<z.r)zdDrainTake(v,q,'red')})});
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(Math.hypot(N.x-z.x,N.y-z.y)<=z.r+0.012)D.on=z});
   const red=Math.hypot(N.x,N.y)>0.98||D.zs.some(z=>z.q.red&&Math.hypot(N.x-z.x,N.y-z.y)<z.r);
-  if(D.on&&!red){const z=D.on;z.d=Math.min(1,z.d+dt/ZD_DRAIN_TS[z.gi||0]);z.r=z.rs*(1-0.7*z.d);if(z.d>=1){zdDrainTake(v,z,'done');D.on=null}}
+  if(D.on&&!red){const z=D.on;z.d=Math.min(1,z.d+dt/ZD_DRAIN_TS[z.gi||0]);z.r=z.rs*(1-0.7*z.d);{const b=v.offer&&v.offer[z.q.slot];if(b&&b.k==='dat')zdDatPay(v,z,b,false)}if(z.d>=1){zdDrainTake(v,z,'done');D.on=null}}
   if(!D.fin&&!D.zs.some(z=>!z.q.red&&!z.gone)){D.fin=true;v.drillProg=Math.max(v.drillProg,v.richness)}
   return red?{red:true}:{tier:m.strip.floor}}
 // The dial's view: the wheel zooms it in about the pointer (1 to ZD_VIEW_MAX), a right or middle drag slides it. It is only a
