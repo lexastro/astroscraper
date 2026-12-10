@@ -3528,6 +3528,11 @@ function steerShape(v){
   return {cs,area:A,auth:Math.min(1,A/ref),reach:A<ref?A/ref:Math.min(STEER_BIG,1+(STEER_BIG-1)*(Math.sqrt(A/ref)-1)/(STEER_FULL_R/STEER_REF_R-1)),cx,cy};
 }
 // keeps (x,y) inside the triangle — the nearest point on its edge if it's outside
+// FIELD ALT's weight starts where the needle landed, which can be outside the Stabilizer triangle. It is not pulled into the
+// triangle when you first move it: it may stay as far outside as it is (m.wOut, px), and that leash only ever shortens as you
+// bring it in. Once inside, it is held inside as usual.
+function clampLeash(m,cs,x,y){const c=clampToShape(cs,x,y),d=Math.hypot(x-c.x,y-c.y),L=m.wOut||0;if(d<=1e-6){m.wOut=0;return c}
+  if(d>L){if(L<=0)return c;x=c.x+(x-c.x)*L/d;y=c.y+(y-c.y)*L/d}else m.wOut=d;return {x,y}}
 function clampToShape(cs,x,y){
   let inside=true;
   for(let i=0;i<cs.length;i++){const p=cs[i],q=cs[(i+1)%cs.length];if((q.x-p.x)*(y-p.y)-(q.y-p.y)*(x-p.x)<0){inside=false;break}}
@@ -3544,7 +3549,7 @@ function steerState(v){
   veinStabs(v).forEach(st=>st.strain=st.lastStrain=0);
   if(sh.cs.length<3){m.w=null;return {sh,s:0,target:0,L:0}}
   if(!m.w)m.w=m.wFree&&m.zd?{x:m.zd.n.x*v.r,y:m.zd.n.y*v.r}:{x:sh.cx,y:sh.cy};
-  if(!m.wFree)m.w=clampToShape(sh.cs,m.w.x,m.w.y); // a shrinking triangle shoves the weight with it (FIELD ALT's weight starts where the needle landed, outside the triangle if need be, and is only held inside once you move it)
+  if(!m.wFree)m.w=m.wOut>0?clampLeash(m,sh.cs,m.w.x,m.w.y):clampToShape(sh.cs,m.w.x,m.w.y); // a shrinking triangle shoves the weight with it (FIELD ALT's weight starts where the needle landed, outside the triangle if need be, and is only held inside once you move it)
   let xmin=Infinity,xmax=-Infinity;sh.cs.forEach(c=>{xmin=Math.min(xmin,c.x);xmax=Math.max(xmax,c.x)});
   const ex=m.w.x-sh.cx, s=Math.max(-1,Math.min(1,ex>0?ex/Math.max(1,xmax-sh.cx):ex/Math.max(1,sh.cx-xmin)));
   const meanR=sh.cs.reduce((a,c)=>a+Math.hypot(c.x-sh.cx,c.y-sh.cy),0)/sh.cs.length;
@@ -4009,7 +4014,7 @@ function doStrike(){
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(m.zd){v.meter.zd=m.zd;v.meter.seamDone=true;m.zd.phase='drill'} // (the hub's disc has no groove)
-  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. The red closes in once a zone\'s worth is drained.');sfx.resume();return}
+  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. The red closes in once a zone\'s worth is drained. Press B to bank what you have and leave.');sfx.resume();return}
   if(m.strip.bands){const sl=hit.slot==null?-1:hit.slot,b=sl>=0?v.offer[sl]:null;Object.assign(v.meter,{yieldSlot:sl,hereSlot:sl,tot:{},totT:0,seamDone:true});
     msg(b?`Struck the ${tierName(b.tier)} band${b.shown?': '+bandName(b):''}. Hold the needle in it: the longer you hold it, the better the piece.`:'Struck bare rock. Steer the needle onto a band, or the vein pays Dat only.');sfx.resume();return}
   if(hit.jackpot){msg(`JACKPOT — struck the ${tierName(tier)} sliver! The vein is overcharged. Hold the Stabilizers to keep it.`);sfx.win();shakeScreen(5,0.3);burst(v.mine.x,v.mine.y,TIER_COLOR[tier],30,180,0.8)}
@@ -7203,6 +7208,9 @@ function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+
 // the better the grade you have drained a third or more of) and swallows the zones it reaches. The needle beyond the red's
 // edge is in the red. The vein ends when the red has closed, or no zone is left.
 const ZD_DRAIN_T=10;
+// B banks the vein early: every zone pays what has been drained of it so far, and the Rig is let go
+const zdBankOk=()=>{const v=S&&S.activeVein,m=v&&v.meter;return !!(m&&m.zd&&m.zd.drain&&m.phase==='drill'&&S.base.locked&&!v.done&&!m.zd.fin&&!S.paused&&!S.over)};
+function zdBank(){if(!zdBankOk())return;const v=S.activeVein,D=v.meter.zd;D.fin=true;D.banked=true;v.drillProg=Math.max(v.drillProg,v.richness);tone(660,0.1,'sine',0.06);note('Banked')}
 function zdDrainTake(v,z,why){if(z.gone)return;z.gone=true;const b=v.offer&&z.q.slot!=null?v.offer[z.q.slot]:null,fs=z._fs;if(fs){fs.gone=true;fs.goneT=S.t;fs.why=why}if(!b)return;
   const q={x:z.x,y:z.y,tier:b.tier,k:b.k,id:b.id,d:z.d||0,read:fs?fs.read:1,fc:fs?fs.fc:null};drainTake(v,q,why);z.got=q.got||null;z.ql=q.ql}
 function zdDrainPay(v,m){const D=m.zd,zs=D.zs.filter(z=>!z.q.red);zs.forEach(z=>zdDrainTake(v,z,'end'));const got=zs.filter(z=>z.got).map(z=>z.got);
@@ -7227,18 +7235,19 @@ const zdUnview=(D,p)=>{const V=zdView(D);return {x:V.x+p.x/V.z,y:V.y+p.y/V.z}};
 function zdViewClamp(V){const lim=1-1/V.z,d=Math.hypot(V.x,V.y);if(d>lim){const k=d?lim/d:0;V.x*=k;V.y*=k}}
 function zdViewZoom(D,p,f){const V=zdView(D),q=zdUnview(D,p);V.z=Math.max(1,Math.min(ZD_VIEW_MAX,V.z*f));V.x=q.x-p.x/V.z;V.y=q.y-p.y/V.z;zdViewClamp(V)}
 function zdViewPan(D,dx,dy){const V=zdView(D);V.x-=dx/V.z;V.y-=dy/V.z;zdViewClamp(V)}
-function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;m.wFree=false;p=zdUnview(m.zd,p);if(m.zd&&m.zd.fld===2){m.w=clampToShape(sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
+function zdUnfree(m,sh){if(!m.wFree)return;m.wFree=false;const c=m.w?clampToShape(sh.cs,m.w.x,m.w.y):null;m.wOut=c?Math.hypot(m.w.x-c.x,m.w.y-c.y):0} // (the first move: how far outside the triangle the weight stands is its leash)
+function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;zdUnfree(m,sh);p=zdUnview(m.zd,p);if(m.zd&&m.zd.fld===2){m.w=clampLeash(m,sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
 // On the ground (hold Tab while drilling: the drill view): the same picture is drawn on the vein itself, at the size where
 // the Stabilizer triangle falls on the real Stabilizers. The weight is then a spot of ground between them, dragged with
 // the mouse, and the needle comes to rest on it.
 let zdWDrag=false;
 const zdLive=()=>{const v=S&&S.activeVein,m=v&&v.meter;return m&&m.zd&&S.base.locked&&!v.done?m:null};
-function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3)return;v.meter.wFree=false;v.meter.w=clampToShape(sh.cs,w.x-v.x,w.y-v.y)}
+function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3)return;zdUnfree(v.meter,sh);v.meter.w=clampLeash(v.meter,sh.cs,w.x-v.x,w.y-v.y)}
 function zdWorldDown(w){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(strikeReady()){zdPress(S.activeVein);zdWDrag=true}}else if(m.phase==='drill'){zdWDrag=true;zdWorldSet(w)}}
 function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill')zdWorldSet(w)}
 function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
 function zdPlate(v,m){const D=m.zd;let pt,pc='#cfe9ff';if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.phase==='zoom'){pt='STRUCK';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
-  else if(D.drain){const z=D.on,n=D.zs.filter(q=>q.got).length;pt=z?Math.floor(z.d*100)+'%':n+' TAKEN';pc=z?CARD_TIER_COLOR[z.q.tier]||pc:'#9fb3c6'} // (FIELD DRAIN: how much of the zone under the needle is drained, or how many zones have paid)
+  else if(D.drain){const z=D.on,n=D.zs.filter(q=>q.got).length;pt=z?Math.floor(z.d*100)+'%':'B: BANK';pc=z?CARD_TIER_COLOR[z.q.tier]||pc:'#9fb3c6'} // (FIELD DRAIN: how much of the zone under the needle is drained, or how many zones have paid)
   else{const sl=m.strip.bands?m.hereSlot:-1,bd=sl>=0&&v.offer?v.offer[sl]:null;pt=Math.min(100,Math.floor(100*v.drillProg/v.richness))+'%';pc=bd?CARD_TIER_COLOR[bd.tier]||pc:m.strip.bands?'#9fb3c6':CARD_TIER_COLOR[m.hereTier]||pc} // (while drilling: how much of the vein is drilled, in the colour of the band the needle is on; grey on bare rock)
   return [pt,pc]}
 function zdDrawWorld(v,m){const sh=steerShape(v),tri=sh.cs.length>=3,Rw=v.r/ZD_R,cx=v.x+(tri?sh.cx:0),cy=v.y+(tri?sh.cy:0),z=cam.z||1,[pt,pc]=zdPlate(v,m);
@@ -13478,7 +13487,7 @@ addEventListener('keydown',e=>{
   if(e.key.toLowerCase()==='q')setBuild(buildMode==='wall'?null:'wall'); else if(e.key.toLowerCase()==='t')setBuild(buildMode==='turret'?null:'turret'); else if(e.key.toLowerCase()==='v')setBuild(buildMode==='relay'?null:'relay'); else if(e.key.toLowerCase()==='n'&&drainB()){if(!e.repeat)drainWalk()} else if(e.key.toLowerCase()==='p'&&S.mods.laserTower){if(!e.repeat)ltPlant()} else if(e.key.toLowerCase()==='e')setBuild(buildMode==='stabilizer'?null:'stabilizer'); else if(e.key.toLowerCase()==='m'&&fabUnlocked('podturret'))setBuild(buildMode==='podturret'?null:'podturret');
   else if(e.key==='Escape'&&lanceMode){setLanceMode(false)}
   else if(e.key==='Escape'&&heartMode){setHeartMode(false)}
-  else if(e.key==='Escape'){if(!document.getElementById('drillSelectOverlay').hidden){closeDrillSelect()}else if(callMode||callMenuOpen){callMode=null;toggleCallMenu(false)}else if(probeMode){setProbeMode(false)}else if(pingMode){setPingMode(false)}else if(buildMode||prodMenuOpen){setBuild(null);closeProdMenu()}else if(buildFolder){setFolder(null)}else togglePause()} else if(e.key.toLowerCase()==='b'){setFolder(buildFolder==='build'?null:'build');sfx.click()} // v4: B opens the Build folder; R selects the Rig
+  else if(e.key==='Escape'){if(!document.getElementById('drillSelectOverlay').hidden){closeDrillSelect()}else if(callMode||callMenuOpen){callMode=null;toggleCallMenu(false)}else if(probeMode){setProbeMode(false)}else if(pingMode){setPingMode(false)}else if(buildMode||prodMenuOpen){setBuild(null);closeProdMenu()}else if(buildFolder){setFolder(null)}else togglePause()} else if(e.key.toLowerCase()==='b'){if(zdBankOk()){if(!e.repeat)zdBank()}else{setFolder(buildFolder==='build'?null:'build');sfx.click()}} /* (FIELD DRAIN, while draining: B banks the vein) */ // v4: B opens the Build folder; R selects the Rig
   else if(e.key.toLowerCase()==='r'){if(e.repeat)return;const now=performance.now();if(now-rigTapT<RIG_DBL_MS){cam.x=S.base.x;cam.y=S.base.y}rigTapT=now; // R selects the Rig; R twice quickly also brings the camera to it
     S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=true;updateBuildBar()}
   else if(e.key.toLowerCase()==='z'){followSelected()}
