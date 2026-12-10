@@ -3543,8 +3543,8 @@ function steerState(v){
   const m=v.meter, sh=steerShape(v);
   veinStabs(v).forEach(st=>st.strain=st.lastStrain=0);
   if(sh.cs.length<3){m.w=null;return {sh,s:0,target:0,L:0}}
-  if(!m.w)m.w={x:sh.cx,y:sh.cy};
-  m.w=clampToShape(sh.cs,m.w.x,m.w.y); // a shrinking triangle shoves the weight with it
+  if(!m.w)m.w=m.wFree&&m.zd?{x:m.zd.n.x*v.r,y:m.zd.n.y*v.r}:{x:sh.cx,y:sh.cy};
+  if(!m.wFree)m.w=clampToShape(sh.cs,m.w.x,m.w.y); // a shrinking triangle shoves the weight with it (FIELD ALT's weight starts where the needle landed, outside the triangle if need be, and is only held inside once you move it)
   let xmin=Infinity,xmax=-Infinity;sh.cs.forEach(c=>{xmin=Math.min(xmin,c.x);xmax=Math.max(xmax,c.x)});
   const ex=m.w.x-sh.cx, s=Math.max(-1,Math.min(1,ex>0?ex/Math.max(1,xmax-sh.cx):ex/Math.max(1,sh.cx-xmin)));
   const meanR=sh.cs.reduce((a,c)=>a+Math.hypot(c.x-sh.cx,c.y-sh.cy),0)/sh.cs.length;
@@ -7156,7 +7156,7 @@ function zdAim(v,m,dt){const D=m.zd;zdFieldStep(v,m,dt);m.t+=dt;D.t+=dt;D.flash=
 function zdPress(v){const D=v.meter.zd;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;tone(660,0.06,'sine',0.05)}}
 function zdRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D)return;D.drag=false;if(m.phase!=='strike'||D.phase!=='aim2')return;
   D.c=zdRay(D,D.u);D.go=true;D.flash=1;doStrike();if(v.meter&&v.meter.phase==='strike'&&v.meter.zd){D.go=false;D.phase='aim1'}
-  else if(D.fld===2&&v.meter&&v.meter.zd===D){D.n={x:D.c.x,y:D.c.y};D.aim={x:D.c.x,y:D.c.y};const sh=steerShape(v);if(sh.cs.length>=3)v.meter.w=clampToShape(sh.cs,D.c.x*v.r,D.c.y*v.r)}} // (FIELD ALT: no zoom. The needle is a point of the vein itself, and starts where you struck)
+  else if(D.fld===2&&v.meter&&v.meter.zd===D){D.n={x:D.c.x,y:D.c.y};D.aim={x:D.c.x,y:D.c.y};v.meter.w={x:D.c.x*v.r,y:D.c.y*v.r};v.meter.wFree=true}} // (FIELD ALT: no zoom. The needle is a point of the vein itself, and starts where you struck)
 function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);
   const flat=D.fld===2,on=m.w&&sh.cs.length>=3,tx=flat?(on?m.w.x/v.r:D.c.x):on?(m.w.x-sh.cx)/v.r*ZD_R:0,ty=flat?(on?m.w.y/v.r:D.c.y):on?(m.w.y-sh.cy)/v.r*ZD_R:0,la=Math.min(1,dt/STEER_LAG);A.x+=(tx-A.x)*la;A.y+=(ty-A.y)*la;
   const se=sig/(1+STAB_CALM*stabHold(v)*(m.over==='run'?OVER_CALM:1)),sw=se*Math.sqrt(K/2),g=Math.sqrt(2*dt/NEEDLE_SWAY_T);
@@ -7171,13 +7171,13 @@ const zdUnview=(D,p)=>{const V=zdView(D);return {x:V.x+p.x/V.z,y:V.y+p.y/V.z}};
 function zdViewClamp(V){const lim=1-1/V.z,d=Math.hypot(V.x,V.y);if(d>lim){const k=d?lim/d:0;V.x*=k;V.y*=k}}
 function zdViewZoom(D,p,f){const V=zdView(D),q=zdUnview(D,p);V.z=Math.max(1,Math.min(ZD_VIEW_MAX,V.z*f));V.x=q.x-p.x/V.z;V.y=q.y-p.y/V.z;zdViewClamp(V)}
 function zdViewPan(D,dx,dy){const V=zdView(D);V.x-=dx/V.z;V.y-=dy/V.z;zdViewClamp(V)}
-function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;p=zdUnview(m.zd,p);if(m.zd&&m.zd.fld===2){m.w=clampToShape(sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
+function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;m.wFree=false;p=zdUnview(m.zd,p);if(m.zd&&m.zd.fld===2){m.w=clampToShape(sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
 // On the ground (hold Tab while drilling: the drill view): the same picture is drawn on the vein itself, at the size where
 // the Stabilizer triangle falls on the real Stabilizers. The weight is then a spot of ground between them, dragged with
 // the mouse, and the needle comes to rest on it.
 let zdWDrag=false;
 const zdLive=()=>{const v=S&&S.activeVein,m=v&&v.meter;return m&&m.zd&&S.base.locked&&!v.done?m:null};
-function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3)return;v.meter.w=clampToShape(sh.cs,w.x-v.x,w.y-v.y)}
+function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3)return;v.meter.wFree=false;v.meter.w=clampToShape(sh.cs,w.x-v.x,w.y-v.y)}
 function zdWorldDown(w){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(strikeReady()){zdPress(S.activeVein);zdWDrag=true}}else if(m.phase==='drill'){zdWDrag=true;zdWorldSet(w)}}
 function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill')zdWorldSet(w)}
 function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
@@ -7234,13 +7234,15 @@ function drawZdGround(view){const v=S&&S.activeVein;if(!zdFieldOn(v))return;cons
     if(D.phase==='aim2'){const q=zdRay(D,D.u),px=v.x+q.x*R,py=v.y+q.y*R,pg=ctx.createRadialGradient(px,py,0,px,py,20);pg.addColorStop(0,'#fff');pg.addColorStop(0.3,HUB_GOLD);pg.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=1;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(px,py,20,0,TAU);ctx.fill()}
     ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1}
   else{if(drill&&tri&&m.w){const wx=v.x+m.w.x,wy=v.y+m.w.y,wr=Math.max(9,11/z); // the weight: a ring on the ground between the Stabilizers, where the needle comes to rest
-      ctx.globalAlpha=0.5;ctx.strokeStyle='#cfe9ff';ctx.lineWidth=1/z;ctx.beginPath();ctx.moveTo(wx,wy);ctx.lineTo(hx,hy);ctx.stroke();ctx.globalAlpha=0.95;ctx.lineWidth=1.8/z;ctx.beginPath();ctx.arc(wx,wy,wr,0,TAU);ctx.stroke();
-      [0,1,2,3].forEach(i=>{const a=i*Math.PI/2;ctx.beginPath();ctx.moveTo(wx+Math.cos(a)*wr*0.6,wy+Math.sin(a)*wr*0.6);ctx.lineTo(wx+Math.cos(a)*wr*1.35,wy+Math.sin(a)*wr*1.35);ctx.stroke()});ctx.globalAlpha=1}
+      const WC='#3dffd0',pu=1+0.08*Math.sin(now/180),rr=wr*1.35*pu,ring=()=>{ctx.beginPath();ctx.arc(wx,wy,rr,0,TAU);ctx.stroke();[0,1,2,3].forEach(i=>{const a=i*Math.PI/2+Math.PI/4;ctx.beginPath();ctx.moveTo(wx+Math.cos(a)*rr*0.55,wy+Math.sin(a)*rr*0.55);ctx.lineTo(wx+Math.cos(a)*rr*1.5,wy+Math.sin(a)*rr*1.5);ctx.stroke()})};
+      ctx.lineCap='round';ctx.globalAlpha=0.6;ctx.strokeStyle='#05080a';ctx.lineWidth=3/z;ctx.beginPath();ctx.moveTo(wx,wy);ctx.lineTo(hx,hy);ctx.stroke();ctx.strokeStyle=WC;ctx.lineWidth=1.2/z;ctx.setLineDash([5/z,5/z]);ctx.stroke();ctx.setLineDash([]);
+      ctx.globalAlpha=0.55;ctx.fillStyle='#05080a';ctx.beginPath();ctx.arc(wx,wy,rr,0,TAU);ctx.fill(); // a dark disc behind it, a black edge round it, and a bright mint ring no reward or laser uses
+      ctx.globalAlpha=1;ctx.strokeStyle='#05080a';ctx.lineWidth=5.5/z;ring();ctx.strokeStyle=WC;ctx.lineWidth=2.6/z;ring();ctx.fillStyle=WC;ctx.beginPath();ctx.arc(wx,wy,2.6/z,0,TAU);ctx.fill();ctx.lineCap='butt'}
     const hot=m.inRed?'#ff6a4a':m.hereTier?CARD_TIER_COLOR[m.hereTier]||HUB_GOLD:HUB_GOLD,pr=(drill?20:14)*(0.92+0.08*Math.sin(now/170)); // a patch of ground glowing from below: flat on the ground, no white core
     ctx.save();ctx.translate(hx,hy);ctx.scale(1,0.62);const pg=ctx.createRadialGradient(0,0,0,0,0,pr);pg.addColorStop(0,hot);pg.addColorStop(0.45,hot);pg.addColorStop(1,'rgba(0,0,0,0)');
     ctx.globalCompositeOperation='lighter';ctx.globalAlpha=m.inRed?0.3+0.25*Math.sin(now/60):0.42;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(0,0,pr,0,TAU);ctx.fill();ctx.restore();ctx.globalAlpha=1}
   if(D.flash>0){ctx.strokeStyle=`rgba(255,243,208,${D.flash})`;ctx.lineWidth=2.5/z;ctx.beginPath();ctx.arc(hx,hy,14+60*(1-D.flash),0,TAU);ctx.stroke()}
-  if(view){const [pt,pc]=zdPlate(v,m),ly=v.y+R*1.2+14/z,hint=strike?'hold F or the mouse, let go on a spot':tri?'drag the white ring between your Stabilizers':'pin 3 Stabilizers to steer';
+  if(view){const [pt,pc]=zdPlate(v,m),ly=v.y+R*1.2+14/z,hint=strike?'hold F or the mouse, let go on a spot':tri?'drag the green ring between your Stabilizers':'pin 3 Stabilizers to steer';
     ctx.font=`700 ${15/z}px ${css('--mono')}`;ctx.textBaseline='top';ctx.fillStyle=pc;ctx.fillText(pt,v.x,ly);ctx.font=`${12/z}px ${css('--mono')}`;ctx.fillStyle='#9fb3c6';ctx.fillText(hint,v.x,ly+20/z)}
   ctx.restore()}
 // The beam runs under the ground: it leaves from beneath the Rig and the Stabilizers bend it round to the needle. It is drawn
@@ -15508,7 +15510,7 @@ function drawRigTower(B){const dt=Math.max(0,Math.min(0.1,S.t-(B._rt??S.t)));B._
       if(c.width!==Wd||c.height!==Hd){c.width=Wd;c.height=Hd}const x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,Wd,Hd);x.setTransform(sc,0,0,sc,0,0);
       const keep=ctx,kx=SKO.x,ky=SKO.y;ctx=x;SKO.x=RIG_SPR_X;SKO.y=RIG_SPR_Y;try{skRender(m.P,fl)}finally{ctx=keep;SKO.x=kx;SKO.y=ky}B._sprK=sk}
     ctx.drawImage(B._spr,B.x-RIG_SPR_X,B.y-RIG_SPR_Y,RIG_SPR_W,RIG_SPR_H)}
-  if(B._plant>0.05&&dep>0.9){ctx.save();ctx.globalAlpha=B._plant;ctx.strokeStyle=C.accent;ctx.lineWidth=1.5;m.feet.forEach(f=>{ctx.beginPath();ctx.arc(B.x+f[0],B.y+f[1],9,0,Math.PI*2);ctx.stroke()});ctx.restore()}
+  // (the planted feet are no longer ringed)
   SKO.x=0;SKO.y=0;SKO.s=SK_SCALE}
 // over the cables: the laser, the thrusters, the lamps; then the kit's shields and intercepts
 function drawRigTop(B){const m=B._m;if(m){SKO.x=B.x;SKO.y=B.y;SKO.s=1;SKO.lean=[0,0];SKO.shk=[0,0];
@@ -21890,8 +21892,6 @@ function drawWalker(B,noTop){
   // onto the ground: shadows first, then the legs, the anchor rings, and the turret on top
   shadowOf(WK_LEGS_C,WK_SH_LEGS);shadowOf(WK_TOP_C,WK_SH_TOP);
   ctx.drawImage(WK_LEGS_C,B.x-WK_R,B.y-WK_R,WK_R*2,WK_R*2);
-  if(B.plant>0.05){ctx.save();ctx.globalAlpha=B.plant;ctx.strokeStyle=C.accent;ctx.lineWidth=1.5;
-    B.feet.forEach(f=>{ctx.beginPath();ctx.arc(f.x,f.y,9,0,Math.PI*2);ctx.stroke()});ctx.restore()}
   if(!noTop)drawWalkerTop(B);
 }
 // v4: while drilling, the yield tier floats over the Rig; when the needle drifts off it, an amber
