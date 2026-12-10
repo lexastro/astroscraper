@@ -7165,8 +7165,7 @@ function zdWorldDown(w){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(
 function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill')zdWorldSet(w)}
 function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
 function zdPlate(v,m){const D=m.zd;let pt,pc='#cfe9ff';if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.phase==='zoom'){pt='STRUCK';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
-  else if(m.strip.bands){const sl=m.hereSlot,b=sl>=0&&v.offer?v.offer[sl]:null;if(b){pt=String(b.shown?bandName(b):tierName(b.tier)).toUpperCase()+' \u00b7 '+Math.round((m.tot[sl]||0)/(m.totT||1)*100)+'%';pc=CARD_TIER_COLOR[b.tier]||pc}else{pt='BARE ROCK';pc='#9fb3c6'}}
-  else{pt=String(tierName(m.hereTier||m.strip.floor)).toUpperCase();pc=CARD_TIER_COLOR[m.hereTier]||pc}
+  else{const sl=m.strip.bands?m.hereSlot:-1,bd=sl>=0&&v.offer?v.offer[sl]:null;pt=Math.min(100,Math.floor(100*v.drillProg/v.richness))+'%';pc=bd?CARD_TIER_COLOR[bd.tier]||pc:m.strip.bands?'#9fb3c6':CARD_TIER_COLOR[m.hereTier]||pc} // (while drilling: how much of the vein is drilled, in the colour of the band the needle is on; grey on bare rock)
   return [pt,pc]}
 function zdDrawWorld(v,m){const sh=steerShape(v),tri=sh.cs.length>=3,Rw=v.r/ZD_R,cx=v.x+(tri?sh.cx:0),cy=v.y+(tri?sh.cy:0),z=cam.z||1,[pt,pc]=zdPlate(v,m);
   ctx.save();ctx.translate(cx-Rw,cy-Rw);zdPaint(ctx,Rw*2,v,m,true);ctx.restore();
@@ -7174,6 +7173,7 @@ function zdDrawWorld(v,m){const sh=steerShape(v),tri=sh.cs.length>=3,Rw=v.r/ZD_R
   ctx.textAlign='center';ctx.textBaseline='top';ctx.font=`700 ${15/z}px ui-monospace,Consolas,monospace`;ctx.fillStyle=pc;ctx.fillText(pt,cx,cy+Rw+8/z);
   const hint=m.phase==='strike'?'hold F or the mouse, let go on a spot':tri?'drag the white weight between your Stabilizers':'pin 3 Stabilizers to steer';
   ctx.font=`${12/z}px ui-monospace,Consolas,monospace`;ctx.fillStyle='#9fb3c6';ctx.fillText(hint,cx,cy+Rw+28/z);ctx.restore()}
+let zdGI=null;function zdGearImg(){if(!zdGI){zdGI=new Image();zdGI.src='icons/gear-tiles.webp'}return zdGI.complete&&zdGI.naturalWidth?zdGI:null}
 function zdDraw(c,v,m){zdPaint(c.getContext('2d'),c.width,v,m,false)}
 function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>q*R,strike=m.phase==='strike',drill=m.phase==='drill';
   let e=strike?0:m.phase==='zoom'?Math.min(1,m.t/ZOOM_T):1;e=e*e*(3-2*e);const Z=1+(ZD_ZOOM-1)*e,C={x:D.c.x*e,y:D.c.y*e},vx=q=>R+(q-C.x)*Z*R,vy=q=>R+(q-C.y)*Z*R,vr=r=>r*Z*R;
@@ -7187,6 +7187,8 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>
     if(z.q.red){x.fillStyle='rgba(200,48,36,.5)';x.fill();x.strokeStyle='#ff5c4d';x.lineWidth=W/200;x.stroke();return}
     const col=CARD_TIER_COLOR[z.q.tier]||'#b3bcc6',b=z.q.slot!=null&&v.offer?v.offer[z.q.slot]:null,mine=!strike&&z.q.slot!=null&&z.q.slot===m.yieldSlot;
     x.fillStyle=col+(mine?'5c':'38');x.fill();x.strokeStyle=col;x.lineWidth=mine?W/110:W/170;x.stroke();
+    const gi=b&&b.shown&&b.k==='gear'?GT_IDS.indexOf(b.id):-1,im=gi>=0?zdGearImg():null; // (gear shows its own picture, from the gear tiles' sheet)
+    if(im){const rows=Math.ceil(GT_IDS.length/GT_N),sw=im.naturalWidth/GT_N,sh=im.naturalHeight/rows,q=r*0.9;x.save();x.beginPath();x.arc(cx,cy,r-x.lineWidth/2,0,TAU);x.clip();x.drawImage(im,(gi%GT_N)*sw,Math.floor(gi/GT_N)*sh,sw,sh,cx-q,cy-q,q*2,q*2);x.restore();return}
     x.fillStyle=b&&b.shown?'#fff':col;x.font=`700 ${r*1.05}px ui-monospace,Consolas,monospace`;x.fillText(b?(b.shown?(b.k==='dat'?'◆':b.k==='rig'?'R':b.k==='gear'?'G':'✦'):'?'):z.q.jackpot?'★':'',cx,cy+r*0.06)});
   // everything from here keeps its size: the Stabilizer triangle (centred, north up), the weight, the needle
   const sh=steerShape(v),tri=sh.cs.length>=3,ox=tri?sh.cx:0,oy=tri?sh.cy:0,hx=q=>px((q-ox)/v.r*ZD_R),hy=q=>px((q-oy)/v.r*ZD_R);
@@ -7289,7 +7291,13 @@ function hubVeinTile(b,cls){const col=CARD_TIER_COLOR[b.tier]||'#7f8b98',q=t=>ba
     :(b.k==='gear'&&KITS[b.id])||(b.k==='rig'&&RIG_GEAR[b.id])?gearTipAttr(b.id,b.ql,b.k==='rig')
     :` data-tn="${q(bandName(b))}" data-tt="${q(tierName(b.tier)+' · '+bandKind(b))}" data-tip="${q(bandTip(b))}" style="--tc:${col}"`;
   return `<span class="hvT${cls}"${tip}>${bandArt(b)}${cls.includes('mine')?'<i class="hvP"></i>':''}</span>`}
-function hubVeinsSync(folded){const btn=document.getElementById('hubVeinBtn'),pan=document.getElementById('hubVeins'),open=!!hubS.veins&&!folded&&!menuOpen&&!S.over;
+function hubVeinsOpen(v){if(!hubS.veins){hubS.veins=true;try{localStorage.setItem('hubVeins','1')}catch(_){}const L=hubVeinList();if(L.some(q=>q._hvNew))L.forEach(q=>{q._hvOpen=!!q._hvNew;q._hvNew=false})} /* (opened on news: the new veins unfolded, the rest folded) */
+  if(v){v._hvSeen=true;v._hvNew=false;v._hvOpen=true}}
+// it opens by itself when a Stabilizer lands on a hotspot (that vein unfolded) and when the Rig locks on to mine
+function hubVeinsAuto(){const pins=new Map();S.veins.forEach(v=>{const n=v.hot?v.hot.filter(h=>h.stab).length:0;if(n)pins.set(v,n)});const a=S.activeVein,busy=!!(a&&a.meter&&S.base.locked&&!a.done);
+  if(hubS.pinS===S){pins.forEach((n,v)=>{if(n>(hubS.pins.get(v)||0)&&bandsOn(v)&&!v.done)hubVeinsOpen(v)});if(busy&&!hubS.busy&&bandsOn(a))hubVeinsOpen(a)}
+  hubS.pinS=S;hubS.pins=pins;hubS.busy=busy}
+function hubVeinsSync(folded){hubVeinsAuto();const btn=document.getElementById('hubVeinBtn'),pan=document.getElementById('hubVeins'),open=!!hubS.veins&&!folded&&!menuOpen&&!S.over;
   const L=hubVeinList();L.forEach(v=>{if(v._hvSeen)return;v._hvSeen=true;if(hubS.veins)v._hvOpen=true;else v._hvNew=true});const fresh=L.filter(v=>v._hvNew).length;
   {const [x,y]=hubSpot(-47);if(btn._x!==x){btn._x=x;btn.style.left=x+'px';btn.style.top=y+'px'}}
   if(btn._o!==open+'|'+fresh){btn._o=open+'|'+fresh;btn.classList.toggle('open',open);btn.innerHTML=`<svg viewBox="0 0 48 48" aria-hidden="true">${HV_IC[open?'down':'pick']}</svg>${fresh&&!open?`<em>${fresh}</em>`:''}`}
@@ -7305,7 +7313,7 @@ function hubVeinsSync(folded){const btn=document.getElementById('hubVeinBtn'),pa
   const sh=pan.querySelector('.hvP');if(sh&&a){const pg=Math.max(0,Math.min(1,a.drillProg/a.richness)),l=(pg*100).toFixed(1)+'%';if(sh._l!==l){sh._l=l;sh.style.left=l}}
   // above the button, right edges in line (the hub grows while it drills, so this follows the button itself)
   const r=btn.getBoundingClientRect(),z=uiZ(),rt=Math.max(4,(innerWidth-r.right)/z).toFixed(1)+'px',bt=((innerHeight-r.top)/z+5).toFixed(1)+'px';if(pan._r!==rt+bt){pan._r=rt+bt;pan.style.right=rt;pan.style.bottom=bt}}
-document.getElementById('hubVeinBtn').addEventListener('click',e=>{e.stopPropagation();hubS.veins=!hubS.veins;if(hubS.veins&&S){const L=hubVeinList();if(L.some(v=>v._hvNew))L.forEach(v=>{v._hvOpen=!!v._hvNew;v._hvNew=false})} /* (opened on news: the new veins unfolded, the rest folded) */try{localStorage.setItem('hubVeins',hubS.veins?'1':'0')}catch(_){}sfx.click()});
+document.getElementById('hubVeinBtn').addEventListener('click',e=>{e.stopPropagation();if(hubS.veins){hubS.veins=false;try{localStorage.setItem('hubVeins','0')}catch(_){}}else hubVeinsOpen(null);sfx.click()});
 document.getElementById('hubVeins').addEventListener('click',e=>{const pan=document.getElementById('hubVeins'),lk=e.target.closest('[data-look]'),n=e.target.closest('.hvN');if(lk){const v=pan._v&&pan._v[+lk.dataset.look];if(v){cam.x=v.mine.x;cam.y=v.mine.y;sfx.click()}return}
   const v=n&&pan._v&&pan._v[+n.dataset.vi];if(v){v._hvOpen=!v._hvOpen;sfx.click()}});
 function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&&v.meter,dial=!!(m&&(m.dial||m.zd)&&S.base&&S.base.locked&&!v.done),show=(HUB_UI||dial)&&!!S&&document.getElementById('tlPanel').offsetParent!==null;
