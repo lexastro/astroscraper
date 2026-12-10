@@ -4015,7 +4015,7 @@ function doStrike(){
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(m.zd){v.meter.zd=m.zd;v.meter.seamDone=true;m.zd.phase='drill'} // (the hub's disc has no groove)
-  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. Patches of red break through and grow as you drill: they swallow the zones they reach. Press B to bank what you have and leave.');sfx.resume();return}
+  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. The first patch of red breaks through when the countdown over the vein runs out; more follow and grow, and they swallow the zones they reach. Press B to bank what you have and leave.');sfx.resume();return}
   if(m.strip.bands){const sl=hit.slot==null?-1:hit.slot,b=sl>=0?v.offer[sl]:null;Object.assign(v.meter,{yieldSlot:sl,hereSlot:sl,tot:{},totT:0,seamDone:true});
     msg(b?`Struck the ${tierName(b.tier)} band${b.shown?': '+bandName(b):''}. Hold the needle in it: the longer you hold it, the better the piece.`:'Struck bare rock. Steer the needle onto a band, or the vein pays Dat only.');sfx.resume();return}
   if(hit.jackpot){msg(`JACKPOT — struck the ${tierName(tier)} sliver! The vein is overcharged. Hold the Stabilizers to keep it.`);sfx.win();shakeScreen(5,0.3);burst(v.mine.x,v.mine.y,TIER_COLOR[tier],30,180,0.8)}
@@ -7210,6 +7210,7 @@ function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+
 // first) and the longer it takes to drain all of it (ZD_DRAIN_TS seconds).
 const ZD_DRAIN_R=[0.17,0.24,0.31], ZD_DRAIN_TS=[6,10,15];
 // B banks the vein early: every zone pays what has been drained of it so far, and the Rig is let go
+const zdRedIn=D=>D.drain&&!D.redOn?Math.max(0,(D.redT==null?ZD_RED_FIRST:D.redT)/((D.redK||DRAIN_RED_TIER[0])*ZD_SLOW)):-1; // seconds until the first red patch (-1 once it has come)
 const zdBankOk=()=>{const v=S&&S.activeVein,m=v&&v.meter;return !!(m&&m.zd&&m.zd.drain&&m.phase==='drill'&&S.base.locked&&!v.done&&!m.zd.fin&&!S.paused&&!S.over)};
 function zdBank(){if(!zdBankOk())return;const v=S.activeVein,D=v.meter.zd;D.fin=true;D.banked=true;v.drillProg=Math.max(v.drillProg,v.richness);tone(660,0.1,'sine',0.06);note('Banked')}
 function zdDrainTake(v,z,why){if(z.gone)return;z.gone=true;const b=v.offer&&z.q.slot!=null?v.offer[z.q.slot]:null,fs=z._fs;if(fs){fs.gone=true;fs.goneT=S.t;fs.why=why}if(!b)return;
@@ -7221,13 +7222,15 @@ function zdDrainPay(v,m){const D=m.zd,zs=D.zs.filter(z=>!z.q.red);zs.forEach(z=>
 // DRAIN_RED_TIER), up to ZD_RED_MAX of them, each at a random place away from the needle and each growing at a rate of its
 // own (ZD_RED_GROW, of the vein's radius a second) until it is ZD_RED_R across. A patch that reaches a zone's middle swallows
 // the zone; the needle on a patch is in the red. Nothing else ends the vein: it is over when no zone is left, or you bank (B).
-const ZD_RED_FIRST=3, ZD_RED_EVERY=6, ZD_RED_MAX=9, ZD_RED_GROW=[0.006,0.034], ZD_RED_R=0.6;
+// ZD_SLOW: the whole of it (draining, the red's patches coming and growing) runs at a quarter speed, to leave room for the fight.
+// The times and rates here are before that: the first patch comes ZD_RED_FIRST/ZD_SLOW seconds in, and a countdown to it is shown.
+const ZD_SLOW=0.25, ZD_RED_FIRST=3, ZD_RED_EVERY=6, ZD_RED_MAX=9, ZD_RED_GROW=[0.006,0.034], ZD_RED_R=0.6;
 function zdRedSpawn(v,D){const N=D.n;for(let t=0;t<60;t++){const a=rnd(0,Math.PI*2),d=0.88*Math.sqrt(Math.random()),x=Math.cos(a)*d,y=Math.sin(a)*d;
     if(Math.hypot(x-N.x,y-N.y)<0.22||D.zs.some(z=>z.q.red&&Math.hypot(x-z.x,y-z.y)<z.r+0.1))continue;
     const z={x,y,r0:0.02,r:0.02,q:{red:true},grow:rnd(ZD_RED_GROW[0],ZD_RED_GROW[1]),live:true};D.zs.push(z);
     if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
     tone(200,0.2,'square',0.04);return z}return null}
-function zdDrainStep(v,m,dt){const D=m.zd,N=D.n;let k=DRAIN_RED_TIER[0];D.on=null;
+function zdDrainStep(v,m,dt){const D=m.zd,N=D.n;let k=DRAIN_RED_TIER[0];D.on=null;dt*=ZD_SLOW;
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(z.rs==null)z.rs=z.r;if((z.d||0)>=0.33)k=Math.max(k,DRAIN_RED_TIER[Math.max(0,Math.min(DRAIN_RED_TIER.length-1,TIER_ORDER.indexOf(z.q.tier)))])});D.redK=k;
   // the red: new patches, and the live ones growing
   D.redT=(D.redT==null?ZD_RED_FIRST:D.redT)-dt*k;const nr=D.zs.filter(z=>z.live).length;
@@ -7259,7 +7262,7 @@ function zdWorldDown(w){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(
 function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill')zdWorldSet(w)}
 function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
 function zdPlate(v,m){const D=m.zd;let pt,pc='#cfe9ff';if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.phase==='zoom'){pt='STRUCK';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
-  else if(D.drain){const z=D.on,n=D.zs.filter(q=>q.got).length;pt=z?Math.floor(z.d*100)+'%':'B: BANK';pc=z?CARD_TIER_COLOR[z.q.tier]||pc:'#9fb3c6'} // (FIELD DRAIN: how much of the zone under the needle is drained, or how many zones have paid)
+  else if(D.drain){const z=D.on,n=D.zs.filter(q=>q.got).length;const ri=zdRedIn(D);pt=z?Math.floor(z.d*100)+'%':ri>=0?'RED '+Math.ceil(ri)+'s':'B: BANK';pc=z?CARD_TIER_COLOR[z.q.tier]||pc:ri>=0?'#ff8a7a':'#9fb3c6'} // (FIELD DRAIN: how much of the zone under the needle is drained, or how many zones have paid)
   else{const sl=m.strip.bands?m.hereSlot:-1,bd=sl>=0&&v.offer?v.offer[sl]:null;pt=Math.min(100,Math.floor(100*v.drillProg/v.richness))+'%';pc=bd?CARD_TIER_COLOR[bd.tier]||pc:m.strip.bands?'#9fb3c6':CARD_TIER_COLOR[m.hereTier]||pc} // (while drilling: how much of the vein is drilled, in the colour of the band the needle is on; grey on bare rock)
   return [pt,pc]}
 function zdDrawWorld(v,m){const sh=steerShape(v),tri=sh.cs.length>=3,Rw=v.r/ZD_R,cx=v.x+(tri?sh.cx:0),cy=v.y+(tri?sh.cy:0),z=cam.z||1,[pt,pc]=zdPlate(v,m);
@@ -7314,6 +7317,7 @@ function zdGroundDraw(v,m,view){const pre=m.phase==='pre',D=m.zd,F=zdFieldOf(v,m
   ctx.globalAlpha=1;if(pre){ctx.restore();return} // (a vein only surveyed so far: the lit cracks and the pulses, nothing of the Rig's)
   if(D.drain&&drill){D.zs.forEach(q=>{if(q.q.red||q.gone||!(q.d>0))return;const x=v.x+q.x*R,y=v.y+q.y*R,r=q.r*R+5/z;ctx.globalAlpha=0.3;ctx.strokeStyle='#05080a';ctx.lineWidth=3/z;ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.stroke();ctx.globalAlpha=0.95;ctx.strokeStyle=q===D.on?'#fff':'#c9d6e2';ctx.lineWidth=1.6/z;ctx.beginPath();ctx.arc(x,y,r,-Math.PI/2,-Math.PI/2+TAU*q.d);ctx.stroke(); /* (a ring round a zone: how much of it is drained; ticks at a third and two thirds) */
       [0.33,0.66].forEach(f=>{const a=-Math.PI/2+TAU*f;ctx.strokeStyle=q.d>=f?'#fff':'#7f8b96';ctx.beginPath();ctx.moveTo(x+Math.cos(a)*(r-3/z),y+Math.sin(a)*(r-3/z));ctx.lineTo(x+Math.cos(a)*(r+3/z),y+Math.sin(a)*(r+3/z));ctx.stroke()})});
+    {const ri=zdRedIn(D);if(ri>=0){const t='first red in '+Math.ceil(ri)+'s',y=v.y-R-16/z;ctx.font=`700 ${13/z}px ui-monospace,Consolas,monospace`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.globalAlpha=0.9;ctx.lineWidth=3/z;ctx.strokeStyle='#05080a';ctx.strokeText(t,v.x,y);ctx.fillStyle=ri<=5?'#ff5c4d':'#ff8a7a';ctx.fillText(t,v.x,y)}} // (the countdown to the first red patch, over the vein)
     ctx.globalAlpha=1}
   const sh=steerShape(v),tri=sh.cs.length>=3;
   if(tri){ctx.globalAlpha=0.35;ctx.strokeStyle=C.accent;ctx.lineWidth=1.2/z;ctx.setLineDash([6/z,6/z]);ctx.beginPath();sh.cs.forEach((c,i)=>i?ctx.lineTo(v.x+c.x,v.y+c.y):ctx.moveTo(v.x+c.x,v.y+c.y));ctx.closePath();ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1}
