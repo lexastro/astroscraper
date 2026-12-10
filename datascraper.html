@@ -5313,8 +5313,18 @@ function customBuild(M){
 function mineTestMap(){const n=40,c=60,size=n*c,rows=[],R=STOP_RICH.rim;for(let y=0;y<n;y++){let r='';for(let x=0;x<n;x++)r+=x<2||y<2||x>=n-2||y>=n-2?'2':'0';rows.push(r)}
   const q=[660,size-660];return {v:1,name:'Mining test',band:'rim',size,cell:c,exit:'E',rows,barrierType:null,land:{x:q[0],y:q[0]},
     veins:[{x:q[0],y:q[0],rich:R[0]},{x:q[1],y:q[0],rich:(R[0]+R[1])/2},{x:q[0],y:q[1],rich:R[1]},{x:q[1],y:q[1],rich:R[1]}],breach:null,nests:[],enemies:[],noSprout:true,noLanding:true,mineTest:true}}
-function mineTestSetup(){S.noFoes=true;S.nestSproutT=1e9;S.enemies.length=0;S.dat=Math.max(S.dat,50000);
-  S.veins.forEach(v=>{v.seen=true;v.mine.found=true;v.surveyed=true;v.hotLock=true;v.hot.forEach((h,i)=>{h.a0=-Math.PI/2+i/v.hot.length*Math.PI*2});updateHotspots(v)})}
+function mineTestVein(v){v.seen=true;v.mine.found=true;v.surveyed=true;v.hotLock=true;v.hot.forEach((h,i)=>{h.a0=-Math.PI/2+i/v.hot.length*Math.PI*2});updateHotspots(v)}
+function mineTestSetup(){S.noFoes=true;S.mineTest=true;S.nestSproutT=1e9;S.enemies.length=0;S.dat=Math.max(S.dat,50000);S.veins.forEach(mineTestVein)}
+// The mining test map's Reset button (one under each vein, see positionPoiBtns): the vein is made anew on its site, as it was
+// when the map started (a fresh roll of its rewards and spots, nothing surveyed), its Stabilizers are removed, and if the Rig
+// was locked on it the Rig is let go. Works on a vein already mined out too.
+function mineTestReset(site){if(!S||!S.mineTest||!site)return;const old=site.vein,mine=old?{x:old.mine.x,y:old.mine.y}:null;
+  S.stabs.filter(st=>old&&st.vein===old).forEach(st=>burst(st.x,st.y,'#9ad36a',10,90,0.4));
+  S.stabs=S.stabs.filter(st=>!old||st.vein!==old);S.stabShots=[];
+  if(old&&S.activeVein===old){S.activeVein=null;S.base.locked=false;setBuild(null)}
+  S.veins=S.veins.filter(q=>q!==old);S.respawnQ=[];site.vein=null;site.spent=false;
+  const v=emergeVein(site,{ripeT:rnd(0,ripeStart(2)*0.8),haze:rollHaze(),guards:false});if(mine){v.mine.x=mine.x;v.mine.y=mine.y} // (the mining point stays where it was: the Rig may be standing on it)
+  mineTestVein(v);updateMeterUI(true);burst(v.x,v.y,'#dfe8f2',16,120,0.5);sfx.click();note('Vein reset')}
 function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Mining test map: the Rig stands on a vein. Press F to lock on, fire Stabilizers at the three hotspots (they stand still), then strike. Four veins, no enemies, 50,000 Dat. Restart stop in the debug bar gives a fresh map.'),400)}
 // the editor's Play-test: a run whose stop on the map's zone is the map
 // preview: the editor's Preview button. The map as the game draws it, frozen (a tactical pause that can't be lifted), with no fog and
@@ -13492,13 +13502,18 @@ document.getElementById('bStrand').onclick=()=>tryRescueStrand();
 // the thing on screen once you've found it, so you needn't reach down to the build bar.
 document.getElementById('poiRig').onclick=e=>{e.stopPropagation();tryCaptureRig();positionPoiBtns()};
 document.getElementById('poiStrand').onclick=e=>{e.stopPropagation();tryRescueStrand();positionPoiBtns()};
+const poiResets=[];
 function positionPoiBtns(){
   const rb=document.getElementById('poiRig'),sb=document.getElementById('poiStrand');
+  const mt=S&&!S.over&&!menuOpen&&S.mineTest?S.sites:[]; // (the mining test map: a Reset button under each vein)
+  for(let i=0;i<Math.max(mt.length,poiResets.length);i++){if(!poiResets[i]){const b=document.createElement('button');b.className='poiBtn';b.hidden=true;b.style.borderColor='var(--line)';b.onclick=e=>{e.stopPropagation();mineTestReset(b._site);positionPoiBtns()};document.body.appendChild(b);poiResets[i]=b}
+    poiResets[i]._site=mt[i]||null;if(!mt[i])poiResets[i]._hd=true}
   if(!S||S.over||menuOpen){rb._hd=true;sb._hd=true;document.getElementById('poiDrill')._hd=true;return}
   const R=cv.getBoundingClientRect();
   const place=(el,x,y,html,dry)=>{const sx=R.left+R.width/2+(x-cam.x)*cam.z,sy=R.top+R.height/2+(y-cam.y)*cam.z;
     if(sx<R.left-40||sx>R.right+40||sy<R.top-20||sy>R.bottom-20){el._hd=true;return}
     el._hd=false;el.style.left=sx/uiZ()+'px';el.style.top=sy/uiZ()+'px';if(el._html!==html){el._html=html;el.innerHTML=html}el.classList.toggle('dry',dry)};
+  mt.forEach((st,i)=>place(poiResets[i],st.x,st.y+ZONE_R*0.62,'↺ Reset vein',false));
   // v4: the drill button lives in the world, under the Rig, whenever it can lock on (F works too)
   {const db=document.getElementById('poiDrill'),v=!S.base.locked&&!S.paused&&canLockdown();
    if(v)place(db,S.base.x,S.base.y+S.base.r+22,`⛏ ${v.rig?'Drill the Derelict Rig':'Begin Drilling'}<span class="k">F</span>`,false);else db._hd=true}
