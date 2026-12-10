@@ -7163,7 +7163,15 @@ function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+
   W.x+=-W.x*dt/NEEDLE_SWAY_T+sw*g*gauss();W.y+=-W.y*dt/NEEDLE_SWAY_T+sw*g*gauss();
   const wk=flat?1/ZD_ZOOM:1;N.x+=(-K*(N.x-A.x)+W.x*wk)*dt;N.y+=(-K*(N.y-A.y)+W.y*wk)*dt;const nr=Math.hypot(N.x,N.y);if(nr>0.9){N.x*=0.9/nr;N.y*=0.9/nr} // (FIELD ALT: the needle is in the vein's own units, so the sway is a third: the same on the ground as zoomed)
   m.x=N.x;zdFieldStep(v,m,dt);return zdAt(m,flat?{x:N.x,y:N.y}:{x:D.c.x+N.x/ZD_ZOOM,y:D.c.y+N.y/ZD_ZOOM})}
-function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;if(m.zd&&m.zd.fld===2){m.w=clampToShape(sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
+// The dial's view: the wheel zooms it in about the pointer (1 to ZD_VIEW_MAX), a right or middle drag slides it. It is only a
+// way of looking: the whole picture is scaled as one, and a press on the dial is read back through the same view.
+const ZD_VIEW_MAX=4;
+const zdView=D=>D.view||(D.view={z:1,x:0,y:0});
+const zdUnview=(D,p)=>{const V=zdView(D);return {x:V.x+p.x/V.z,y:V.y+p.y/V.z}};
+function zdViewClamp(V){const lim=1-1/V.z,d=Math.hypot(V.x,V.y);if(d>lim){const k=d?lim/d:0;V.x*=k;V.y*=k}}
+function zdViewZoom(D,p,f){const V=zdView(D),q=zdUnview(D,p);V.z=Math.max(1,Math.min(ZD_VIEW_MAX,V.z*f));V.x=q.x-p.x/V.z;V.y=q.y-p.y/V.z;zdViewClamp(V)}
+function zdViewPan(D,dx,dy){const V=zdView(D);V.x-=dx/V.z;V.y-=dy/V.z;zdViewClamp(V)}
+function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;p=zdUnview(m.zd,p);if(m.zd&&m.zd.fld===2){m.w=clampToShape(sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
 // On the ground (hold Tab while drilling: the drill view): the same picture is drawn on the vein itself, at the size where
 // the Stabilizer triangle falls on the real Stabilizers. The weight is then a spot of ground between them, dragged with
 // the mouse, and the needle comes to rest on it.
@@ -7206,7 +7214,10 @@ function zdFieldStep(v,m,dt){const D=m.zd;if(!D.fld)return;const F=zdFieldOf(v,m
   if(m.phase==='drill'){F.h=D.fld===2?{x:D.n.x*v.r,y:D.n.y*v.r}:{x:M.ox+D.n.x*v.r/ZD_R,y:M.oy+D.n.y*v.r/ZD_R};F.pow=1;const flat=D.fld===2,px=flat?D.n.x:D.c.x+D.n.x/ZD_ZOOM,py=flat?D.n.y:D.c.y+D.n.y/ZD_ZOOM,pg=v.drillProg/v.richness;
     F.on=F.zs.find(s=>s.z&&!s.z.q.red&&Math.hypot(px-s.z.x,py-s.z.y)<s.z.r)||null;if(F.on)F.on.d=Math.min(1,F.on.d+Math.max(0,pg-F.pg));F.pg=pg;F.ring=m.inRed?0:v.r*DRAIN_RING[0];zdRuptureStep(v,m,F,dt)}
   else{F.pow=0;F.on=null}
-  drainFieldStep(v,F,dt)}
+  drainFieldStep(v,F,dt);
+  if(m.phase==='drill'&&F.motes){const c=parseCol(m.inRed?'#ff6a4a':m.hereTier&&CARD_TIER_COLOR[m.hereTier]||'#ffb36b'),hx=v.x+F.h.x,hy=v.y+F.h.y; // the glowing spot throws motes of its own, up and outward
+    for(let k=Math.random()<60*dt%1?Math.ceil(60*dt):Math.floor(60*dt);k>0&&F.motes.length<900;k--){const a=Math.random()*6.283,r=Math.random()*12;
+      F.motes.push({x:hx+Math.cos(a)*r,y:hy+Math.sin(a)*r*0.62,vx:Math.cos(a)*(6+Math.random()*26),vy:-(26+Math.random()*60),life:0,max:0.7+Math.random()*1.1,c:[c[0]|0,c[1]|0,c[2]|0],len:3+Math.random()*4,ph:Math.random()*6.283,ember:m.inRed})}}}
 // on the ground, under the units: the lit cracks, each spot's edge and mark, the Stabilizer triangle and the weight, the needle's burn
 function drawZdGround(view){const v=S&&S.activeVein;if(!zdFieldOn(v))return;const m=v.meter,D=m.zd,F=zdFieldOf(v,m),M=F.M,z=cam.z||1,R=v.r,now=performance.now(),TAU=Math.PI*2,strike=m.phase==='strike',drill=m.phase==='drill';
   ctx.save();const FL=drainField(v,F);if(FL){drawDrainField(v,F,FL);if(F.R){F.R.trail.forEach(q=>{if(S.t-q.t0>8)q.t0=S.t-8}); /* (cooled, the gash stays) */ctx.save();dfScars(v,{trail:F.R.trail,zs:[]});ctx.restore()}if(drill)zdUnderBeam(v,m,F,FL)}
@@ -7225,8 +7236,9 @@ function drawZdGround(view){const v=S&&S.activeVein;if(!zdFieldOn(v))return;cons
   else{if(drill&&tri&&m.w){const wx=v.x+m.w.x,wy=v.y+m.w.y,wr=Math.max(9,11/z); // the weight: a ring on the ground between the Stabilizers, where the needle comes to rest
       ctx.globalAlpha=0.5;ctx.strokeStyle='#cfe9ff';ctx.lineWidth=1/z;ctx.beginPath();ctx.moveTo(wx,wy);ctx.lineTo(hx,hy);ctx.stroke();ctx.globalAlpha=0.95;ctx.lineWidth=1.8/z;ctx.beginPath();ctx.arc(wx,wy,wr,0,TAU);ctx.stroke();
       [0,1,2,3].forEach(i=>{const a=i*Math.PI/2;ctx.beginPath();ctx.moveTo(wx+Math.cos(a)*wr*0.6,wy+Math.sin(a)*wr*0.6);ctx.lineTo(wx+Math.cos(a)*wr*1.35,wy+Math.sin(a)*wr*1.35);ctx.stroke()});ctx.globalAlpha=1}
-    const hot=m.hereTier&&!m.inRed?CARD_TIER_COLOR[m.hereTier]||HUB_GOLD:HUB_GOLD,pr=drill?11:8,pg=ctx.createRadialGradient(hx,hy,0,hx,hy,pr*2.2);pg.addColorStop(0,'#fff');pg.addColorStop(0.3,m.inRed?'#ff6a4a':hot);pg.addColorStop(1,'rgba(0,0,0,0)');
-    ctx.globalCompositeOperation='lighter';ctx.globalAlpha=m.inRed?0.5+0.5*Math.sin(now/60):1;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(hx,hy,pr*2.2,0,TAU);ctx.fill();ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1}
+    const hot=m.inRed?'#ff6a4a':m.hereTier?CARD_TIER_COLOR[m.hereTier]||HUB_GOLD:HUB_GOLD,pr=(drill?20:14)*(0.92+0.08*Math.sin(now/170)); // a patch of ground glowing from below: flat on the ground, no white core
+    ctx.save();ctx.translate(hx,hy);ctx.scale(1,0.62);const pg=ctx.createRadialGradient(0,0,0,0,0,pr);pg.addColorStop(0,hot);pg.addColorStop(0.45,hot);pg.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.globalCompositeOperation='lighter';ctx.globalAlpha=m.inRed?0.3+0.25*Math.sin(now/60):0.42;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(0,0,pr,0,TAU);ctx.fill();ctx.restore();ctx.globalAlpha=1}
   if(D.flash>0){ctx.strokeStyle=`rgba(255,243,208,${D.flash})`;ctx.lineWidth=2.5/z;ctx.beginPath();ctx.arc(hx,hy,14+60*(1-D.flash),0,TAU);ctx.stroke()}
   if(view){const [pt,pc]=zdPlate(v,m),ly=v.y+R*1.2+14/z,hint=strike?'hold F or the mouse, let go on a spot':tri?'drag the white ring between your Stabilizers':'pin 3 Stabilizers to steer';
     ctx.font=`700 ${15/z}px ${css('--mono')}`;ctx.textBaseline='top';ctx.fillStyle=pc;ctx.fillText(pt,v.x,ly);ctx.font=`${12/z}px ${css('--mono')}`;ctx.fillStyle='#9fb3c6';ctx.fillText(hint,v.x,ly+20/z)}
@@ -7255,7 +7267,7 @@ function zdUnderBeam(v,m,F,L){const Fd=L.F,SZ=Fd.size,t=S.t,Bs=S.base;
   const arc=()=>{x.beginPath();x.moveTo(ax,ay);x.quadraticCurveTo(cx,cy,bx,by)};
   arc();x.strokeStyle=col;x.globalAlpha=0.4*fl;x.lineWidth=40;x.stroke();x.globalAlpha=0.85*fl;x.lineWidth=18;x.stroke();x.strokeStyle='#fff';x.globalAlpha=0.9;x.lineWidth=6;x.stroke();
   x.globalAlpha=1;x.lineWidth=12;x.setLineDash([14,46]);x.lineDashOffset=-t*190;x.stroke();x.setLineDash([]); // pulses running out to the needle
-  [[ax,ay,46],[cx,cy,30],[bx,by,44]].forEach(([px,py,r])=>{const g=x.createRadialGradient(px,py,0,px,py,r);g.addColorStop(0,'#fff');g.addColorStop(0.35,col);g.addColorStop(1,'rgba(0,0,0,0)');x.globalAlpha=0.9*fl;x.fillStyle=g;x.beginPath();x.arc(px,py,r,0,Math.PI*2);x.fill()});
+  [[ax,ay,46,0.9],[cx,cy,30,0.9],[bx,by,30,0.4]].forEach(([px,py,r,al],i)=>{const g=x.createRadialGradient(px,py,0,px,py,r);g.addColorStop(0,i===2?col:'#fff');g.addColorStop(0.35,col);g.addColorStop(1,'rgba(0,0,0,0)');x.globalAlpha=al*fl; /* (the far end, at the needle, is kept soft) */x.fillStyle=g;x.beginPath();x.arc(px,py,r,0,Math.PI*2);x.fill()});
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=0.3;ctx.filter='blur(3px)';ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.filter='none';ctx.restore(); // through the solid rock: a faint, soft glow of the same beam
   x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='destination-in';x.drawImage(L.mk,0,0);x.globalCompositeOperation='source-over';
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=1;ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.globalAlpha=0.55;ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.restore()}
@@ -7270,6 +7282,7 @@ function zdDraw(c,v,m){zdPaint(c.getContext('2d'),c.width,v,m,false)}
 function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>q*R,strike=m.phase==='strike',drill=m.phase==='drill';
   const flat=D.fld===2,kf=flat?ZD_R:1;let e=strike||flat?0:m.phase==='zoom'?Math.min(1,m.t/ZOOM_T):1;e=e*e*(3-2*e);const Z=flat?ZD_R:1+(ZD_ZOOM-1)*e,C={x:D.c.x*e,y:D.c.y*e},vx=q=>R+(q-C.x)*Z*R,vy=q=>R+(q-C.y)*Z*R,vr=r=>r*Z*R;
   if(!wd)x.clearRect(0,0,W,W);x.save();x.beginPath();x.arc(R,R,R,0,TAU);x.clip();x.fillStyle=wd?'rgba(7,9,12,.55)':'#07090c';x.fillRect(0,0,W,W);
+  x.save();if(!wd){const V=zdView(D);if(V.z>1){x.translate(R,R);x.scale(V.z,V.z);x.translate(-R-V.x*R,-R-V.y*R)}} // (the dial's own view: see zdView)
   // the vein: the only layer that zooms
   x.beginPath();x.arc(vx(0),vy(0),vr(1),0,TAU);x.fillStyle=wd?'rgba(11,15,20,.5)':'#0b0f14';x.fill();x.strokeStyle='#1d252e';x.lineWidth=W/280;
   [0.165,0.33,0.495,0.66,0.8,HUB_RIM].forEach((r,i)=>{if(i%2===0&&Z<1.6)return;x.beginPath();x.arc(vx(0),vy(0),vr(r),0,TAU);x.stroke()});
@@ -7300,6 +7313,7 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,px=q=>R+q*R,sc=q=>
       x.beginPath();x.arc(wx,wy,wr,0,TAU);x.fillStyle='rgba(13,18,23,.85)';x.fill();x.strokeStyle='#cfe9ff';x.lineWidth=W/130;x.stroke();x.fillStyle='#cfe9ff';x.beginPath();x.arc(wx,wy,wr*0.3,0,TAU);x.fill()}
     puck(PX,PY,drill&&!m.inRed&&m.hereTier?CARD_TIER_COLOR[m.hereTier]:null)}
   if(D.flash>0){x.strokeStyle=`rgba(255,243,208,${D.flash})`;x.lineWidth=W/120;x.beginPath();x.arc(PX,PY,pr+sc(0.3)*(1-D.flash),0,TAU);x.stroke()}
+  x.restore();
   if(m.inRed){x.fillStyle=`rgba(255,60,40,${0.2+0.15*Math.sin(performance.now()/70)})`;x.fillRect(0,0,W,W)}
   if(drill){const pg=Math.min(1,v.drillProg/v.richness);x.strokeStyle='#26303a';x.lineWidth=W/50;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*2.25);x.stroke();x.strokeStyle=HUB_GOLD;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*0.75+Math.PI*1.5*pg);x.stroke()} // (the same three-quarter sweep as the health ring outside it: full is at the lower right)
   x.restore()}
@@ -7440,11 +7454,14 @@ document.getElementById('hubBtns').addEventListener('contextmenu',e=>{const q=e.
 document.getElementById('hubFold').addEventListener('click',e=>{e.stopPropagation();hubS.folded=!hubS.folded;hubS.open=false;try{localStorage.setItem('hubFold2',hubS.folded?'1':'0')}catch(_){}sfx.click()});
 document.getElementById('hubDisc').addEventListener('dblclick',()=>{if(S&&S.base&&!hubDial()){cam.x=S.base.x;cam.y=S.base.y}});
 {const cv=document.getElementById('hubCv'),pos=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*2-1,y:(e.clientY-r.top)/r.height*2-1}};
+  let pan=null;cv.addEventListener('contextmenu',e=>{const m=S&&S.activeVein&&S.activeVein.meter;if(m&&m.zd)e.preventDefault()});
+  cv.addEventListener('wheel',e=>{const m=S&&S.activeVein&&S.activeVein.meter;if(!m||!m.zd)return;e.preventDefault();e.stopPropagation();zdViewZoom(m.zd,pos(e),e.deltaY<0?1.2:1/1.2)},{passive:false});
   cv.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();const v=S&&S.activeVein,m=v&&v.meter;if(!m||!(m.dial||m.zd))return;try{cv.setPointerCapture(e.pointerId)}catch(_){}
+    if(m.zd&&e.button>0){pan=pos(e);return} // (right or middle: slide the view)
     if(m.zd){if(m.phase==='strike'){if(strikeReady())zdPress(v)}else if(m.phase==='drill'){m.zd.drag=true;zdSetW(v,m,pos(e))}return}
     if(m.phase==='strike'){if(strikeReady())dialPress(v)}else m.dial.target=pos(e)});
-  cv.addEventListener('pointermove',e=>{const D=hubDial();if(D&&D.target)D.target=pos(e);const v=S&&S.activeVein,m=v&&v.meter;if(m&&m.zd&&m.zd.drag&&m.phase==='drill')zdSetW(v,m,pos(e))});
-  const up=()=>{const D=hubDial();if(D)D.target=null;dialRelease();zdRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  cv.addEventListener('pointermove',e=>{if(pan){const m=S&&S.activeVein&&S.activeVein.meter,q=pos(e);if(m&&m.zd)zdViewPan(m.zd,q.x-pan.x,q.y-pan.y);pan=q;return}const D=hubDial();if(D&&D.target)D.target=pos(e);const v=S&&S.activeVein,m=v&&v.meter;if(m&&m.zd&&m.zd.drag&&m.phase==='drill')zdSetW(v,m,pos(e))});
+  const up=()=>{if(pan){pan=null;return}const D=hubDial();if(D)D.target=null;dialRelease();zdRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
   addEventListener('keyup',e=>{if(e.key==='f'||e.key==='F'){dialRelease();zdRelease()}})}
 function setHubUI(on){HUB_UI=!!on;try{localStorage.setItem('dbgHubUI',HUB_UI?'1':'0')}catch(e){}hubS.sig='';hubUiBtn.textContent=hubMenuBtn.textContent='Rig hub UI: '+(HUB_UI?'on':'off');hubUiBtn.style.background=HUB_UI?'#5a2a12':'#2a1a12';
   msg(HUB_UI?'Debug: Rig hub UI on. The Rig\'s controls are on the hub at the lower right, and the next vein is drilled on its dial (Mining test: DRAIN swaps in the Drain version).':'Debug: Rig hub UI off.'+(hubDial()||S&&S.activeVein&&S.activeVein.meter&&S.activeVein.meter.zd?' The vein being drilled keeps the dial until it is done.':''))}
