@@ -2739,7 +2739,8 @@ function bandRoll(tier,skip){
   if(cards.length)return {k:'card',id:wShuffle(cards)[0].id};
   return {k:'dat',id:tier}}
 function veinOffer(v){if(v.offer)return v.offer;const skip=new Set();
-  v.offer=bandLadder(v).map(tier=>{const r=bandRoll(tier,skip);skip.add(r.k+':'+r.id);return {tier,...r,shown:false}});return v.offer}
+  v.offer=(BOARD_FDRAIN?bandLadder(v).flatMap(t=>[t,t]):bandLadder(v)).map(tier=>{ // (FIELD DRAIN: six pieces, two of each grade, every one a zone of its own)
+    const r=bandRoll(tier,skip);skip.add(r.k+':'+r.id);return {tier,...r,shown:false}});return v.offer}
 function bandCard(b){return depotCard(b.id)||cardById(b.id)}
 function bandName(b){if(b.k==='rig')return RIG_GEAR[b.id]?RIG_GEAR[b.id].name:'Rig gear';if(b.k==='gear')return KITS[b.id]?KITS[b.id].name:'Gear';if(b.k==='card'){const u=bandCard(b);return u?String(u.name):'Upgrade'}return TIER_TRADE_DAT[b.tier]+' Dat'}
 function bandKind(b){return b.k==='rig'?'Rig gear · '+RIG_SLOT_NAME[RIG_GEAR[b.id].slot]:b.k==='gear'?'Gear · '+gearFor(KITS[b.id]):b.k==='card'?'Upgrade':'Dat Crystal'}
@@ -2748,7 +2749,7 @@ function bandArt(b){const z=40;if(b.shown&&b.k==='gear'&&KITS[b.id])return gearT
   return `<span class="gT" style="--z:${z}px;--tc:${CARD_TIER_COLOR[b.tier]||'#7f8b98'}"><i class="gG">${!b.shown?'?':b.k==='card'?'✦':'◆'}</i></span>`}
 function bandTip(b){if(b.k==='rig')return RIG_GEAR[b.id].solo;if(b.k==='gear')return KITS[b.id].solo;if(b.k==='card'){const u=bandCard(b);try{return u?plainDesc(u):''}catch(e){return ''}}return 'Dat Crystal, paid at once.'}
 // each Stabilizer standing on a vein reveals one more band (it stays revealed if the Stabilizer is lost)
-function bandReveal(v){if(!bandsOn(v)||!veinAlive(v))return;const n=Math.min(3,veinStabs(v).length);if(!n)return;const o=veinOffer(v);
+function bandReveal(v){if(!bandsOn(v)||!veinAlive(v))return;const n=Math.min(3,veinStabs(v).length);if(!n)return;const o=veinOffer(v);if(o.length>3)return; // (FIELD DRAIN: a piece is known once a Stabilizer's pulse has read its zone)
   for(let i=0;i<n;i++)if(!o[i].shown){o[i].shown=true;if(v.seen)msg(`Stabilizer set: the vein's ${tierName(o[i].tier)} band holds ${bandName(o[i])} (${bandKind(o[i])}).`)}}
 function seedBand(v,i){if(!bandsOn(v)||!veinAlive(v)||v.meter||S.activeVein===v){note('The offer is locked once the drill starts');return}
   const o=veinOffer(v),b=o[i];if(!b||!b.shown)return;
@@ -3945,7 +3946,7 @@ function buildStrip(v){
   if(bandsOn(v)){const o=veinOffer(v),segs=[],widen=1+STAB_WIDEN*veinStabs(v).length;
     const place=(w,q)=>{for(let t=0;t<400;t++){const a=rnd(0.02,0.98-w);if(segs.some(z=>a<z.b+0.008&&a+w>z.a-0.008))continue;segs.push({a,b:a+w,...q});return}};
     // (the bands never fill more than BAND_FILL of the strip, however many Stabilizers widen them; widest placed first so all fit)
-    const want=[];o.forEach((b,i)=>{for(let c=0;c<BAND_N[i];c++)want.push({w:BAND_W[b.tier]*widen*(bandReach(v,i)?BAND_REACH:1),q:{tier:b.tier,slot:i}})});
+    const want=[];o.forEach((b,i)=>{for(let c=0;c<(o.length>3?1:BAND_N[i]);c++)want.push({w:BAND_W[b.tier]*widen*(bandReach(v,i)?BAND_REACH:1),q:{tier:b.tier,slot:i}})});
     const sum=want.reduce((t,x)=>t+x.w,0),k=Math.min(1,BAND_FILL/sum);want.sort((x,y)=>y.w-x.w).forEach(x=>place(x.w*k,x.q));
     const nRed=Math.floor(rnd(0,1)+0.5);for(let i=0;i<nRed;i++)place(STRIP_RED_W,{red:true});
     segs.sort((x,y)=>x.a-y.a);return {segs,floor:veinLadder(v)[0],bands:true}}
@@ -7158,12 +7159,12 @@ function dialDraw(c,v,m){const D=m.dial,W=c.width,x=c.getContext('2d'),R=W/2,TAU
 // meter's needle in two directions, with the same spring, lag and turbulence, and the weight in the Stabilizer triangle
 // is where it comes to rest. What the needle sits on goes through the game's own yield and payout code.
 const ZD_ZOOM=3,ZD_R=0.84;
-function zdLayout(v){const strip=buildStrip(v),zs=[];
+function zdLayout(v){if(!v.meter&&v.offer&&BOARD_FDRAIN!==(v.offer.length>3))v.offer=null; /* (the test was switched since this vein's pieces were rolled) */const strip=buildStrip(v),zs=[];
   // (FIELD ALT never zooms in, so its reward spots are made ZD_FLAT_BIG times larger to start with, and shrink only to ZD_FLAT_MIN of that while you wait to strike. If a spot that size finds no room, it is tried again smaller.)
   const cnt={},segs=BOARD_FALT?strip.segs.slice().sort((a,b)=>(b.b-b.a)-(a.b-a.a)).filter(q=>q.red||(cnt[q.slot]=(cnt[q.slot]||0)+1)<=ZD_FLAT_N):strip.segs; // (FIELD ALT: only ZD_FLAT_N spots of each band, so there is room for much larger ones)
-  segs.slice().sort((a,b)=>(BOARD_FALT?(b.red?1:0)-(a.red?1:0):0)||(b.b-b.a)-(a.b-a.a)).forEach(q=>{const big=BOARD_FALT&&!q.red?ZD_FLAT_BIG:1;
-    for(let k=big,done=false;!done&&k>=0.99;k=k>1?Math.max(1,k-0.2):0){const r0=(q.red?0.115:0.06+(q.b-q.a)*1.1)*k;
-      for(let t=0;t<800;t++){const a=rnd(0,Math.PI*2),d=rnd(0.12,0.9-r0),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.03))continue;zs.push({x,y,r0,kb:k,r:r0,q});done=true;break}}});
+  segs.slice().sort((a,b)=>(BOARD_FALT?(b.red?1:0)-(a.red?1:0):0)||(BOARD_FDRAIN?(b.slot||0)-(a.slot||0):0)||(b.b-b.a)-(a.b-a.a)).forEach(q=>{const gi=q.slot!=null?Math.min(2,q.slot>>1):0;const big=BOARD_FALT&&!q.red?ZD_FLAT_BIG:1;
+    for(let k=big,done=false;!done&&k>=0.99;k=k>1?Math.max(1,k-0.2):0){const r0=q.red?0.115:BOARD_FDRAIN?ZD_DRAIN_R[gi]*k/big:(0.06+(q.b-q.a)*1.1)*k;
+      for(let t=0;t<800;t++){const a=rnd(0,Math.PI*2),d=rnd(0.12,0.9-r0),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.03))continue;zs.push({x,y,r0,kb:k,r:r0,q,gi});done=true;break}}});
   return {strip,zs,nst:veinStabs(v).length}}
 const zdNew=(zs,fld)=>({zs,fld,phase:'aim1',ang:rnd(0,Math.PI*2),u:0,dir:1,go:false,c:{x:0,y:0},n:{x:0,y:0},aim:{x:0,y:0},wn:{x:0,y:0},flash:0,t:0});
 // The FIELD tests survey a vein before the Rig is on it. As soon as a vein is found its spots are laid out (v._zdPre,
@@ -7201,18 +7202,20 @@ function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+
   m.x=N.x;zdFieldStep(v,m,dt);if(D.drain)return zdDrainStep(v,m,dt);return zdAt(m,flat?{x:N.x,y:N.y}:{x:D.c.x+N.x/ZD_ZOOM,y:D.c.y+N.y/ZD_ZOOM})}
 // ---- FIELD DRAIN (debug mining test, the sixth setting): FIELD ALT's strike and steering with the Drain test's payout ----
 // Nothing is paid for the band you held longest. Instead every reward zone is its own piece: while the needle sits on a zone
-// it is DRAINED (z.d, all of it in ZD_DRAIN_T seconds) and shrinks; a third of it pays Standard, two thirds Fine, all of it
+// it is DRAINED (z.d, all of it in ZD_DRAIN_TS seconds) and shrinks; a third of it pays Standard, two thirds Fine, all of it
 // Pristine, and a zone drained to nothing is yours on the spot. Leave a zone part drained and steer the needle (the weight
 // between your Stabilizers) to another: it pays what was drained of it when the vein ends. The vein has no drill clock of its
 // own. The red waits until one zone's worth has been drained in all, then closes in from the rim (as in the Drain test: faster
 // the better the grade you have drained a third or more of) and swallows the zones it reaches. The needle beyond the red's
 // edge is in the red. The vein ends when the red has closed, or no zone is left.
-const ZD_DRAIN_T=10;
+// A zone's size is how much is in it: the better the grade, the larger the zone (ZD_DRAIN_R, of the vein's radius, lowest grade
+// first) and the longer it takes to drain all of it (ZD_DRAIN_TS seconds).
+const ZD_DRAIN_R=[0.17,0.24,0.31], ZD_DRAIN_TS=[6,10,15];
 // B banks the vein early: every zone pays what has been drained of it so far, and the Rig is let go
 const zdBankOk=()=>{const v=S&&S.activeVein,m=v&&v.meter;return !!(m&&m.zd&&m.zd.drain&&m.phase==='drill'&&S.base.locked&&!v.done&&!m.zd.fin&&!S.paused&&!S.over)};
 function zdBank(){if(!zdBankOk())return;const v=S.activeVein,D=v.meter.zd;D.fin=true;D.banked=true;v.drillProg=Math.max(v.drillProg,v.richness);tone(660,0.1,'sine',0.06);note('Banked')}
 function zdDrainTake(v,z,why){if(z.gone)return;z.gone=true;const b=v.offer&&z.q.slot!=null?v.offer[z.q.slot]:null,fs=z._fs;if(fs){fs.gone=true;fs.goneT=S.t;fs.why=why}if(!b)return;
-  const q={x:z.x,y:z.y,tier:b.tier,k:b.k,id:b.id,d:z.d||0,read:fs?fs.read:1,fc:fs?fs.fc:null};drainTake(v,q,why);z.got=q.got||null;z.ql=q.ql}
+  const q={x:z.x,y:z.y,tier:b.tier,k:b.k,id:b.id,d:z.d||0,read:fs?fs.read:1,fc:fs?fs.fc:null};drainTake(v,q,why);z.got=q.got||null;z.ql=q.ql;if(z.got)b.shown=true}
 function zdDrainPay(v,m){const D=m.zd,zs=D.zs.filter(z=>!z.q.red);zs.forEach(z=>zdDrainTake(v,z,'end'));const got=zs.filter(z=>z.got).map(z=>z.got);
   bannerAt(v,got.length?`Vein drained. ${got.length} taken: ${got.join(', ')}.`:'Vein drained. Nothing was drained far enough to keep.','success');sfx.win();updateBuildBar()}
 function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,F=D.F;let sum=0,k=DRAIN_RED_TIER[0];
@@ -7220,7 +7223,7 @@ function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,F=D.F;let sum=0,k=DRAIN_RED_TIER
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(z.rs==null)z.rs=z.r;
     if(Math.hypot(z.x,z.y)>D.ring){zdDrainTake(v,z,'red');return}
     if(Math.hypot(N.x-z.x,N.y-z.y)<=z.r+0.012)D.on=z});
-  if(D.on){const z=D.on;z.d=Math.min(1,z.d+dt/ZD_DRAIN_T);z.r=z.rs*(1-0.7*z.d);if(z.d>=1){zdDrainTake(v,z,'done');D.on=null}}
+  if(D.on){const z=D.on;z.d=Math.min(1,z.d+dt/ZD_DRAIN_TS[z.gi||0]);z.r=z.rs*(1-0.7*z.d);if(z.d>=1){zdDrainTake(v,z,'done');D.on=null}}
   D.zs.forEach(z=>{if(z.q.red)return;sum+=z.d||0;if((z.d||0)>=0.33)k=Math.max(k,DRAIN_RED_TIER[Math.max(0,Math.min(DRAIN_RED_TIER.length-1,TIER_ORDER.indexOf(z.q.tier)))])});
   if(!D.redOn&&sum>=1){D.redOn=true;bannerAt(v,'The vein is waking: the red is closing in.','danger');tone(240,0.25,'square',0.06)}
   D.redK=k;if(F){F.ring=D.ring*v.r;F._rv=Math.min(1,(F._rv||0)+(D.redOn?dt*1.5:-dt*1.5));if(F._rv<0)F._rv=0}
@@ -7284,7 +7287,7 @@ function zdFieldStep(v,m,dt){const D=m.zd;if(!D.fld)return;const F=zdFieldOf(v,m
   veinStabs(v).forEach(q=>{if(F.stSeen.has(q))return;F.stSeen.add(q);const last=F.pulses[F.pulses.length-1];F.pulses.push({x:q.x,y:q.y,t0:Math.max(S.t,last?last.t0+0.35:0)})});
   F.zs.forEach(s=>{if(!s.z||s.z.q.red)return;const b=s.z.q.slot!=null&&v.offer?v.offer[s.z.q.slot]:null;s.fc=b&&b.shown&&b.k==='dat'?C.dat:null;if(s.read>=1)return;
     if(s.arr==null){const sx=v.x+s.z.x*v.r,sy=v.y+s.z.y*v.r;let at=1e9;F.pulses.forEach(p=>{const d=Math.hypot(sx-p.x,sy-p.y);if(d<=ZD_RANGE*v.r)at=Math.min(at,p.t0+d/ZD_PULSE)});if(at>1e8)return;s.arr=Math.max(at,S.t)}
-    if(S.t>=s.arr+ZD_READ){s.read=1;s.revealT=s.arr+ZD_READ}else if(S.t>=s.arr)s.read=0.2});
+    if(S.t>=s.arr+ZD_READ){s.read=1;s.revealT=s.arr+ZD_READ;if(b&&v.offer.length>3&&!b.shown){b.shown=true;s.fc=b.k==='dat'?C.dat:null}}else if(S.t>=s.arr)s.read=0.2});
   if(m.phase==='drill'){F.h=D.fld===2?{x:D.n.x*v.r,y:D.n.y*v.r}:{x:M.ox+D.n.x*v.r/ZD_R,y:M.oy+D.n.y*v.r/ZD_R};F.pow=0;const flat=D.fld===2,px=flat?D.n.x:D.c.x+D.n.x/ZD_ZOOM,py=flat?D.n.y:D.c.y+D.n.y/ZD_ZOOM,pg=v.drillProg/v.richness;
     F.on=F.zs.find(s=>s.z&&!s.z.q.red&&Math.hypot(px-s.z.x,py-s.z.y)<s.z.r)||null;if(F.on)F.on.d=Math.min(1,F.on.d+Math.max(0,pg-F.pg));F.pg=pg;F.ring=m.inRed?0:v.r*DRAIN_RING[0];zdRuptureStep(v,m,F,dt)}
   else{F.pow=0;F.on=null}
@@ -7510,7 +7513,7 @@ function hubVeinsSync(folded){hubVeinsAuto();const btn=document.getElementById('
   if(sig!==pan._sig){pan._sig=sig;pan._v=L;
     pan.innerHTML=L.length?L.map((v,i)=>{const o=veinOffer(v),act=busy&&v===a,n=o.filter(b=>b.shown).length;
       const un=act||!!v._hvOpen;
-      return `<div class="hvV${busy&&!act?' dim':''}${act?' act':''}${un?'':' shut'}"><div class="hvN" data-vi="${i}" title="${act?'The vein you are drilling':un?'Fold this vein':'Unfold this vein'}"><i>${un?'▾':'▸'}</i><span>◈ ${bandEsc(v.tag)}</span><small>${act?(drill?'drilling':'strike'):n<3?n+'/3 known':''}</small><button type="button" class="hvL" data-look="${i}" title="Look at this vein">◎</button></div>${un?`<div class="hvS">${o.map((b,j)=>hubVeinTile(b,act&&drill&&ys>=0?(j===ys?' mine':' dim'):'')).join('')}</div>`:''}</div>`}).join('')
+      return `<div class="hvV${busy&&!act?' dim':''}${act?' act':''}${un?'':' shut'}"><div class="hvN" data-vi="${i}" title="${act?'The vein you are drilling':un?'Fold this vein':'Unfold this vein'}"><i>${un?'▾':'▸'}</i><span>◈ ${bandEsc(v.tag)}</span><small>${act?(drill?'drilling':'strike'):n<o.length?n+'/'+o.length+' known':''}</small><button type="button" class="hvL" data-look="${i}" title="Look at this vein">◎</button></div>${un?`<div class="hvS">${o.map((b,j)=>hubVeinTile(b,act&&drill&&ys>=0?(j===ys?' mine':' dim'):'')).join('')}</div>`:''}</div>`}).join('')
       :'<div class="hvE">No surveyed veins yet. Probe a vein, or set a Stabilizer on one, and its three bands are listed here.</div>';
     }
   const sh=pan.querySelector('.hvP');if(sh&&a){const pg=Math.max(0,Math.min(1,a.drillProg/a.richness)),l=(pg*100).toFixed(1)+'%';if(sh._l!==l){sh._l=l;sh.style.left=l}}
@@ -8170,7 +8173,7 @@ document.querySelectorAll('#buildBar button[title]').forEach(b=>{b.dataset.tip=b
   // v4: a long panel shows just its name and a Shift hint, and holding Shift shows the rest; a short one
   // (TIP_SHORT characters or less) just shows it all
   const TIP_SHORT=90;
-  const kindOf=el=>{if(!el||!el.closest)return null;const mt=el.closest('[data-gi],[data-sl],[data-uk],[data-ab]');if(mt)return mt;const oc=el.closest('.oc[data-tip],.secChip[data-g],.hvT[data-tip]');if(oc)return oc;const bb=el.closest('#buildBar button,#buildMain button');if(bb)return bb;const c=el.closest('.cur,.crystalIcon')||(el.classList&&el.classList.contains('v')&&el.previousElementSibling&&el.previousElementSibling.classList.contains('crystalIcon')?el.previousElementSibling:null);
+  const kindOf=el=>{if(!el||!el.closest)return null;if(el===cv){const z=zdHoverTile(mx,my);if(z)return z} /* (the mining view: a reward zone on the ground) */const mt=el.closest('[data-gi],[data-sl],[data-uk],[data-ab]');if(mt)return mt;const oc=el.closest('.oc[data-tip],.secChip[data-g],.hvT[data-tip]');if(oc)return oc;const bb=el.closest('#buildBar button,#buildMain button');if(bb)return bb;const c=el.closest('.cur,.crystalIcon')||(el.classList&&el.classList.contains('v')&&el.previousElementSibling&&el.previousElementSibling.classList.contains('crystalIcon')?el.previousElementSibling:null);
     if(!c)return null;return ['dat','living','condensed'].find(k=>c.classList.contains(k))||null};
   const hint='<span class="tipMore">Hold Shift for more info</span>';
   function fill(k){let c,name,body,full=false;
@@ -23242,10 +23245,18 @@ function drawMini(){const s=mini.width/W;mctx.fillStyle='#10151b';mctx.fillRect(
 // stays where it is), and the only thing the mouse can take hold of is the puck. Letting go of Tab (or Esc) leaves it; so does the drill ending.
 let drillView=false;
 addEventListener('keyup',e=>{if(e.key==='Tab'&&drillView)setDrillView(false)});addEventListener('blur',()=>{if(drillView)setDrillView(false)});
+// The mining view (hold Tab): the pointer over a reward zone on the ground shows that piece's info panel, the same one the
+// vein panel's tiles show. The panel is keyed to an element, so every zone keeps a tile of its own that is never put on the page.
+function zdHoverTile(mx,my){if(!drillView||!S)return null;const v=S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D||!D.fld||!v.offer)return null;
+  const R=cv.getBoundingClientRect(),wx=cam.x+(mx-R.left-R.width/2)/cam.z,wy=cam.y+(my-R.top-R.height/2)/cam.z,x=(wx-v.x)/v.r,y=(wy-v.y)/v.r;
+  const z=D.zs.find(z=>!z.q.red&&!z.gone&&z.q.slot!=null&&Math.hypot(x-z.x,y-z.y)<=Math.max(z.r,0.05));if(!z)return null;const b=v.offer[z.q.slot];if(!b)return null;
+  const fs=z._fs,known=!fs||fs.read>=1,key=(known?1:0)+'|'+(b.shown?1:0)+b.k+b.id+b.tier;
+  if(z._tipK!==key){z._tipK=key;const h=document.createElement('div');h.innerHTML=known?hubVeinTile(b,''):`<span class="hvT" data-tn="Unread" data-tt="Reward zone" data-tip="No Stabilizer's pulse has reached this zone yet." style="--tc:#dfe8f2"></span>`;z._tip=h.firstChild}
+  return z._tip}
 function setDrillView(on,say){const can=!!S&&!menuOpen&&!!(S.activeVein&&S.activeVein.meter&&S.base.locked);
   if(on&&!can){if(say)note('Drill view: lock the Rig onto a vein first');return}
   on=!!on;if(on===drillView)return;drillView=on;const dm=document.getElementById('drillMeter');
-  [...document.body.children].forEach(el=>{if(el===cv||el===dm||el.contains(dm)||el.contains(cv)||/^(SCRIPT|STYLE|LINK)$/.test(el.tagName))return;
+  [...document.body.children].forEach(el=>{if(el===cv||el===dm||el.contains(dm)||el.contains(cv)||el.classList.contains('curTip')||/^(SCRIPT|STYLE|LINK)$/.test(el.tagName))return;
     if(on){if(el.dataset.dv==null){el.dataset.dv=el.style.opacity+'|'+el.style.pointerEvents;el.style.opacity='0.1';el.style.pointerEvents='none'}}
     else if(el.dataset.dv!=null){const q=el.dataset.dv.split('|');el.style.opacity=q[0];el.style.pointerEvents=q[1];delete el.dataset.dv}});
   if(on){mouse.drag=null;mouse.form=null}else zdWorldUp(false); // (the camera stays where it is, like the Tab overlay)
