@@ -1644,7 +1644,7 @@ async function run(d){
 
 <div class="overlay" id="musterOverlay" hidden>
   <!-- Back on the left and Deploy on the right, above the panel; Restock storage is a testing tool, shown only in debug mode (the ` key) -->
-  <div class="ldBar"><span class="ldBarL"><button id="musterBackBtn" class="secondary">Back</button><button id="musterRollBtn" class="secondary" title="Debug: a new random selection of gear in the ship's storage" style="display:none">Restock storage</button></span><h1>Loadout</h1><span class="ldBarR"><button id="musterGoBtn">Deploy</button></span></div>
+  <div class="ldBar"><span class="ldBarL"><button id="musterBackBtn" class="secondary">Back</button><button id="musterRollBtn" class="secondary" title="Debug: a new random selection of gear in the ship's storage" style="display:none">Restock storage</button><button id="musterMineBtn" class="secondary" title="Debug: a small map with four veins and no enemies, for trying the mining. The Rig starts on a vein." style="display:none">Mining test map</button></span><h1>Loadout</h1><span class="ldBarR"><button id="musterGoBtn">Deploy</button></span></div>
   <p style="max-width:70ch;margin:0">Fit out the Rig, choose the squads that go down with it, and what comes out of the ship's storage with them.</p>
   <div class="secArmy" id="musterBody" style="margin-top:0"></div>
 </div>
@@ -3493,7 +3493,7 @@ function updateHotspots(v){
   if(!v.hot)return;
   v.hot.forEach(h=>{
     if(h.stab)return; // pinned under its Stabilizer
-    const rr=v.r*(HOT_R[0]+(HOT_R[1]-HOT_R[0])*(0.5+0.5*Math.sin(S.t*h.rs+h.rp))), a=h.a0+S.t*h.spin;
+    const rr=v.hotLock?v.r*STEER_FULL_R:v.r*(HOT_R[0]+(HOT_R[1]-HOT_R[0])*(0.5+0.5*Math.sin(S.t*h.rs+h.rp))), a=v.hotLock?h.a0:h.a0+S.t*h.spin; // (hotLock: the mining test map's hotspots stand still, out wide)
     h.x=v.x+Math.cos(a)*rr; h.y=v.y+Math.sin(a)*rr;
   });
 }
@@ -5296,8 +5296,18 @@ function customBuild(M){
   (M.nests||[]).forEach(n=>{let p={x:n.x,y:n.y};if(terrainAt(p.x,p.y)===2)p=nearestPlain(p.x,p.y);makeNest(p.x,p.y,NEST[n.size]&&['small','medium','large'].includes(n.size)?n.size:'small')});
   (M.enemies||[]).forEach(e=>{for(let k=0;k<Math.max(1,Math.min(30,e.n|0));k++){const a=rnd(0,Math.PI*2),r=rnd(0,70),p=nearestPlain(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r);spawnEnemy(p.x,p.y,'roam')}});
   if(M.noSprout)S.nestSproutT=1e9;
+  if(M.mineTest)mineTestSetup();
   startTerrainPaint(true);
 }
+// The mining test map (debug: a button on the Loadout screen): a small open square with four veins and nothing that fights.
+// The Rig starts standing on the first vein's mining point, unlocked, with no Stabilizers out; every vein is found already
+// and its hotspots stand still, spread wide (hotLock). It is a play-test map (startCustomRun), so it is never saved for Resume.
+function mineTestMap(){const n=40,c=60,size=n*c,rows=[],R=STOP_RICH.rim;for(let y=0;y<n;y++){let r='';for(let x=0;x<n;x++)r+=x<2||y<2||x>=n-2||y>=n-2?'2':'0';rows.push(r)}
+  const q=[660,size-660];return {v:1,name:'Mining test',band:'rim',size,cell:c,exit:'E',rows,barrierType:null,land:{x:q[0],y:q[0]},
+    veins:[{x:q[0],y:q[0],rich:R[0]},{x:q[1],y:q[0],rich:(R[0]+R[1])/2},{x:q[0],y:q[1],rich:R[1]},{x:q[1],y:q[1],rich:R[1]}],breach:null,nests:[],enemies:[],noSprout:true,noLanding:true,mineTest:true}}
+function mineTestSetup(){S.noFoes=true;S.nestSproutT=1e9;S.enemies.length=0;S.dat=Math.max(S.dat,50000);
+  S.veins.forEach(v=>{v.seen=true;v.mine.found=true;v.hotLock=true;v.hot.forEach((h,i)=>{h.a0=-Math.PI/2+i/v.hot.length*Math.PI*2});updateHotspots(v)})}
+function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Mining test map: the Rig stands on a vein. Press F to lock on, fire Stabilizers at the three hotspots (they stand still), then strike. Four veins, no enemies, 50,000 Dat. Restart stop in the debug bar gives a fresh map.'),400)}
 // the editor's Play-test: a run whose stop on the map's zone is the map
 // preview: the editor's Preview button. The map as the game draws it, frozen (a tactical pause that can't be lifted), with no fog and
 // no landing, to look round with the camera
@@ -5323,7 +5333,7 @@ function buildStop(carry){
   reset(spawn);S._spawn=spawn;if(carry&&carry.sqs)carry.sqs=JSON.parse(JSON.stringify(carry.sqs,sqCarryKey)); /* (older saves carried a copy of the Rig in every squad) */RUN.stopCarry=carry||null;
   applyCarry(carry);
   // a fresh run: the loadout comes charged, and the Rig lands (later stops start with it already down)
-  if(!carry){runCallStart().forEach(id=>grantCall(id,CALL_LOADOUT_CHARGES));musterApply();if(!RUN.preview)beginLanding();runCardStart();runRigStart();
+  if(!carry){runCallStart().forEach(id=>grantCall(id,CALL_LOADOUT_CHARGES));musterApply();if(!RUN.preview&&!(customStop()&&customStop().noLanding))beginLanding();runCardStart();runRigStart();
     if(!tutorial&&!tutorialMap&&!RUN.custom){meta.guideRuns=(meta.guideRuns|0)+1;saveMeta()} // (the run guide shows on the first GUIDE_RUNS)
     if(!meta.howtoSeen&&!tutorial&&!tutorialMap&&!RUN.custom)setTimeout(()=>{if(RUN&&S&&!S.over&&!howtoOpen())openHowTo('first')},700)} // a player's first run opens How to play
   saveRun(carry);grantStopBonus();
@@ -6947,7 +6957,7 @@ function setInvuln(on){dbgInvuln=on;dbgInvBtn.textContent='Invincible units: '+(
 function debugPass(){if(!S)return;
   if(dbgGod){if(S.dat<DBG_DAT)S.dat=DBG_DAT;S.base.hp=S.base.maxHp}
   if(dbgInvuln)for(const a of [S.troops,S.harvesters,S.builders])for(const u of a){u.hp=u.maxHp;if(u.sanity!=null)u.sanity=SANITY_MAX}}
-function setDebugMode(on){debugNoFog=on;dbgBar.hidden=!on;document.getElementById('menuDbgRow').hidden=!on;document.getElementById('musterRollBtn').style.display=on?'':'none';if(!on){if(dbgGod)setGod(false);if(dbgInvuln)setInvuln(false);if(!dbgCards.hidden)dbgCardsShow(false);if(!dbgGear.hidden)dbgPaneShow(dbgGear,dbgGearBtn,false);if(!dbgLoad.hidden)dbgPaneShow(dbgLoad,dbgLoadBtn,false)}msg(on?'Debug on: fog of war off, debug buttons at the top':'Debug off: fog of war back on')}
+function setDebugMode(on){debugNoFog=on;dbgBar.hidden=!on;document.getElementById('menuDbgRow').hidden=!on;document.getElementById('musterRollBtn').style.display=on?'':'none';document.getElementById('musterMineBtn').style.display=on?'':'none';if(!on){if(dbgGod)setGod(false);if(dbgInvuln)setInvuln(false);if(!dbgCards.hidden)dbgCardsShow(false);if(!dbgGear.hidden)dbgPaneShow(dbgGear,dbgGearBtn,false);if(!dbgLoad.hidden)dbgPaneShow(dbgLoad,dbgLoadBtn,false)}msg(on?'Debug on: fog of war off, debug buttons at the top':'Debug off: fog of war back on')}
 const dbgSkip=dbgButton('Next map',()=>{
   if(!RUN||!S||S.over||tutorialMap||stopInfo().final){msg('Debug: no next map to skip to');return}
   if(dbgGod&&dbgDatSave)dbgDatSave.S=null;RUN.carry=captureCarry();
@@ -7788,6 +7798,7 @@ document.getElementById('secRecallBtn').onclick=()=>{const b=document.getElement
 document.getElementById('musterGoBtn').onclick=()=>{const cc=musterCC(musterCost(musterGet()));if(cc>(meta.condensedBank|0)){renderMuster();return}meta.condensedBank-=cc; // (an army past the allowance is paid for in Condensed Crystal)
   const m=musterSnap();document.getElementById('musterOverlay')._hd=true;startRun();if(RUN){RUN.muster=m;meta.hold=meta.hold.filter(x=>x.at==null);saveMeta()}}; // what goes down with the Rig leaves the storage for good
 document.getElementById('musterBackBtn').onclick=()=>{document.getElementById('musterOverlay')._hd=true;document.getElementById('prepOverlay')._hd=false;sfx.click()};
+document.getElementById('musterMineBtn').onclick=()=>{sfx.click();startMineTest()};
 document.getElementById('musterRollBtn').onclick=()=>{meta.hold=holdRoll();musterSel=null;saveMeta();sfx.click();renderMuster()};
 function renderRigPick(){const el=document.getElementById('rigPick');if(!el)return;const cur=rigClassId();
   el.innerHTML=Object.keys(RIG_CLASSES).map(id=>{const R=RIG_CLASSES[id];return `<button type="button" role="radio" aria-checked="${id===cur}" class="${id===cur?'on':''}" data-rig="${id}" style="--rc:${R.col}"><b>${R.name}</b><small>${R.tag}</small></button>`}).join('');
@@ -16922,7 +16933,7 @@ function seamHulks(v){const n=HULK_SEAM[v.band]||0;if(!n)return;const s0=waveSou
     src=nearestPlain(v.x+(s0.x-v.x)*k,v.y+(s0.y-v.y)*k),from=S.enemies.length;
   spawnHulks(v,n,src);formPacks(v,from,[src],false);S.packs.slice(-1).forEach(P=>{if(P.m.some(e=>e.kind==='brute'))P.end=S.t+2});
   logAt(src,`${n>1?n+' Split Hulks are':'A Split Hulk is'} coming for the groove from the ${compassName(Math.atan2(src.y-v.y,src.x-v.x))||'dark'}.`)}
-function spawnVeinWave(v,o){
+function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
   const th=veinThreat(v),packFrom=S.enemies.length,packSrc=waveSources(v);
   if(o&&o.hulks)spawnHulks(v,o.hulks,packSrc[0]);
   v.waveNo=(v.waveNo||0)+1;v.warnSent=false;const big=v.waveNo%HORDE_BIG_EVERY===0;
@@ -20334,7 +20345,7 @@ function drawReanimating(c,p){const u=c._u||(c._u={kind:c.type,id:Math.floor(Mat
 // ---------- end of CORRUPTED UNIT ART ----------
 
 // ---------- update ----------
-function update(dt){
+function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mining test map: nothing that fights)
   if(S.over||S.rewardChoice||S.paused)return;
   if(S.tacPause){const ps=520/cam.z*dt;if(keys['w']||keys['arrowup'])cam.y-=ps;if(keys['s']||keys['arrowdown'])cam.y+=ps;if(keys['a']||keys['arrowleft'])cam.x-=ps;if(keys['d']||keys['arrowright'])cam.x+=ps;clampCam();return}
   S.t+=dt;stat('time',dt);
@@ -20378,7 +20389,7 @@ function update(dt){
     {const H=tutHold(v);if(H)v.drillProg=Math.min(v.drillProg,H.cap*v.richness)}
     if(S.mods.lanternHeart&&!S.base.hfire&&v.richness>0&&v.drillProg>hp0)heartAdd((v.drillProg-hp0)/v.richness*HEART_MINE); /* drilling feeds the Lantern Heart */
     }
-    if(tutCalm(v)||tutWait(v)){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30)} // (scripted: nothing comes on its own yet)
+    if(tutCalm(v)||tutWait(v)||S.noFoes){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30)} // (scripted: nothing comes on its own yet)
     v.waveT-=dt;
     if(!v.warnSent&&v.waveT<=Math.min(nextWaveBig(v)?WAVE_WARN_BIG_T:WAVE_WARN_T,veinWaveInterval(v)*0.8)){v.warnSent=true;startWaveWarn(v,v.waveT)}
     if(v.waveT<=0){
@@ -22558,7 +22569,7 @@ function draw(){
     ctx.globalAlpha=v.done?0.25:cur?0.9:0.45;
     if(cur&&!v.done){
       ctx.lineWidth=4;ctx.strokeStyle=C.accent;ctx.beginPath();ctx.arc(v.mine.x,v.mine.y,38,-Math.PI/2,-Math.PI/2+Math.PI*2*v.drillProg/v.richness);ctx.stroke();
-      if(v.prepT<=0&&v.calmTo>S.t){const pulse=0.7+0.3*Math.sin(S.t*5); // the quiet before the first wave
+      if(v.prepT<=0&&v.calmTo>S.t&&!S.noFoes){const pulse=0.7+0.3*Math.sin(S.t*5); // the quiet before the first wave
         ctx.globalAlpha=pulse;ctx.fillStyle=C.enemy;ctx.font='700 20px '+css('--mono');ctx.textAlign='center';ctx.textBaseline='middle';
         ctx.fillText(`FIRST WAVE IN ${Math.ceil(v.calmTo-S.t)}s`,v.x,v.y-v.r-30)}
       if(v.prepT>0){
