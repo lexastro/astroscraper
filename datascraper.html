@@ -139,6 +139,7 @@ body.lowGfx #fogGrain{display:none}
 .build button:hover{background:var(--panel2)} .build button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .build button.on{border-color:var(--accent);background:var(--panel2)}
 .rcPair{display:block;margin-top:6px;color:#7d8996;font-size:12px}.rcPair.on{color:#f2b84b}
+#balPanel{width:100%;max-width:380px;max-height:38vh;overflow-y:auto;padding:6px 8px;border:1px solid #2c3742;border-radius:6px;background:rgba(8,11,15,.6);box-sizing:border-box}#balPanel h4{margin:8px 0 4px;font:600 11px var(--mono);color:#e0a94a;letter-spacing:.08em;text-transform:uppercase}#balPanel .volRow span{flex:0 0 150px}#balPanel .volRow b{flex:0 0 44px;text-align:right;color:#cfd8e0}#balPanel .volRow b.chg{color:#ffd166}#balPanel .volRow input{flex:1;min-width:0}#balPanel .volRow{margin:3px 0}
 .volRows{display:flex;flex-direction:column;gap:8px;width:100%;max-width:320px;margin-bottom:6px}.volRow{display:flex;align-items:center;gap:12px;font-family:var(--mono);font-size:12px;color:var(--fg)}.volRow span{width:80px;text-align:left}.volRow input{flex:1;accent-color:var(--accent)}
 .build button.dry{opacity:.55} .build button.dry:hover{opacity:.8}
 .build button .key{font-family:var(--mono);font-size:10px;color:var(--muted)}
@@ -1723,6 +1724,8 @@ async function run(d){
     <button id="alertLayoutBtn" class="metaUnlock secondary"></button>
     <button id="debugUnlockAllBtn" class="metaUnlock secondary">[Debug] Unlock everything free</button>
     <button id="debugWipeUpgradesBtn" class="metaUnlock secondary">[Debug] Wipe upgrades</button>
+    <button id="balToggleBtn" class="metaUnlock secondary">[Debug] Balance</button>
+    <div id="balPanel" hidden></div>
   </div>
   <button id="settingsBackBtn" class="secondary">Back</button>
 </div>
@@ -1977,6 +1980,28 @@ const BUILDER_R=7, BUILDER_SPEED=100, BUILDER_VISION=200;
 const WALL_BUILD_T=1, TURRET_BUILD_T=5, RELAY_BUILD_T=3, DEPOT_BUILD_T=4, REPAIR_HPS=25; // v4: repairs are free
 const RELAY_RECONNECT_T=2.5;
 // Turret firing rate +100% (cooldown halved from 0.65s to 0.325s), range -25% (240 -> 180).
+// ---- [Debug] Balance (Settings): multipliers that can be moved at any time, a run in progress included. 1 = the game as designed.
+// They are kept between sessions (localStorage 'balTweak') until "Reset all".
+const BAL_ROWS=[['Enemies'],['spawn','Wave rate','How often waves come'],['swarm','Swarm size','How many come in each wave'],['elite','Tougher enemies','How often Rams, Lancers, Phalanxes, Hulks, Splinters and Shards come'],['dmgFoe','Enemy damage','What enemies deal to everything of yours'],
+  ['Health'],['hpUnit','Troops'],['hpRig','Rig'],['hpWall','Walls'],['hpTurret','Turrets'],['hpRelay','Relays'],
+  ['Fire rate'],['rateUnit','Units'],['rateTurret','Turrets'],['rateRelay','Relays','Tesla relays: how often they arc'],
+  ['Damage'],['dmgUnit','Unit damage','What your squads deal to enemies']];
+const BALV={};BAL_ROWS.forEach(r=>{if(r.length>1)BALV[r[0]]=1});
+try{const o=JSON.parse(localStorage.getItem('balTweak')||'{}');for(const k in BALV)if(o[k]>=0&&o[k]<=10)BALV[k]=+o[k]}catch(e){}
+let balA=null,balSyncT=0,balU=false; // (balA: the ally whose hit allyHit has already scaled, so structHit does not scale it twice)
+const BAL_UNIT={troop:1,artillery:1,grenadier:1,mech:1,rocket:1,brawler:1,marksman:1};
+// Health: every troop, the Rig, wall, turret and relay carries the multiplier it was last scaled by (_bh); when the slider moves,
+// or a new one appears, its health and its maximum are scaled by the difference, keeping the share it had left.
+function balHp(o,m){if(!o||o.maxHp==null||o.maxHp>=1e8)return;const was=o._bh||1;if(was===m)return;const k=m/was;o.maxHp=Math.max(1,Math.round(o.maxHp*k));if(o.hp>0)o.hp=Math.max(1,Math.min(o.maxHp,o.hp*k));o._bh=m}
+function balSync(now){if(!S||!S.troops)return;if(!now&&S.t<balSyncT&&S.t>balSyncT-1)return;balSyncT=S.t+0.3;const h=k=>Math.max(0.05,BALV[k]);
+  S.troops.forEach(u=>balHp(u,h('hpUnit')));balHp(S.base,h('hpRig'));(S.turrets||[]).forEach(t=>balHp(t,h('hpTurret')));(S.relays||[]).forEach(r=>balHp(r,h('hpRelay')));
+  (S.wallLines||[]).forEach(L=>L.slats&&L.slats.forEach(w=>{if(!w.dead)balHp(w,h('hpWall'))}))}
+{const pn=document.getElementById('balPanel'),bt=document.getElementById('balToggleBtn');
+  const save=()=>{try{localStorage.setItem('balTweak',JSON.stringify(BALV))}catch(e){}},lab=k=>{const b=document.getElementById('balV_'+k);b.textContent=Math.round(BALV[k]*100)+'%';b.classList.toggle('chg',BALV[k]!==1);bt.textContent='[Debug] Balance'+(Object.keys(BALV).some(q=>BALV[q]!==1)?' (changed)':'')};
+  pn.innerHTML=BAL_ROWS.map(r=>r.length<2?`<h4>${r[0]}</h4>`:`<label class="volRow" title="${r[2]||''}"><span>${r[1]}</span><input type="range" id="bal_${r[0]}" min="0" max="400" step="5"><b id="balV_${r[0]}"></b></label>`).join('')+'<button id="balResetBtn" class="metaUnlock secondary" style="margin-top:8px">Reset all to 100%</button>';
+  for(const k in BALV){const i=document.getElementById('bal_'+k);i.value=Math.round(BALV[k]*100);lab(k);i.addEventListener('input',()=>{BALV[k]=i.value/100;lab(k);save();balSync(true)})}
+  document.getElementById('balResetBtn').onclick=()=>{for(const k in BALV){BALV[k]=1;document.getElementById('bal_'+k).value=100;lab(k)}save();balSync(true)};
+  bt.onclick=()=>{pn.hidden=!pn.hidden}}
 const TURRET_RANGE=180, TURRET_DMG=14, TURRET_CD=0.325, TURRET_HP=150;
 // Missile Pod turret (a later unlock): the Grenadier's pod scaled up into a structure. Eight cells
 // reload one at a time; once all eight are full it ripples the whole salvo onto one cluster.
@@ -9844,8 +9869,8 @@ function spawnEnemy(x,y,kind,opts){
   if(kind==='roam'&&core&&rand()<BRUTE_CHANCE)kind='brute';
   const brute=kind==='brute';
   if(core&&(kind==='wave'||kind==='roam')&&!(opts&&(opts.horde||opts.plain||opts.hp))){const sk=rollShard(kind);if(sk){spawnShard(x,y,sk,kind);return}}
-  if(kind==='wave'&&!(opts&&opts.noSplinter)&&rand()<(SPL_SHARE[bandAt(x,y)]||0)){spawnSplinter(x,y,core);return}
-  let big=kind==='wave'&&rand()<((opts&&opts.bigP!=null)?opts.bigP:0.2);
+  if(kind==='wave'&&!(opts&&opts.noSplinter)&&rand()<(SPL_SHARE[bandAt(x,y)]||0)*BALV.elite){spawnSplinter(x,y,core);return}
+  let big=kind==='wave'&&rand()<((opts&&opts.bigP!=null)?opts.bigP:0.2)*BALV.elite;
   if(big&&S.sqm&&!tutorial&&!(opts&&(opts.horde||opts.hp))){if(ramRoom(heavyBand())){spawnRam(x,y,core);return}big=false} // (no room for another Ram yet: it comes as an ordinary Echo)
   const sab=kind==='saboteur', swarm=kind==='swarm';
   const hp=(opts&&opts.hp)||(brute?BRUTE_HP:swarm?SWARM_HP:Math.round((big?120:sab?4:34)*(core?CORE_ENEMY_HP_MULT:1)));
@@ -10661,7 +10686,7 @@ const HUSKCORE_HP=14,HUSKCORE_SPEED=150,HUSKCORE_LIFE=9,HUSK_REGROW_CAP=4;
 const LANT_RANGE=300,LANT_CHARGE=1.4,LANT_LOCK=0.4,LANT_CD=2.6,LANT_LEN=440,LANT_WALL_DMG=25;
 const COL_SLAM=0.8,COL_CD=2.8,COL_SLAM_R=70,COL_WALL_DMG=45,COL_FIRST=70,COL_EVERY=80,COL_PER_VEIN=2,COL_DAT=40;
 const SMEAR_LIFE=12,SMEAR_R=17,SMEAR_SLOW=0.55,SMEAR_STEP=12;
-function rollShard(kind){let r=rand();for(const [k,p] of (kind==='roam'?SHARD_ROAM:SHARD_WAVE)){if(r<p)return k;r-=p}return null}
+function rollShard(kind){let r=rand()/Math.max(0.001,BALV.elite);for(const [k,p] of (kind==='roam'?SHARD_ROAM:SHARD_WAVE)){if(r<p)return k;r-=p}return null}
 function spawnShard(x,y,k,kind){const D=SHARD[k],hp=Math.round(D.hp*(RUN?stopHpMult():1));
   S.enemies.push({x,y,r:D.r,hp,maxHp:hp,speed:D.speed*(RUN&&pressureOn('frenzy')?1.15:1),dmg:D.dmg,cd:0,kind,shard:k,core:true,target:null,aggro:kind==='roam'?260:1e9,home:{x,y},
     ang:rnd(0,Math.PI*2),faceT:rnd(1,3),stunT:0,seed:Math.floor(rnd(1,9999)),blinkT:rnd(0.3,0.9),cores:3,scd:0,chg:0,lungeT:0,slamT:0});
@@ -10830,7 +10855,7 @@ function spawnLancer(x,y,v){const core=bandAt(x,y)==='core',hp=Math.round(LANCE_
   S.enemies.push({x,y,r:S.sqm?LANCE_R+4:LANCE_R,hp,maxHp:hp,speed:LANCE_SPEED*(RUN&&pressureOn('frenzy')?1.15:1),dmg:LANCE_DMG,cd:0,kind:'lancer',core,target:null,aggro:0,home:{x,y},ang:rnd(0,Math.PI*2),faceT:9,stunT:0,
     vein:v,shards:LANCE_SHARDS,regrowT:0,charge:0,spin:rnd(0,7),seed:rnd(0,100)})}
 function spawnLancers(v,src){
-  const n=Math.min(LANCE_PER_WAVE[v.band]||0,(LANCE_MAX[v.band]||0)-S.enemies.filter(e=>e.kind==='lancer'&&e.hp>0).length);
+  const n=Math.min(Math.round((LANCE_PER_WAVE[v.band]||0)*BALV.elite),Math.round((LANCE_MAX[v.band]||0)*Math.max(1,BALV.elite))-S.enemies.filter(e=>e.kind==='lancer'&&e.hp>0).length);
   for(let i=0;i<n;i++){const p=nearestPlain(Math.max(20,Math.min(W-20,src.x+rnd(-40,40))),Math.max(20,Math.min(H-20,src.y+rnd(-40,40))));spawnLancer(p.x,p.y,v)}
   if(n>0&&!S.lanceMsg){S.lanceMsg=true;logAt(src,'A Lance Splinter came with the wave. It spins its shards up and lobs them all at once over your walls onto a Stabilizer. Kill it before it fires.')}
 }
@@ -11064,7 +11089,7 @@ function drawRam(e){glUse();const t=S.t+(e.seed||0),w0=e.wind||0,sh=e.rs==='wind
 function spawnPhalanx(x,y,v){const hp=Math.round(PHX_HP*stopHpMult());
   S.enemies.push({x,y,r:PHX_R,hp,maxHp:hp,speed:PHX_SPEED,dmg:0,cd:0,kind:'phalanx',core:false,target:null,aggro:0,home:{x,y},ang:Math.atan2(v.y-y,v.x-x),faceT:9,stunT:0,vein:v,open:0,seed:rnd(0,100)})}
 function spawnPhalanxes(v,feeders,big){if(tutorial||(v.waveNo||0)<PHX_FROM)return;
-  const n=Math.min((PHX_MAX[v.band]||0)-S.enemies.filter(e=>e.kind==='phalanx'&&e.hp>0).length,big?2:1);if(n<=0)return;
+  const n=Math.min(Math.round((PHX_MAX[v.band]||0)*Math.max(1,BALV.elite))-S.enemies.filter(e=>e.kind==='phalanx'&&e.hp>0).length,Math.round((big?2:1)*BALV.elite));if(n<=0)return;
   const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null;let sx,sy;
   if(top){const d=dist(top,v)||1;sx=top.x+(v.x-top.x)/d*(top.r+150);sy=top.y+(v.y-top.y)/d*(top.r+150)}else{const a=v.waveDir;sx=v.x+Math.cos(a)*(WAVE_SPAWN_DIST-130);sy=v.y+Math.sin(a)*(WAVE_SPAWN_DIST-130)}
   for(let i=0;i<n;i++){const p=nearestPlain(Math.max(20,Math.min(W-20,sx+rnd(-50,50))),Math.max(20,Math.min(H-20,sy+rnd(-50,50))));spawnPhalanx(p.x,p.y,v);
@@ -15435,7 +15460,7 @@ const BREAKER_TAKE=0.22;
 const PAL_REAR_ARC=Math.PI*2/3, PAL_REAR_TAKE=2;
 function palRear(t,src){if(t.kind!=='brawler'||!src||src.x==null||t.ang==null)return false;let a=Math.atan2(src.y-t.y,src.x-t.x)-t.ang;a=Math.atan2(Math.sin(a),Math.cos(a));return Math.abs(a)>PAL_REAR_ARC}
 function allyHit(t,d,src){const r=choirLinkShare(t,oathShare(t,allyHit0(t,d,src)));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
-function allyHit0(t,d,src){if(t.perch&&src&&!src.fly&&src.hp!=null&&S.enemies.includes(src))return 0; // (up on rock, out of reach of anything on the ground)
+function allyHit0(t,d,src){d*=BALV.dmgFoe;balA=t;if(t.perch&&src&&!src.fly&&src.hp!=null&&S.enemies.includes(src))return 0; // (up on rock, out of reach of anything on the ground)
   if(t.kind==='mech'&&hasKit(t,'breaker'))d*=BREAKER_TAKE;if(src&&gatShielded(t,src)){d*=GAT_SHIELD_MELEE;if(sfxReady('gatBlock',0.1))tone(1100,0.04,'square',0.025);spark(t.x+Math.cos(t.ang)*12,t.y+Math.sin(t.ang)*12,'#9fb6d0',3)}
   if(palRear(t,src)){d*=PAL_REAR_TAKE;if(sfxReady('palRear',0.15))spark(t.x-Math.cos(t.ang)*9,t.y-Math.sin(t.ang)*9,'#ff6a4d',3)} // (caught from behind: see PAL_REAR_TAKE)
   if(!(t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning)))return d;return d*(1-MAN_DMG_RED)}
@@ -15448,7 +15473,7 @@ const DEF_BEAM=0.15,DEF_SHOT=0.5;                    // Deflector: beams lose 85
 const PD_RANGE=170,PD_CD=0.35;                       // Point Defence: per turret
 const RIFT_DRAIN=1/30,RIFT_FILL=1/12,RIFT_REARM=0.4; // Rift Shielding: 30s of Sanity over a rift, 12s to refill
 function isRigKit(u){return !!u&&(u===S.base||u.kind==='stabilizer')}
-function structHit(u,d,type,src){if(!isRigKit(u))return d;const d00=d;
+function structHit(u,d,type,src){if(balA===u)balA=null;else d*=BALV.dmgFoe;if(!isRigKit(u))return d;const d00=d;
   if(S.mods.deflector&&(type==='beam'||type==='shot')){d*=type==='beam'?DEF_BEAM:DEF_SHOT;(S.domeHits||(S.domeHits=[])).push({o:u,a:src&&src.x!=null?Math.atan2(src.y-u.y,src.x-u.x):Math.random()*Math.PI*2,t:S.t})}
   if(S.mods.heavyArmour){d*=type==='melee'?HA_MELEE:HA_ALL;
     if(type==='melee'&&src&&src.hp>0&&src.shard!=='colossus'){const a=Math.atan2(src.y-u.y,src.x-u.x),k=src.kind==='brute'?0.4:1;src.kbx=Math.cos(a)*HA_KB*k;src.kby=Math.sin(a)*HA_KB*k;src.stunT=Math.max(src.stunT||0,0.35);spark(src.x,src.y,'#c9d1d9',4)}}
@@ -16116,7 +16141,7 @@ function updateTesla(dt){
   if(S.bolts)S.bolts=S.bolts.filter(b=>(b.t-=dt)>0);
   const L=S.mods.relayOff==='tesla'?S.mods.teslaLevel:0;if(!L)return;
   
-  S.teslaT=(S.teslaT??0)-dt;if(S.teslaT>0)return;S.teslaT=L>=2?2.6:4;
+  S.teslaT=(S.teslaT??0)-dt*BALV.rateRelay;if(S.teslaT>0)return;S.teslaT=L>=2?2.6:4;
   let fired=false;
   S.relays.forEach(r=>{if(!r.built||!r.tetherOk||r.tapT>S.t)return;
     let cur=null,bd=TESLA_R;S.enemies.forEach(e=>{if(e.kind==='nest'||e.hp<=0)return;const d=dist(e,r);if(d<bd){bd=d;cur=e}});if(!cur)return;
@@ -16446,7 +16471,7 @@ function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
   const cred=src&&src.sq!=null?src.sq:S._sqCred,h=e.hp;damageEnemy0(e,d,src);
   if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}
   if(h>0&&e.hp<=0&&src&&src.kind==='marksman'&&src.sq!=null)tallyKill(src,e)}
-function damageEnemy0(e,d,src){if(e.tutHold)d=Math.min(d,Math.max(0,e.hp-e.maxHp*0.4)); // (Training: the Ram waiting to be pinned can't be shot down first)
+function damageEnemy0(e,d,src){if(!e.tutSw&&(src?BAL_UNIT[src.kind]&&src.maxHp!=null:balU||S._sqCred!=null))d*=BALV.dmgUnit;if(e.tutHold)d=Math.min(d,Math.max(0,e.hp-e.maxHp*0.4)); // (Training: the Ram waiting to be pinned can't be shot down first)
   if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
   const lmg=!!src&&src.kind==='troop'&&src.hp!=null&&hasKit(src,'lmg'); // (a Line Holder's rounds bite a little into armour)
   if(lmg&&e.kind!=='nest'&&amrArmoured(e))d*=LMG_AP;
@@ -16673,7 +16698,7 @@ function drawWallAlerts(x0,y0,x1,y1){const lines=S.wallLines||[];
   if(S.wallFx&&S.wallFx.length){S.wallFx=S.wallFx.filter(f=>S.t-f.t<WALL_DOWN_T);
     S.wallFx.forEach(f=>{const a=(S.t*1.4)%1,z=1/cam.z;ctx.save();ctx.strokeStyle='#ff4a3d';ctx.lineWidth=2*z;ctx.globalAlpha=0.9*(1-a);ctx.beginPath();ctx.arc(f.x,f.y,14+a*30,0,Math.PI*2);ctx.stroke();ctx.restore();
       wallMark(f.x,f.y,x0,y0,x1,y1,'#ff4a3d','WALL DOWN',1)})}}
-function damageWall(w,dmg){w.hitT=S.t;const L=w.line;if(L&&L.trench)return;
+function damageWall(w,dmg){dmg*=BALV.dmgFoe;w.hitT=S.t;const L=w.line;if(L&&L.trench)return;
   dmg/=wallBrace(L); // Reinforced Slats: only while manned, and in step with how full the wall is
   if(L&&L.type==='shield'){if(w.downT>0)return;w.hp-=dmg;hitFlash(w);if(w.hp<=0){w.hp=0;w.downT=SHIELD_DOWN_T;burst(w.x,w.y,C.ally,6,80,0.3);if(sfxReady('paneDown',0.2))tone(320,0.25,'sawtooth',0.035,0,90)}return}
   w.hp-=dmg;hitFlash(w);if(w.hp<=0&&!w.dead){w.dead=true;S.wallDirty=true;burst(w.x,w.y,L&&L.type==='glass'?'#a86af0':'#8d9aa8',6,90,0.35);wallDown(w)}}
@@ -17067,7 +17092,7 @@ function foesAlive(){let c=0;for(const e of S.enemies)if(e.kind!=='nest'&&e.hp>0
 function roamAlive(){let c=0;for(const e of S.enemies)if(e.kind==='roam'&&e.hp>0)c++;return c}
 // The swarm that comes with a wave of n: from the same nests (or along a wider stretch of the wave line)
 function spawnHorde(v,n,feeders,big){
-  let k=Math.round(n*HORDE_MULT[v.band]*(big?HORDE_BIG_MULT:1));
+  let k=Math.round(n*HORDE_MULT[v.band]*(big?HORDE_BIG_MULT:1));if(n<=0)return;
   k=Math.max(0,Math.min(k,HORDE_CAP-hordeAlive(),FOE_CAP-foesAlive()));if(!k)return;
   const o={horde:true,hp:Math.round(HORDE_HP*(v.band==='core'?CORE_ENEMY_HP_MULT:1))};
   if(feeders.length){let left=k;feeders.forEach((nn,i)=>{const m=i===feeders.length-1?left:Math.round(k/feeders.length);left-=m;if(m>0){const b=breachFor(nn,v);if(b)breachQueue(b,'swarm',m,o,0);else nestSpawn(nn,m,'swarm',o)}});return}
@@ -17254,7 +17279,7 @@ function seamHulks(v){const n=HULK_SEAM[v.band]||0;if(!n)return;const s0=waveSou
   logAt(src,`${n>1?n+' Split Hulks are':'A Split Hulk is'} coming for the groove from the ${compassName(Math.atan2(src.y-v.y,src.x-v.x))||'dark'}.`)}
 function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
   const th=veinThreat(v),packFrom=S.enemies.length,packSrc=waveSources(v);
-  if(o&&o.hulks)spawnHulks(v,o.hulks,packSrc[0]);
+  if(o&&o.hulks)spawnHulks(v,Math.round(o.hulks*BALV.elite),packSrc[0]);
   v.waveNo=(v.waveNo||0)+1;v.warnSent=false;const big=v.waveNo%HORDE_BIG_EVERY===0;
   if(S.waveWarn)S.waveWarn.end=S.t;
   // the nests within reach of the vein are what answers the drill: each one swells the wave and
@@ -17262,6 +17287,7 @@ function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
   const feeders=feedingNests(v);
   const feed=feeders.reduce((t,nn)=>t+NEST[nn.size].feed,0);
   let n=Math.max(1,Math.round(seedMult(v)*(pressureOn('tide')?1.3:1)*WAVE_BASE_N[v.band]*th.n*(feeders.length?Math.min(3,0.4+0.6*feed):NEST_STRAGGLERS)));
+  n=Math.round(n*BALV.swarm); // ([Debug] Balance)
   n=Math.min(n,Math.max(0,FOE_CAP-foesAlive())); // (no room left in the crowd: a smaller wave, or none)
   spawnHorde(v,n,feeders,big);
   {const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null,a=v.waveDir;
@@ -20711,7 +20737,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
     if(tutCalm(v)||tutWait(v)||S.noFoes){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30)} // (scripted: nothing comes on its own yet)
     if(v.meter&&v.meter.zd&&v.meter.zd.drain&&v.meter.phase==='strike'&&!v.fdWave){v.waveT=FIRST_WAVE_DELAY;v.calmTo=S.t+FIRST_WAVE_DELAY;v.warnSent=false} // (FIELD DRAIN: the first wave's countdown waits for the strike, so the quiet is not spent aiming)
     else if(v.meter&&v.meter.zd&&v.meter.zd.drain)v.fdWave=true;
-    v.waveT-=dt;
+    v.waveT-=dt*BALV.spawn;
     if(!v.warnSent&&v.waveT<=Math.min(nextWaveBig(v)?WAVE_WARN_BIG_T:WAVE_WARN_T,veinWaveInterval(v)*0.8)){v.warnSent=true;startWaveWarn(v,v.waveT)}
     if(v.waveT<=0){
       spawnVeinWave(v);
@@ -20863,8 +20889,9 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   // hold links: each held unit counts the held units beside it
   {const hd=S.troops.filter(isHeld);S.troops.forEach(t=>{t.holdLinks=0});
    for(let i=0;i<hd.length;i++)for(let j=i+1;j<hd.length;j++)if(dist(hd[i],hd[j])<HOLD_LINK_R){hd[i].holdLinks++;hd[j].holdLinks++}}
+  balSync();balU=true; // (balU: inside the troops' own loop, so every hit dealt here is a unit's)
   S.troops.forEach(t=>{
-    t.cd-=dt;
+    t.cd-=dt*BALV.rateUnit;
     const gren=t.kind==='grenadier', arty=t.kind==='artillery', mech=t.kind==='mech', rock=t.kind==='rocket', brawl=t.kind==='brawler', mark=t.kind==='marksman';
     const onWall=!brawl&&t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning);
     const kit=kitOf(t),brk=mech&&kit==='breaker',frl=mech&&kit==='fieldrelay';
@@ -21028,7 +21055,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
       t.moving=mvx*mvx+mvy*mvy>0.02;const want=recent?1:RIFLE_READY;t.aimV=(t.aimV??RIFLE_READY)+(want-(t.aimV??RIFLE_READY))*Math.min(1,dt*(want>0.9?14:5));
       if(kit==='lmg'){const d=t.dep||0;t.aimV=LMG_LOW+(1-LMG_LOW)*d*d*(3-2*d)}} // (Line Holders: the gun hangs low across the body until it's set up)
     S.nodes.forEach(n=>{if(!n.found&&dist(n,t)<TROOP_VISION*S.mods.visionMult*S.mods.squadRangeMult)n.found=true});
-  });
+  });balU=false;
 
   // v4: a Mech's heavy body swings round at most MECH_TURN a second toward wherever it now wants to face,
   // so it can't snap back and forth from one frame to the next
@@ -21174,7 +21201,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   // Rig or a live Relay in range — no power, no targeting, no firing.
   S.turrets.forEach(tu=>{
     if(!tu.built)return;
-    tu.cd-=dt;
+    tu.cd-=dt*BALV.rateTurret;
     tu.powered=turretPowered(tu);
     if(!tu.powered)return;
     if(tu.kind==='podturret')return podTurretStep(tu,dt);
@@ -21225,7 +21252,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   if(S.mods.armedRelays||S.mods.relayOff==='armored'){const full=S.mods.relayOff==='armored';
     S.relays.forEach(r=>{
       if(!r.built||!r.tetherOk||r.tapT>S.t)return;
-      r.gunCd-=dt;
+      r.gunCd-=dt*BALV.rateRelay;
       let best=null,bd=full?TURRET_RANGE:RELAY_GUN_RANGE;S.enemies.forEach(e=>{if(e.kind==='nest')return;const d=dist(e,r);if(d<bd&&(e.fly||shotLos(r,e,e.r))){bd=d;best=e}});
       if(best){r.ang=Math.atan2(best.y-r.y,best.x-r.x);if(r.gunCd<=0){const mz={x:r.x+Math.cos(r.ang)*14,y:r.y+Math.sin(r.ang)*14-15};if(dbgBullets)fireBullet(mz,best,{src:r,dmg:full?TURRET_DMG:RELAY_GUN_DMG});else{damageEnemy(best,full?TURRET_DMG:RELAY_GUN_DMG,r);tracer(mz,best,C.accent)}r.gunCd=full?TURRET_CD:RELAY_GUN_CD;r.shotT=S.t;r.side=!r.side}}
     });
