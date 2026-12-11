@@ -16098,7 +16098,7 @@ function finishWallDraw(){
   const anch=[!!d.s0,!!d.s1&&P.x1===d.x1&&P.y1===d.y1];
   const L=P.L,ux=(P.x1-P.x0)/L,uy=(P.y1-P.y0)/L,seg=L/P.n,line={x0:P.x0,y0:P.y0,x1:P.x1,y1:P.y1,ux,uy,ang:Math.atan2(uy,ux),posts:anch.slice(),anchored:anch,raiseT0:anch[0]&&anch[1]?S.t:null,slats:[],type:wallType()};
   for(let i=0;i<P.n;i++){const c=(i+0.5)*seg,x=P.x0+ux*c,y=P.y0+uy*c;
-    if(terrainAt(x,y)===2)continue; // rock already blocks there
+    if(slatInRock(x,y,ux,uy,seg/2))continue; // rock already blocks there (all of it: one half out of the rock stays, or a swarmer slips through the corner)
     line.slats.push({x,y,half:seg/2,hp:wallSlatHp(),maxHp:wallSlatHp(),up:0,vi:i,order:Math.min(i,P.n-1-i),line,kind:'wallslat'})}
   (S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true;
   [[P.x0,P.y0],[P.x1,P.y1]].forEach(([tx,ty],i)=>{if(anch[i])return;const dd=Math.hypot(tx-S.base.x,ty-S.base.y);S.fabShots.push({k:'wallpost',line,end:i,x0:S.base.x,y0:S.base.y,tx,ty,t:0,dur:Math.max(0.4,dd/FAB_FLIGHT_SPEED)})});
@@ -16110,7 +16110,7 @@ function addWallLine(a,b,auto){
   const L=Math.hypot(b.x-a.x,b.y-a.y);if(L<WALL_MIN_LEN)return null;
   const n=Math.max(1,Math.round(L/WALL_SLAT)),ux=(b.x-a.x)/L,uy=(b.y-a.y)/L,seg=L/n;
   const line={x0:a.x,y0:a.y,x1:b.x,y1:b.y,ux,uy,ang:Math.atan2(uy,ux),posts:[false,false],anchored:[false,false],raiseT0:null,slats:[],auto:!!auto,type:wallType()};
-  for(let i=0;i<n;i++){const c=(i+0.5)*seg,x=a.x+ux*c,y=a.y+uy*c;if(terrainAt(x,y)===2)continue;
+  for(let i=0;i<n;i++){const c=(i+0.5)*seg,x=a.x+ux*c,y=a.y+uy*c;if(slatInRock(x,y,ux,uy,seg/2))continue;
     line.slats.push({x,y,half:seg/2,hp:wallSlatHp(),maxHp:wallSlatHp(),up:0,vi:i,order:Math.min(i,n-1-i),line,kind:'wallslat'})}
   if(!line.slats.length)return null;
   (S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true;
@@ -16657,12 +16657,16 @@ const sfx={
 // Only a FINISHED wall is a solid obstacle — a queued/under-construction site is just a ghost preview.
 // v4: foe=true is the enemies' view: a wall line cut off from the network (out of reach of the Rig
 // and every live Relay, like the ring left at an old vein) is derelict to them — they walk past it.
+// a wall slat wholly in rock (its middle and both ends): not built, the rock blocks there already
+function slatInRock(x,y,ux,uy,h){return terrainAt(x,y)===2&&terrainAt(x-ux*h,y-uy*h)===2&&terrainAt(x+ux*h,y+uy*h)===2}
+const WALL_FOE_END=10; // (to an enemy a wall's two outer ends reach this much further: no squeezing past the end where it meets rock)
 function wallAt(x,y,foe){
   if(!S.wallLines||!S.wallLines.length)return undefined;
   if(S.wallDirty||!S.wallGrid)rebuildWallGrid();
   const b=S.wallGrid.get(key(Math.floor(x/WALL_GRID),Math.floor(y/WALL_GRID)));if(!b)return undefined;
   for(const sl of b){if(sl.dead||sl.up<0.6||sl.downT>0)continue;const L=sl.line;if(L.type==='shield'&&!L.powered)continue;if(foe&&L.powered===false)continue;const rx=x-sl.x,ry=y-sl.y,al=rx*L.ux+ry*L.uy,pp=rx*-L.uy+ry*L.ux;
-    if(Math.abs(al)<=sl.half+2&&Math.abs(pp)<=(L.thick||WALL_THICK)/2+(L.type==='heavy'?5:3))return sl}
+    const end=foe&&((al<0&&sl===L.slats[0])||(al>0&&sl===L.slats[L.slats.length-1]))?WALL_FOE_END:0;
+    if(Math.abs(al)<=sl.half+2+end&&Math.abs(pp)<=(L.thick||WALL_THICK)/2+(L.type==='heavy'?5:3))return sl}
   return undefined;
 }
 // slats bucketed on a coarse grid (each into every cell its footprint touches) so wallAt stays cheap
@@ -17229,7 +17233,10 @@ function hordeStep(e,tgt,dt){
   if(w){e.jamT=e.wjT=S.t;if(e.cd<=0){damageWall(w,e.dmg*1.5);spark(w.x,w.y,C.enemy,1);e.cd=0.8;wallTouch(w,e)}return}
   e.ang=Math.atan2(uy,ux);const sp=e.speed*enemyPace(e)*jamSlow(e)*dt,nx=e.x+ux*sp,ny=e.y+uy*sp;
   // (one in blocked ground with no open ground found nearby still walks on, rather than freezing there)
-  if(!hordeBlocked(nx,ny)||inB){e.x=nx;e.y=ny}else if(!hordeBlocked(nx,e.y))e.x=nx;else if(!hordeBlocked(e.x,ny))e.y=ny;
+  // (sliding along rock checks for a wall too: a slide used to carry swarmers through the end of a wall that met the rock)
+  let ws=null;const slideOk=(x,y,dx,dy)=>{if(hordeBlocked(x,y))return false;const w2=wallAt(x+Math.sign(dx)*e.r,y+Math.sign(dy)*e.r,true);if(w2){ws=ws||w2;return false}return true};
+  if(!hordeBlocked(nx,ny)||inB){e.x=nx;e.y=ny}else if(slideOk(nx,e.y,nx-e.x,0))e.x=nx;else if(slideOk(e.x,ny,0,ny-e.y))e.y=ny;
+  else if(ws){e.jamT=e.wjT=S.t;if(e.cd<=0){damageWall(ws,e.dmg*1.5);spark(ws.x,ws.y,C.enemy,1);e.cd=0.8;wallTouch(ws,e)}} // (held by the wall's end: it hits the wall instead)
   e.ang=Math.atan2(uy,ux);
 }
 // v4: a wave moves as a pack instead of trickling in. It musters first: everything that spawned
