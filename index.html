@@ -17161,6 +17161,12 @@ function flowDir(x,y){
   const L=Math.hypot(vx,vy);return L>0.05?{x:vx/L,y:vy/L}:null;
 }
 function hordeBlocked(x,y){return x<4||y<4||x>W-4||y>H-4||tcost(Math.floor(x/TCELL),Math.floor(y/TCELL),false,true)===Infinity}
+// the enemies' crystal grid (glassFine.e: shards, with the cracks inside each clump filled): a swarmer used to be walked or shoved
+// into a crack and only nudged back out after, so a pushing crowd threaded through the clump
+function glassEAt(x,y){const F=S.glassFine;if(!F||!F.e)return false;const fx=Math.floor(x/GF),fy=Math.floor(y/GF);return fx>=0&&fy>=0&&fx<F.FX&&fy<F.FY&&!!F.e[fy*F.FX+fx]}
+// can a swarmer at (x0,y0) walk straight to (x1,y1)? (no rock or crystal on the line; sampled every HORDE_LOS_STEP)
+const HORDE_LOS_STEP=14,HORDE_LOS_T=0.4;
+function hordeLos(x0,y0,x1,y1){const d=Math.hypot(x1-x0,y1-y0),n=Math.ceil(d/HORDE_LOS_STEP);for(let i=1;i<n;i++){const t=i/n,x=x0+(x1-x0)*t,y=y0+(y1-y0)*t;if(hordeBlocked(x,y)||glassEAt(x,y))return false}return true}
 // A horde enemy's turn: bite whatever it's touching, chew through a wall in its way, otherwise run
 // the flow field (or straight at something close), weaving a little, sliding along rock.
 // v4: a crowd at a wall or on a unit: an enemy stopped by a wall, or one in reach of your unit it's attacking, is 'jammed'
@@ -17190,8 +17196,8 @@ function sepPair(a,b){const dx=b.x-a.x,dy=b.y-a.y,m=a.r+b.r,lim=m+JAM_GAP,d2=dx*
     const p=(m-d)/2*(an||bn?2:1);
     const anx=an?a.x:a.x-fx*p,any=an?a.y:a.y-fy*p,bnx=bn?b.x:b.x+fx*p,bny=bn?b.y:b.y+fy*p;
     // (v4: nor into solid rock: the crowd used to squeeze swarmers into a mountain, and once inside they walked on through it)
-    if(!an&&!wallAt(anx,any,true)&&!wallAt((a.x+anx)/2,(a.y+any)/2,true)&&(terrainAt(anx,any)!==2||terrainAt(a.x,a.y)===2)){a.x=anx;a.y=any}
-    if(!bn&&!wallAt(bnx,bny,true)&&!wallAt((b.x+bnx)/2,(b.y+bny)/2,true)&&(terrainAt(bnx,bny)!==2||terrainAt(b.x,b.y)===2)){b.x=bnx;b.y=bny}}}
+    if(!an&&!wallAt(anx,any,true)&&!wallAt((a.x+anx)/2,(a.y+any)/2,true)&&(terrainAt(anx,any)!==2||terrainAt(a.x,a.y)===2)&&(!glassEAt(anx,any)||glassEAt(a.x,a.y))){a.x=anx;a.y=any}
+    if(!bn&&!wallAt(bnx,bny,true)&&!wallAt((b.x+bnx)/2,(b.y+bny)/2,true)&&(terrainAt(bnx,bny)!==2||terrainAt(b.x,b.y)===2)&&(!glassEAt(bnx,bny)||glassEAt(b.x,b.y))){b.x=bnx;b.y=bny}}} // (nor into the crystal's cracks)
 function enemySepPass(){const es=S.enemies,C=SEP_CELL,g=new Map(),big=[];let rs=0;
   for(let i=0;i<es.length;i++){const e=es[i];e._si=i;if(e.fly||e.noSep)continue;if(e.r>SEP_BIG_R){big.push(e);continue}if(e.r>rs)rs=e.r;
     const k=gKey(Math.floor(e.x/C),Math.floor(e.y/C));let c=g.get(k);if(!c)g.set(k,c=[]);c.push(e)}
@@ -17223,7 +17229,9 @@ function hordeStep(e,tgt,dt){
   const reach=e.r+(tgt.r||12)+4,d=tgt===B?db:dist(e,tgt);
   if(d<=reach){if(tgt!==B)e.jamT=S.t;if(e.cd<=0){tgt.hp-=structHit(tgt,allyHit(tgt,e.dmg,e),'melee',e);tgt.lastHitBy='enemy';hitFlash(tgt);spark(tgt.x,tgt.y,C.enemy,1);e.cd=0.8;if(tgt===S.base){shakeScreen(2,0.12);sndAt(tgt.x,tgt.y,()=>sfx.damage())}}e.ang=Math.atan2(tgt.y-e.y,tgt.x-e.x);return}
   let ux,uy;
-  const f=(d<170||(tgt!==S.base&&d<380))?null:flowDir(e.x,e.y);
+  // (straight at it only when the way is clear: a target just behind a crystal clump or rock used to pile the wave up against it)
+  let near=d<170||(tgt!==S.base&&d<380);if(near){if(e._losT==null||S.t-e._losT>HORDE_LOS_T||e._losG!==tgt){e._losT=S.t;e._losG=tgt;e._los=hordeLos(e.x,e.y,tgt.x,tgt.y)}if(!e._los)near=false}
+  const f=near?null:flowDir(e.x,e.y);
   if(f){ux=f.x;uy=f.y}else{ux=(tgt.x-e.x)/(d||1);uy=(tgt.y-e.y)/(d||1)}
   // v4: jammed against a crystal shard (barely moved for a moment)? side-step round it for a bit
   if(!e._jk||S.t-e._jk.t>0.6){if(e._jk&&Math.hypot(e.x-e._jk.x,e.y-e._jk.y)<4&&d>reach+20)e._sideT=S.t+rnd(0.6,1.2);e._jk={x:e.x,y:e.y,t:S.t}}
@@ -17234,8 +17242,9 @@ function hordeStep(e,tgt,dt){
   e.ang=Math.atan2(uy,ux);const sp=e.speed*enemyPace(e)*jamSlow(e)*dt,nx=e.x+ux*sp,ny=e.y+uy*sp;
   // (one in blocked ground with no open ground found nearby still walks on, rather than freezing there)
   // (sliding along rock checks for a wall too: a slide used to carry swarmers through the end of a wall that met the rock)
-  let ws=null;const slideOk=(x,y,dx,dy)=>{if(hordeBlocked(x,y))return false;const w2=wallAt(x+Math.sign(dx)*e.r,y+Math.sign(dy)*e.r,true);if(w2){ws=ws||w2;return false}return true};
-  if(!hordeBlocked(nx,ny)||inB){e.x=nx;e.y=ny}else if(slideOk(nx,e.y,nx-e.x,0))e.x=nx;else if(slideOk(e.x,ny,0,ny-e.y))e.y=ny;
+  const inG=glassEAt(e.x,e.y),blk=(x,y)=>hordeBlocked(x,y)||(!inG&&glassEAt(x,y));
+  let ws=null;const slideOk=(x,y,dx,dy)=>{if(blk(x,y))return false;const w2=wallAt(x+Math.sign(dx)*e.r,y+Math.sign(dy)*e.r,true);if(w2){ws=ws||w2;return false}return true};
+  if(!blk(nx,ny)||inB){e.x=nx;e.y=ny}else if(slideOk(nx,e.y,nx-e.x,0))e.x=nx;else if(slideOk(e.x,ny,0,ny-e.y))e.y=ny;
   else if(ws){e.jamT=e.wjT=S.t;if(e.cd<=0){damageWall(ws,e.dmg*1.5);spark(ws.x,ws.y,C.enemy,1);e.cd=0.8;wallTouch(ws,e)}} // (held by the wall's end: it hits the wall instead)
   e.ang=Math.atan2(uy,ux);
 }
