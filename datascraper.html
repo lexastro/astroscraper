@@ -10986,6 +10986,30 @@ function troopBlind(t,lob,dt){const e=t.target;if(lob||!e||e.fly||e.mega||t.perc
 // Phase Rounds: a target behind rock is fair game if a Spotter has marked it or a Radar Mast sees it
 const PHASE_RATE=0.5;
 function phaseOk(t,e){return hasKit(t,'phase')&&(e.markT>0||radarRelays().some(r=>dist(r,e)<relaySight(r)*S.mods.visionMult))}
+// Turrets are rotary guns. The barrel swings at TUR_TURN radians a second, stays on its target (tu._tg) until that dies, leaves range
+// or goes behind rock, and then takes the enemy that needs the smallest swing. Firing spins it up over TUR_SPIN_UP from TUR_RATE[0]
+// to TUR_RATE[1] shots a second; each bullet leaves along the barrel with TUR_SPREAD of scatter and hits the first thing in its path,
+// so once spun past TUR_KEEP it keeps firing while it swings to the next target. Firing builds heat (full in TUR_HEAT_T seconds): at
+// full heat it vents for TUR_VENT_T and cannot fire. Whenever it is not firing, the heat drains (all of it in TUR_COOL_T).
+const TUR_TURN=2.5, TUR_SPREAD=0.08, TUR_RATE=[2.5,14], TUR_SPIN_UP=1.5, TUR_SPIN_DOWN=1.2, TUR_DMG=4, TUR_HEAT_T=8, TUR_COOL_T=4, TUR_VENT_T=2.5, TUR_FIRE_ARC=0.3, TUR_KEEP=0.35;
+function turLead(tu,e){let vx=0,vy=0;if(e._fx!=null&&S._dtL>0){vx=(e.x-e._fx)/S._dtL;vy=(e.y-e._fy)/S._dtL;if(Math.hypot(vx,vy)>400){vx=0;vy=0}}const tt=Math.hypot(e.x-tu.x,e.y-tu.y)/BULLET_SPEED;return Math.atan2(e.y+vy*tt-tu.y,e.x+vx*tt-tu.x)}
+const turOk=(tu,e)=>!!e&&e.hp>0&&dist(e,tu)<TURRET_RANGE&&(e.fly||shotLos(tu,e,e.r));
+function turretStep(tu,dt){const dA=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));if(tu.ang==null)tu.ang=0;
+  let tg=tu._tg;if(tg&&!(turOk(tu,tg)&&S.enemies.includes(tg)))tg=null;
+  if(!tg){let bs=1e9;S.enemies.forEach(e=>{if(!turOk(tu,e))return;const sc=Math.abs(dA(Math.atan2(e.y-tu.y,e.x-tu.x),tu.ang))*80+dist(e,tu);if(sc<bs){bs=sc;tg=e}})}
+  tu._tg=tg;let off=9;if(tg){const d=dA(turLead(tu,tg),tu.ang),m=TUR_TURN*dt;tu.ang+=Math.max(-m,Math.min(m,d));off=Math.abs(d)-Math.min(m,Math.abs(d))}
+  const sp=tu.spin||0;let fire=false;
+  if(tu.vent>0){tu.vent-=dt;tu.heat=Math.max(0,tu.vent/TUR_VENT_T);if(tu.vent<=0){tu.vent=0;tu.heat=0}}
+  else if(tg&&(off<TUR_FIRE_ARC||sp>=TUR_KEEP))fire=true;
+  tu.spin=fire?Math.min(1,sp+dt/TUR_SPIN_UP):Math.max(0,sp-dt/TUR_SPIN_DOWN);tu.firing=fire;
+  if(!fire){if(tu.cd<0)tu.cd=0;if(!(tu.vent>0))tu.heat=Math.max(0,(tu.heat||0)-dt/TUR_COOL_T);return}
+  tu.heat=(tu.heat||0)+dt/TUR_HEAT_T;const D=Math.max(40,dist(tg,tu));
+  for(let n=0;n<3&&tu.cd<=0;n++){const a=tu.ang+rnd(-TUR_SPREAD,TUR_SPREAD),sd=tu.side?3:-3,from={x:tu.x+Math.cos(tu.ang)*13-Math.sin(tu.ang)*sd,y:tu.y+Math.sin(tu.ang)*13+Math.cos(tu.ang)*sd-9};
+    fireBulletAng(from,Math.atan2(tu.y+Math.sin(a)*D-from.y,tu.x+Math.cos(a)*D-from.x),{src:tu,range:TURRET_RANGE*1.2,dmg:TUR_DMG,tg}); // (the muzzle sits above the ground: the shot is laid on the ground at the target's distance)
+    sndAt(tu.x,tu.y,()=>sfx.turret(tu.side));tu.cd+=1/(TUR_RATE[0]+(TUR_RATE[1]-TUR_RATE[0])*tu.spin);tu.shotT=S.t;tu.side=!tu.side}
+  if(tu.heat>=1){tu.heat=1;tu.vent=TUR_VENT_T;sndAt(tu.x,tu.y,()=>tone(170,0.3,'sawtooth',0.035))}}
+// a bullet fired along an angle (fireBullet aims at a target and leads it)
+function fireBulletAng(from,a,o){const sp=o.speed||BULLET_SPEED,rng=o.range||300;(S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg:o.tg||null,phase:!!o.phase})}
 function fireBullet(from,tg,o){const sp=o.speed||BULLET_SPEED;let vx=0,vy=0;
   if(tg._fx!=null&&S._dtL>0){vx=(tg.x-tg._fx)/S._dtL;vy=(tg.y-tg._fy)/S._dtL;if(Math.hypot(vx,vy)>400){vx=0;vy=0}} // (a blink or a leap is not a speed to lead)
   let ax=tg.x,ay=tg.y;for(let i=0;i<2;i++){const tt=Math.hypot(ax-from.x,ay-from.y)/sp;ax=tg.x+vx*tt;ay=tg.y+vy*tt}
@@ -16408,7 +16432,8 @@ function drawTurretNew(t){const W2=NART_KIT.walls,pix=Math.min(4,Math.ceil(cam.z
   wqPush(t.y,()=>{const b=W2.turret(o,pix,'body');nwStamp(b,t.x,t.y,null,t.powered===false?0.7:1);if(t.flashT>0){ctx.globalAlpha=0.6;ctx.drawImage(W2.white(b),t.x+b.ox,t.y+b.oy,b.w,b.h);ctx.globalAlpha=1}
     if(!pod&&since<0.07){const a=t.ang,lx=side?-4.6:4.6,z=(tw?top-5:0)+12.4,mx=t.x+Math.cos(a)*24-Math.sin(a)*lx,my=t.y+Math.sin(a)*24+Math.cos(a)*lx-z*0.5,k=1-since/0.07;
       ctx.save();ctx.translate(mx,my);ctx.rotate(a);ctx.globalCompositeOperation='lighter';ctx.globalAlpha=k;ctx.fillStyle=C.accent;ctx.beginPath();ctx.moveTo(8,0);ctx.lineTo(0,-2.6);ctx.lineTo(-1,0);ctx.lineTo(0,2.6);ctx.closePath();ctx.fill();ctx.restore()}
-    const hy=t.y-(tw?top*0.5:0)-30;if(!t.powered)drawCutGlyph(t.x,hy+8);hpbar(t.x,hy,22,t.hp/t.maxHp)})}
+    const hy=t.y-(tw?top*0.5:0)-30;if(!t.powered)drawCutGlyph(t.x,hy+8);hpbar(t.x,hy,22,t.hp/t.maxHp);
+    if(!pod&&(t.heat>0.02||t.vent>0)){const vn=t.vent>0;ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(t.x-11,hy+4,22,2.5);ctx.globalAlpha=vn?0.6+0.4*Math.sin(S.t*14):1;ctx.fillStyle=vn?'#ff5c4d':t.heat>0.75?'#ff8a4a':'#ffb36b';ctx.fillRect(t.x-11,hy+4,22*Math.min(1,t.heat||0),2.5);ctx.globalAlpha=1}})} // (the heat bar: red and blinking while it vents)
 function drawWallLines(){if(NEWART)return drawWallLinesNew();
   const sc=Math.min(4,Math.ceil(cam.z*gDpr()*2)/2),scW=Math.min(5,Math.ceil(sc*WALL_FAT*2)/2),step=Math.PI*2/WS_ANG,posts=[]; // (the sprite is drawn finer, since it's stretched WALL_FAT across)
   (S.wallLines||[]).forEach(L=>{if(L.trench||L.crater)return;const T=L.type||'std',W=WALL_TYPES[T],D=WALL_DRAW[T],ai=((Math.round(L.ang/step)%WS_ANG)+WS_ANG)%WS_ANG;
@@ -21301,8 +21326,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
     tu.powered=turretPowered(tu);
     if(!tu.powered)return;
     if(tu.kind==='podturret')return podTurretStep(tu,dt);
-    let best=null,bd=TURRET_RANGE;S.enemies.forEach(e=>{const d=dist(e,tu);if(d<bd&&(e.fly||shotLos(tu,e,e.r))){bd=d;best=e}});
-    if(best){tu.ang=Math.atan2(best.y-tu.y,best.x-tu.x);if(tu.cd<=0){if(dbgBullets)fireBullet({x:tu.x+Math.cos(tu.ang)*13-Math.sin(tu.ang)*(tu.side?3:-3),y:tu.y+Math.sin(tu.ang)*13+Math.cos(tu.ang)*(tu.side?3:-3)-9},best,{src:tu,range:TURRET_RANGE*1.2,dmg:TURRET_DMG});else{damageEnemy(best,TURRET_DMG,tu);tracer(tu,best,C.accent)}sndAt(tu.x,tu.y,()=>sfx.turret(tu.side));tu.cd=TURRET_CD;tu.shotT=S.t;tu.side=!tu.side}}
+    turretStep(tu,dt); // (a rotary gun: see TUR_TURN)
   });
 
   // Energy Surge (reward card): one shared timer, so every powered, tethered Relay pulses at the
