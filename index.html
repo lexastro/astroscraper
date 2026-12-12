@@ -14301,6 +14301,14 @@ function drawGearDrops(){const D=S.gearDrops,Cy=S.gearCarry,z=cam.z;
 // Which vein, which pattern and where the fabricator stands are rolled on a stream of their own from the map's seed, once,
 // on the stop's first tick (S.gearInit), so they don't disturb the map's own rolls.
 const GFAB_LINK_R=170, GFAB_RIG_R=230, GFAB_MIN=0.25, GFAB_FINE=0.6, GFAB_PRISTINE=0.9, GFAB_SAB_T=16, GEAR_QL=['Standard','Fine','Pristine'], GEAR_Q_DMG=0.05;
+// While it prints, the fabricator draws the enemy too: GFAB_HUNT of every wave's own share goes for it (e.fabHunter), and some of the
+// feeding nests (the one nearest the fabricator that is far enough to tunnel, and a few more, at most a third of them, when two or more feed the wave) send their whole share
+// at it, through a breach opened on the line from the fabricator toward the nest. It has GFAB_HP: knocked to nothing, it stops printing
+// (the link counts as lost) until it has mended to half, which it does by itself, GFAB_MEND of its health a second, with no enemy within GFAB_MEND_R.
+const GFAB_HUNT=0.25, GFAB_NEST_P=0.34, GFAB_HP=420, GFAB_MEND=0.05, GFAB_MEND_R=220;
+const gfabOn=()=>{const F=S&&S.gfab;return !!(F&&F.busy&&!F.done&&!F.down&&F.hp>0)};
+function gfabNests(feeders){const F=S.gfab;if(!gfabOn()||feeders.length<2)return new Set();const far=feeders.filter(nn=>dist(nn,F)>BREACH_FAR), /* (nests far enough to tunnel up by the fabricator come first) */by=(far.length?far:feeders).slice().sort((p,q)=>dist(p,F)-dist(q,F)),out=new Set([by[0]]);
+  const cap=Math.max(1,Math.round(feeders.length/3));by.slice(1).forEach(nn=>{if(out.size<cap&&brHash(nn.x,nn.y,77)<GFAB_NEST_P)out.add(nn)});return out} // (at most a third of them)
 function gearN(g){return typeof g==='string'?{id:g,ql:0}:g}
 function gearName(id,ql){return (ql?GEAR_QL[ql]+' ':'')+KITS[id].name}
 // A pattern can also be for a piece of Rig, wall or Relay gear (one the Rig doesn't have yet, GFAB_RIG_P of the time): it is kept as 'rig:'+id.
@@ -14319,12 +14327,15 @@ function gearMapInit(){S.gearInit=true;S.patterns=S.patterns||[];
     if(!inMap(q.x,q.y,140)||terrainAt(q.x,q.y)!==0||glassHit(q.x,q.y,30)||dist(q,S.base)<260||S.sites.some(t=>dist(t,q)<240)||(S.breachSite&&dist(S.breachSite,q)<240))continue;
     if(S.subs&&S.subs.some(t=>dist(t,q)<260))continue;
     if(!(lineClear(S.base.x,S.base.y,q.x,q.y,false)||astar(S.base.x,S.base.y,q.x,q.y,false)))continue; // (somewhere your units can walk to)
-    F={x:q.x,y:q.y,on:0,tot:0,linked:false,busy:false,done:false,started:false,sabT:GFAB_SAB_T,id:site.pattern}}
+    F={x:q.x,y:q.y,r:24,hp:GFAB_HP,maxHp:GFAB_HP,kind:'gfab',on:0,tot:0,linked:false,busy:false,done:false,started:false,sabT:GFAB_SAB_T,id:site.pattern}}
   S.gfab=F;const nm=patP(site.pattern).name;
   setTimeout(()=>{if(S&&!S.over)msg(F?`A vein here holds a blueprint: ${nm}. A gear fabricator stands near it. Link the fabricator to the Rig with Relays, then drill that vein: it prints the piece while the link holds, and a steadier link prints a better one.`
     :`A vein here holds a blueprint: ${nm}. Drain it to keep the blueprint. There is no gear fabricator at this stop to print it.`)},200)}
 function gfabTick(dt){if(!S.gearInit)gearMapInit();const F=S.gfab;if(!F||F.done)return;
-  const relay=subLinkRelay(F);F.linked=!!relay||dist(S.base,F)<GFAB_RIG_R;
+  if(F.maxHp==null){F.r=24;F.hp=F.maxHp=GFAB_HP;F.kind='gfab'} // (an older save)
+  {const near=S.enemies.some(e=>e.hp>0&&e.kind!=='nest'&&dist(e,F)<GFAB_MEND_R);if(F.hp<=0&&!F.down){F.hp=0;F.down=true;bannerAt(F,'The gear fabricator is knocked out: it stops printing until it mends. Clear the enemies off it.','danger')}
+    if(!near&&F.hp<F.maxHp)F.hp=Math.min(F.maxHp,F.hp+F.maxHp*GFAB_MEND*dt);if(F.down&&F.hp>=F.maxHp*0.5){F.down=false;msg('The gear fabricator is back up.','success')}}
+  const relay=subLinkRelay(F);F.linked=!F.down&&(!!relay||dist(S.base,F)<GFAB_RIG_R);
   const v=S.activeVein;F.busy=!!(v&&v.site&&v.site.pattern&&S.base.locked&&!v.done);F.prog=F.busy?Math.min(1,v.drillProg/v.richness):F.prog||0;
   if(!F.busy)return;F.tot+=dt;if(F.linked)F.on+=dt;
   if(!F.started){F.started=true;msg(F.linked?'The gear fabricator is printing. Hold the link: the steadier it holds, the better the piece.':'You are mining the blueprint, but the gear fabricator has no link to the Rig. Run Relays to it.',F.linked?'success':'warning')}
@@ -14390,7 +14401,8 @@ function drawGfab(){if(!S.sqm)return;const t=S.t,z=1/cam.z,mono=css('--mono');
       ctx.save();ctx.globalAlpha=0.35+0.25*Math.sin(t*3.2);ctx.strokeStyle=qc;ctx.lineWidth=2*z;ctx.beginPath();ctx.ellipse(x,y+4,64,34,0,0,Math.PI*2);ctx.stroke();ctx.restore();
       ctx.save();ctx.fillStyle=qc;ctx.strokeStyle='#0b0e12';ctx.lineWidth=2.5*s;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(x-11*s,ay-9*s);ctx.lineTo(x,ay+3*s);ctx.lineTo(x+11*s,ay-9*s);ctx.lineTo(x+11*s,ay-15*s);ctx.lineTo(x,ay-3*s);ctx.lineTo(x-11*s,ay-15*s);ctx.closePath();ctx.stroke();ctx.fill();ctx.restore();
       tag(x,ty+14*z,'RIGHT-CLICK WITH A SQUAD TO COLLECT','#e8f2fa')}
-    tag(x,ty,F.done?(F.made?(F.taken?'COLLECTED · ':'READY · ')+patName(F.id,F.made.ql).toUpperCase():'NOTHING PRINTED'):F.busy?(F.linked?`PRINTING · LINK HELD ${pc}%`:`LINK LOST · HELD ${pc}%`):F.linked?'LINKED · DRILL THE PATTERN VEIN':'GEAR FABRICATOR · NEEDS A RELAY LINK',F.busy&&!F.linked?'#ff6a5c':col)}
+    if(!F.done&&F.maxHp&&F.hp<F.maxHp){const bw=90*z,bh=5*z,k=Math.max(0,F.hp/F.maxHp),by=ty-20*z-bh;ctx.save();ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(x-bw/2-z,by-z,bw+2*z,bh+2*z);ctx.fillStyle=F.down?'#ff5c4d':k<0.5?'#e8c46a':'#7fd88a';ctx.fillRect(x-bw/2,by,bw*k,bh);ctx.restore()} // (its health, once it is hurt: a bar over its label)
+    tag(x,ty,F.down?'KNOCKED OUT · MENDING':F.done?(F.made?(F.taken?'COLLECTED · ':'READY · ')+patName(F.id,F.made.ql).toUpperCase():'NOTHING PRINTED'):F.busy?(F.linked?`PRINTING · LINK HELD ${pc}%`:`LINK LOST · HELD ${pc}%`):F.linked?'LINKED · DRILL THE PATTERN VEIN':'GEAR FABRICATOR · NEEDS A RELAY LINK',F.down||F.busy&&!F.linked?'#ff6a5c':col)}
   ctx.restore()}
 // a squad is selected whole (every frame, even under tactical pause, when the sim isn't running)
 function sqSelWhole(){if(!S||!S.sqm||!S.sel.troops.size)return;const pick=new Set();S.troops.forEach(t=>{if(t.sq!=null&&S.sel.troops.has(t.id))pick.add(t.sq)});
@@ -17209,9 +17221,9 @@ function breachSpot(nn,v,w){if(dist(nn,v)<=BREACH_FAR)return null;const a0=Math.
     if(S.veins.some(o=>dist(o.mine||o,{x,y})<140)||(S.barrier&&S.barrier.mask&&S.barrier.mask[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]))continue;
     return{x,y}}return null}
 // this wave's breach for a nest, opening it if it isn't already
-function breachFor(nn,v){const B=S.breaches||(S.breaches=[]);let b=B.find(o=>o.nest===nn&&o.t0===S.t);if(b)return b;
-  const p=breachSpot(nn,v,v.waveNo||0);if(!p)return null;if(S.troops.some(u=>dist(u,p)<40)||dist(S.base,p)<S.base.r+50)return null;
-  b={x:p.x,y:p.y,nest:nn,t0:S.t,q:[],out:0,total:0,seed:Math.floor(brHash(p.x,p.y,7)*1e6),ang:Math.atan2(nn.y-p.y,nn.x-p.x),band:bandAt(p.x,p.y)};B.push(b);
+function breachFor(nn,v,c){const B=S.breaches||(S.breaches=[]);let b=B.find(o=>o.nest===nn&&o.t0===S.t);if(b)return b; // (c: open it on the line from c, the gear fabricator, instead of the vein; what comes up goes for c)
+  const p=breachSpot(nn,c||v,v.waveNo||0);if(!p)return null;if(S.troops.some(u=>dist(u,p)<40)||dist(S.base,p)<S.base.r+50)return null;
+  b={x:p.x,y:p.y,nest:nn,fab:!!c,t0:S.t,q:[],out:0,total:0,seed:Math.floor(brHash(p.x,p.y,7)*1e6),ang:Math.atan2(nn.y-p.y,nn.x-p.x),band:bandAt(p.x,p.y)};B.push(b);
   // the fog lifts round it for as long as it's trembling and open, so you can always see it coming (a quiet ping, like a probe's)
   S.pings.push({x:b.x,y:b.y,r:110,t:BREACH_WARN+BREACH_BURST+BREACH_POUR+2,probe:true,breach:true});
   sndAt(b.x,b.y,()=>tone(55,BREACH_WARN,'sawtooth',0.04,0,35));
@@ -17225,7 +17237,7 @@ function updateBreaches(dt){if(!S.breaches||!S.breaches.length)return;
       while(b.out<want&&b.q.length){const g=b.q[0];
         if(foesAlive()>=FOE_CAP||(g.opts&&g.opts.horde&&hordeAlive()>=HORDE_CAP)){b.out++;if(--g.n<=0)b.q.shift();continue} // (the crowd is full: this one never comes up)
         const p=nearestPlain(b.x+rnd(-9,9)*BREACH_SC,b.y+rnd(-7,7)*BREACH_SC);spawnEnemy(p.x,p.y,g.kind,g.opts);
-        const e=S.enemies[S.enemies.length-1];if(e){e.ang=Math.atan2(S.base.y-p.y,S.base.x-p.x);if(g.kind==='wave'&&rnd(0,1)<g.hunt)e.stabHunter=true;e.nest=e.nest||null}
+        const e=S.enemies[S.enemies.length-1];if(e){e.ang=Math.atan2(S.base.y-p.y,S.base.x-p.x);if(g.kind==='wave'&&rnd(0,1)<g.hunt)e.stabHunter=true;e.nest=e.nest||null;if(b.fab||(gfabOn()&&rnd(0,1)<GFAB_HUNT))e.fabHunter=true}
         b.out++;if(--g.n<=0)b.q.shift()}
       if(!b.q.length)b.doneT=S.t}
     return u<BREACH_WARN+BREACH_BURST+BREACH_POUR+BREACH_CLOSE+BREACH_SCAR})}
@@ -17281,7 +17293,7 @@ function waveSources(v){
     // nests on roughly the same bearing from the vein make one marker. A group spans at most
     // WARN_GROUP_SPAN of bearing from its first nest — it doesn't chain on from nest to nest, which
     // let nests strung round half the vein share one marker pointing between them all.
-    const pts=feeders.map(nn=>{const b=breachSpot(nn,v,(v.waveNo||0)+1)||nn;return{x:b.x,y:b.y,a:Math.atan2(b.y-v.y,b.x-v.x),w:NEST[nn.size].feed}}).sort((p,q)=>p.a-q.a),groups=[];
+    const fn=gfabNests(feeders),pts=feeders.map(nn=>{const b=breachSpot(nn,fn.has(nn)?S.gfab:v,(v.waveNo||0)+1)||nn;return{x:b.x,y:b.y,a:Math.atan2(b.y-v.y,b.x-v.x),w:NEST[nn.size].feed}}).sort((p,q)=>p.a-q.a),groups=[];
     pts.forEach(p=>{const g=groups[groups.length-1];if(g&&p.a-g.a0<=WARN_GROUP_SPAN){g.m.push(p);g.a1=p.a}else groups.push({m:[p],a0:p.a,a1:p.a})});
     if(groups.length>1){const f=groups[0],l=groups[groups.length-1];if(f.a1+Math.PI*2-l.a0<=WARN_GROUP_SPAN){f.m.push(...l.m);groups.pop()}} // across ±180°
     const wt=g=>g.m.reduce((t,p)=>t+p.w,0);
@@ -17302,7 +17314,7 @@ function spawnHorde(v,n,feeders,big){
   let k=Math.round(n*HORDE_MULT[v.band]*(big?HORDE_BIG_MULT:1));if(n<=0)return;
   k=Math.max(0,Math.min(k,HORDE_CAP-hordeAlive(),FOE_CAP-foesAlive()));if(!k)return;
   const o={horde:true,hp:Math.round(HORDE_HP*(v.band==='core'?CORE_ENEMY_HP_MULT:1))};
-  if(feeders.length){let left=k;feeders.forEach((nn,i)=>{const m=i===feeders.length-1?left:Math.round(k/feeders.length);left-=m;if(m>0){const b=breachFor(nn,v);if(b)breachQueue(b,'swarm',m,o,0);else nestSpawn(nn,m,'swarm',o)}});return}
+  if(feeders.length){const fn=gfabNests(feeders);let left=k;feeders.forEach((nn,i)=>{const m=i===feeders.length-1?left:Math.round(k/feeders.length);left-=m;if(m>0){const fb=fn.has(nn),b=breachFor(nn,v,fb?S.gfab:null);if(b)breachQueue(b,'swarm',m,o,0);else nestSpawn(nn,m,'swarm',o).forEach(e=>{if(e&&(fb||(gfabOn()&&rnd(0,1)<GFAB_HUNT)))e.fabHunter=true})}});return}
   const a=v.waveDir, sx=v.x+Math.cos(a)*WAVE_SPAWN_DIST, sy=v.y+Math.sin(a)*WAVE_SPAWN_DIST, px=-Math.sin(a), py=Math.cos(a);
   for(let i=0;i<k;i++){const lat=rnd(-1.5,1.5)*WAVE_FRONT_HALF, dep=rnd(-120,160);
     const p=nearestPlain(Math.max(20,Math.min(W-20,sx+px*lat+Math.cos(a)*dep)),Math.max(20,Math.min(H-20,sy+py*lat+Math.sin(a)*dep)));
@@ -17520,11 +17532,12 @@ function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
   const heavy=big?'Great wave':th.tier==='Legendary'?'Huge wave':th.tier==='Epic'?'Heavy wave':'Wave';
   const why=th.tier==='Epic'||th.tier==='Legendary'?` — the ${tierName(th.tier)} yield is drawing them in`:'';
   if(feeders.length){
-    let left=n;
+    let left=n;const fn=gfabNests(feeders);
     feeders.sort((p,q)=>NEST[q.size].feed-NEST[p.size].feed).forEach((nn,i)=>{
       const k=i===feeders.length-1?left:Math.min(left,Math.max(1,Math.round(n*NEST[nn.size].feed/feed)));left-=k;
-      if(k>0){const b=breachFor(nn,v);if(b)breachQueue(b,'wave',k,{bigP:th.big},th.hunt);else nestSpawn(nn,k,'wave',{bigP:th.big}).forEach(e=>{if(rnd(0,1)<th.hunt)e.stabHunter=true})}
+      if(k>0){const fb=fn.has(nn),b=breachFor(nn,v,fb?S.gfab:null);if(b)breachQueue(b,'wave',k,{bigP:th.big},th.hunt);else nestSpawn(nn,k,'wave',{bigP:th.big}).forEach(e=>{if(rnd(0,1)<th.hunt)e.stabHunter=true;if(fb||(gfabOn()&&rnd(0,1)<GFAB_HUNT))e.fabHunter=true})}
     });
+    if(fn.size)setTimeout(()=>{if(S&&S.gfab&&!S.over)bannerAt(S.gfab,'Part of the wave is coming for the gear fabricator!','danger')},900);
     const top=feeders[0];
     formPacks(v,packFrom,feeders.map(nn=>({x:nn.x,y:nn.y})),big);
     bannerAt(top,`${heavy} incoming from the ${compassName(Math.atan2(top.y-v.y,top.x-v.x))||'near side'}!`,'danger');
@@ -17537,6 +17550,7 @@ function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
     const p=nearestPlain(Math.max(20,Math.min(W-20,sx+px*lat+Math.cos(a)*dep)),Math.max(20,Math.min(H-20,sy+py*lat+Math.sin(a)*dep)));
     spawnEnemy(p.x,p.y,'wave',{bigP:th.big});
     if(rnd(0,1)<th.hunt)S.enemies[S.enemies.length-1].stabHunter=true;
+    if(gfabOn()&&rnd(0,1)<GFAB_HUNT)S.enemies[S.enemies.length-1].fabHunter=true;
   }
   formPacks(v,packFrom,packSrc,big);
   banner(`${heavy} incoming from the ${compassName(a)||'near side'}!`,'danger');
@@ -21558,6 +21572,8 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
       if(e.stabHunter){let bs=null,bsd=Infinity;S.stabs.forEach(st=>{if(!st.built||st.hp<=0)return;const d=dist(e,st);if(d<bsd){bsd=d;bs=st}});
         if(e.focusStab&&e.focusStab.built&&e.focusStab.hp>0)bs=e.focusStab;
         if(bs&&!(tgt&&tgt!==B&&dist(e,tgt)<70))tgt=bs}
+      // some are sent for the gear fabricator while it prints (gfabNests): the same, they only break off for an ally in their face
+      if(e.fabHunter&&gfabOn()&&!(tgt&&tgt!==B&&tgt!==S.gfab&&dist(e,tgt)<70))tgt=S.gfab;
       // the Stabilizer you're leaning on draws them in — further the harder it's strained
       {let ls=null,lsc=0;S.stabs.forEach(st=>{const sn=st.strain||0;if(sn<0.2||!st.built||st.hp<=0)return;const d=dist(e,st);if(d<STRAIN_AGGRO_R*sn&&sn/(d+60)>lsc){lsc=sn/(d+60);ls=st}});
         if(ls&&!(tgt&&tgt!==B&&tgt.kind!=='stabilizer'&&dist(e,tgt)<70))tgt=ls}
