@@ -7235,7 +7235,7 @@ function zdPreStep(v,dt){if(!BOARD_FIELD||v.done||v.meter||tutorial||tutorialMap
   zdPreSize(v,v._zdPre);zdFieldStep(v,v._zdPre,dt)}
 function beginZd(v){const P=BOARD_FIELD&&v._zdPre&&v._zdPre.zd.fld===(BOARD_FALT?2:1)?v._zdPre:null,L=P?null:zdLayout(v);let D;
   if(P){zdPreSize(v,P);D=Object.assign(P.zd,zdNew(P.zd.zs,P.zd.fld),{F:P.zd.F,view:null})}else D=zdNew(L.zs,BOARD_FIELD?(BOARD_FALT?2:1):0);
-  D.drain=BOARD_FDRAIN;D.ring=DRAIN_RING[0];D.redOn=false;D.fin=false;D.on=null;D.zs.forEach(z=>{z.d=0;z.gone=false;z.rs=null;z.got=null;z.paid=0;z.payT=0;z.payN=0});
+  D.drain=BOARD_FDRAIN;D.ring=DRAIN_RING[0];D.redOn=false;D.fin=false;D.on=null;D.queue=[];D.qHold=null;D.qDown=null;D.idle=false;D.idleT=0;D.zs.forEach(z=>{z.d=0;z.gone=false;z.rs=null;z.got=null;z.paid=0;z.payT=0;z.payN=0});
   v.meter={phase:'strike',strip:P?P.strip:L.strip,p:0.5,dir:1,t:0,zd:D};updateMeterUI();
   msg('Hold F (or press on the dial) while the line points at a spot, and let go to drop the needle on it. Red ruptures the vein. Hold Tab to mine on the ground itself.')}
 const zdRay=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
@@ -7245,15 +7245,49 @@ function zdAt(m,p){const D=m.zd,inz=z=>Math.hypot(p.x-z.x,p.y-z.y)<z.r;if(Math.h
 function zdAim(v,m,dt){const D=m.zd;zdFieldStep(v,m,dt);m.t+=dt;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);const k=Math.max(D.fld===2?ZD_FLAT_MIN:STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);D.zs.forEach(z=>{if(!z.q.red)z.r=z.r0*k});
   if(D.phase==='aim1')D.ang+=2.3*dt;else{D.u+=D.dir*1.2*dt;if(D.u>=1){D.u=1;D.dir=-1}if(D.u<=0){D.u=0;D.dir=1}}}
 function zdPress(v){const D=v.meter.zd;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;tone(660,0.06,'sine',0.05)}}
-function zdRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D)return;D.drag=false;if(m.phase!=='strike'||D.phase!=='aim2')return;
+function zdRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D)return;D.drag=false;if(D.qDown)zdQueueUp(v,m);if(m.phase!=='strike'||D.phase!=='aim2')return;
   D.c=zdRay(D,D.u);D.go=true;D.flash=1;doStrike();if(v.meter&&v.meter.phase==='strike'&&v.meter.zd){D.go=false;D.phase='aim1'}
   else if(D.fld===2&&v.meter&&v.meter.zd===D){D.n={x:D.c.x,y:D.c.y};D.aim={x:D.c.x,y:D.c.y};v.meter.w={x:D.c.x*v.r,y:D.c.y*v.r};v.meter.wFree=true}} // (FIELD ALT: no zoom. The needle is a point of the vein itself, and starts where you struck)
-function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);
+function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+=dt;zdQueueStep(v,m,sh,dt);D.flash=Math.max(0,D.flash-dt*2.5);
   const flat=D.fld===2,on=m.w&&sh.cs.length>=3,tx=flat?(on?m.w.x/v.r:D.c.x):on?(m.w.x-sh.cx)/v.r*ZD_R:0,ty=flat?(on?m.w.y/v.r:D.c.y):on?(m.w.y-sh.cy)/v.r*ZD_R:0,la=Math.min(1,dt/STEER_LAG);A.x+=(tx-A.x)*la;A.y+=(ty-A.y)*la;
   const se=sig/(1+STAB_CALM*stabHold(v)*(m.over==='run'?OVER_CALM:1)),sw=se*Math.sqrt(K/2),g=Math.sqrt(2*dt/NEEDLE_SWAY_T);
   W.x+=-W.x*dt/NEEDLE_SWAY_T+sw*g*gauss();W.y+=-W.y*dt/NEEDLE_SWAY_T+sw*g*gauss();
   const wk=flat?1/ZD_ZOOM:1;N.x+=(-K*(N.x-A.x)+W.x*wk)*dt;N.y+=(-K*(N.y-A.y)+W.y*wk)*dt;const nr=Math.hypot(N.x,N.y);if(nr>0.9){N.x*=0.9/nr;N.y*=0.9/nr} // (FIELD ALT: the needle is in the vein's own units, so the sway is a third: the same on the ground as zoomed)
   m.x=N.x;zdFieldStep(v,m,dt);if(D.drain)return zdDrainStep(v,m,dt);return zdAt(m,flat?{x:N.x,y:N.y}:{x:D.c.x+N.x/ZD_ZOOM,y:D.c.y+N.y/ZD_ZOOM})}
+// FIELD DRAIN's queue: Shift-click reward spots to line them up (D.queue). When the spot being drained is used up, the weight
+// walks itself to the next at ZQ_SPEED (vein radii a second) in a straight line: it does not avoid the red (the route is drawn
+// red where a patch crosses it). A drag is still yours and leaves the queue alone: the weight carries on ZQ_GRACE seconds after
+// you let go, or once a spot you dropped it on (D.qHold) is used up. A plain click on a spot makes it the whole queue;
+// Shift-click a queued spot takes it out; Shift-click bare ground empties the queue. With the needle on bare rock and nothing
+// under way for ZQ_IDLE seconds, the needle pulses and a note is shown once (D.idle).
+const ZQ_SPEED=0.2, ZQ_GRACE=1, ZQ_IDLE=4, ZQ_COL='#9dffe6';
+const zdQOn=D=>!!(D&&D.drain&&D.fld===2);
+function zdZoneAt(D,x,y){let hit=null;D.zs.forEach(z=>{if(!z.q.red&&!z.gone&&Math.hypot(x-z.x,y-z.y)<=z.r+0.02)hit=z});return hit}
+// a spot the weight cannot be brought onto (it lies outside the Stabilizers' triangle) cannot be queued, and leaves the queue if the triangle shrinks
+function zdReach(v,z){const sh=steerShape(v);if(sh.cs.length<3)return false;const c=clampToShape(sh.cs,z.x*v.r,z.y*v.r);return Math.hypot(c.x-z.x*v.r,c.y-z.y*v.r)<=(z.r+0.01)*v.r}
+function zdQueueShift(D,x,y){const z=zdZoneAt(D,x,y),Q=D.queue||(D.queue=[]);if(!z){if(Q.length){D.queue=[];tone(330,0.05,'sine',0.04)}return}const i=Q.indexOf(z);if(i<0&&S.activeVein&&!zdReach(S.activeVein,z)){tone(200,0.08,'square',0.04);note('That spot is outside your Stabilizers\' reach.');return}if(i>=0)Q.splice(i,1);else Q.push(z);tone(i>=0?440:780,0.04,'sine',0.04)}
+function zdQueueDown(D,x,y){D.qDown={x,y,moved:false}}
+function zdQueueMove(D,x,y){const q=D.qDown;if(q&&Math.hypot(x-q.x,y-q.y)>0.035)q.moved=true}
+function zdQueueUp(v,m){const D=m.zd,q=D.qDown;if(!q)return;D.qDown=null;D.qRel=performance.now();
+  if(!q.moved){const c=zdZoneAt(D,q.x,q.y);if(c&&zdReach(v,c)){D.queue=[c];D.qHold=null;return}}
+  const w=m.w?{x:m.w.x/v.r,y:m.w.y/v.r}:q,z=zdZoneAt(D,w.x,w.y);D.qHold=z&&(D.queue||[])[0]!==z?z:null}
+function zdQueueStep(v,m,sh,dt){const D=m.zd;D.qMoved=false;if(!zdQOn(D))return;const Q=D.queue=(D.queue||[]).filter(z=>!z.gone&&D.zs.includes(z));if(D.qHold&&D.qHold.gone)D.qHold=null;
+  if(!Q.length||D.drag||zdWDrag||D.qHold||sh.cs.length<3)return;if(performance.now()-(D.qRel||0)<ZQ_GRACE*1000){D.qMoved=true;return} // (waiting out the pause after a drag is not idling)
+  if(!zdReach(v,Q[0])){Q.shift();return}
+  const z=Q[0],w=m.w||{x:D.n.x*v.r,y:D.n.y*v.r},dx=z.x*v.r-w.x,dy=z.y*v.r-w.y,d=Math.hypot(dx,dy),st=Math.min(d,ZQ_SPEED*v.r*dt);if(d<0.5)return;
+  zdUnfree(m,sh);const nw=clampLeash(m,sh.cs,w.x+dx/d*st,w.y+dy/d*st);D.qMoved=Math.hypot(nw.x-w.x,nw.y-w.y)>st*0.2;m.w=nw} // (qMoved: false when the leash stops it short of the spot)
+function zdQueueIdle(v,D,dt){const live=D.zs.some(z=>!z.q.red&&!z.gone),w=v.meter&&v.meter.w;if(!zdQOn(D)||!live||D.on||D.drag||zdWDrag||D.qMoved||(w&&zdZoneAt(D,w.x/v.r,w.y/v.r))){ // (the weight set on a spot: the needle is on its way)
+  D.idleT=0;D.idle=false;return}
+  D.idleT=(D.idleT||0)+dt;if(D.idleT>=ZQ_IDLE&&!D.idle){D.idle=true;tone(520,0.09,'sine',0.05);note('The drill is on bare rock. Steer it to a spot, or Shift-click spots to queue them.')}}
+function zdQueueRed(D,a,b){const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy||1e-9;return D.zs.some(z=>{if(!z.q.red)return false;const t=Math.max(0,Math.min(1,((z.x-a.x)*dx+(z.y-a.y)*dy)/L));return Math.hypot(a.x+dx*t-z.x,a.y+dy*t-z.y)<z.r})}
+const zdQueuePts=(v,m)=>{const D=m.zd,Q=(D.queue||[]).filter(q=>!q.gone);return Q.length?[m.w?{x:m.w.x/v.r,y:m.w.y/v.r}:{x:D.n.x,y:D.n.y},...Q]:[]};
+// the queue drawn on a canvas: X,Y map the vein's own units to it, RR a radius, u is one screen pixel
+function zdQueueDraw(g,v,m,X,Y,RR,u){const D=m.zd,TAU=Math.PI*2,P=zdQueuePts(v,m);g.save();
+  if(P.length){g.lineWidth=1.5*u;g.setLineDash([5*u,5*u]);g.globalAlpha=0.9;for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];g.strokeStyle=zdQueueRed(D,a,b)?'#ff5c4d':ZQ_COL;g.beginPath();g.moveTo(X(a.x),Y(a.y));g.lineTo(X(b.x),Y(b.y));g.stroke()}
+    g.setLineDash([]);g.globalAlpha=1;g.font=`700 ${11*u}px ui-monospace,Consolas,monospace`;g.textAlign='center';g.textBaseline='middle';
+    P.slice(1).forEach((q,i)=>{const r=(RR(q.r)+8*u)*0.72,cx=X(q.x)+r,cy=Y(q.y)-r;g.fillStyle='#05080a';g.beginPath();g.arc(cx,cy,7.5*u,0,TAU);g.fill();g.strokeStyle=ZQ_COL;g.lineWidth=1.2*u;g.stroke();g.fillStyle=ZQ_COL;g.fillText(String(i+1),cx,cy+0.5*u)})}
+  if(D.idle){const k=(performance.now()/800)%1;g.globalAlpha=1-k;g.strokeStyle=HUB_GOLD;g.lineWidth=2*u;g.beginPath();g.arc(X(D.n.x),Y(D.n.y),(10+34*k)*u,0,TAU);g.stroke()}
+  g.restore()}
 // ---- FIELD DRAIN (debug mining test, the sixth setting): FIELD ALT's strike and steering with the Drain test's payout ----
 // Nothing is paid for the band you held longest. Instead every reward zone is its own piece: while the needle sits on a zone
 // it is DRAINED (z.d, all of it in ZD_DRAIN_TS seconds) and shrinks; a third of it pays Standard, two thirds Fine, all of it
@@ -7288,7 +7322,7 @@ function zdRedSpawn(v,D){const N=D.n;for(let t=0;t<60;t++){const a=rnd(0,Math.PI
     const z={x,y,r0:0.02,r:0.02,q:{red:true},grow:rnd(ZD_RED_GROW[0],ZD_RED_GROW[1]),live:true};D.zs.push(z);
     if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
     tone(200,0.2,'square',0.04);return z}return null}
-function zdDrainStep(v,m,dt){const D=m.zd,N=D.n;let k=DRAIN_RED_TIER[0];D.on=null;dt*=ZD_SLOW;
+function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=DRAIN_RED_TIER[0];D.on=null;dt*=ZD_SLOW;
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(z.rs==null)z.rs=z.r;if((z.d||0)>=0.33)k=Math.max(k,DRAIN_RED_TIER[Math.max(0,Math.min(DRAIN_RED_TIER.length-1,TIER_ORDER.indexOf(z.q.tier)))])});D.redK=k;
   // the red: new patches, and the live ones growing
   D.redT=(D.redT==null?ZD_RED_FIRST:D.redT)-dt*k;const nr=D.zs.filter(z=>z.live).length;
@@ -7299,6 +7333,7 @@ function zdDrainStep(v,m,dt){const D=m.zd,N=D.n;let k=DRAIN_RED_TIER[0];D.on=nul
   const red=Math.hypot(N.x,N.y)>0.98||D.zs.some(z=>z.q.red&&Math.hypot(N.x-z.x,N.y-z.y)<z.r);
   if(D.on&&!red){const z=D.on;z.d=Math.min(1,z.d+dt/ZD_DRAIN_TS[z.gi||0]);z.r=z.rs*(1-0.7*z.d);{const b=v.offer&&v.offer[z.q.slot];if(b&&b.k==='dat')zdDatPay(v,z,b,false)}if(z.d>=1){zdDrainTake(v,z,'done');D.on=null}}
   if(!D.fin&&!D.zs.some(z=>!z.q.red&&!z.gone)){D.fin=true;v.drillProg=Math.max(v.drillProg,v.richness)}
+  zdQueueIdle(v,D,dt0);
   return red?{red:true}:{tier:m.strip.floor}}
 // The dial's view: the wheel zooms it in about the pointer (1 to ZD_VIEW_MAX), a right or middle drag slides it. It is only a
 // way of looking: the whole picture is scaled as one, and a press on the dial is read back through the same view.
@@ -7316,9 +7351,9 @@ function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;zdUnfree(
 let zdWDrag=false;
 const zdLive=()=>{const v=S&&S.activeVein,m=v&&v.meter;return m&&m.zd&&S.base.locked&&!v.done?m:null};
 function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3)return;zdUnfree(v.meter,sh);v.meter.w=clampLeash(v.meter,sh.cs,w.x-v.x,w.y-v.y)}
-function zdWorldDown(w){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(strikeReady()){zdPress(S.activeVein);zdWDrag=true}}else if(m.phase==='drill'){zdWDrag=true;zdWorldSet(w)}}
-function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill')zdWorldSet(w)}
-function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
+function zdWorldDown(w,e){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(strikeReady()){zdPress(S.activeVein);zdWDrag=true}}else if(m.phase==='drill'){const D=m.zd,v=S.activeVein;if(zdQOn(D)){const qx=(w.x-v.x)/v.r,qy=(w.y-v.y)/v.r;if(e&&e.shiftKey){zdQueueShift(D,qx,qy);return}zdQueueDown(D,qx,qy)}zdWDrag=true;zdWorldSet(w)}}
+function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill'){const v=S.activeVein;if(zdQOn(m.zd))zdQueueMove(m.zd,(w.x-v.x)/v.r,(w.y-v.y)/v.r);zdWorldSet(w)}}
+function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.zd.qDown)zdQueueUp(S.activeVein,m);if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
 function zdPlate(v,m){const D=m.zd;let pt,pc='#cfe9ff';if(m.phase==='strike'){pt=D.phase==='aim1'?'HOLD F':'LET GO';pc=HUB_GOLD}else if(m.phase==='zoom'){pt='STRUCK';pc=HUB_GOLD}else if(m.inRed){pt='IN THE RED';pc='#ff5c4d'}
   else if(D.drain){const z=D.on,n=D.zs.filter(q=>q.got).length;const ri=zdRedIn(D);pt=z?Math.floor(z.d*100)+'%':ri>=0?'RED '+Math.ceil(ri)+'s':'B: BANK';pc=z?CARD_TIER_COLOR[z.q.tier]||pc:ri>=0?'#ff8a7a':'#9fb3c6'} // (FIELD DRAIN: how much of the zone under the needle is drained, or how many zones have paid)
   else{const sl=m.strip.bands?m.hereSlot:-1,bd=sl>=0&&v.offer?v.offer[sl]:null;pt=Math.min(100,Math.floor(100*v.drillProg/v.richness))+'%';pc=bd?CARD_TIER_COLOR[bd.tier]||pc:m.strip.bands?'#9fb3c6':CARD_TIER_COLOR[m.hereTier]||pc} // (while drilling: how much of the vein is drilled, in the colour of the band the needle is on; grey on bare rock)
@@ -7373,7 +7408,7 @@ function zdGroundDraw(v,m,view){const pre=m.phase==='pre',D=m.zd,F=zdFieldOf(v,m
   if(!FL)F.zs.forEach(s=>{const q=s.z;if(!q)return;const x=v.x+s.x*R,y=v.y+s.y*R,r=s.r*R,b=q.q.slot!=null&&v.offer?v.offer[q.q.slot]:null,col=q.q.red?'#ff5c4d':!b||b.shown?CARD_TIER_COLOR[q.q.tier]||'#b3bcc6':'#dfe8f2';
     ctx.globalCompositeOperation='lighter';const gr=ctx.createRadialGradient(x,y,0,x,y,r*1.15);gr.addColorStop(0,col);gr.addColorStop(0.8,col);gr.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=0.4;ctx.fillStyle=gr;ctx.beginPath();ctx.arc(x,y,r*1.15,0,TAU);ctx.fill();ctx.globalCompositeOperation='source-over'});
   ctx.globalAlpha=1;if(pre){ctx.restore();return} // (a vein only surveyed so far: the lit cracks and the pulses, nothing of the Rig's)
-  if(D.drain&&drill){D.zs.forEach(q=>{if(q.q.red||q.gone||!(q.d>0))return;const x=v.x+q.x*R,y=v.y+q.y*R,r=q.r*R+5/z;ctx.globalAlpha=0.3;ctx.strokeStyle='#05080a';ctx.lineWidth=3/z;ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.stroke();ctx.globalAlpha=0.95;ctx.strokeStyle=q===D.on?'#fff':'#c9d6e2';ctx.lineWidth=1.6/z;ctx.beginPath();ctx.arc(x,y,r,-Math.PI/2,-Math.PI/2+TAU*q.d);ctx.stroke(); /* (a ring round a zone: how much of it is drained; ticks at a third and two thirds) */
+  if(D.drain&&drill){if(zdQOn(D))zdQueueDraw(ctx,v,m,q=>v.x+q*R,q=>v.y+q*R,r=>r*R,1/z);D.zs.forEach(q=>{if(q.q.red||q.gone||!(q.d>0))return;const x=v.x+q.x*R,y=v.y+q.y*R,r=q.r*R+5/z;ctx.globalAlpha=0.3;ctx.strokeStyle='#05080a';ctx.lineWidth=3/z;ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.stroke();ctx.globalAlpha=0.95;ctx.strokeStyle=q===D.on?'#fff':'#c9d6e2';ctx.lineWidth=1.6/z;ctx.beginPath();ctx.arc(x,y,r,-Math.PI/2,-Math.PI/2+TAU*q.d);ctx.stroke(); /* (a ring round a zone: how much of it is drained; ticks at a third and two thirds) */
       [0.33,0.66].forEach(f=>{const a=-Math.PI/2+TAU*f;ctx.strokeStyle=q.d>=f?'#fff':'#7f8b96';ctx.beginPath();ctx.moveTo(x+Math.cos(a)*(r-3/z),y+Math.sin(a)*(r-3/z));ctx.lineTo(x+Math.cos(a)*(r+3/z),y+Math.sin(a)*(r+3/z));ctx.stroke()})});
     if(view&&v.prepT<=0&&v.calmTo>S.t&&!S.noFoes){const t='FIRST WAVE IN '+Math.ceil(v.calmTo-S.t)+'s',y=v.y-R-30/z;ctx.font=`700 ${16/z}px ui-monospace,Consolas,monospace`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.globalAlpha=0.7+0.3*Math.sin(S.t*5);ctx.fillStyle=C.enemy;ctx.fillText(t,v.x,y)} // (the mining view: the countdown to the first wave, which the dark would otherwise hide)
     ctx.globalAlpha=1}
@@ -7393,7 +7428,7 @@ function zdGroundDraw(v,m,view){const pre=m.phase==='pre',D=m.zd,F=zdFieldOf(v,m
     ctx.save();ctx.translate(hx,hy);ctx.scale(1,0.62);const pg=ctx.createRadialGradient(0,0,0,0,0,pr);pg.addColorStop(0,hot);pg.addColorStop(0.45,hot);pg.addColorStop(1,'rgba(0,0,0,0)');
     ctx.globalCompositeOperation='lighter';ctx.globalAlpha=m.inRed?0.3+0.25*Math.sin(now/60):0.42;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(0,0,pr,0,TAU);ctx.fill();ctx.restore();ctx.globalAlpha=1}
   if(D.flash>0){ctx.strokeStyle=`rgba(255,243,208,${D.flash})`;ctx.lineWidth=2.5/z;ctx.beginPath();ctx.arc(hx,hy,14+60*(1-D.flash),0,TAU);ctx.stroke()}
-  if(view){const [pt,pc]=zdPlate(v,m),ly=v.y+R*1.2+14/z,hint=strike?'hold F or the mouse, let go on a spot':tri?'drag the ring between your Stabilizers':'pin 3 Stabilizers to steer';
+  if(view){const [pt,pc]=zdPlate(v,m),ly=v.y+R*1.2+14/z,hint=strike?'hold F or the mouse, let go on a spot':tri?'drag the ring between your Stabilizers'+(zdQOn(D)?' · Shift-click spots to queue them':''):'pin 3 Stabilizers to steer';
     ctx.font=`700 ${15/z}px ${css('--mono')}`;ctx.textBaseline='top';ctx.fillStyle=pc;ctx.fillText(pt,v.x,ly);ctx.font=`${12/z}px ${css('--mono')}`;ctx.fillStyle='#9fb3c6';ctx.fillText(hint,v.x,ly+20/z)}
   ctx.restore()}
 // The beam runs under the ground: it leaves from beneath the Rig and the Stabilizers bend it round to the needle. It is drawn
@@ -7461,7 +7496,7 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
     const gi=b&&b.shown&&(b.k==='gear'||b.k==='rig')?gtIdx(b.id,b.k==='rig'):-1,im=gi>=0?zdGearImg():null; // (gear shows its own picture, from the gear tiles' sheet)
     if(im){const rows=GT_ROWS,sw=im.naturalWidth/GT_N,sh=im.naturalHeight/rows,q=r*0.9;x.save();x.beginPath();x.arc(cx,cy,r-x.lineWidth/2,0,TAU);x.clip();x.drawImage(im,(gi%GT_N)*sw,Math.floor(gi/GT_N)*sh,sw,sh,cx-q,cy-q,q*2,q*2);x.restore();return}
     x.fillStyle=b&&b.shown?'#fff':col;x.font=`700 ${r*1.05}px ui-monospace,Consolas,monospace`;x.fillText(b?(b.shown?(b.k==='dat'?'◆':b.k==='rig'?'R':b.k==='gear'?'G':'✦'):'?'):z.q.jackpot?'★':'',cx,cy+r*0.06)});
-  if(D.drain&&drill){D.zs.forEach(z=>{if(z.q.red||z.gone||!(z.d>0))return;x.strokeStyle='#fff';x.lineWidth=W/130;x.beginPath();x.arc(vx(z.x),vy(z.y),vr(z.r)+W/90,-Math.PI/2,-Math.PI/2+TAU*z.d);x.stroke()}); // (FIELD DRAIN: how much of each zone is drained, and the red closing in)
+  if(D.drain&&drill){D.zs.forEach(z=>{if(z.q.red||z.gone||!(z.d>0))return;x.strokeStyle='#fff';x.lineWidth=W/130;x.beginPath();x.arc(vx(z.x),vy(z.y),vr(z.r)+W/90,-Math.PI/2,-Math.PI/2+TAU*z.d);x.stroke()});if(zdQOn(D))zdQueueDraw(x,v,m,vx,vy,vr,W/260); // (FIELD DRAIN: how much of each zone is drained, and the red closing in)
     }
   // everything from here keeps its size: the Stabilizer triangle (centred, north up), the weight, the needle
   const sh=steerShape(v),tri=sh.cs.length>=3,ox=tri&&!flat?sh.cx:0,oy=tri&&!flat?sh.cy:0,hx=q=>px((q-ox)/v.r*ZD_R),hy=q=>py((q-oy)/v.r*ZD_R);
@@ -7656,9 +7691,9 @@ document.getElementById('hubDisc').addEventListener('dblclick',()=>{if(S&&S.base
   cv.addEventListener('wheel',e=>{const D=zdOf();if(!D)return;e.preventDefault();e.stopPropagation();zdViewZoom(D,pos(e),e.deltaY<0?1.2:1/1.2)},{passive:false});
   cv.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();const v=S&&S.activeVein,m=v&&v.meter;if(!m||!(m.dial||m.zd)){if(zdOf()){try{cv.setPointerCapture(e.pointerId)}catch(_){}pan=pos(e)}return} /* (before lock-on there is nothing to steer: any drag slides the view) */try{cv.setPointerCapture(e.pointerId)}catch(_){}
     if(m.zd&&e.button>0){pan=pos(e);return} // (right or middle: slide the view)
-    if(m.zd){if(m.phase==='strike'){if(strikeReady())zdPress(v)}else if(m.phase==='drill'){m.zd.drag=true;zdSetW(v,m,pos(e))}return}
+    if(m.zd){if(m.phase==='strike'){if(strikeReady())zdPress(v)}else if(m.phase==='drill'){const D=m.zd;if(zdQOn(D)){const q=zdUnview(D,pos(e)),qx=q.x/ZD_R,qy=q.y/ZD_R;if(e.shiftKey){zdQueueShift(D,qx,qy);return}zdQueueDown(D,qx,qy)}D.drag=true;zdSetW(v,m,pos(e))}return}
     if(m.phase==='strike'){if(strikeReady())dialPress(v)}else m.dial.target=pos(e)});
-  cv.addEventListener('pointermove',e=>{if(pan){const D=zdOf(),q=pos(e);if(D)zdViewPan(D,q.x-pan.x,q.y-pan.y);pan=q;return}const D=hubDial();if(D&&D.target)D.target=pos(e);const v=S&&S.activeVein,m=v&&v.meter;if(m&&m.zd&&m.zd.drag&&m.phase==='drill')zdSetW(v,m,pos(e))});
+  cv.addEventListener('pointermove',e=>{if(pan){const D=zdOf(),q=pos(e);if(D)zdViewPan(D,q.x-pan.x,q.y-pan.y);pan=q;return}const D=hubDial();if(D&&D.target)D.target=pos(e);const v=S&&S.activeVein,m=v&&v.meter;if(m&&m.zd&&m.zd.drag&&m.phase==='drill'){if(zdQOn(m.zd)){const q=zdUnview(m.zd,pos(e));zdQueueMove(m.zd,q.x/ZD_R,q.y/ZD_R)}zdSetW(v,m,pos(e))}});
   const up=()=>{if(pan){pan=null;return}const D=hubDial();if(D)D.target=null;dialRelease();zdRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
   addEventListener('keyup',e=>{if(e.key==='f'||e.key==='F'){dialRelease();zdRelease()}})}
 function setHubUI(on){HUB_UI=!!on;try{localStorage.setItem('dbgHubUI',HUB_UI?'1':'0')}catch(e){}hubS.sig='';hubUiBtn.textContent=hubMenuBtn.textContent='Rig hub UI: '+(HUB_UI?'on':'off');hubUiBtn.style.background=HUB_UI?'#5a2a12':'#2a1a12';
@@ -13383,7 +13418,7 @@ cv.addEventListener('pointerdown',e=>{
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
   const w=toWorld(e.clientX,e.clientY);mouse.wx=w.x;mouse.wy=w.y;
   if(drainGrab(e,w))return;
-  if(drillView){if(e.button===0&&drainB()){const v=S.activeVein;if(Math.hypot(w.x-v.x,w.y-v.y)<=v.r*1.1){drainDrag=true;drainAim(w)}}else if(e.button===0)zdWorldDown(w);return} // (drill view: the puck is the only thing to click)
+  if(drillView){if(e.button===0&&drainB()){const v=S.activeVein;if(Math.hypot(w.x-v.x,w.y-v.y)<=v.r*1.1){drainDrag=true;drainAim(w)}}else if(e.button===0)zdWorldDown(w,e);return} // (drill view: the puck is the only thing to click)
   if(e.pointerType==='touch'){
     touchPts.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(touchPts.size>=3){ // a three-finger tap: deselect everything
