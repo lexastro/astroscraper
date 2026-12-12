@@ -7100,14 +7100,16 @@ function dbgPaneShow(pane,btn,on,draw){if(!S){msg('Debug: start a run first');re
     if(pane.hidden&&dbgPanePaused===null)dbgPanePaused=S.paused;S.paused=true;pane.hidden=false;draw()}
   else if(!pane.hidden){pane.hidden=true;if(dbgPanePaused!==null){S.paused=dbgPanePaused;dbgPanePaused=null}}
   btn.style.background=on?'#5a2a12':'#2a1a12'}
+let dbgGearCrate=false; // (debug: Rig gear clicked in the list lands by the Rig as a crate, not in the stash)
 function renderDbgGear(){const qEl=document.getElementById('dbgGearQ'),q=qEl?qEl.value.trim().toLowerCase():'';
-  if(!qEl){dbgGear.innerHTML='<div style="display:flex;gap:8px;align-items:center"><input id="dbgGearQ" placeholder="Search gear (name, text, tier or class)" style="flex:1;padding:6px 8px;background:#120c08;color:#eef1f4;border:1px solid #6a4a32;border-radius:4px;font:inherit"><button id="dbgGearQl" style="'+dbgBtnCss+'"></button><span id="dbgGearN" style="color:#9aa3ad"></span><button id="dbgGearX" style="'+dbgBtnCss+'">Close</button></div>'
+  if(!qEl){dbgGear.innerHTML='<div style="display:flex;gap:8px;align-items:center"><input id="dbgGearQ" placeholder="Search gear (name, text, tier or class)" style="flex:1;padding:6px 8px;background:#120c08;color:#eef1f4;border:1px solid #6a4a32;border-radius:4px;font:inherit"><button id="dbgGearQl" style="'+dbgBtnCss+'"></button><button id="dbgGearCr" style="'+dbgBtnCss+'"></button><span id="dbgGearN" style="color:#9aa3ad"></span><button id="dbgGearX" style="'+dbgBtnCss+'">Close</button></div>'
       +'<div style="color:#9aa3ad">Click to put the piece in the Rig\'s stash. Fit it with the Loadout button.</div><div id="dbgGearList" style="overflow:auto;display:flex;flex-direction:column;gap:4px"></div>';
     document.getElementById('dbgGearQ').addEventListener('input',renderDbgGear);
     document.getElementById('dbgGearQ').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();dbgPaneShow(dbgGear,dbgGearBtn,false)}});
     document.getElementById('dbgGearX').onclick=()=>dbgPaneShow(dbgGear,dbgGearBtn,false);
-    document.getElementById('dbgGearQl').onclick=()=>{dbgGearQl=(dbgGearQl+1)%GEAR_QL.length;renderDbgGear()}}
-  document.getElementById('dbgGearQl').textContent='Quality: '+GEAR_QL[dbgGearQl];
+    document.getElementById('dbgGearQl').onclick=()=>{dbgGearQl=(dbgGearQl+1)%GEAR_QL.length;renderDbgGear()};
+    document.getElementById('dbgGearCr').onclick=()=>{dbgGearCrate=!dbgGearCrate;renderDbgGear()}}
+  document.getElementById('dbgGearQl').textContent='Quality: '+GEAR_QL[dbgGearQl];document.getElementById('dbgGearCr').textContent='Rig gear: '+(dbgGearCrate?'dropped as a crate':'into the stash');
   const host=document.getElementById('dbgGearList');host.innerHTML='';let n=0;
   const row=(kind,id,P,who,give)=>{const plain=String(P.solo||P.plain||'').replace(/<[^>]+>/g,' '),tn=P.tier?tierName(P.tier):'Class piece';
     if(q&&!(P.name+' '+plain+' '+tn+' '+who+' '+kind).toLowerCase().includes(q))return;n++;
@@ -7116,7 +7118,7 @@ function renderDbgGear(){const qEl=document.getElementById('dbgGearQ'),q=qEl?qEl
     b.style.display='flex';b.style.gap='8px';b.style.alignItems='center';b.innerHTML=gearTile(id,{z:40,rig:kind==='Rig gear'})+'<span><b style="color:'+col+'">'+tn+'</b> · <b>'+P.name+'</b> <i style="color:#9aa3ad">'+kind+' · '+who+'</i><div style="color:#9aa3ad;margin-top:2px">'+plain+'</div></span>';
     b.onclick=()=>{give();sfx.click();if(!dbgLoad.hidden)renderDbgLoad()};host.appendChild(b)};
   Object.keys(KITS).forEach(id=>row('Squad gear',id,KITS[id],gearFor(KITS[id]),()=>{gearGain(id,dbgGearQl,true);msg('Debug: gave '+gearName(id,dbgGearQl))}));
-  Object.keys(RIG_GEAR).forEach(id=>row('Rig gear',id,RIG_GEAR[id],RIG_SLOT_NAME[RIG_GEAR[id].slot],()=>{rigGain(id,true);msg('Debug: gave '+RIG_GEAR[id].name)}));
+  Object.keys(RIG_GEAR).forEach(id=>row('Rig gear',id,RIG_GEAR[id],RIG_SLOT_NAME[RIG_GEAR[id].slot],()=>{if(dbgGearCrate){const B=S.base,a=Math.random()*Math.PI*2;gearDrop(id,B.x+Math.cos(a)*(B.r+110),B.y+Math.sin(a)*(B.r+110),null,0,true);msg('Debug: dropped a crate of '+RIG_GEAR[id].name);return}rigGain(id,true);msg('Debug: gave '+RIG_GEAR[id].name)}));
   document.getElementById('dbgGearN').textContent=n+' pieces'}
 function renderDbgLoad(){if(!S)return;const b2='padding:3px 9px;background:#2a1a12;color:#ff9a5a;border:1px solid #ff9a5a;border-radius:4px;font:inherit;cursor:pointer';
   let h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Loadout (debug)</b><span style="flex:1"></span><span>Squad limit: <b>'+sqMax()+'</b> · '+S.sqs.length+' fielded</span><button data-dl="-1" style="'+b2+'">−</button><button data-dl="1" style="'+b2+'">+</button><button id="dbgLoadX" style="'+dbgBtnCss+'">Close</button></div>';
@@ -14170,19 +14172,25 @@ function sqTick(dt){if(!S.sqm)return;
 // comes close to the Rig (or puts it down beside it if storage is full). A carrier that dies drops it again. Pieces still being
 // carried when you leave are lost, like pieces left on the ground: only what is in storage or worn comes with you.
 const GEAR_PICK_R=44, GEAR_HAND_R=46; // (GEAR_PICK_R: a squad sent to a piece stops in formation round it, so the nearest of them reaches for it)
-function gearDrop(id,x,y,who,ql){(S.gearDrops||(S.gearDrops=[])).push({id,ql:ql||0,x,y,t:S.t});burst(x,y,KITS[id].col,14,120,0.6);
-  bannerAt({x,y},`${who?who+' dropped':'Dropped:'} ${KITS[id].name}. Right-click it with a squad selected to fetch it before you leave.`,'warning')}
+// Rig gear on the ground (a drop with rig:true: a piece for the Rig, its walls or its Relays) lies in a CRATE: a hard case with a band of light
+// in the piece's tier colour and its slot's mark on the lid (icons/gear-crates.webp, baked from concepts/rig-gear-tiles.html: across Rig, wall, Relay;
+// down Common, Rare, Epic, Legendary, Hive). It is fetched like any gear, but nobody can wear it: the unit carries it to the Rig's storage.
+const gdP=g=>g.rig?RIG_GEAR[g.id]:KITS[g.id],gdName=g=>g.rig?RIG_GEAR[g.id].name:gearName(g.id,g.ql),gdCol=g=>g.rig?TIER_COLOR[RIG_GEAR[g.id].tier]||RIG_GEAR[g.id].col:KITS[g.id].col;
+const CRATE_W=46,CRATE_KIND={hull:0,aux:0,wall:1,relay:2},CRATE_TIER=['Common','Rare','Epic','Legendary','Hive'];
+let crateIm=null;function crateImg(){if(!crateIm){crateIm=new Image();crateIm.src='icons/gear-crates.webp?v=1'}return crateIm.complete&&crateIm.naturalWidth?crateIm:null}
+function gearDrop(id,x,y,who,ql,rig){const g={id,ql:ql||0,x,y,t:S.t};if(rig)g.rig=true;(S.gearDrops||(S.gearDrops=[])).push(g);burst(x,y,gdCol(g),14,120,0.6);
+  bannerAt({x,y},`${who?who+' dropped':'Dropped:'} ${gdP(g).name}. Right-click it with a squad selected to fetch it before you leave.`,'warning')}
 function gearTick(){const D=S.gearDrops||(S.gearDrops=[]),Cy=S.gearCarry||(S.gearCarry=[]),B=S.base;
   for(let i=Cy.length-1;i>=0;i--){const c=Cy[i],u=S.troops.find(t=>t.id===c.tid&&t.hp>0);
-    if(!u){Cy.splice(i,1);gearDrop(c.id,c.x,c.y,'The carrier',c.ql);continue}
+    if(!u){Cy.splice(i,1);gearDrop(c.id,c.x,c.y,'The carrier',c.ql,c.rig);continue}
     c.x=u.x;c.y=u.y;
-    if(dist(u,B)<B.r+GEAR_HAND_R){Cy.splice(i,1);if(storeFull()){gearDrop(c.id,u.x,u.y,null,c.ql);note(`Storage full: ${KITS[c.id].name} put down by the Rig. Dump something from storage (top bar) to make room.`);continue}(S.stash||(S.stash=[])).push({id:c.id,ql:c.ql||0});note(`${KITS[c.id].name} handed in to the Rig's stash`);burst(u.x,u.y,KITS[c.id].col,8,80,0.4);sfx.click()}}
+    if(dist(u,B)<B.r+GEAR_HAND_R){Cy.splice(i,1);if(storeFull()){gearDrop(c.id,u.x,u.y,null,c.ql,c.rig);note(`Storage full: ${gdP(c).name} put down by the Rig. Dump something from storage (top bar) to make room.`);continue}if(c.rig)rigGain(c.id,true);else (S.stash||(S.stash=[])).push({id:c.id,ql:c.ql||0});note(`${gdP(c).name} handed in to the Rig's ${c.rig?'storage':'stash'}`);burst(u.x,u.y,gdCol(c),8,80,0.4);sfx.click()}}
   for(let i=D.length-1;i>=0;i--){const g=D[i];let u=null,ud=GEAR_PICK_R;
     if(!g.by)continue;S.troops.forEach(t=>{if(t.hp<=0||t.hidden||t.sq==null||!g.by.includes(t.id)||Cy.some(c=>c.tid===t.id))return;const d=dist(t,g);if(d<ud){ud=d;u=t}});
-    if(!u)continue;const q=sqOf(u);D.splice(i,1);burst(g.x,g.y,KITS[g.id].col,10,90,0.4);sfx.click();
+    if(!u)continue;const q=sqOf(u);D.splice(i,1);burst(g.x,g.y,gdCol(g),10,90,0.4);sfx.click();
     if(g.fab){const F=S.gfab;if(F&&F.drop===g)F.taken=true;burst(g.x,g.y-30,GFAB_QC[g.ql||0],18,140,0.6)}
-    if(q&&gearFits(g.id,q)&&sqWorn(q)<sqSlots(q)&&!q[gearSlotOf(g.id)]){sqWear(q,g.id,g.ql);note(`${sqTitle(q)} put on ${gearName(g.id,g.ql)}`)}
-    else{Cy.push({tid:u.id,id:g.id,ql:g.ql||0,x:u.x,y:u.y});note(`${KITS[g.id].name} picked up. Bring it back to the Rig.`)}}}
+    if(!g.rig&&q&&gearFits(g.id,q)&&sqWorn(q)<sqSlots(q)&&!q[gearSlotOf(g.id)]){sqWear(q,g.id,g.ql);note(`${sqTitle(q)} put on ${gearName(g.id,g.ql)}`)}
+    else{const c={tid:u.id,id:g.id,ql:g.ql||0,x:u.x,y:u.y};if(g.rig)c.rig=true;Cy.push(c);note(`${gdP(g).name} picked up. Bring it back to the Rig.`)}}}
 function drawGearDrops(){const D=S.gearDrops,Cy=S.gearCarry,z=cam.z;
   S.troops.forEach(t=>{if(!t.planted||t.hidden||!inView(t.x,t.y,80))return;const a0=t.plantAng,col=KITS.outrigger.col;ctx.save();ctx.strokeStyle=col;ctx.lineCap='round';ctx.lineWidth=3;
     [0.8,-0.8,Math.PI-0.8,Math.PI+0.8].forEach(o=>{const a=a0+o;ctx.beginPath();ctx.moveTo(t.x+Math.cos(a)*14,t.y+Math.sin(a)*14);ctx.lineTo(t.x+Math.cos(a)*30,t.y+Math.sin(a)*30);ctx.stroke()});
@@ -14191,10 +14199,11 @@ function drawGearDrops(){const D=S.gearDrops,Cy=S.gearCarry,z=cam.z;
   const gem=(x,y,r,col)=>{ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r*0.8,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r*0.8,y);ctx.closePath();ctx.fillStyle='#0b0e12';ctx.fill();ctx.lineWidth=1.6/Math.min(1,z)*0.8;ctx.strokeStyle=col;ctx.stroke();
     ctx.beginPath();ctx.moveTo(x,y-r*0.45);ctx.lineTo(x+r*0.36,y);ctx.lineTo(x,y+r*0.45);ctx.lineTo(x-r*0.36,y);ctx.closePath();ctx.fillStyle=col;ctx.fill()};
   if(D&&D.length){ctx.save();ctx.textAlign='center';ctx.font=`600 ${Math.max(9,10/z)}px IBM Plex Mono,monospace`;
-    D.forEach(g=>{if(g.fab||!inView(g.x,g.y,80))return;const K=KITS[g.id],p=0.5+0.5*Math.sin(S.t*4+g.x),r=8/Math.min(1,z);
+    D.forEach(g=>{if(g.fab||!inView(g.x,g.y,80))return;const K={col:gdCol(g)},p=0.5+0.5*Math.sin(S.t*4+g.x),im=g.rig?crateImg():null,r=im?Math.max(CRATE_W,30/z)*0.36:8/Math.min(1,z);
       ctx.globalAlpha=0.25+0.3*p;ctx.strokeStyle=K.col;ctx.lineWidth=1.5/z;ctx.beginPath();ctx.arc(g.x,g.y,r+5+p*4,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;
-      gem(g.x,g.y-2,r,K.col);ctx.fillStyle='rgba(11,14,18,.8)';const nm=gearName(g.id,g.ql),tw=ctx.measureText(nm).width;ctx.fillRect(g.x-tw/2-3,g.y+r+2,tw+6,Math.max(11,12/z));ctx.fillStyle=K.col;ctx.fillText(nm,g.x,g.y+r+2+Math.max(9,10/z))});ctx.restore()}
-  if(Cy&&Cy.length)Cy.forEach(c=>{const u=S.troops.find(t=>t.id===c.tid&&t.hp>0);if(u&&!u.hidden&&inView(u.x,u.y,60))gem(u.x,u.y-unitTop(u)-9,5/Math.min(1,z),KITS[c.id].col)})}
+      if(im){const w=r/0.36,P=RIG_GEAR[g.id];ctx.drawImage(im,(CRATE_KIND[P.slot]||0)*128,(P.tier?Math.max(0,CRATE_TIER.indexOf(P.tier)):4)*128,128,128,g.x-w/2,g.y-w*0.56,w,w)}else gem(g.x,g.y-2,r,K.col);
+      ctx.fillStyle='rgba(11,14,18,.8)';const nm=gdName(g),tw=ctx.measureText(nm).width;ctx.fillRect(g.x-tw/2-3,g.y+r+2,tw+6,Math.max(11,12/z));ctx.fillStyle=K.col;ctx.fillText(nm,g.x,g.y+r+2+Math.max(9,10/z))});ctx.restore()}
+  if(Cy&&Cy.length)Cy.forEach(c=>{const u=S.troops.find(t=>t.id===c.tid&&t.hp>0);if(u&&!u.hidden&&inView(u.x,u.y,60))gem(u.x,u.y-unitTop(u)-9,5/Math.min(1,z),gdCol(c))})}
 // ---------- patterns and the gear fabricator (squads mode) ----------
 // One vein at a stop holds a PATTERN: the design for a piece of gear, shown over the vein from the start. Draining that vein
 // always gives you the pattern (S.patterns: kept for a depot to print from). At a stop the sector map marks with a gear
@@ -15930,7 +15939,7 @@ function rightClick(w,queue){
   // only its Sanity meter (and eventually the unit) if it stays dark too long
   const selT=rawT, selH=rawH, selBu=rawBu;
   // gear on the ground: right-click it with units selected and they go and fetch it (only units ordered to will take it)
-  {const g=selT.length?(S.gearDrops||[]).find(g=>g.fab?Math.hypot(g.x-w0.x,(g.y-w0.y)*1.4)<70||Math.abs(g.x-w0.x)<40&&w0.y<g.y+20&&w0.y>g.y-110:Math.hypot(g.x-w0.x,g.y-w0.y)<22/Math.min(1,cam.z)):null;if(g){g.by=selT.map(t=>t.id);w={x:g.x,y:g.y};note(`Fetching ${KITS[g.id].name}`)}}
+  {const g=selT.length?(S.gearDrops||[]).find(g=>g.fab?Math.hypot(g.x-w0.x,(g.y-w0.y)*1.4)<70||Math.abs(g.x-w0.x)<40&&w0.y<g.y+20&&w0.y>g.y-110:Math.hypot(g.x-w0.x,g.y-w0.y)<(g.rig?30:22)/Math.min(1,cam.z)):null;if(g){g.by=selT.map(t=>t.id);w={x:g.x,y:g.y};note(`Fetching ${gdP(g).name}`)}}
   // (a rim crystal's blades stand up above where it sits; a Mega Nest you've found takes an order anywhere on its
   // mountain even when nobody can see its middle; where shapes overlap, the one you clicked nearest the middle of wins)
   let en=null,enD=Infinity;S.enemies.forEach(e=>{if(!(visible(e)||e.mega&&e.seen))return;const d=dist(e,w0);
