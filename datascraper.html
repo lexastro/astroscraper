@@ -11008,8 +11008,8 @@ function turretStep(tu,dt){const dA=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b
   tu.heat=(tu.heat||0)+dt/TUR_HEAT_T;const D=Math.max(40,dist(tg,tu));
   for(let n=0;n<3&&tu.cd<=0;n++){const a=tu.ang+rnd(-TUR_SPREAD,TUR_SPREAD),sd=tu.side?3:-3,from={x:tu.x+Math.cos(tu.ang)*13-Math.sin(tu.ang)*sd,y:tu.y+Math.sin(tu.ang)*13+Math.cos(tu.ang)*sd-9};
     fireBulletAng(from,Math.atan2(tu.y+Math.sin(a)*D-from.y,tu.x+Math.cos(a)*D-from.x),{src:tu,range:TURRET_RANGE*1.2,dmg:TUR_DMG,tg}); // (the muzzle sits above the ground: the shot is laid on the ground at the target's distance)
-    sndAt(tu.x,tu.y,()=>sfx.turret(tu.side));tu.cd+=1/(TUR_RATE[0]+(TUR_RATE[1]-TUR_RATE[0])*tu.spin);tu.shotT=S.t;tu.side=!tu.side}
-  if(tu.heat>=1){tu.heat=1;tu.vent=TUR_VENT_T;sndAt(tu.x,tu.y,()=>tone(170,0.3,'sawtooth',0.035))}}
+    tu.cd+=1/(TUR_RATE[0]+(TUR_RATE[1]-TUR_RATE[0])*tu.spin);tu.shotT=S.t;tu.side=!tu.side}
+  if(tu.heat>=1){tu.heat=1;tu.vent=TUR_VENT_T}} // (its spin, rattle and vent hiss are voiced together: see "rotary turret sound")
 // a bullet fired along an angle (fireBullet aims at a target and leads it)
 function fireBulletAng(from,a,o){const sp=o.speed||BULLET_SPEED,rng=o.range||300;(S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg:o.tg||null,phase:!!o.phase})}
 function fireBullet(from,tg,o){const sp=o.speed||BULLET_SPEED;let vx=0,vy=0;
@@ -24187,6 +24187,57 @@ if(ENS.on)['pointerdown','keydown'].forEach(ev=>addEventListener(ev,()=>ensLoad(
   const paint=()=>{on._tc=ENS.on?'On':'Off';vol.disabled=!ENS.on};vol.value=Math.round(ENS.vol*100);paint();
   on.onclick=()=>{ENS.on=!ENS.on;ensSave();paint();if(ENS.on){startAudioEngine();ensLoad()}else ensNestStop()};
   vol.oninput=()=>{ENS.vol=vol.value/100;ensSave();if(ENP.out)ENP.out.gain.value=ENS.vol}})();
+// ---------- rotary turret sound: the gatling ----------
+// A Turret is a rotary gun now (see turretStep): it spins up, rattles at full speed, winds down, and vents
+// when it overheats. Rather than a sound per bullet (14 a second each), the nearest few spinning turrets
+// each get one continuous voice: a motor whine whose pitch follows tu.spin, and a rattle (noise chopped at
+// the fire rate) that runs while tu.firing. More turrets than GAT_MAX just aren't voiced, and the voices
+// share their level as more join, so a whole line of them stays bearable. Venting is a one-shot hiss.
+const GAT_MAX=3;
+const GAT={voices:[],noise:null,ventT:0};
+function gatNoise(ac){if(!GAT.noise||GAT.noise.sampleRate!==ac.sampleRate){const n=ac.sampleRate,b=ac.createBuffer(1,n,n),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=Math.random()*2-1;GAT.noise=b}return GAT.noise}
+function gatVoice(b){const ac=b.ac,out=ac.createGain();out.gain.value=0;const pan=ac.createStereoPanner?ac.createStereoPanner():null;
+  if(pan){out.connect(pan);pan.connect(b.sfx)}else out.connect(b.sfx);
+  // the motor: two detuned buzzes through a low-pass, rising in pitch as the barrels spin
+  const o1=ac.createOscillator(),o2=ac.createOscillator(),lp=ac.createBiquadFilter(),mg=ac.createGain();o1.type='sawtooth';o2.type='square';
+  lp.type='lowpass';lp.frequency.value=1400;mg.gain.value=0;o1.connect(lp);o2.connect(lp);lp.connect(mg);mg.connect(out);
+  // the rattle: noise through a band-pass, gated by a square wave at the fire rate (0..2x its level)
+  const ns=ac.createBufferSource();ns.buffer=gatNoise(ac);ns.loop=true;const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1250;bp.Q.value=0.9;
+  const rg=ac.createGain();rg.gain.value=0;const lfo=ac.createOscillator(),lg=ac.createGain();lfo.type='square';lfo.frequency.value=6;lg.gain.value=0;
+  lfo.connect(lg);lg.connect(rg.gain);ns.connect(bp);bp.connect(rg);rg.connect(out);
+  // a low body thump under the rattle so it has weight, gated the same way
+  const body=ac.createBiquadFilter();body.type='lowpass';body.frequency.value=220;const bg=ac.createGain();bg.gain.value=0;const blg=ac.createGain();blg.gain.value=0;
+  lfo.connect(blg);blg.connect(bg.gain);bp.connect(body);ns.connect(body);body.connect(bg);bg.connect(out);
+  const t=ac.currentTime;o1.start(t);o2.start(t);ns.start(t,Math.random());lfo.start(t);
+  return {ac,out,pan,o1,o2,mg,rg,lfo,lg,bg,blg,tu:null}}
+function gatSilence(){GAT.voices.forEach(v=>{v.tu=null;v.out.gain.setTargetAtTime(0,v.ac.currentTime,0.08)})}
+// an overheated turret venting: a long falling hiss with a metal tick as the shroud pops
+function gatVent(tu){const b=audioBus();if(!b)return;const m=sndMix(tu.x,tu.y);if(m.g<0.12)return;const ac=b.ac,t=ac.currentTime;
+  const g=ac.createGain();g.gain.value=m.g;const pan=ac.createStereoPanner?ac.createStereoPanner():null;if(pan){pan.pan.value=m.pan;g.connect(pan);pan.connect(b.sfx)}else g.connect(b.sfx);
+  const ns=ac.createBufferSource();ns.buffer=gatNoise(ac);ns.loop=true;const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.setValueAtTime(5200,t);hp.frequency.exponentialRampToValueAtTime(900,t+TUR_VENT_T);
+  const a=ac.createGain();a.gain.setValueAtTime(0.0001,t);a.gain.exponentialRampToValueAtTime(0.1,t+0.05);a.gain.setValueAtTime(0.1,t+0.4);a.gain.exponentialRampToValueAtTime(0.0001,t+TUR_VENT_T);
+  ns.connect(hp);hp.connect(a);a.connect(g);ns.start(t,Math.random()*0.5);ns.stop(t+TUR_VENT_T+0.05);
+  const o=ac.createOscillator(),og=ac.createGain();o.type='triangle';o.frequency.setValueAtTime(2600,t);o.frequency.exponentialRampToValueAtTime(1500,t+0.12);
+  og.gain.setValueAtTime(0.06,t);og.gain.exponentialRampToValueAtTime(0.0001,t+0.15);o.connect(og);og.connect(g);o.start(t);o.stop(t+0.2)}
+setInterval(()=>{if(typeof S==='undefined'||!S||!S.turrets)return;
+  if(S.over||menuOpen||document.hidden){gatSilence();return}
+  const b=audioBus();if(!b||b.ac.state!=='running'){return}
+  // vents first: any turret that has just started venting
+  for(const tu of S.turrets){const v=tu.vent>0;if(v&&!tu._gatVent&&performance.now()/1000-GAT.ventT>0.25){GAT.ventT=performance.now()/1000;gatVent(tu)}tu._gatVent=v}
+  // the loudest few spinning turrets get a voice
+  const cand=[];for(const tu of S.turrets){if(!tu.built||tu.kind==='podturret'||!((tu.spin||0)>0.01))continue;const m=sndMix(tu.x,tu.y);if(m.g>0.05)cand.push({tu,m})}
+  cand.sort((a,b2)=>b2.m.g-a.m.g);const top=cand.slice(0,GAT_MAX);
+  if(GAT.voices.length&&GAT.voices[0].ac!==b.ac)GAT.voices=[];
+  GAT.voices.forEach(v=>{if(v.tu&&!top.some(c=>c.tu===v.tu))v.tu=null});
+  for(const c of top){if(GAT.voices.some(v=>v.tu===c.tu))continue;let v=GAT.voices.find(x=>!x.tu);if(!v){v=gatVoice(b);GAT.voices.push(v)}v.tu=c.tu}
+  const share=1/Math.sqrt(Math.max(1,top.length)),t=b.ac.currentTime;
+  for(const v of GAT.voices){const c=v.tu&&top.find(x=>x.tu===v.tu);if(!c){v.out.gain.setTargetAtTime(0,t,0.1);continue}
+    const tu=c.tu,sp=tu.spin||0,rate=TUR_RATE[0]+(TUR_RATE[1]-TUR_RATE[0])*sp,f=70+260*sp;
+    v.o1.frequency.setTargetAtTime(f,t,0.06);v.o2.frequency.setTargetAtTime(f*1.51,t,0.06);v.mg.gain.setTargetAtTime(0.04*sp*(0.35+0.65*sp),t,0.06);
+    const L=tu.firing&&!(tu.vent>0)?0.09:0;v.lfo.frequency.setTargetAtTime(rate,t,0.05);v.lg.gain.setTargetAtTime(L,t,0.03);v.rg.gain.setTargetAtTime(L,t,0.03);
+    v.blg.gain.setTargetAtTime(L*1.6,t,0.03);v.bg.gain.setTargetAtTime(L*1.6,t,0.03);
+    v.out.gain.setTargetAtTime(c.m.g*share,t,0.08);if(v.pan)v.pan.pan.setTargetAtTime(c.m.pan,t,0.08)}},60);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)gatSilence()});
 // ---------- end voice announcer ----------
 reset();refreshMenuMeta();requestAnimationFrame(frame);
 // Title-screen build marker: the live latest commit on master, not a hand-maintained string — a
