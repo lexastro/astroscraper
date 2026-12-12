@@ -15469,6 +15469,10 @@ const BREAKER_TAKE=0.22;
 // A Paladin's shield and plate face forward: hits from behind it (more than PAL_REAR_ARC off where it faces, so within
 // 60 degrees either side of straight behind) do PAL_REAR_TAKE times the damage. It belongs at the front, not in the pack.
 const PAL_REAR_ARC=Math.PI*2/3, PAL_REAR_TAKE=2;
+// It is slow to come about: it turns at most PAL_TURN radians a second (see the pass after the troop loop), starts a swing only once
+// its target is within PAL_FRONT of where it faces, and stays on the enemy it is fighting (t._pt) until that one dies or leaves reach,
+// so whatever gets behind it has time to use PAL_REAR_TAKE.
+const PAL_TURN=3, PAL_FRONT=0.6;
 function palRear(t,src){if(t.kind!=='brawler'||!src||src.x==null||t.ang==null)return false;let a=Math.atan2(src.y-t.y,src.x-t.x)-t.ang;a=Math.atan2(Math.sin(a),Math.cos(a));return Math.abs(a)>PAL_REAR_ARC}
 function allyHit(t,d,src){const r=choirLinkShare(t,oathShare(t,allyHit0(t,d,src)));if(S.sqm&&t.kind==='brawler'&&t.sq!=null&&r>0)sqBlock(t,Math.min(r,Math.max(0,t.hp))*SQ_XP_SOAK);return r}
 function allyHit0(t,d,src){d*=BALV.dmgFoe;balA=t;if(t.perch&&src&&!src.fly&&src.hp!=null&&S.enemies.includes(src))return 0; // (up on rock, out of reach of anything on the ground)
@@ -21028,19 +21032,23 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
       else if(t.cd<=0&&!movedNow&&(t.dep||0)>=1){const tg=amrTarget(t,range);if(tg){t.chargeT=AMR_AIM;t.chargeTgt=tg;t.ang=Math.atan2(tg.y-t.y,tg.x-t.x);sndAt(t.x,t.y,amrScope)}else t.cd=0.3}}
     if(rock&&kit==='mortar'){if(t.cd<=0&&!movedNow&&(t.dep||0)>=1){const tg=mortarTarget(t,range);if(tg){fireMortar(t,tg);t.cd=MORTAR_CD/squadFireRateMult()}else t.cd=0.3}}
     else
-    if(t.cd<=0&&!mark&&!frl&&!(kit==='lmg'&&(movedNow||(t.dep||0)<1))){let best=null,bd=range;enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(arty&&!visible(e))return;if(e.fly&&((brawl||brk)?!e.low:(arty||(rock&&kit!=='flak'))))return;const d=dist(e,t)-(brawl?e.r||0:0);if(d<bd&&(arty||brawl||brk||e.fly||shotLos(t,e,e.r))){bd=d;best=e}}); // (guns need a line clear of rock; lobbed shells and fists don't)
+    if((t.cd<=0||(brawl&&!(t.jabT>0)&&!(t._pt&&t._pt.hp>0)))&&!mark&&!frl&&!(kit==='lmg'&&(movedNow||(t.dep||0)<1))){let best=null,bd=range;const cdWas=t.cd; // (a Paladin whose enemy just died starts turning to the next at once)
+enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(arty&&!visible(e))return;if(e.fly&&((brawl||brk)?!e.low:(arty||(rock&&kit!=='flak'))))return;const d=dist(e,t)-(brawl?e.r||0:0);if(d<bd&&(arty||brawl||brk||e.fly||shotLos(t,e,e.r))){bd=d;best=e}}); // (guns need a line clear of rock; lobbed shells and fists don't)
       // a Rocketeer goes for the nearest nest or Quaker in reach before anything else
       if(rock&&kit!=='flak'){let bb=null,bbd=range;enemiesNear(t.x,t.y,range,e=>{if(!isBigTarget(e)||e.hp<=0)return;const d=dist(e,t);if(d<bbd&&shotLos(t,e,e.r)){bbd=d;bb=e}});
         liveMegaGlass().forEach(g=>{const d=dist(g,t);if(d<range&&(!bb||!bb.megaGlass||d<bbd)){bbd=d;bb=g}}); // (a Mega Nest's rim crystals come first)
         if(bb){best=bb;bd=bbd}}
       if(rock&&kit==='flak'){const far=S.mods.relayDef==='radar'?range*2:range,rr=radarRelays();let sw=null,sd=far;
         S.enemies.forEach(e=>{if(!(e.horde||e.kind==='dart')||e.hp<=0)return;const d=dist(e,t);if(d>=sd)return;if(d>range&&!rr.some(r=>dist(r,e)<RELAY_RADAR_VISION))return;sd=d;sw=e});if(sw){best=sw;bd=Math.min(sd,range-1)}}
+      if(brawl&&t._pt&&t._pt!==best){const k=t._pt;if(k.hp>0&&S.enemies.includes(k)&&dist(t,k)-(k.r||0)<=range){best=k;bd=dist(t,k)-(k.r||0)}else t._pt=null} // (a Paladin stays on its enemy: PAL_TURN)
       if(ord){best=ord;bd=dist(t,ord)}
       if(best){
         if(gren){if(!t.volley&&(t.pods??GREN_PODS)>=GREN_PODS){t.volley=true;t.volT=0;t.volTgt=best;t.volAt=null;/*VOX*/squadSay(t,S.enemies.filter(e=>e.hp>0&&dist(e,best)<90).length>=6?'crowd':'volley')}t.cd=0.2}
-        else if(brawl){t.ang=Math.atan2(best.y-t.y,best.x-t.x);
+        else if(brawl){const wa=Math.atan2(best.y-t.y,best.x-t.x),fa=t._fa==null?wa:t._fa;t.ang=wa;t._pt=best;
+          // it has to come round to face its target first (PAL_TURN); until then the swing waits, and this runs again next frame
+          if(t.cd<=0&&Math.abs(Math.atan2(Math.sin(wa-fa),Math.cos(wa-fa)))<=PAL_FRONT){
           // the spear swings back first (PAL_WIND); the jab lands when it comes forward (see the wind-up tick above)
-          if(!(t.jabT>0)){t.jabT=PAL_WIND;t.jabTgt=best;sndAt(t.x,t.y,()=>sfx.spearSwing())}t.cd=BRAWL_CD/squadFireRateMult()}
+          if(!(t.jabT>0)){t.jabT=PAL_WIND;t.jabTgt=best;sndAt(t.x,t.y,()=>sfx.spearSwing())}t.cd=BRAWL_CD/squadFireRateMult()}}
         else if(rock){t.ang=Math.atan2(best.y-t.y,best.x-t.x);if(!(t.paintT>0)){t.paintT=ROCKET_PAINT;t.paintTgt=best;/*VOX*/if(isBigTarget(best))squadSay(t,'paint')}t.cd=ROCKET_CD/squadFireRateMult()}
         else if(arty){launchProjectile(t,best,{speed:ARTY_PROJ_SPEED,dmg:ARTY_DMG,splashR:ARTY_SPLASH_R,color:C.condensed,big:true});/*VOX*/squadSay(t,'shell');t.cd=ARTY_CD}
         else if(brk){t.ang=Math.atan2(best.y-t.y,best.x-t.x);t.punchN=(t.punchN||0)+1;t.punchSide=!t.punchSide;t.punchT=S.t;t.hay=t.punchN%BRK_HAY_EVERY===0;
@@ -21070,7 +21078,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
           if(kit==='shock'&&!dbgBullets&&hit){best.stunT=Math.max(best.stunT||0,SHOCK_STUN);
             if(nearWall(t,'elec')){let n2=null,nd2=SHOCK_CHAIN_R;S.enemies.forEach(e=>{if(e===best||e.hp<=0||e.kind==='nest')return;const d=dist(e,best);if(d<nd2){nd2=d;n2=e}});
               if(n2){damageEnemy(n2,TROOP_DMG*0.7*S.mods.troopDmgMult);n2.stunT=Math.max(n2.stunT||0,SHOCK_STUN);(S.zaps||(S.zaps=[])).push({x0:best.x,y0:best.y,x1:n2.x,y1:n2.y,t:0,seed:Math.floor(Math.random()*999)})}}}}
-        if(isHeld(t))t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0));
+        if(isHeld(t)&&t.cd!==cdWas)t.cd/=1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0)); // (only a cooldown set just now)
         if(t.state==='idle'&&bd>range*0.7)t.target=best;
       }
     }
@@ -21086,6 +21094,8 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
 
   // v4: a Mech's heavy body swings round at most MECH_TURN a second toward wherever it now wants to face,
   // so it can't snap back and forth from one frame to the next
+  // a Paladin comes about at PAL_TURN the same way (t._fa is where it really faces; palRear and its shield read t.ang after this)
+  S.troops.forEach(t=>{if(t.kind!=='brawler')return;const a=t.ang||0;if(t._fa==null){t._fa=a;return}const d=Math.atan2(Math.sin(a-t._fa),Math.cos(a-t._fa)),m=PAL_TURN*dt;t._fa+=Math.max(-m,Math.min(m,d));t.ang=t._fa});
   S.troops.forEach(t=>{if(t.kind!=='mech')return;const a=t.ang||0;if(t._fa==null){t._fa=a;return}const d=Math.atan2(Math.sin(a-t._fa),Math.cos(a-t._fa)),m=MECH_TURN*dt;if(Math.abs(d)>MECH_TURN_SLACK)t._fa+=Math.max(-m,Math.min(m,d));t.ang=t._fa;
     // the cannon swivels toward what it's aiming at, within its arc, and settles back to the front after
     if(gatMech(t)){const tg=t._gunTgt;let want=0;if(tg&&tg.hp>0&&S.t-(t._gunAimT??-9)<MECH_AIM_HOLD){const ga=Math.atan2(tg.y-t.y,tg.x-t.x);want=Math.max(-MECH_GUN_ARC,Math.min(MECH_GUN_ARC,Math.atan2(Math.sin(ga-t.ang),Math.cos(ga-t.ang))))}
