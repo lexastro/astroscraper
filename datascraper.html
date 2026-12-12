@@ -7616,13 +7616,19 @@ function hubRigPic(){const ids=S&&S.mods?Object.keys(S.mods).filter(k=>S.mods[k]
 const HV_IC={pick:'<path d="M11 39 L29 21" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M13 12 C25 7 38 14 41 30 C34 20 25 15 13 12Z" fill="currentColor" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>',
   down:'<path d="M10 17 L24 31 L38 17" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>'};
 try{hubS.veins=localStorage.getItem('hubVeins')==='1'}catch(e){}
-function hubVeinList(){const L=surveyedVeins().filter(bandsOn),a=S.activeVein;if(a&&a.meter&&!a.done&&bandsOn(a)&&!L.includes(a)){veinTag(a);L.push(a)}
+// A drained vein stays in the panel, folded: its tiles as they stood when the drill stopped. A band that paid nothing is greyed;
+// one that paid shows only the thirds it filled (Standard, Fine, Pristine), not the part of a third it was still on.
+function hubVeinDone(v,m){const o=veinOffer(v),r=o.map(()=>0),seg=d=>{const q=drainQl({d:d||0});return q<0?0:(q+1)/3};
+  if(m&&m.zd&&m.zd.drain)m.zd.zs.forEach(z=>{if(!z.q.red&&z.q.slot!=null&&z.q.slot<r.length)r[z.q.slot]=seg(z.d)});
+  else if(m&&!m.dial&&!m.board&&m.yieldSlot!=null&&m.yieldSlot>=0&&m.yieldSlot<r.length){const T=m.totT||0,sh=T>0?((m.tot||{})[m.yieldSlot]||0)/T:0;r[m.yieldSlot]=(sh>=BAND_PRISTINE?3:sh>=BAND_FINE?2:1)/3}
+  v._hvRes=r;v._hvOpen=false;v._hvNew=false;v._hvSeen=true;if(v.surveyT==null)v.surveyT=S.t;veinTag(v)}
+function hubVeinList(){const L=surveyedVeins().concat(S.veins.filter(v=>v.done&&v._hvRes)).sort((p,q)=>p.surveyT-q.surveyT).filter(bandsOn),a=S.activeVein;if(a&&a.meter&&!a.done&&bandsOn(a)&&!L.includes(a)){veinTag(a);L.push(a)}
   if(a&&L.includes(a)){L.splice(L.indexOf(a),1);L.push(a)}return L} // (the vein being drilled sits at the bottom, next to the button)
-function hubVeinTile(b,cls){const col=CARD_TIER_COLOR[b.tier]||'#7f8b98',q=t=>bandEsc(String(t==null?'':t));
+function hubVeinTile(b,cls,p){const col=CARD_TIER_COLOR[b.tier]||'#7f8b98',q=t=>bandEsc(String(t==null?'':t));
   const tip=!b.shown?` data-tn="Unknown" data-tt="${q(tierName(b.tier))} band" data-tip="Set a Stabilizer on this vein to see what this band holds." style="--tc:${col}"`
     :(b.k==='gear'&&KITS[b.id])||(b.k==='rig'&&RIG_GEAR[b.id])?gearTipAttr(b.id,b.ql,b.k==='rig')
     :` data-tn="${q(bandName(b))}" data-tt="${q(tierName(b.tier)+' · '+bandKind(b))}" data-tip="${q(bandTip(b))}" style="--tc:${col}"`;
-  return `<span class="hvT${cls}"${tip}>${bandArt(b)}${cls.includes('mine')?'<i class="hvP"></i>':''}${cls.includes(' dr')?'<i class="hvQ"></i>':''}</span>`}
+  return `<span class="hvT${cls}"${tip}>${bandArt(b)}${cls.includes('mine')?'<i class="hvP"></i>':''}${cls.includes(' dr')?`<i class="hvQ"${p!=null?` style="--p:${p.toFixed(3)}"`:''}></i>`:''}</span>`}
 function hubVeinsOpen(v){if(!hubS.veins){hubS.veins=true;try{localStorage.setItem('hubVeins','1')}catch(_){}const L=hubVeinList();if(L.some(q=>q._hvNew))L.forEach(q=>{q._hvOpen=!!q._hvNew;q._hvNew=false})} /* (opened on news: the new veins unfolded, the rest folded) */
   if(v){v._hvSeen=true;v._hvNew=false;v._hvOpen=true}}
 // it opens by itself when a Stabilizer lands on a hotspot (that vein unfolded) and when the Rig locks on to mine
@@ -7635,11 +7641,11 @@ function hubVeinsSync(folded){hubVeinsAuto();const btn=document.getElementById('
   if(btn._o!==open+'|'+fresh){btn._o=open+'|'+fresh;btn.classList.toggle('open',open);btn.innerHTML=`<svg viewBox="0 0 48 48" aria-hidden="true">${HV_IC[open?'down':'pick']}</svg>${fresh&&!open?`<em>${fresh}</em>`:''}`}
   if(pan.hidden===open)pan.hidden=!open;if(!open)return;
   const a=S.activeVein,m=a&&a.meter,busy=!!(m&&S.base.locked&&!a.done),drill=busy&&m.phase!=='strike',ys=drill&&m.yieldSlot!=null&&m.yieldSlot>=0?m.yieldSlot:-1;
-  const sig=L.map(v=>v.tag+(v._hvOpen?'+':'-')+':'+veinOffer(v).map(b=>(b.shown?1:0)+b.k+(b.id||'')+b.tier).join(',')).join('|')+'#'+(busy?L.indexOf(a):-1)+'#'+(drill?ys:-2);
+  const sig=L.map(v=>v.tag+(v._hvOpen?'+':'-')+(v._hvRes?'d'+v._hvRes.join('/'):'')+':'+veinOffer(v).map(b=>(b.shown?1:0)+b.k+(b.id||'')+b.tier).join(',')).join('|')+'#'+(busy?L.indexOf(a):-1)+'#'+(drill?ys:-2);
   if(sig!==pan._sig){pan._sig=sig;pan._v=L;
     pan.innerHTML=L.length?L.map((v,i)=>{const o=veinOffer(v),act=busy&&v===a,n=o.filter(b=>b.shown).length;
       const un=act||!!v._hvOpen;
-      return `<div class="hvV${busy&&!act?' dim':''}${act?' act':''}${un?'':' shut'}"><div class="hvN" data-vi="${i}"><span class="hvNm" data-look="${i}" title="${act?'The vein you are drilling. ':''}Double-click to look at this vein">◈ ${bandEsc(v.tag)}</span><small>${act?(drill?'drilling':'strike'):n<o.length?n+'/'+o.length+' known':''}</small><button type="button" class="hvL" title="${act?'The vein you are drilling stays unfolded':un?'Fold this vein':'Unfold this vein'}">${un?'▾':'▸'}</button></div>${un?`<div class="hvS${o.length>3?' six':''}">${o.map((b,j)=>hubVeinTile(b,act&&drill&&m.zd&&m.zd.drain?' dr dim':act&&drill&&ys>=0?(j===ys?' mine':' dim'):'')).join('')}</div>`:''}</div>`}).join('')
+      return `<div class="hvV${busy&&!act?' dim':''}${act?' act':''}${un?'':' shut'}"><div class="hvN" data-vi="${i}"><span class="hvNm" data-look="${i}" title="${act?'The vein you are drilling. ':''}Double-click to look at this vein">◈ ${bandEsc(v.tag)}</span><small>${act?(drill?'drilling':'strike'):v._hvRes?'drained':n<o.length?n+'/'+o.length+' known':''}</small><button type="button" class="hvL" title="${act?'The vein you are drilling stays unfolded':un?'Fold this vein':'Unfold this vein'}">${un?'▾':'▸'}</button></div>${un?`<div class="hvS${o.length>3?' six':''}">${o.map((b,j)=>v._hvRes?hubVeinTile(b,v._hvRes[j]>0?' dr':' dr dim',v._hvRes[j]):hubVeinTile(b,act&&drill&&m.zd&&m.zd.drain?' dr dim':act&&drill&&ys>=0?(j===ys?' mine':' dim'):'')).join('')}</div>`:''}</div>`}).join('')
       :'<div class="hvE">No surveyed veins yet. Probe a vein, or set a Stabilizer on one, and its three bands are listed here.</div>';
     }
   // FIELD DRAIN, the vein being drained: a tile is greyed until its zone is being drained or has reached a third. The swipe over
@@ -20935,7 +20941,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
         }
         if(v.hive)tail=' The hive is broken.'+tail;
         logAt(v,`${v.hive?'Hive vein':'Vein'} drained at ${tierName(tier)} grade — +${datEarned} Dat Crystal and +${condensedEarned} Condensed Crystal.${tail}`);
-        if(v.meter&&v.meter.strip&&v.meter.strip.bands){shakeScreen(4,0.3);if(v.meter.dial)dialPay(v,v.meter);else if(v.meter.board&&v.meter.board.drain)drainPay(v,v.meter);else if(v.meter.zd&&v.meter.zd.drain)zdDrainPay(v,v.meter);else bandPay(v,v.meter)}else{
+        if(v.meter&&v.meter.strip&&v.meter.strip.bands){shakeScreen(4,0.3);if(v.meter.dial)dialPay(v,v.meter);else if(v.meter.board&&v.meter.board.drain)drainPay(v,v.meter);else if(v.meter.zd&&v.meter.zd.drain)zdDrainPay(v,v.meter);else bandPay(v,v.meter);hubVeinDone(v,v.meter)}else{
         if(S.bonusPick){S.bonusPick=false;v.bonus=(v.bonus||0)+1;msg('The supply cache adds an extra card.')}
         shakeScreen(4,0.3);S.rewardQueue=[];for(let i=0;i<(v.bonus||0);i++)S.rewardQueue.push({tier:rewardTierFor(tier,v.band),band:v.band});showRewardChoice(rewardTierFor(tier,v.band),v.band)}
       }
