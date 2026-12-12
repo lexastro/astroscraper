@@ -14309,6 +14309,9 @@ const GFAB_LINK_R=170, GFAB_RIG_R=230, GFAB_MIN=0.25, GFAB_FINE=0.6, GFAB_PRISTI
 // feeding nests (the one nearest the fabricator that is far enough to tunnel, and a few more, at most a third of them, when two or more feed the wave) send their whole share
 // at it, through a breach opened on the line from the fabricator toward the nest. It has GFAB_HP: knocked to nothing, it stops printing
 // (the link counts as lost) until it has mended to half, which it does by itself, GFAB_MEND of its health a second, with no enemy within GFAB_MEND_R.
+// A print takes GFAB_PRINT_T seconds of drilling the pattern vein (linked or not), then the piece is done, however long the drill goes
+// on: the share of that time the link held decides what comes out. The blueprint itself is still kept when the vein is drained.
+const GFAB_PRINT_T=75;
 const GFAB_HUNT=0.25, GFAB_NEST_P=0.34, GFAB_HP=420, GFAB_MEND=0.05, GFAB_MEND_R=220;
 const gfabOn=()=>{const F=S&&S.gfab;return !!(F&&F.busy&&!F.done&&!F.down&&F.hp>0)};
 function gfabNests(feeders){const F=S.gfab;if(!gfabOn()||feeders.length<2)return new Set();const far=feeders.filter(nn=>dist(nn,F)>BREACH_FAR), /* (nests far enough to tunnel up by the fabricator come first) */by=(far.length?far:feeders).slice().sort((p,q)=>dist(p,F)-dist(q,F)),out=new Set([by[0]]);
@@ -14340,21 +14343,25 @@ function gfabTick(dt){if(!S.gearInit)gearMapInit();const F=S.gfab;if(!F||F.done)
   {const near=S.enemies.some(e=>e.hp>0&&e.kind!=='nest'&&dist(e,F)<GFAB_MEND_R);if(F.hp<=0&&!F.down){F.hp=0;F.down=true;bannerAt(F,'The gear fabricator is knocked out: it stops printing until it mends. Clear the enemies off it.','danger')}
     if(!near&&F.hp<F.maxHp)F.hp=Math.min(F.maxHp,F.hp+F.maxHp*GFAB_MEND*dt);if(F.down&&F.hp>=F.maxHp*0.5){F.down=false;msg('The gear fabricator is back up.','success')}}
   const relay=subLinkRelay(F);F.linked=!F.down&&(!!relay||dist(S.base,F)<GFAB_RIG_R);
-  const v=S.activeVein;F.busy=!!(v&&v.site&&v.site.pattern&&S.base.locked&&!v.done);F.prog=F.busy?Math.min(1,v.drillProg/v.richness):F.prog||0;
-  if(!F.busy)return;F.tot+=dt;if(F.linked)F.on+=dt;
+  const v=S.activeVein;F.busy=!!(v&&v.site&&v.site.pattern&&S.base.locked&&!v.done);F.prog=Math.min(1,(F.tot||0)/GFAB_PRINT_T);
+  if(!F.busy)return;F.tot+=dt;if(F.linked)F.on+=dt;if(F.tot>=GFAB_PRINT_T){gfabFinish(v.site.pattern);return} // (the print is done)
   if(!F.started){F.started=true;msg(F.linked?'The gear fabricator is printing. Hold the link: the steadier it holds, the better the piece.':'You are mining the blueprint, but the gear fabricator has no link to the Rig. Run Relays to it.',F.linked?'success':'warning')}
   if(F.linked&&relay&&(F.sabT-=dt)<=0){F.sabT=GFAB_SAB_T;const a=rnd(0,Math.PI*2),k=2+(RUN?RUN.stop:0);
     for(let i=0;i<k;i++){const q=nearestPlain(Math.max(20,Math.min(W-20,relay.x+Math.cos(a)*SUB_SPAWN_D+rnd(-60,60))),Math.max(20,Math.min(H-20,relay.y+Math.sin(a)*SUB_SPAWN_D+rnd(-60,60))));spawnEnemy(q.x,q.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=relay}
     bannerAt(relay,'Saboteurs heading for the Relay that links the gear fabricator.','danger');sfx.saboteurs()}}
 function patternMined(v){const pat=v.site.pattern;v.site.pattern=null;if(!S.sqm||!patP(pat))return;const rig=patRig(pat),id=patId(pat),nm=patP(pat).name;(S.patterns||(S.patterns=[])).push(pat);
   const F=S.gfab;let txt=`Blueprint mined: ${nm}. It is kept for a depot to print from.`;
-  if(F&&!F.done){F.done=true;F.busy=false;F.prog=1;const k=F.tot>0?F.on/F.tot:0,pc=Math.round(k*100);F.k=k;
+  if(F&&!F.done)txt=gfabFinish(pat,true)+' You keep the blueprint too.';
+  setTimeout(()=>{if(S&&!S.over)msg(txt)},900)}
+// the fabricator's print is done (its time is up, or the pattern vein was drained first): what the link earned, on its bed
+function gfabFinish(pat,quiet){const F=S.gfab,rig=patRig(pat),id=patId(pat),nm=patP(pat).name;let txt='';
+  {F.done=true;F.busy=false;F.prog=1;const k=F.tot>0?F.on/F.tot:0,pc=Math.round(k*100);F.k=k;
     if(k>=GFAB_MIN){const ql=rig?0:k>=GFAB_PRISTINE?2:k>=GFAB_FINE?1:0;F.made={id,ql};F.drop={id,ql,x:F.x,y:F.y,t:S.t,fab:true};if(rig){F.made.rig=true;F.drop.rig=true}(S.gearDrops||(S.gearDrops=[])).push(F.drop);burst(F.x,F.y,patCol(pat),30,200,0.8);
       bannerAt(F,`Printed: ${patName(pat,ql)}. Right-click the gear fabricator with a squad selected to collect it before you leave.`,'success');
-      txt=rig?`The gear fabricator printed ${nm} and crated it: the link held ${pc}% of the time. The crate waits on the fabricator's bed: right-click the fabricator with a squad selected and one of them carries it back to the Rig's storage. Leave it on the bed and it is lost. You keep the blueprint too.`
-        :`The gear fabricator printed ${ql?'a '+GEAR_QL[ql]:'a Standard'} ${KITS[id].name}: the link held ${pc}% of the time. It waits on the fabricator's bed: right-click the fabricator with a squad selected to collect it. A squad that can wear it and has a free slot puts it on there and then; any other squad carries it back to the Rig's stash. Leave it on the bed and it is lost. You keep the blueprint too.`}
-    else txt=`The gear fabricator's link held only ${pc}% of the time, so nothing was printed. You keep the blueprint ${nm} for a depot.`}
-  setTimeout(()=>{if(S&&!S.over)msg(txt)},900)}
+      txt=rig?`The gear fabricator printed ${nm} and crated it: the link held ${pc}% of the time. The crate waits on the fabricator's bed: right-click the fabricator with a squad selected and one of them carries it back to the Rig's storage. Leave it on the bed and it is lost.`
+        :`The gear fabricator printed ${ql?'a '+GEAR_QL[ql]:'a Standard'} ${KITS[id].name}: the link held ${pc}% of the time. It waits on the fabricator's bed: right-click the fabricator with a squad selected to collect it. A squad that can wear it and has a free slot puts it on there and then; any other squad carries it back to the Rig's stash. Leave it on the bed and it is lost.`}
+    else{txt=`The gear fabricator's link held only ${pc}% of the time, so nothing was printed.`;bannerAt(F,'The print failed: the link did not hold long enough.','danger')}}
+  if(!quiet)setTimeout(()=>{if(S&&!S.over)msg(txt+` Drain the vein to keep the blueprint of ${nm} as well.`)},900);return txt}
 // New art: the fabricator stood up as the Square Gantry (NART_KIT.fab), printing the piece's own model, the one on its gear
 // tile, from its foot up: the printed part solid, the rest a faint ghost, the print line glowing across the cut (amber while it
 // prints, dull red while the link is lost). The lamps and the gauge on the columns show the state.
@@ -14406,7 +14413,7 @@ function drawGfab(){if(!S.sqm)return;const t=S.t,z=1/cam.z,mono=css('--mono');
       ctx.save();ctx.fillStyle=qc;ctx.strokeStyle='#0b0e12';ctx.lineWidth=2.5*s;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(x-11*s,ay-9*s);ctx.lineTo(x,ay+3*s);ctx.lineTo(x+11*s,ay-9*s);ctx.lineTo(x+11*s,ay-15*s);ctx.lineTo(x,ay-3*s);ctx.lineTo(x-11*s,ay-15*s);ctx.closePath();ctx.stroke();ctx.fill();ctx.restore();
       tag(x,ty+14*z,'RIGHT-CLICK WITH A SQUAD TO COLLECT','#e8f2fa')}
     if(!F.done&&F.maxHp&&F.hp<F.maxHp){const bw=90*z,bh=5*z,k=Math.max(0,F.hp/F.maxHp),by=ty-20*z-bh;ctx.save();ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillRect(x-bw/2-z,by-z,bw+2*z,bh+2*z);ctx.fillStyle=F.down?'#ff5c4d':k<0.5?'#e8c46a':'#7fd88a';ctx.fillRect(x-bw/2,by,bw*k,bh);ctx.restore()} // (its health, once it is hurt: a bar over its label)
-    tag(x,ty,F.down?'KNOCKED OUT · MENDING':F.done?(F.made?(F.taken?'COLLECTED · ':'READY · ')+patName(F.id,F.made.ql).toUpperCase():'NOTHING PRINTED'):F.busy?(F.linked?`PRINTING · LINK HELD ${pc}%`:`LINK LOST · HELD ${pc}%`):F.linked?'LINKED · DRILL THE PATTERN VEIN':'GEAR FABRICATOR · NEEDS A RELAY LINK',F.down||F.busy&&!F.linked?'#ff6a5c':col)}
+    tag(x,ty,F.down?'KNOCKED OUT · MENDING':F.done?(F.made?(F.taken?'COLLECTED · ':'READY · ')+patName(F.id,F.made.ql).toUpperCase():'NOTHING PRINTED'):F.busy?(F.linked?`PRINTING ${Math.max(0,Math.ceil(GFAB_PRINT_T-F.tot))}s · LINK HELD ${pc}%`:`LINK LOST ${Math.max(0,Math.ceil(GFAB_PRINT_T-F.tot))}s · HELD ${pc}%`):F.linked?'LINKED · DRILL THE PATTERN VEIN':'GEAR FABRICATOR · NEEDS A RELAY LINK',F.down||F.busy&&!F.linked?'#ff6a5c':col)}
   ctx.restore()}
 // a squad is selected whole (every frame, even under tactical pause, when the sim isn't running)
 function sqSelWhole(){if(!S||!S.sqm||!S.sel.troops.size)return;const pick=new Set();S.troops.forEach(t=>{if(t.sq!=null&&S.sel.troops.has(t.id))pick.add(t.sq)});
