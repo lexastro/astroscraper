@@ -7249,7 +7249,7 @@ function zdAt(m,p){const D=m.zd,inz=z=>Math.hypot(p.x-z.x,p.y-z.y)<z.r;if(Math.h
   const z=D.zs.find(z=>!z.q.red&&!z.gone&&inz(z));return z?z.q:{tier:m.strip.floor}}
 function zdAim(v,m,dt){const D=m.zd;zdFieldStep(v,m,dt);m.t+=dt;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);const k=Math.max(D.fld===2?ZD_FLAT_MIN:STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);D.zs.forEach(z=>{if(!z.q.red)z.r=z.r0*k});
   if(D.phase==='aim1')D.ang+=2.3*dt;else{D.u+=D.dir*1.2*dt;if(D.u>=1){D.u=1;D.dir=-1}if(D.u<=0){D.u=0;D.dir=1}}}
-function zdPress(v){const D=v.meter.zd;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;tone(660,0.06,'sine',0.05)}}
+function zdPress(v){const D=v.meter.zd;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;D.pt=D.t;D.spk=[];tone(660,0.06,'sine',0.05)}}
 function zdRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D)return;D.drag=false;if(D.qDown)zdQueueUp(v,m);if(m.phase!=='strike'||D.phase!=='aim2')return;
   D.c=zdRay(D,D.u);D.go=true;D.flash=1;doStrike();if(v.meter&&v.meter.phase==='strike'&&v.meter.zd){D.go=false;D.phase='aim1'}
   else if(D.fld===2&&v.meter&&v.meter.zd===D){D.n={x:D.c.x,y:D.c.y};D.aim={x:D.c.x,y:D.c.y};v.meter.w={x:D.c.x*v.r,y:D.c.y*v.r};v.meter.wFree=true}} // (FIELD ALT: no zoom. The needle is a point of the vein itself, and starts where you struck)
@@ -7426,7 +7426,8 @@ function zdGroundDraw(v,m,view){const pre=m.phase==='pre',D=m.zd,F=zdFieldOf(v,m
     ctx.globalCompositeOperation='lighter';if(FL&&!view)zdUnderSweep(v,D,FL);else{ // (the game view: a line of light under the ground, showing through the cracks; the mining view keeps the yellow line)
     for(let i=1;i<=6&&D.phase==='aim1';i++){const a=D.ang-i*0.07;ctx.strokeStyle=`rgba(242,182,60,${0.2-i*0.03})`;ctx.lineWidth=3/z;ctx.beginPath();ctx.moveTo(v.x,v.y);ctx.lineTo(v.x+Math.cos(a)*HUB_RIM*R,v.y+Math.sin(a)*HUB_RIM*R);ctx.stroke()}
     ctx.strokeStyle=HUB_GOLD;ctx.globalAlpha=0.9;ctx.lineWidth=2/z;ctx.beginPath();ctx.moveTo(v.x,v.y);ctx.lineTo(ex,ey);ctx.stroke()}
-    if(D.phase==='aim2'){const q=zdRay(D,D.u),px=v.x+q.x*R,py=v.y+q.y*R,pg=ctx.createRadialGradient(px,py,0,px,py,20);pg.addColorStop(0,'#fff');pg.addColorStop(0.3,HUB_GOLD);pg.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=1;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(px,py,20,0,TAU);ctx.fill()}
+    if(D.phase==='aim2'&&FL&&!view){const q=zdRay(D,D.u);zdSparks(D,v.x+q.x*R,v.y+q.y*R,z)} // (the game view: sparks flying out of the ground; the mining view keeps the gold dot)
+    else if(D.phase==='aim2'){const q=zdRay(D,D.u),px=v.x+q.x*R,py=v.y+q.y*R,pg=ctx.createRadialGradient(px,py,0,px,py,20);pg.addColorStop(0,'#fff');pg.addColorStop(0.3,HUB_GOLD);pg.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=1;ctx.fillStyle=pg;ctx.beginPath();ctx.arc(px,py,20,0,TAU);ctx.fill()}
     ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1}
   else{if(drill&&tri&&m.w){const wx=v.x+m.w.x,wy=v.y+m.w.y,wr=Math.max(9,11/z); // the weight: a ring on the ground between the Stabilizers, where the needle comes to rest
       const WC='#9dffe6',ring=()=>{ctx.beginPath();ctx.arc(wx,wy,wr,0,TAU);ctx.stroke();[0,1,2,3].forEach(i=>{const a=i*Math.PI/2;ctx.beginPath();ctx.moveTo(wx+Math.cos(a)*wr,wy+Math.sin(a)*wr);ctx.lineTo(wx+Math.cos(a)*wr*1.45,wy+Math.sin(a)*wr*1.45);ctx.stroke()})};
@@ -7480,12 +7481,25 @@ function zdUnderBeam(v,m,F,L){const Fd=L.F,SZ=Fd.size,t=S.t,Bs=S.base;
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=0.3;ctx.filter='blur(3px)';ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.filter='none';ctx.restore(); // through the solid rock: a faint, soft glow of the same beam
   x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='destination-in';x.drawImage(L.mk,0,0);x.globalCompositeOperation='source-over';
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=1;ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.globalAlpha=0.55;ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.restore()}
+const ZD_SWEEP_DIM=0.18; // (seconds for the sweep line to dim once F is pressed)
+// The mark that runs along the line while F is held, in the game view: sparks thrown up out of the ground (D.spk, world space,
+// the screen's up is the air), over a low glow and a flicker of light shooting up, like the hotspots' welling up but hotter
+function zdSparks(D,px,py,z){const now=performance.now()/1000,dt=Math.max(0,Math.min(0.05,now-(D.spT||now)));D.spT=now;const L=D.spk||(D.spk=[]),TAU=Math.PI*2;
+  for(let n=Math.round(dt*90+(Math.random()<dt*90%1?1:0));n>0;n--){const a=-Math.PI/2+(Math.random()-0.5)*2.2,s=60+Math.random()*130;L.push({x:px+(Math.random()-0.5)*8,y:py+(Math.random()-0.5)*4,vx:Math.cos(a)*s*0.7,vy:Math.sin(a)*s,t:0,life:0.25+Math.random()*0.35,w:Math.random()<0.3})}
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  ctx.save();ctx.translate(px,py);ctx.scale(1,0.42);const gr=ctx.createRadialGradient(0,0,0,0,0,26);gr.addColorStop(0,'#fff6d8');gr.addColorStop(0.35,HUB_GOLD);gr.addColorStop(1,'rgba(0,0,0,0)');ctx.globalAlpha=0.75;ctx.fillStyle=gr;ctx.beginPath();ctx.arc(0,0,26,0,TAU);ctx.fill();ctx.restore(); // (the ground glowing where it breaks; no rim)
+  if(Math.random()<0.5){const h=18+Math.random()*26;ctx.globalAlpha=0.55;ctx.fillStyle='#fff';ctx.fillRect(px-0.6/z,py-h,1.2/z,h);ctx.globalAlpha=0.18;ctx.fillStyle=HUB_GOLD;ctx.fillRect(px-2/z,py-h,4/z,h)} // (a flicker of light shooting up)
+  for(let i=L.length-1;i>=0;i--){const p=L[i];p.t+=dt;if(p.t>=p.life){L.splice(i,1);continue}const ox=p.x,oy=p.y;p.vy+=260*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;const k=1-p.t/p.life;
+    ctx.strokeStyle=p.w?'#fff':k>0.5?'#ffe39a':HUB_GOLD;ctx.globalAlpha=Math.min(1,k*1.4);ctx.lineWidth=(p.w?1.6:1.2)/z+0.6;ctx.beginPath();ctx.moveTo(ox-(p.x-ox)*1.5,oy-(p.y-oy)*1.5);ctx.lineTo(p.x,p.y);ctx.stroke()} // (each spark a short streak along its flight)
+  ctx.restore()}
 // The strike sweep in the game view, the same way: a line of light under the ground, out from the Rig, drawn on the beam's
 // sheet and cut down to the cracks, where it burns far brighter than their own glow; a faint, soft trace of it shows through the rock
 function zdUnderSweep(v,D,L){const Fd=L.F,SZ=Fd.size,x=zdSheet(L),R=v.r*HUB_RIM,ray=a=>{x.beginPath();x.moveTo(v.x,v.y);x.lineTo(v.x+Math.cos(a)*R,v.y+Math.sin(a)*R)};
   x.setTransform(1,0,0,1,0,0);x.globalCompositeOperation='source-over';x.clearRect(0,0,SZ,SZ);x.translate(-Fd.x,-Fd.y);x.lineCap='round';
   for(let i=1;i<=6&&D.phase==='aim1';i++){ray(D.ang-i*0.07);x.strokeStyle=HUB_GOLD;x.globalAlpha=0.5-i*0.07;x.lineWidth=14;x.stroke()} // (the trail behind it)
-  ray(D.ang);x.strokeStyle=HUB_GOLD;x.globalAlpha=0.5;x.lineWidth=30;x.stroke();x.globalAlpha=0.95;x.lineWidth=12;x.stroke();x.strokeStyle='#fff';x.globalAlpha=1;x.lineWidth=5;x.stroke();
+  const a2=D.phase==='aim2',dim=a2?Math.max(0,1-(D.t-(D.pt||0))/ZD_SWEEP_DIM):1,line=(u,k)=>{if(k<=0.01||u<=0)return;x.beginPath();x.moveTo(v.x,v.y);x.lineTo(v.x+Math.cos(D.ang)*R*u,v.y+Math.sin(D.ang)*R*u);
+    x.strokeStyle=HUB_GOLD;x.globalAlpha=0.5*k;x.lineWidth=30;x.stroke();x.globalAlpha=0.95*k;x.lineWidth=12;x.stroke();x.strokeStyle='#fff';x.globalAlpha=k;x.lineWidth=5;x.stroke()};
+  line(1,dim);if(a2)line(D.u,1); // (on the press the whole line dims quickly, and lights again behind the mark as it runs out from the Rig)
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=0.28;ctx.filter='blur(3px)';ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.filter='none';ctx.restore(); // through the solid rock
   x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='destination-in';x.drawImage(L.mk,0,0);x.globalCompositeOperation='source-over';
   ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=1;ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.drawImage(L.bm,Fd.x,Fd.y);ctx.restore()} // (twice: well above the cracks' glow)
