@@ -7712,6 +7712,8 @@ body.drillView #rigHub #hubBtns,body.drillView #rigHub .rhFold{opacity:.15;point
 #rigHub .hbB{position:absolute;z-index:3;width:22px;height:22px;box-sizing:border-box;padding:0;border-radius:50%;background:#1c242e;border:1px solid #3a4653;color:#93a4b3;cursor:pointer;display:flex;align-items:center;justify-content:center;transform:scale(.86);pointer-events:auto;font:inherit}
 #rigHub .hbB:hover{background:#26303a;border-color:#93a4b3}#rigHub .hbB svg{width:13px;height:13px;display:block}
 #rigHub .hbB.act{background:#26303a;border-color:#cfd8e0;color:#fff}#rigHub .hbB.cd{opacity:.5}
+#rigHub .hbB.cd.rf{opacity:1}#rigHub .hbB.cd.rf>svg,#rigHub .hbB.cd.rf>span{opacity:.5} /* (a button waiting on its timer: the icon dims, the ring and the seconds stay bright) */
+#rigHub .hbB.rdy{border-color:#f2b63c;color:#f2b63c;background:#2a2414;box-shadow:0 0 6px rgba(242,182,60,.55)}#rigHub .hbB.rdy:hover{background:#3a3018;border-color:#ffd27a}
 #rigHub .hbB.rf::before{content:'';position:absolute;inset:-3px;border-radius:50%;background:conic-gradient(#f2b63c var(--rf),#2a333d 0);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1.5px));mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1.5px));pointer-events:none}
 #rigHub .hbB>i.rfT{position:absolute;left:50%;top:-12px;transform:translateX(-50%);font-style:normal;font-size:7px;line-height:9px;font-weight:700;padding:0 2px;border-radius:5px;background:#0d1217;color:#f2b63c;white-space:nowrap;pointer-events:none}#rigHub .hbB>i.rfT:empty{display:none}
 #rigHub .hbB.opt{transform:scale(1.25);z-index:4;color:#cfd8e0}
@@ -7806,6 +7808,21 @@ document.getElementById('hubVeinBtn').addEventListener('click',e=>{e.stopPropaga
 document.getElementById('hubVeins').addEventListener('dblclick',e=>{const pan=document.getElementById('hubVeins'),lk=e.target.closest('[data-look]');if(!lk)return;const v=pan._v&&pan._v[+lk.dataset.look];if(v){e.preventDefault();cam.x=v.mine.x;cam.y=v.mine.y;sfx.click()}});
 document.getElementById('hubVeins').addEventListener('click',e=>{const pan=document.getElementById('hubVeins'),n=e.target.closest('.hvN');if(e.target.closest('[data-look]'))return;
   const v=n&&pan._v&&pan._v[+n.dataset.vi];if(v){v._hvOpen=!v._hvOpen;sfx.click()}});
+// the Rig hub buttons that come back on a timer: [seconds left, the whole wait], or null while nothing is coming back
+// (Stabilizer and Probe charges; on an expedition the Field Relay's Scan, or calling a new Relay; the Lance Graft's cooldown and rest).
+// The Lantern Heart fills from Lantern beams, not over time: its ring shows how full it is, and its label the percent
+function hubRefill(k){if(!S||!S.base)return null;const B=S.base;
+  if(k==='stab')return S.stabCharges<STAB_CHARGES&&S.stabRechargeT>0?[S.stabRechargeT,STAB_RECHARGE_T]:null;
+  if(k==='probe'){if(S.exped)return hasOwnFR()?(S.frScanCd>0?[S.frScanCd,FRS_CD]:null):(S.frDownT>0?[S.frDownT,FR_RECALL_T]:null);
+    return S.probeCharges<PROBE_CHARGES&&S.probeRechargeT>0?[S.probeRechargeT,PROBE_RECHARGE_T]:null}
+  if(k==='lance'&&S.mods.lanceGraft&&!B.lance){const rest=Math.max(0,(B.lanceRest||0)-S.t),cd=Math.max(0,(S.lanceReady||0)-S.t);return rest>cd?[rest,LG_REST]:cd>0?[cd,LG_CD]:null}
+  if(k==='heart'&&S.mods.lanternHeart&&!B.hfire){const h=Math.max(0,Math.min(1,B.heart||0));return h<1-1e-6?[1-h,1,Math.floor(h*100)+'%']:null}
+  return null}
+// a Rig ability that is charged and can be used now: its hub button turns gold
+function hubReady(k){if(!S||!S.base)return false;const B=S.base;
+  if(k==='heart')return !!S.mods.lanternHeart&&!B.hfire&&!B.lance&&(B.heart||0)>=1-1e-6;
+  if(k==='lance')return !!S.mods.lanceGraft&&!B.lance&&!B.locked&&(B.lanceRest||0)<=S.t&&(S.lanceReady||0)<=S.t;
+  return false}
 function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&&v.meter,dial=!!(m&&(m.dial||m.zd)&&S.base&&S.base.locked&&!v.done),show=(HUB_UI||dial)&&!!S&&document.getElementById('tlPanel').offsetParent!==null;
   document.body.classList.toggle('hubUI',show);document.body.classList.toggle('hubDial',show&&dial);hubDock(show);if(hubEl.hidden===show)hubEl.hidden=!show;if(!show)return;
   const hub=hubEl.firstChild,folded=hubS.folded&&!dial;hub.classList.toggle('steer',!folded);
@@ -7823,7 +7840,7 @@ function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&
   const real=hubReal,keys=['wall','turret','relay','stab','probe'];['heart','lance'].forEach(k=>{const b=real(k);if(b&&!b.hidden&&b.style.display!=='none')keys.push(k)});
   // the three builds down the hub's left side; Stabilizer and Probe across the top, beside the vein button (at -47), then any extras
   const HA={wall:200,turret:180,relay:160,stab:-66,probe:-85,heart:-104,lance:-123},parts=keys.map(k=>{const b=real(k),c=document.getElementById(HUB_COST[k]),txt=c?c.textContent.trim():'',dots=(txt.match(/●/g)||[]).length,hasDots=/[●○]/.test(txt),opt=HUB_OPT.includes(k),ang=HA[k];
-    const key=(b.querySelector('.key')||{}).textContent||'',badge=opt?key:hasDots?String(dots):/^\d+s$/.test(txt)?txt:k==='build'?(txt.match(/\d+/)||[''])[0]:'',chg=opt&&hasDots?String(dots):'';
+    const key=(b.querySelector('.key')||{}).textContent||'',badge=opt?key:hasDots?String(dots):/^\d+s$/.test(txt)&&!hubRefill(k)?txt:k==='build'?(txt.match(/\d+/)||[''])[0]:'',chg=opt&&hasDots?String(dots):'';
     const cls=(b.classList.contains('active')||b.classList.contains('on')||(k==='turret'&&TUR_GEAR.includes(buildMode))?' act':'')+(b.disabled||b.classList.contains('dry')?' cd':'');
     return {k,a:ang,opt,badge,chg,cls,tip:(b.dataset.tip||b.title||b.textContent.trim().split(/\s+/)[0]||'')}});
   // the Turret button opens into a pill: the plain Turret, then one button per turret type a piece of turret gear gives you, and ✕
@@ -7851,9 +7868,10 @@ function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&
     box.querySelectorAll('#hubBtns>.hbB').forEach(q=>{const k=q.dataset.k,o=old[k],a1=hubS.ang[k];if(!q.animate)return;
       if(o!=null&&o!==a1){const [x1,y1]=hubSpot(a1),kf=[];for(let i=0;i<=10;i++){const [x,y]=hubSpot(o+(a1-o)*i/10);kf.push(`${x-x1}px ${y-y1}px`)}q.animate({translate:kf},{duration:260,easing:'ease-out'})}
       else if(o==null&&Object.keys(old).length)q.animate({opacity:[0,1],scale:[0.4,1]},{duration:260,easing:'ease-out'})})}
-  // the Stabilizer button while a charge is coming back: a gold ring fills round it, with the seconds left above it
-  {const q=document.querySelector('#hubBtns>.hbB[data-k="stab"]');if(q){const on=!!S&&S.stabCharges<STAB_CHARGES&&S.stabRechargeT>0,f=on?1-S.stabRechargeT/STAB_RECHARGE_T:0;
-    q.classList.toggle('rf',on);q.style.setProperty('--rf',(f*360).toFixed(1)+'deg');let t=q.querySelector('i.rfT');if(!t){t=document.createElement('i');t.className='rfT';q.appendChild(t)}const s=on?Math.ceil(S.stabRechargeT)+'s':'';if(t.textContent!==s)t.textContent=s}}
+  // a button whose charge is coming back (see hubRefill): a gold ring fills round it, with the seconds left above it
+  // (the Rig's abilities fill their ring as they charge, and turn gold once they are ready to use: see hubReady)
+  document.querySelectorAll('#hubBtns>.hbB[data-k]').forEach(q=>{const k=q.dataset.k,r=hubRefill(k),f=r?Math.max(0,Math.min(1,1-r[0]/r[1])):0;
+    q.classList.toggle('rf',!!r);q.classList.toggle('rdy',!r&&hubReady(k));q.style.setProperty('--rf',(f*360).toFixed(1)+'deg');let t=q.querySelector('i.rfT');if(!t){t=document.createElement('i');t.className='rfT';q.appendChild(t)}const s=r?r[2]||Math.ceil(r[0])+'s':'';if(t.textContent!==s)t.textContent=s});
   hubVeinsSync(false);hubSideSync();
   const fb=document.getElementById('hubFold'),[fx,fy]=hubSpot(119);fb.style.left=fx+'px';fb.style.top=fy+'px';fb.style.display=dial?'none':'';fb.firstChild.style.transform=folded?'rotate(180deg)':'';fb.title=folded?'Enlarge the Rig hub':'Shrink the Rig hub'}
 document.getElementById('hubBtns').addEventListener('click',e=>{const q=e.target.closest('.hbB');if(!q)return;e.stopPropagation();const k=q.dataset.k;
