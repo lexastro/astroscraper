@@ -2002,7 +2002,7 @@ const RELAY_RECONNECT_T=2.5;
 // Turret firing rate +100% (cooldown halved from 0.65s to 0.325s), range -25% (240 -> 180).
 // ---- [Debug] Balance (Settings): multipliers that can be moved at any time, a run in progress included. 1 = the game as designed.
 // They are kept between sessions (localStorage 'balTweak') until "Reset all".
-const BAL_ROWS=[['Enemies'],['spawn','Wave rate','How often waves come'],['swarm','Swarm size','How many come in each wave'],['elite','Tougher enemies','How often Rams, Lancers, Phalanxes, Hulks, Splinters and Shards come'],['dmgFoe','Enemy damage','What enemies deal to everything of yours'],
+const BAL_ROWS=[['Enemies'],['spawn','Wave rate','How often waves come'],['swarm','Swarm size','How many come in each wave'],['elite','Tougher enemies','How often Rams, Lancers, Phalanxes, Hulks, Splinters and Shards come'],['dmgFoe','Enemy damage','What enemies deal to everything of yours'],['pad','Crowd spacing','How much room enemies keep between each other: higher makes a pile-up at a wall stack further back. 0% is shoulder to shoulder'],
   ['Enemy health'],['hpFoe','Ordinary enemies','Echoes, swarms, saboteurs, roamers and Darts'],['hpElite','Tougher enemies','Everything bigger: Rams, Lancers, Phalanxes, Hulks, Shards, bosses and the rest'],['hpNest','Nests'],
   ['Health'],['hpUnit','Troops'],['hpRig','Rig'],['hpWall','Walls'],['hpTurret','Turrets'],['hpRelay','Relays'],
   ['Fire rate'],['rateUnit','Units'],['rateTurret','Turrets'],['rateRelay','Relays','Tesla relays: how often they arc'],
@@ -17597,26 +17597,29 @@ function jamSlow(e){return e.qJamT>S.t-JAM_HOLD&&!jammed(e)&&!flowing(e)?JAM_SLO
 // SEP_CELL cells round it (small ones each other, the few big ones, r > SEP_BIG_R, round themselves for
 // everything), instead of a sweep down a strip as wide as the biggest enemy on the map, which in a crowd of
 // a thousand held hundreds each. enemiesNear walks the EG_CELL grid built once a frame for units picking targets.
-const SEP_CELL=20,SEP_BIG_R=24,EG_CELL=64;
+// SEP_PAD: the room each enemy keeps round itself in the crowd, on top of its own size, so a wave held at a wall stacks
+// up deeper and a blast catches fewer of them ([Debug] Balance: Crowd spacing scales it; 0% is the old shoulder to shoulder).
+const SEP_CELL=20,SEP_BIG_R=24,EG_CELL=64,SEP_PAD=5,SEP_FRONT=0.35,sepPad=()=>SEP_PAD*BALV.pad;
 const gKey=(cx,cy)=>(cx+200)*100000+(cy+200);
-function sepPair(a,b){const dx=b.x-a.x,dy=b.y-a.y,m=a.r+b.r,lim=m+JAM_GAP,d2=dx*dx+dy*dy;if(d2>=lim*lim||d2<=0.25)return;const d=Math.sqrt(d2),fx=dx/d,fy=dy/d;
+function sepPair(a,b){const dx=b.x-a.x,dy=b.y-a.y,m=a.r+b.r+(a.kind==='nest'||b.kind==='nest'?0:SEPP),lim=m+JAM_GAP,d2=dx*dx+dy*dy;if(d2>=lim*lim||d2<=0.25)return;const d=Math.sqrt(d2),fx=dx/d,fy=dy/d;
   // the queue at a wall passes back: one facing into a queued neighbour queues too
   if(queued(a)&&Math.cos(b.ang)*-fx+Math.sin(b.ang)*-fy>0.3)jamPass(a,b);
   if(queued(b)&&Math.cos(a.ang)*fx+Math.sin(a.ang)*fy>0.3)jamPass(b,a);
-  if(d<m){const an=a.kind==='nest'||wallJammed(a),bn=b.kind==='nest'||wallJammed(b); // (only a wall-blocked one stands firm; ones on a unit still jostle)
-    if(an&&bn)return;
-    const p=(m-d)/2*(an||bn?2:1);
+  if(d<m){let an=a.kind==='nest'||wallJammed(a),bn=b.kind==='nest'||wallJammed(b),k=1; // (only a wall-blocked one stands firm; ones on a unit still jostle)
+    if(an&&bn){if(!SEPP||a.kind==='nest'||b.kind==='nest')return;an=bn=false;k=SEP_FRONT} // (two at the wall ease apart along it, gently, so the front rank spreads out too; neither can be pushed across it, below)
+    const p=(m-d)/2*(an||bn?2:1)*k;
     const anx=an?a.x:a.x-fx*p,any=an?a.y:a.y-fy*p,bnx=bn?b.x:b.x+fx*p,bny=bn?b.y:b.y+fy*p;
     // (v4: nor into solid rock: the crowd used to squeeze swarmers into a mountain, and once inside they walked on through it)
     if(!an&&!wallAt(anx,any,true)&&!wallAt((a.x+anx)/2,(a.y+any)/2,true)&&(terrainAt(anx,any)!==2||terrainAt(a.x,a.y)===2)&&(!glassEAt(anx,any)||glassEAt(a.x,a.y))){a.x=anx;a.y=any}
     if(!bn&&!wallAt(bnx,bny,true)&&!wallAt((b.x+bnx)/2,(b.y+bny)/2,true)&&(terrainAt(bnx,bny)!==2||terrainAt(b.x,b.y)===2)&&(!glassEAt(bnx,bny)||glassEAt(b.x,b.y))){b.x=bnx;b.y=bny}}} // (nor into the crystal's cracks)
-function enemySepPass(){const es=S.enemies,C=SEP_CELL,g=new Map(),big=[];let rs=0;
+let SEPP=0;
+function enemySepPass(){const es=S.enemies,C=SEP_CELL,g=new Map(),big=[];let rs=0;SEPP=sepPad();
   for(let i=0;i<es.length;i++){const e=es[i];e._si=i;if(e.fly||e.noSep)continue;if(e.r>SEP_BIG_R){big.push(e);continue}if(e.r>rs)rs=e.r;
     const k=gKey(Math.floor(e.x/C),Math.floor(e.y/C));let c=g.get(k);if(!c)g.set(k,c=[]);c.push(e)}
   const near=(a,Rr,fn)=>{const x0=Math.floor((a.x-Rr)/C),x1=Math.floor((a.x+Rr)/C),y0=Math.floor((a.y-Rr)/C),y1=Math.floor((a.y+Rr)/C);
     for(let cx=x0;cx<=x1;cx++)for(let cy=y0;cy<=y1;cy++){const c=g.get(gKey(cx,cy));if(c)for(let k=0;k<c.length;k++)fn(c[k])}};
-  for(let i=0;i<es.length;i++){const a=es[i];if(a.r>SEP_BIG_R||a.fly||a.noSep)continue;near(a,a.r+rs+JAM_GAP,b=>{if(b._si>i)sepPair(a,b)})}
-  for(let i=0;i<big.length;i++){const a=big[i];near(a,a.r+rs+JAM_GAP,b=>sepPair(a,b));for(let j=i+1;j<big.length;j++)sepPair(a,big[j])}}
+  for(let i=0;i<es.length;i++){const a=es[i];if(a.r>SEP_BIG_R||a.fly||a.noSep)continue;near(a,a.r+rs+JAM_GAP+SEPP,b=>{if(b._si>i)sepPair(a,b)})}
+  for(let i=0;i<big.length;i++){const a=big[i];near(a,a.r+rs+JAM_GAP+SEPP,b=>sepPair(a,b));for(let j=i+1;j<big.length;j++)sepPair(a,big[j])}}
 let EG=null;
 function egBuild(){const m=new Map();for(const e of S.enemies){const k=gKey(Math.floor(e.x/EG_CELL),Math.floor(e.y/EG_CELL));let c=m.get(k);if(!c)m.set(k,c=[]);c.push(e)}EG=m}
 // every enemy whose middle might be within Rr of (x,y) (the caller still checks the distance); everything when Rr is map-wide
