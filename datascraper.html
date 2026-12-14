@@ -4149,7 +4149,7 @@ function doStrike(){
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(m.zd){v.meter.zd=m.zd;v.meter.seamDone=true;m.zd.phase='drill'} // (the hub's disc has no groove)
-  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. Patches of red break through and grow as you drill: they swallow the zones they reach, and while the needle sits in red it burns the Rig. The first wave\'s countdown starts now. Press B to bank what you have and leave.');sfx.resume();return}
+  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. Patches of red break through and grow as you drill: they swallow a zone once they cover all of it, and while the needle sits in red it burns the Rig. The first wave\'s countdown starts now. Press B to bank what you have and leave.');sfx.resume();return}
   if(m.strip.bands){const sl=hit.slot==null?-1:hit.slot,b=sl>=0?v.offer[sl]:null;Object.assign(v.meter,{yieldSlot:sl,hereSlot:sl,tot:{},totT:0,seamDone:true});
     msg(b?`Struck the ${tierName(b.tier)} band${b.shown?': '+bandName(b):''}. Hold the needle in it: the longer you hold it, the better the piece.`:'Struck bare rock. Steer the needle onto a band, or the vein pays Dat only.');sfx.resume();return}
   if(hit.jackpot){msg(`JACKPOT — struck the ${tierName(tier)} sliver! The vein is overcharged. Hold the Stabilizers to keep it.`);sfx.win();shakeScreen(5,0.3);burst(v.mine.x,v.mine.y,TIER_COLOR[tier],30,180,0.8)}
@@ -7407,11 +7407,13 @@ function zdQueueMove(D,x,y){const q=D.qDown;if(q&&Math.hypot(x-q.x,y-q.y)>0.035)
 function zdQueueUp(v,m){const D=m.zd,q=D.qDown;if(!q)return;D.qDown=null;if(tutDragLock(v))return;D.qRel=performance.now();
   if(!q.moved){const c=zdZoneAt(D,q.x,q.y);if(c&&zdReach(v,c)){D.queue=[c];D.qHold=null;return}}
   const w=m.w?{x:m.w.x/v.r,y:m.w.y/v.r}:q,z=zdZoneAt(D,w.x,w.y);D.qHold=z||null;if(z&&zdReach(v,z)){const Q=D.queue=(D.queue||[]).filter(c=>c!==z);Q.unshift(z)}} // (held where it was dropped, and first in the queue)
+// where the queue takes the weight for a pocket: its middle, or, with a red patch over the middle, the point just clear of that patch on the far side of it (if that is still on the pocket)
+function zdFreeAim(D,z){const r=D.zs.find(q=>q.q.red&&Math.hypot(q.x-z.x,q.y-z.y)<q.r);if(!r)return z;const dx=z.x-r.x,dy=z.y-r.y,d=Math.hypot(dx,dy)||1,k=(r.r+0.03)/d,p={x:r.x+dx*k,y:r.y+dy*k};return Math.hypot(p.x-z.x,p.y-z.y)<z.r?p:z}
 function zdQueueStep(v,m,sh,dt){const D=m.zd;D.qMoved=false;if(!zdQOn(D))return;const Q=D.queue=(D.queue||[]).filter(z=>!z.gone&&D.zs.includes(z));if(D.qHold&&D.qHold.gone)D.qHold=null;
   if(!Q.length||D.drag||zdWDrag||D.qHold||sh.cs.length<3)return;if(performance.now()-(D.qRel||0)<ZQ_GRACE*1000){D.qMoved=true;return} // (waiting out the pause after a drag is not idling)
   if(tutHold(v)&&tutorial.lvl.qStop&&tutorial.lvl.qStop())return; // (a lesson can make the queue wait)
   if(!zdReach(v,Q[0])){Q.shift();return}
-  const z=Q[0],w=m.w||{x:D.n.x*v.r,y:D.n.y*v.r},dx=z.x*v.r-w.x,dy=z.y*v.r-w.y,d=Math.hypot(dx,dy),st=Math.min(d,ZQ_SPEED*v.r*dt);if(d<0.5)return;
+  const z=Q[0],zp=zdFreeAim(D,z),w=m.w||{x:D.n.x*v.r,y:D.n.y*v.r},dx=zp.x*v.r-w.x,dy=zp.y*v.r-w.y,d=Math.hypot(dx,dy),st=Math.min(d,ZQ_SPEED*v.r*dt);if(d<0.5)return;
   zdUnfree(m,sh);const nw=clampLeash(m,sh.cs,w.x+dx/d*st,w.y+dy/d*st);D.qMoved=Math.hypot(nw.x-w.x,nw.y-w.y)>st*0.2;m.w=nw} // (qMoved: false when the leash stops it short of the spot)
 function zdQueueIdle(v,D,dt){const live=D.zs.some(z=>!z.q.red&&!z.gone),w=v.meter&&v.meter.w;if(!zdQOn(D)||!live||D.on||D.drag||zdWDrag||D.qMoved||(w&&zdZoneAt(D,w.x/v.r,w.y/v.r))){ // (the weight set on a spot: the needle is on its way)
   D.idleT=0;D.idle=false;return}
@@ -7469,11 +7471,11 @@ function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=DRAIN_RED_TIER[0];D
   D.redT=(D.redT==null?ZD_RED_FIRST:D.redT)-(tutNoRed(v)?0:dt*k);const nr=D.zs.filter(z=>z.live).length;
   if(D.redT<=0&&nr<ZD_RED_MAX){D.redT=ZD_RED_EVERY;if(zdRedSpawn(v,D)&&!D.redOn){D.redOn=true;bannerAt(v,'The vein is waking: red is breaking through.','danger')}}
   D.zs.forEach(z=>{if(!z.live)return;z.r=z.r0=Math.min(z.max||ZD_RED_R,z.r+z.grow*k*dt);
-    D.zs.forEach(q=>{if(!q.q.red&&!q.gone&&Math.hypot(q.x-z.x,q.y-z.y)<z.r)zdDrainTake(v,q,'red')})});
+    D.zs.forEach(q=>{if(!q.q.red&&!q.gone&&Math.hypot(q.x-z.x,q.y-z.y)+q.r<=z.r)zdDrainTake(v,q,'red')})}); // (a pocket is lost only once a patch covers all of it: while any of it shows, the needle can still drain it from there)
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(Math.hypot(N.x-z.x,N.y-z.y)<=z.r+0.012)D.on=z});
   const red=Math.hypot(N.x,N.y)>0.98||D.zs.some(z=>z.q.red&&Math.hypot(N.x-z.x,N.y-z.y)<z.r);
   if(D.on&&!red){const z=D.on;z.d=Math.min(1,z.d+dt/ZD_DRAIN_TS[z.gi||0]);z.r=z.rs*(1-0.7*z.d);{const b=v.offer&&v.offer[z.q.slot];if(b&&b.k==='dat')zdDatPay(v,z,b,false)}if(z.d>=1){zdDrainTake(v,z,'done');D.on=null}}
-  if(!D.fin&&!D.zs.some(z=>!z.q.red&&!z.gone)){D.fin=true;v.drillProg=Math.max(v.drillProg,v.richness)}
+  if(!D.fin&&!D.zs.some(z=>!z.q.red&&!z.gone&&(z===D.on||zdReach(v,z)))){const left=D.zs.some(z=>!z.q.red&&!z.gone);D.fin=true;if(left){D.banked=true;tone(660,0.1,'sine',0.06);note('No pocket left in reach: banked')}v.drillProg=Math.max(v.drillProg,v.richness)} // (every pocket gone, or none left that the triangle reaches or the needle sits on: the vein banks itself)
   zdQueueIdle(v,D,dt0);
   return red?{red:true}:{tier:m.strip.floor}}
 // The dial's view: the wheel zooms it in about the pointer (1 to ZD_VIEW_MAX), a right or middle drag slides it. It is only a
@@ -8808,9 +8810,9 @@ const FD_HELP=[
   {title:'The strike',text:'Lock the Rig onto the vein and a <b>gold line</b> sweeps round the dial. <b>Hold</b> <kbd>F</kbd> (or hold the mouse on the dial) to stop the line, and a marker runs out along it. <b>Let go</b> to drop the drill\'s <b>needle</b> where the marker is. The pocket it lands in is the first to drain, and goes first in the queue.'},
   {title:'Draining and grades',text:'While the needle sits on a pocket, the pocket <b>drains</b>. <span class="dat">Dat</span> is paid as it drains. <b>Gear</b> comes out better the more of its pocket you drain: <b>a third</b> gives a Standard piece, <b>two thirds</b> Fine, and <b>all of it</b> Pristine. The pocket\'s tile in the vein list fills as it goes.'},
   {title:'The queue',text:'<kbd>Shift</kbd> + <b>click</b> a pocket, on the dial or on the ground, to add it to the drill\'s <b>queue</b>. The drill drains the first pocket dry, then walks <b>in a straight line</b> to the next. The pocket your strike lands in is always first. Shift-click a queued pocket again to take it out.'},
-  {title:'The red',text:'Draining wakes the vein, and <b style="color:#ff5c4d">red</b> breaks through in patches that <b>grow</b>. A patch <b>swallows</b> any pocket it reaches: that pocket pays only what was drained of it. While the needle sits in red, it <b>burns the Rig</b>. The queue\'s route is drawn red where it would cross a patch, and the drill stops there until you take it round.'},
+  {title:'The red',text:'Draining wakes the vein, and <b style="color:#ff5c4d">red</b> breaks through in patches that <b>grow</b>. A patch <b>swallows</b> a pocket once it covers <b>all</b> of it: that pocket pays only what was drained of it. Until then, whatever part of the pocket still shows can be drained. While the needle sits in red, it <b>burns the Rig</b>. The queue walks straight, so its route is drawn red where it would cross a patch: <b>steer the drill round by hand</b>, or it walks through the red. For a pocket with red over its middle, the queue takes the drill to the part still showing.'},
   {title:'The weight',text:'The <b>white ring</b> on the dial and on the ground is the <b>weight</b>. The needle is drawn towards it and comes to rest on it, trailing a little behind as it moves. <b>Drag</b> the weight, or click where you want it, to steer the drill by hand inside the triangle. Steering by hand <b>leaves the queue as it is</b>: a moment after you let go, the drill carries on with it.'},
-  {title:'Banking',text:'Press <kbd>B</kbd> to <b>bank</b> the vein at any time: every pocket pays what has been drained of it, and the Rig is free to move. Drain every pocket and the vein banks by itself. Gear comes out of the ground as a <b>geode</b>, kept in the Rig\'s storage.'},
+  {title:'Banking',text:'Press <kbd>B</kbd> to <b>bank</b> the vein at any time: every pocket pays what has been drained of it, and the Rig is free to move. The vein banks by itself once no pocket is left that your triangle reaches. Gear comes out of the ground as a <b>geode</b>, kept in the Rig\'s storage.'},
   {title:'The dial\'s view',text:'The dial can be looked at more closely. <b>Drag the tick ring</b> round its edge to <b>zoom</b>: one way in, the other way out. The <b>mouse wheel</b> zooms too, about the pointer. Hold the <b>right</b> (or middle) mouse button and drag to <b>slide</b> the view. <b>Double-click the ring</b> to put the view back. It is only a way of looking: nothing on the vein changes.'}];
 const HT_DECKS={drain:{name:'Field Drain mining',steps:FD_HELP},basics:{name:'The Basics',steps:HOWTO},combat:{name:'Combat Tips',steps:COMBAT},enemies:{name:'Enemies',steps:EN_ZONES}};
 let htI=0,htFrom=null,htWasPaused=false,htDeck='basics';
@@ -9738,14 +9740,14 @@ TUT_LEVELS.splice(1,0,
     vox:"The drill's running. It drains each pocket in its queue, in order. The more of a gear pocket you drain, the better the piece.",
     done:()=>{const v=tutVein(),z=tutSpot(0);return v.done||!z||z.gone||(z.d||0)>=0.5}},
    {title:'Mind the red',
-    text:()=>{const a=tutSpot(0),b=tutSpot(1);return `<b style="color:#ff5c4d">Red</b> has broken through between pockets <b>2</b> and <b>3</b>. It <b>swallows</b> any pocket it reaches and <b>burns the Rig</b> while the needle sits in it. The queue only walks <b>straight</b>, so its route is drawn red there. Let the drill finish pocket 2`+(a&&!a.gone?`.`:b&&!b.gone?`: <b>${Math.floor((b.d||0)*100)}%</b>.`:`.`)+tutMore(6,'the red')},
-    vox:"Here's the catch. Red has broken through, right between pockets two and three. It swallows any pocket it reaches, and it burns the Rig while the needle sits in it. The queue only walks straight. Let the drill finish pocket two.",
+    text:()=>{const a=tutSpot(0),b=tutSpot(1);return `<b style="color:#ff5c4d">Red</b> has broken through between pockets <b>2</b> and <b>3</b>. It <b>swallows</b> any pocket it covers and <b>burns the Rig</b> while the needle sits in it. The queue only walks <b>straight</b>, so its route is drawn red there. Let the drill finish pocket 2`+(a&&!a.gone?`.`:b&&!b.gone?`: <b>${Math.floor((b.d||0)*100)}%</b>.`:`.`)+tutMore(6,'the red')},
+    vox:"Here's the catch. Red has broken through, right between pockets two and three. It swallows any pocket it covers, and it burns the Rig while the needle sits in it. The queue only walks straight. Let the drill finish pocket two.",
     done:()=>{const b=tutSpot(1);return tutVein().done||!b||b.gone}},
    {title:'Zoom the dial',
     ui:()=>tutUiEl('hubCv','DRAG THE TICK RING ROUND',{fx:0.26,h:40}),ring:()=>true,
     enter:()=>{tutorial.vz=0},
-    text:()=>`The drill has <b>stopped</b> at the red. Before you steer, take a closer look. <b>Drag the tick ring</b> round the dial's edge to <b>zoom in</b>. The mouse wheel does the same.`+tutMore(9,'the dial\'s view'),
-    vox:"The drill has stopped at the red. Before you steer, take a closer look. Drag the tick ring round the dial's edge to zoom in.",
+    text:()=>`The drill is <b>waiting</b> at the red: left alone, the queue would walk straight through it. Before you steer, take a closer look. <b>Drag the tick ring</b> round the dial's edge to <b>zoom in</b>. The mouse wheel does the same.`+tutMore(9,'the dial\'s view'),
+    vox:"The drill is waiting at the red. Left alone, the queue would walk straight through it. Before you steer, take a closer look. Drag the tick ring round the dial's edge to zoom in.",
     done:()=>{const D=tutD();return tutVein().done||!!tutorial.cDone||!D||zdView(D).z>=1.6}},
    {title:'Slide the view',
     ui:()=>tutUiEl('hubCv','RIGHT-DRAG TO SLIDE',{fx:0.26,h:40}),
@@ -9768,7 +9770,7 @@ TUT_LEVELS.splice(1,0,
     done:()=>tutVein().done||!!tutorial.cDone},
    {title:'Bank the vein',
     ui:()=>tutUiEl('hubPlate','B: BANK',{h:18}),
-    text:()=>`Press <kbd>B</kbd> to <b>bank</b>: every pocket pays what has been drained of it, and the Rig is free to move. Drain them all and the vein banks itself. Pockets taken so far: <b>${tutTook()}</b>.`+tutMore(8,'banking'),
+    text:()=>`Press <kbd>B</kbd> to <b>bank</b>: every pocket pays what has been drained of it, and the Rig is free to move. With no pocket left in reach, the vein banks itself. Pockets taken so far: <b>${tutTook()}</b>.`+tutMore(8,'banking'),
     vox:"Drain what you want, then press B to bank. Every pocket pays what's been drained of it, and the Rig is free to move.",
     done:()=>tutVein().done},
    {title:'Your haul',
