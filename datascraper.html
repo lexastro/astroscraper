@@ -7478,7 +7478,7 @@ function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=DRAIN_RED_TIER[0];D
   return red?{red:true}:{tier:m.strip.floor}}
 // The dial's view: the wheel zooms it in about the pointer (1 to ZD_VIEW_MAX), a right or middle drag slides it. It is only a
 // way of looking: the whole picture is scaled as one, and a press on the dial is read back through the same view.
-const ZD_VIEW_MAX=4, ZD_FLAT_BIG=2, ZD_FLAT_MIN=0.85, ZD_FLAT_N=2, ZD_PULSE=170, ZD_READ=0.9, ZD_RANGE=0.9;
+const ZD_BEZEL=0.84, /* (from here out to the rim is the dial's tick ring: drag it round to zoom, double-click it to reset the view) */ ZD_VIEW_MAX=4, ZD_FLAT_BIG=2, ZD_FLAT_MIN=0.85, ZD_FLAT_N=2, ZD_PULSE=170, ZD_READ=0.9, ZD_RANGE=0.9;
 const zdView=D=>D.view||(D.view={z:1,x:0,y:0});
 const zdUnview=(D,p)=>{const V=zdView(D);return {x:V.x+p.x/V.z,y:V.y+p.y/V.z}};
 function zdViewClamp(V){const lim=1-1/V.z,d=Math.hypot(V.x,V.y);if(d>lim){const k=d?lim/d:0;V.x*=k;V.y*=k}}
@@ -7709,7 +7709,8 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
   x.restore();
   if(!wd){const n=72,rot=Math.log(V.z)/Math.log(ZD_VIEW_MAX)*Math.PI; // the bezel: tick marks round the rim that turn as the dial's view is zoomed (half a turn over the whole zoom), with a fixed pointer at the top
     for(let i=0;i<n;i++){const a=rot+i*TAU/n,big=i%6===0,l=big?W/24:W/44,ro=R*0.93,c=Math.cos(a),q=Math.sin(a);x.strokeStyle=big?'rgba(225,240,255,.95)':'rgba(150,172,192,.8)';x.lineWidth=big?W/150:W/240;x.beginPath();x.moveTo(R+c*ro,R+q*ro);x.lineTo(R+c*(ro-l),R+q*(ro-l));x.stroke()}
-    x.fillStyle=HUB_GOLD;x.beginPath();x.moveTo(R,R*0.07+W/20);x.lineTo(R-W/60,R*0.07);x.lineTo(R+W/60,R*0.07);x.closePath();x.fill()}
+    x.fillStyle=HUB_GOLD;x.beginPath();x.moveTo(R,R*0.07+W/20);x.lineTo(R-W/60,R*0.07);x.lineTo(R+W/60,R*0.07);x.closePath();x.fill();
+    if(tutorial&&D.tutRing){const k=0.5+0.5*Math.sin(performance.now()/260);x.strokeStyle=HUB_GOLD;x.globalAlpha=0.25+0.45*k;x.lineWidth=R*(0.93-ZD_BEZEL)+W/60;x.beginPath();x.arc(R,R,R*(0.93+ZD_BEZEL)/2,0,TAU);x.stroke();x.globalAlpha=1}} // (a lesson pointing the ring out)
   if(m.inRed){x.fillStyle=`rgba(255,60,40,${0.2+0.15*Math.sin(performance.now()/70)})`;x.fillRect(0,0,W,W)}
   if(drill){const pg=Math.min(1,v.drillProg/v.richness);x.strokeStyle='#26303a';x.lineWidth=W/50;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*2.25);x.stroke();x.strokeStyle=HUB_GOLD;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*0.75+Math.PI*1.5*pg);x.stroke()} // (the same three-quarter sweep as the health ring outside it: full is at the lower right)
   x.restore()}
@@ -7934,14 +7935,17 @@ document.getElementById('hubFold').addEventListener('click',e=>{e.stopPropagatio
 document.getElementById('hubDisc').addEventListener('dblclick',()=>{if(S&&S.base&&!hubDial()){cam.x=S.base.x;cam.y=S.base.y}});
 {const cv=document.getElementById('hubCv'),pos=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*2-1,y:(e.clientY-r.top)/r.height*2-1}};
   const zdOf=()=>{const m=S&&S.activeVein&&S.activeVein.meter;if(m&&m.zd)return m.zd;const pv=S?zdHubPre():null;return pv?pv._zdPre.zd:null}; // (the dial on show: the vein being mined, or before lock-on the vein a Stabilizer was set on)
-  let pan=null;cv.addEventListener('contextmenu',e=>{if(zdOf())e.preventDefault()});
+  let pan=null,ring=null;cv.addEventListener('contextmenu',e=>{if(zdOf())e.preventDefault()});
+  // the tick ring: a drag round it turns it, and the view zooms with it (the ticks turn half a turn over the whole zoom, so the ring follows the pointer); not while the strike is being aimed, when a press anywhere on the dial is the strike
+  const onRing=e=>{const p=pos(e),m=S&&S.activeVein&&S.activeVein.meter;return !!zdOf()&&Math.hypot(p.x,p.y)>ZD_BEZEL&&!(m&&m.phase==='strike')};
+  cv.addEventListener('dblclick',e=>{if(!onRing(e))return;e.preventDefault();e.stopPropagation();const D=zdOf();D.view={z:1,x:0,y:0};D.viewReset=performance.now();sfx.click()});
   cv.addEventListener('wheel',e=>{const D=zdOf();if(!D)return;e.preventDefault();e.stopPropagation();zdViewZoom(D,pos(e),e.deltaY<0?1.2:1/1.2)},{passive:false});
-  cv.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();const v=S&&S.activeVein,m=v&&v.meter;if(!m||!(m.dial||m.zd)){if(zdOf()){try{cv.setPointerCapture(e.pointerId)}catch(_){}pan=pos(e)}return} /* (before lock-on there is nothing to steer: any drag slides the view) */try{cv.setPointerCapture(e.pointerId)}catch(_){}
+  cv.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();if(e.button===0&&onRing(e)){try{cv.setPointerCapture(e.pointerId)}catch(_){}const p=pos(e);ring={a:Math.atan2(p.y,p.x),D:zdOf()};return}const v=S&&S.activeVein,m=v&&v.meter;if(!m||!(m.dial||m.zd)){if(zdOf()){try{cv.setPointerCapture(e.pointerId)}catch(_){}pan=pos(e)}return} /* (before lock-on there is nothing to steer: any drag slides the view) */try{cv.setPointerCapture(e.pointerId)}catch(_){}
     if(m.zd&&e.button>0){pan=pos(e);return} // (right or middle: slide the view)
     if(m.zd){if(m.phase==='strike'){if(strikeReady())zdPress(v)}else if(m.phase==='drill'){const D=m.zd;if(zdQOn(D)){const q=zdUnview(D,pos(e)),qx=q.x/ZD_R,qy=q.y/ZD_R;if(e.shiftKey){zdQueueShift(D,qx,qy);return}zdQueueDown(D,qx,qy)}D.drag=true;zdSetW(v,m,pos(e))}return}
     if(m.phase==='strike'){if(strikeReady())dialPress(v)}else m.dial.target=pos(e)});
-  cv.addEventListener('pointermove',e=>{if(pan){const D=zdOf(),q=pos(e);if(D)zdViewPan(D,q.x-pan.x,q.y-pan.y);pan=q;return}const D=hubDial();if(D&&D.target)D.target=pos(e);const v=S&&S.activeVein,m=v&&v.meter;if(m&&m.zd&&m.zd.drag&&m.phase==='drill'){if(zdQOn(m.zd)){const q=zdUnview(m.zd,pos(e));zdQueueMove(m.zd,q.x/ZD_R,q.y/ZD_R)}zdSetW(v,m,pos(e))}});
-  const up=()=>{if(pan){pan=null;return}const D=hubDial();if(D)D.target=null;dialRelease();zdRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+  cv.addEventListener('pointermove',e=>{if(ring){const p=pos(e),a=Math.atan2(p.y,p.x);let d=a-ring.a;d-=Math.round(d/(Math.PI*2))*Math.PI*2;ring.a=a;zdViewZoom(ring.D,{x:0,y:0},Math.exp(d/Math.PI*Math.log(ZD_VIEW_MAX)));return}if(pan){const D=zdOf(),q=pos(e);if(D)zdViewPan(D,q.x-pan.x,q.y-pan.y);pan=q;return}const D=hubDial();if(D&&D.target)D.target=pos(e);const v=S&&S.activeVein,m=v&&v.meter;if(m&&m.zd&&m.zd.drag&&m.phase==='drill'){if(zdQOn(m.zd)){const q=zdUnview(m.zd,pos(e));zdQueueMove(m.zd,q.x/ZD_R,q.y/ZD_R)}zdSetW(v,m,pos(e))}});
+  const up=()=>{if(ring){ring=null;return}if(pan){pan=null;return}const D=hubDial();if(D)D.target=null;dialRelease();zdRelease()};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
   addEventListener('keyup',e=>{if(e.key==='f'||e.key==='F'){dialRelease();zdRelease()}})}
 function setHubUI(on){HUB_UI=!!on;try{localStorage.setItem('dbgHubUI',HUB_UI?'1':'0')}catch(e){}hubS.sig='';hubUiBtn.textContent=hubMenuBtn.textContent='Rig hub UI: '+(HUB_UI?'on':'off');hubUiBtn.style.background=HUB_UI?'#5a2a12':'#2a1a12';
   msg(HUB_UI?'Debug: Rig hub UI on. The Rig\'s controls are on the hub at the lower right, and the next vein is drilled on its dial (Mining test: DRAIN swaps in the Drain version).':'Debug: Rig hub UI off.'+(hubDial()||S&&S.activeVein&&S.activeVein.meter&&S.activeVein.meter.zd?' The vein being drilled keeps the dial until it is done.':''))}
@@ -8806,7 +8810,8 @@ const FD_HELP=[
   {title:'The queue',text:'<kbd>Shift</kbd> + <b>click</b> a pocket, on the dial or on the ground, to add it to the drill\'s <b>queue</b>. The drill drains the first pocket dry, then walks <b>in a straight line</b> to the next. The pocket your strike lands in is always first. Shift-click a queued pocket again to take it out.'},
   {title:'The red',text:'Draining wakes the vein, and <b style="color:#ff5c4d">red</b> breaks through in patches that <b>grow</b>. A patch <b>swallows</b> any pocket it reaches: that pocket pays only what was drained of it. While the needle sits in red, it <b>burns the Rig</b>. The queue\'s route is drawn red where it would cross a patch, and the drill stops there until you take it round.'},
   {title:'The weight',text:'The <b>white ring</b> on the dial and on the ground is the <b>weight</b>. The needle is drawn towards it and comes to rest on it, trailing a little behind as it moves. <b>Drag</b> the weight, or click where you want it, to steer the drill by hand inside the triangle. Steering by hand <b>leaves the queue as it is</b>: a moment after you let go, the drill carries on with it.'},
-  {title:'Banking',text:'Press <kbd>B</kbd> to <b>bank</b> the vein at any time: every pocket pays what has been drained of it, and the Rig is free to move. Drain every pocket and the vein banks by itself. Gear comes out of the ground as a <b>geode</b>, kept in the Rig\'s storage.'}];
+  {title:'Banking',text:'Press <kbd>B</kbd> to <b>bank</b> the vein at any time: every pocket pays what has been drained of it, and the Rig is free to move. Drain every pocket and the vein banks by itself. Gear comes out of the ground as a <b>geode</b>, kept in the Rig\'s storage.'},
+  {title:'The dial\'s view',text:'The dial can be looked at more closely. <b>Drag the tick ring</b> round its edge to <b>zoom</b>: one way in, the other way out. The <b>mouse wheel</b> zooms too, about the pointer. Hold the <b>right</b> (or middle) mouse button and drag to <b>slide</b> the view. <b>Double-click the ring</b> to put the view back. It is only a way of looking: nothing on the vein changes.'}];
 const HT_DECKS={drain:{name:'Field Drain mining',steps:FD_HELP},basics:{name:'The Basics',steps:HOWTO},combat:{name:'Combat Tips',steps:COMBAT},enemies:{name:'Enemies',steps:EN_ZONES}};
 let htI=0,htFrom=null,htWasPaused=false,htDeck='basics';
 function htArt(wrap,st,seed){wrap.innerHTML='<canvas aria-hidden="true"></canvas>';const me=Object.create(st);if(st.art.prep)st.art.prep.call(me);
@@ -9736,12 +9741,30 @@ TUT_LEVELS.splice(1,0,
     text:()=>{const a=tutSpot(0),b=tutSpot(1);return `<b style="color:#ff5c4d">Red</b> has broken through between pockets <b>2</b> and <b>3</b>. It <b>swallows</b> any pocket it reaches and <b>burns the Rig</b> while the needle sits in it. The queue only walks <b>straight</b>, so its route is drawn red there. Let the drill finish pocket 2`+(a&&!a.gone?`.`:b&&!b.gone?`: <b>${Math.floor((b.d||0)*100)}%</b>.`:`.`)+tutMore(6,'the red')},
     vox:"Here's the catch. Red has broken through, right between pockets two and three. It swallows any pocket it reaches, and it burns the Rig while the needle sits in it. The queue only walks straight. Let the drill finish pocket two.",
     done:()=>{const b=tutSpot(1);return tutVein().done||!b||b.gone}},
+   {title:'Zoom the dial',
+    ui:()=>tutUiEl('hubCv','DRAG THE TICK RING ROUND',{fx:0.26,h:40}),ring:()=>true,
+    enter:()=>{tutorial.vz=0},
+    text:()=>`The drill has <b>stopped</b> at the red. Before you steer, take a closer look. <b>Drag the tick ring</b> round the dial's edge to <b>zoom in</b>. The mouse wheel does the same.`+tutMore(9,'the dial\'s view'),
+    vox:"The drill has stopped at the red. Before you steer, take a closer look. Drag the tick ring round the dial's edge to zoom in.",
+    done:()=>{const D=tutD();return tutVein().done||!!tutorial.cDone||!D||zdView(D).z>=1.6}},
+   {title:'Slide the view',
+    ui:()=>tutUiEl('hubCv','RIGHT-DRAG TO SLIDE',{fx:0.26,h:40}),
+    enter:()=>{const D=tutD(),V=D?zdView(D):{x:0,y:0};tutorial.v0={x:V.x,y:V.y}},
+    text:()=>{const D=tutD();return D&&zdView(D).z<1.2?`Zoom in again first: <b>drag the tick ring</b>.`:`Now <b>slide</b> the view: hold the <b>right mouse button</b> on the dial and <b>drag</b>.`},
+    vox:"Now slide the view. Hold the right mouse button on the dial, and drag.",
+    ring:()=>{const D=tutD();return !!D&&zdView(D).z<1.2},
+    done:()=>{const D=tutD();if(tutVein().done||tutorial.cDone||!D)return true;const V=zdView(D),o=tutorial.v0||{x:0,y:0};return Math.hypot(V.x-o.x,V.y-o.y)>0.12}},
+   {title:'Reset the view',
+    ui:()=>tutUiEl('hubCv','DOUBLE-CLICK THE RING',{fx:0.26,h:40}),ring:()=>true,
+    text:()=>`<b>Double-click the tick ring</b> to put the dial's view back.`,
+    vox:"Double-click the tick ring to put the view back.",
+    done:()=>{const D=tutD();if(tutVein().done||tutorial.cDone||!D)return true;const V=zdView(D);return V.z<=1.001&&Math.hypot(V.x,V.y)<0.01}},
    {title:'Steer round the red',
     ui:()=>tutUiEl('hubCv','DRAG THE WHITE RING',{fx:0.26,h:40}),
     mk:()=>({4:'DRAG TO HERE'}),path:()=>tutorial.cDone?null:TUT_FD.path,draw:()=>{if(!tutorial.cDone&&drillView)tutDrawPath()}, // (on the ground only in the mining view, where the ground can be dragged on)
     target:()=>{if(!drillView)return null;const v=tutVein(),m=v.meter,a=tutSpotRing(4,'DRAG TO HERE');return [...(m&&m.w?[{x:v.x+m.w.x,y:v.y+m.w.y,r:20,label:'THE WEIGHT: DRAG THIS'}]:[]),...(a?[a]:[])]},
-    text:()=>`The drill has <b>stopped</b> at the red. The <b>white ring</b> is the <b>weight</b>: the needle follows wherever it goes. <b>Drag the weight along the dashed path</b> on the dial, round the red and onto pocket 3. Steering by hand <b>leaves the queue alone</b>.`+tutMore(7,'the weight'),
-    vox:"The drill has stopped at the red. The white ring is the weight, and the needle follows wherever it goes. Drag it along the dashed path, round the red, onto pocket three. Steering by hand leaves the queue alone.",
+    text:()=>`Now take the drill round the red. The <b>white ring</b> is the <b>weight</b>: the needle follows wherever it goes. <b>Drag the weight along the dashed path</b> on the dial, round the red and onto pocket 3. Steering by hand <b>leaves the queue alone</b>.`+tutMore(7,'the weight'),
+    vox:"Now take the drill round the red. The white ring is the weight, and the needle follows wherever it goes. Drag it along the dashed path, round the red, onto pocket three. Steering by hand leaves the queue alone.",
     done:()=>tutVein().done||!!tutorial.cDone},
    {title:'Bank the vein',
     ui:()=>tutUiEl('hubPlate','B: BANK',{h:18}),
@@ -9754,7 +9777,7 @@ TUT_LEVELS.splice(1,0,
       +` Between stops the Rig <b>unpacks ${GEODE_CRACKS} geodes</b>, and you fit the gear to a squad or the Rig. The rack holds <b>${GEODE_CAP}</b> geodes; between stops you can leave behind the ones you won't use.`,
     vox:()=>(geodesOf().length?"Vein banked. Your gear came out as geodes, and they're in the Rig's storage.":"Vein banked. Those pockets paid Dat. A gear pocket pays a geode into the Rig's storage.")+" The piece is sealed inside. Between stops the Rig unpacks a couple, and you fit the gear to a squad or the Rig.",
     done:()=>true},
-  ].map(st=>{const t=st.tick;return {...st,tick:()=>{tutMk(st.mk?st.mk():{});const D=tutD();if(D)D.tutPath=st.path?st.path():null;if(t)t()}}})});
+  ].map(st=>{const t=st.tick;return {...st,tick:()=>{tutMk(st.mk?st.mk():{});const D=tutD();if(D){D.tutPath=st.path?st.path():null;D.tutRing=!!(st.ring&&st.ring())}if(t)t()}}})});
 // the Squads lesson: a click on a card has selected exactly one squad; a squad type has used its ability this step
 // (it is recharging or running); and a pointer at the ability button of the first squad of a type.
 const tutSqSel=()=>S.sqs.some(q=>{const m=sqMembers(q);return m.length>0&&S.sel.troops.size===m.length&&m.every(t=>S.sel.troops.has(t.id))});
