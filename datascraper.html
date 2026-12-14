@@ -2008,6 +2008,7 @@ const RELAY_RECONNECT_T=2.5;
 // ---- [Debug] Balance (Settings): multipliers that can be moved at any time, a run in progress included. 1 = the game as designed.
 // They are kept between sessions (localStorage 'balTweak') until "Reset all".
 const BAL_ROWS=[['Scale test (F9 shows frame rate and enemy count)'],['cap','Enemy limit','How many enemies can be alive at once (600 at 100%, 420 of them swarmers). Waves shrink or skip at the limit, so raise this together with Swarm size'],['march','March speed','How fast enemies cross open ground. Near your units, the Rig or a wall they slow to their normal pace'],['mapSize','Map size','How wide each stop\'s map is, from the next stop you travel to (50% to 250%). It holds the same number of veins, nests and wrecks, spread further apart, unless the three sliders below add more'],['mcVein','Veins on the map','How many veins a stop holds, and how many are live at once. Auto: follows Map size, so a map twice as wide has four times as many'],['mcNest','Nests on the map','How many nests a stop starts with. Auto: follows Map size'],['mcWreck','Wrecks on the map','How many wrecks a stop holds. Auto: follows Map size'],['spdUnit','Army speed','How fast your units move'],['spdRig','Rig speed','How fast the Rig walks'],['Enemies'],['spawn','Wave rate','How often waves come'],['swarm','Swarm size','How many come in each wave'],['elite','Tougher enemies','How often Rams, Lancers, Phalanxes, Hulks, Splinters and Shards come'],['dmgFoe','Enemy damage','What enemies deal to everything of yours'],['pad','Crowd spacing','How much room enemies keep between each other: higher makes a pile-up at a wall stack further back. 0% is shoulder to shoulder'],
+  ['Enemy tactics'],['plan','Wave plans','How often a wave comes with a plan instead of a straight push: a split from two sides, or a feint with the main body behind it. 100% is every second wave, 200% every wave, 0% never'],['planFlank','Flank size','How much of a planned wave takes the second side (100%: just under half of a split, most of a feint)'],['probe','Rerouting','How much of a pile-up at a wall peels off to find another way in or a weaker stretch of wall (100%: four in ten). 0% turns it off'],['probeT','Reroute wait','How long a pile-up presses on a wall before part of it peels off (100%: 6 seconds)'],
   ['Enemy health'],['hpFoe','Ordinary enemies','Echoes, swarms, saboteurs, roamers and Darts'],['hpElite','Tougher enemies','Everything bigger: Rams, Lancers, Phalanxes, Hulks, Shards, bosses and the rest'],['hpNest','Nests'],
   ['Health'],['hpUnit','Troops'],['hpRig','Rig'],['hpWall','Walls'],['hpTurret','Turrets'],['hpRelay','Relays'],
   ['Fire rate'],['rateUnit','Units'],['rateTurret','Turrets'],['rateRelay','Relays','Tesla relays: how often they arc'],
@@ -18042,12 +18043,98 @@ function spawnHorde(v,n,feeders,big){
     const p=nearestPlain(Math.max(20,Math.min(W-20,sx+px*lat+Math.cos(a)*dep)),Math.max(20,Math.min(H-20,sy+py*lat+Math.sin(a)*dep)));
     spawnEnemy(p.x,p.y,'swarm',o)}
 }
+// ---- v4 enemy tactics ([Debug] Balance: Enemy tactics) ----
+// Wave plans. A wave used to be one push from where its nests sit. Now, from a vein's second wave on, a wave has a PLAN_P
+// chance (Wave plans slider) of coming with a plan, rolled when its warning starts so the warning can show it:
+//   split: PLAN_SPLIT of the wave (Echoes and swarmlings alike) comes up through a breach on a second side, one nothing
+//          else is coming from, at the same moment. The warning shows both markers and says SPLIT WAVE.
+//   feint: the warned side sends only the small part. FEINT_DELAY later the main body (PLAN_FEINT of the wave) comes up
+//          on the second side, with its own short warning (FEINT_WARN, MAIN BODY) once the feint is in.
+// The second side is a breach mouth like a far nest's (planSpot: open ground the swarm can walk to the Rig from). No such
+// ground on either flank, nests already sending from that side too, a wave under PLAN_MIN_N, or a lesson: a straight push, as before.
+const PLAN_P=0.5,PLAN_SPLIT=0.45,PLAN_FEINT=0.7,FEINT_DELAY=14,FEINT_WARN=6,PLAN_ARC=1.6,PLAN_CLEAR=0.6,PLAN_TRIES=14,PLAN_MIN_N=6;
+const planSide=(v,p)=>compassName(Math.atan2(p.y-v.y,p.x-v.x))||'far side';
+function planSpot(v,a0){updateFlow();
+  for(let k=0;k<16;k++){const a=a0+rnd(-1,1)*0.3*(k<8?0.5:1),d=rnd(BREACH_D[0],BREACH_D[1]),x=v.x+Math.cos(a)*d,y=v.y+Math.sin(a)*d;
+    if(x<60||y<60||x>W-60||y>H-60||terrainAt(x,y)===2||wallAt(x,y))continue;
+    {let bad=breachBad(x,y);for(let j=0;j<8&&!bad;j++)bad=breachBad(x+Math.cos(j*Math.PI/4)*BREACH_CLEAR,y+Math.sin(j*Math.PI/4)*BREACH_CLEAR);if(bad)continue}
+    if(S.veins.some(o=>dist(o.mine||o,{x,y})<140)||(S.barrier&&S.barrier.mask&&S.barrier.mask[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]))continue;
+    if(!FLOW.dist||FLOW.dist[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]===Infinity)continue; // (no way to the Rig from there)
+    if(S.troops.some(u=>dist(u,{x,y})<60)||dist(S.base,{x,y})<S.base.r+90)continue;
+    return{x,y}}
+  return null}
+function wavePlanRoll(v,src,all){const no=(v.waveNo||0)+1;v.plan=null;
+  if(tutorial||tutorialMap||S.noFoes||no<2)return;
+  const p=PLAN_P*BALV.plan;if(!(p>0)||Math.random()>=p)return;
+  // (the second side is a side nothing is coming from yet: of PLAN_TRIES bearings round the vein, the ones at least PLAN_CLEAR
+  // from every marker of the warning, furthest from them first)
+  const gap=a=>Math.min(...(all&&all.length?all:[src]).map(o=>{let d=Math.abs(Math.atan2(o.y-v.y,o.x-v.x)-a)%(Math.PI*2);return d>Math.PI?Math.PI*2-d:d}));
+  const c=[];for(let i=0;i<PLAN_TRIES;i++){const a=rnd(0,Math.PI*2),g=gap(a);if(g>=PLAN_CLEAR)c.push({a,g:Math.min(g,PLAN_ARC)+rnd(0,0.3)})}
+  c.sort((p,q)=>q.g-p.g);let q=null;
+  for(let i=0;i<c.length&&i<4&&!q;i++)q=planSpot(v,c[i].a);
+  if(!q)return;
+  v.plan={no,kind:Math.random()<0.5?'split':'feint',x:q.x,y:q.y}}
+// at the wave: what the plan takes off the push (n Echoes, hn of the swarm's size), sent to the second side now or queued
+function wavePlanTake(v,n,hn,th,big){const P=v.plan,none={n:0,hn:0};if(!P||P.no!==v.waveNo)return none;v.plan=null;
+  if(n<PLAN_MIN_N)return none;
+  const sh=Math.max(0,Math.min(0.9,(P.kind==='feint'?PLAN_FEINT:PLAN_SPLIT)*BALV.planFlank)),fn=Math.round(n*sh),fh=Math.round(hn*sh);if(fn<1)return none;
+  const J={v,x:P.x,y:P.y,n:fn,hn:fh,bigP:th.big,hunt:th.hunt,big,kind:P.kind};
+  if(P.kind==='feint'){J.t=S.t+FEINT_DELAY;(S.planQ||(S.planQ=[])).push(J)}else wavePlanSend(J);
+  return{n:fn,hn:fh}}
+function wavePlanSend(J){const v=J.v;
+  if(S.troops.some(u=>dist(u,J)<40)||dist(S.base,J)<S.base.r+50||wallAt(J.x,J.y)){const q=planSpot(v,Math.atan2(J.y-v.y,J.x-v.x));if(q){J.x=q.x;J.y=q.y}} // (something of yours stands on the spot by now: next to it)
+  const B=S.breaches||(S.breaches=[]),b={x:J.x,y:J.y,nest:null,plan:J.kind,t0:S.t,q:[],out:0,total:0,seed:Math.floor(brHash(J.x,J.y,7)*1e6),ang:Math.atan2(J.y-v.y,J.x-v.x),band:bandAt(J.x,J.y)};B.push(b);
+  S.pings.push({x:b.x,y:b.y,r:110,t:BREACH_WARN+BREACH_BURST+BREACH_POUR+2,probe:true,breach:true});
+  sndAt(b.x,b.y,()=>tone(55,BREACH_WARN,'sawtooth',0.04,0,35));
+  if(J.n>0)breachQueue(b,'wave',J.n,{bigP:J.bigP},J.hunt);
+  const k=Math.round(J.hn*HORDE_MULT[v.band]*(J.big?HORDE_BIG_MULT:1));
+  if(k>0)breachQueue(b,'swarm',k,{horde:true,hp:Math.round(HORDE_HP*(v.band==='core'?CORE_ENEMY_HP_MULT:1))},0);
+  if(J.kind==='feint')bannerAt(b,`Main body coming up to the ${planSide(v,b)}!`,'danger')}
+// a feint's main body: warned FEINT_WARN ahead, then sent. Dropped if the drill has stopped by then.
+function updateWavePlans(){const Q=S.planQ;if(!Q||!Q.length)return;
+  const live=S.base.locked||(S.subBoot&&S.subBoot.run);
+  S.planQ=Q.filter(J=>{if(!live||S.noFoes)return false;
+    if(!J.warned&&S.t>=J.t-FEINT_WARN){J.warned=true;const w=S.waveWarn;
+      if(w&&S.t<w.end&&!w.feint)w.src.push({x:J.x,y:J.y}); // (the next wave's warning is already up: its marker joins that one)
+      else S.waveWarn={src:[{x:J.x,y:J.y}],t0:S.t,end:J.t,big:J.big,tag:'MAIN BODY',feint:true};
+      bannerAt(J,`That was a feint: the main body comes from the ${planSide(J.v,J)} in ${Math.round(J.t-S.t)}s!`,'danger');sfx.rumble(1)}
+    if(S.t>=J.t){wavePlanSend(J);sfx.wave();return false}
+    return true})}
+// Probing. The swarm reads one field that leads straight to the Rig and ignores your walls, so it piled up on the first wall
+// in its way for as long as that stood. Now a pile-up that has pressed on a wall for REROUTE_T (Reroute wait slider) sends part
+// of itself looking: of the swarmers within REROUTE_R of it that aren't in the front rank (those keep biting), REROUTE_SHARE
+// (Rerouting slider) peel off, each rolled once, and again every REROUTE_AGAIN for as long as it is still held up there. One that peels reads a second field (FLOW2) in which a wall
+// costs REROUTE_WALL cells of walking, less the more damaged it is, and the ground round a live pile-up costs REROUTE_JAM more:
+// so it takes a gap if your wall has one within reach, and otherwise the weakest stretch away from the crowd.
+const REROUTE_T=6,REROUTE_SHARE=0.4,REROUTE_R=240,REROUTE_CELL=150,REROUTE_TICK=0.5,REROUTE_WALL=30,REROUTE_JAM=12,REROUTE_JAM_R=110,REROUTE_MIN=5,REROUTE_AGAIN=20,REROUTE_MSG_GAP=30;
+const FLOW2={n:0,gx:-1,gy:-1,t:-99,dist:null,dx:null,dy:null};
+function probeMark(e){if(!e.horde)return;const J=S.jams||(S.jams=new Map()),k=gKey(Math.floor(e.x/REROUTE_CELL),Math.floor(e.y/REROUTE_CELL));let j=J.get(k);
+  if(!j)J.set(k,j={x:e.x,y:e.y,t0:S.t,last:S.t,n:0,c:0});j.last=S.t;if(e._jmN!==S.rrN){e._jmN=S.rrN;j.c++}} // (c: how many are held at the wall there, each counted once a tick)
+function probePen(Cc){const m=new Map(),put=(x,y,p)=>{const cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL);if(cx<0||cy<0||cx>=TGX||cy>=TGY)return;const i=cy*TGX+cx;if(!(m.get(i)>=p))m.set(i,p)};
+  (S.wallLines||[]).forEach(L=>{if(L.type==='shield'&&!L.powered||L.powered===false)return;const st=TCELL*0.5;
+    L.slats.forEach(sl=>{if(sl.dead||sl.up<0.6||sl.downT>0)return;const p=REROUTE_WALL*(L.trench||sl.maxHp>=1e8?4:0.25+0.75*Math.max(0,Math.min(1,sl.hp/(sl.maxHp||1))));
+      for(let a=-sl.half;a<=sl.half+0.01;a+=st)for(const o of [-st,0,st])put(sl.x+L.ux*a-L.uy*o,sl.y+L.uy*a+L.ux*o,p)})});
+  if(S.jams)S.jams.forEach(j=>{if(!j.on)return;const r=Math.ceil(REROUTE_JAM_R/TCELL),cx=Math.floor(j.x/TCELL),cy=Math.floor(j.y/TCELL);
+    for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){if(x<0||y<0||x>=TGX||y>=TGY||Math.hypot(x-cx,y-cy)>r)continue;const i=y*TGX+x;m.set(i,(m.get(i)||0)+REROUTE_JAM)}});
+  m.forEach((p,i)=>{if(Cc[i]<Infinity)Cc[i]+=p})}
+function probeTick(){const J=S.jams;if(S.t<S.rrT&&S.t>(S.rrT||0)-REROUTE_TICK*2)return;S.rrT=S.t+REROUTE_TICK;S.rrN=(S.rrN||0)+1;
+  const sh=REROUTE_SHARE*BALV.probe,off=!(sh>0)||tutorial||tutorialMap;let any=false,fresh=false;
+  if(J&&J.size){J.forEach((j,k)=>{if(j.last<S.t-1.5){J.delete(k);if(j.on)fresh=true;return}j.n=j.c;j.c=0;
+    if(off)return;
+    if(!j.on&&S.t-j.t0>=REROUTE_T*BALV.probeT&&j.n>=REROUTE_MIN){j.on=true;fresh=true}
+    if(j.on){let peeled=0;for(const e of S.enemies){if(!e.horde||e.hp<=0||e.probe||e._pjT>S.t-REROUTE_AGAIN||wallJammed(e)||dist(e,j)>REROUTE_R)continue;e._pjT=S.t;if(Math.random()<sh){e.probe=true;peeled++}}
+      if(peeled&&!(S.t-S.rrMsgT<REROUTE_MSG_GAP)){S.rrMsgT=S.t;bannerAt(j,'The swarm is probing your wall for another way in!','danger')}}})}
+  for(const e of S.enemies)if(e.probe&&e.hp>0){any=true;break}
+  if(any){if(fresh)FLOW2.t=-99;flowFill(FLOW2,probePen)}}
 // The warning before a wave: a rumble that builds and red markers on the side it's coming from.
 function startWaveWarn(v,lead){
   const big=nextWaveBig(v), src=waveSources(v);
-  S.waveWarn={src,t0:S.t,end:S.t+Math.max(0.5,lead),big};
   const c=src[0],side=compassName(Math.atan2(c.y-v.y,c.x-v.x))||'near side';
-  if(big)bannerAt(c,`Great wave from the ${side} in ${Math.round(lead)}s!`,'danger');
+  wavePlanRoll(v,c,src);const P=v.plan,split=!!P&&P.kind==='split';
+  if(split)src.push({x:P.x,y:P.y}); // (a split shows both sides from the start; a feint shows its second side only once the feint has landed)
+  S.waveWarn={src,t0:S.t,end:S.t+Math.max(0.5,lead),big,tag:split?(big?'GREAT WAVE, SPLIT':'SPLIT WAVE'):''};
+  if(split)bannerAt(P,`${big?'Great wave':'Wave'} splitting: from the ${side} and the ${planSide(v,P)} in ${Math.round(lead)}s!`,'danger');
+  else if(big)bannerAt(c,`Great wave from the ${side} in ${Math.round(lead)}s!`,'danger');
   sfx.rumble(1);/*SND*/ensClip('howl',c.x,c.y,{far:true,dur:3});
 }
 function updateWaveWarn(dt){
@@ -18061,13 +18148,15 @@ function updateWaveWarn(dt){
 // horde enemy just reads the direction where it stands, blended between the four nearest cells.
 const FLOW_REFRESH=1.5;
 const FLOW={n:0,gx:-1,gy:-1,t:-99,dist:null,dx:null,dy:null};
-function updateFlow(){
+function updateFlow(){flowFill(FLOW,null)}
+function flowFill(F,pen){
   const B=S.base,gx=Math.max(0,Math.min(TGX-1,Math.floor(B.x/TCELL))),gy=Math.max(0,Math.min(TGY-1,Math.floor(B.y/TCELL))),N=TGX*TGY;
-  if(FLOW.n===N&&FLOW.gx===gx&&FLOW.gy===gy&&S.t-FLOW.t<FLOW_REFRESH&&S.t>=FLOW.t)return;
-  if(FLOW.n!==N){FLOW.n=N;FLOW.dist=new Float32Array(N);FLOW.dx=new Float32Array(N);FLOW.dy=new Float32Array(N);FLOW.cost=new Float32Array(N)}
-  FLOW.gx=gx;FLOW.gy=gy;FLOW.t=S.t;
-  const D=FLOW.dist,Cc=FLOW.cost;D.fill(Infinity);
+  if(F.n===N&&F.gx===gx&&F.gy===gy&&S.t-F.t<FLOW_REFRESH&&S.t>=F.t)return;
+  if(F.n!==N){F.n=N;F.dist=new Float32Array(N);F.dx=new Float32Array(N);F.dy=new Float32Array(N);F.cost=new Float32Array(N)}
+  F.gx=gx;F.gy=gy;F.t=S.t;
+  const D=F.dist,Cc=F.cost;D.fill(Infinity);
   for(let y=0;y<TGY;y++)for(let x=0;x<TGX;x++)Cc[y*TGX+x]=tcost(x,y,false,true);
+  if(pen)pen(Cc);
   // binary heap of cell indices keyed on D
   const heap=[];const push=i=>{heap.push(i);let k=heap.length-1;while(k>0){const p=(k-1)>>1;if(D[heap[p]]<=D[heap[k]])break;[heap[p],heap[k]]=[heap[k],heap[p]];k=p}};
   const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let k=0;for(;;){const l=2*k+1,r=l+1;let m=k;if(l<heap.length&&D[heap[l]]<D[heap[m]])m=l;if(r<heap.length&&D[heap[r]]<D[heap[m]])m=r;if(m===k)break;[heap[m],heap[k]]=[heap[k],heap[m]];k=m}}return top};
@@ -18076,16 +18165,16 @@ function updateFlow(){
   while(heap.length){const i=pop(),cx=i%TGX,cy=(i-cx)/TGX,di=D[i];
     for(const [ox,oy,st] of NBR){const nx=cx+ox,ny=cy+oy;if(!pass(nx,ny))continue;if(ox&&oy&&(!pass(cx+ox,cy)||!pass(cx,cy+oy)))continue;
       const j=ny*TGX+nx,nd=di+st*Cc[j];if(nd<D[j]){D[j]=nd;push(j)}}}
-  for(let cy=0;cy<TGY;cy++)for(let cx=0;cx<TGX;cx++){const i=cy*TGX+cx;FLOW.dx[i]=0;FLOW.dy[i]=0;if(D[i]===Infinity||i===g0)continue;
+  for(let cy=0;cy<TGY;cy++)for(let cx=0;cx<TGX;cx++){const i=cy*TGX+cx;F.dx[i]=0;F.dy[i]=0;if(D[i]===Infinity||i===g0)continue;
     let best=D[i],bx=0,by=0;
     for(const [ox,oy] of NBR){const nx=cx+ox,ny=cy+oy;if(!pass(nx,ny))continue;if(ox&&oy&&(!pass(cx+ox,cy)||!pass(cx,cy+oy)))continue;const d=D[ny*TGX+nx];if(d<best){best=d;bx=ox;by=oy}}
-    const L=Math.hypot(bx,by)||1;FLOW.dx[i]=bx/L;FLOW.dy[i]=by/L}
+    const L=Math.hypot(bx,by)||1;F.dx[i]=bx/L;F.dy[i]=by/L}
 }
-function flowDir(x,y){
-  if(!FLOW.dist)return null;
+function flowDir(x,y,F){F=F||FLOW;
+  if(!F.dist)return null;
   const fx=x/TCELL-0.5,fy=y/TCELL-0.5,x0=Math.floor(fx),y0=Math.floor(fy),tx=fx-x0,ty=fy-y0;let vx=0,vy=0;
-  for(let k=0;k<4;k++){const cx=x0+(k&1),cy=y0+(k>>1);if(cx<0||cy<0||cx>=TGX||cy>=TGY)continue;const i=cy*TGX+cx;if(FLOW.dist[i]===Infinity)continue;
-    const w=((k&1)?tx:1-tx)*((k>>1)?ty:1-ty);vx+=FLOW.dx[i]*w;vy+=FLOW.dy[i]*w}
+  for(let k=0;k<4;k++){const cx=x0+(k&1),cy=y0+(k>>1);if(cx<0||cy<0||cx>=TGX||cy>=TGY)continue;const i=cy*TGX+cx;if(F.dist[i]===Infinity)continue;
+    const w=((k&1)?tx:1-tx)*((k>>1)?ty:1-ty);vx+=F.dx[i]*w;vy+=F.dy[i]*w}
   const L=Math.hypot(vx,vy);return L>0.05?{x:vx/L,y:vy/L}:null;
 }
 function hordeBlocked(x,y){return x<4||y<4||x>W-4||y>H-4||tcost(Math.floor(x/TCELL),Math.floor(y/TCELL),false,true)===Infinity}
@@ -18162,21 +18251,21 @@ function hordeStep(e,tgt,dt){
   let ux,uy;
   // (straight at it only when the way is clear: a target just behind a crystal clump or rock used to pile the wave up against it)
   let near=d<170||(tgt!==S.base&&d<380);if(near){if(e._losT==null||S.t-e._losT>HORDE_LOS_T||e._losG!==tgt){e._losT=S.t;e._losG=tgt;e._los=hordeLos(e.x,e.y,tgt.x,tgt.y)}if(!e._los)near=false}
-  const f=near?null:flowDir(e.x,e.y);
+  const f=near?null:(e.probe&&FLOW2.dist&&flowDir(e.x,e.y,FLOW2))||flowDir(e.x,e.y); // (one that peeled off a pile-up reads the field that counts your walls)
   if(f){ux=f.x;uy=f.y}else{ux=(tgt.x-e.x)/(d||1);uy=(tgt.y-e.y)/(d||1)}
   // v4: jammed against a crystal shard (barely moved for a moment)? side-step round it for a bit
   if(!e._jk||S.t-e._jk.t>0.6){if(e._jk&&Math.hypot(e.x-e._jk.x,e.y-e._jk.y)<4&&d>reach+20)e._sideT=S.t+rnd(0.6,1.2);e._jk={x:e.x,y:e.y,t:S.t}}
   const side=e._sideT>S.t?((e.seed||0)%2<1?1.3:-1.3):0;
   const wv=Math.sin(S.t*2.3+e.seed)*0.4*Math.min(1,d/200)+side,c=Math.cos(wv),s=Math.sin(wv);[ux,uy]=[ux*c-uy*s,ux*s+uy*c];
   const w=wallAt(e.x+ux*(e.r+6),e.y+uy*(e.r+6),true);
-  if(w){e.jamT=e.wjT=S.t;if(e.cd<=0){damageWall(w,e.dmg*1.5);spark(w.x,w.y,C.enemy,1);e.cd=0.8;wallTouch(w,e)}return}
+  if(w){e.jamT=e.wjT=S.t;probeMark(e);if(e.cd<=0){damageWall(w,e.dmg*1.5);spark(w.x,w.y,C.enemy,1);e.cd=0.8;wallTouch(w,e)}return}
   e.ang=Math.atan2(uy,ux);const sp=e.speed*enemyPace(e)*jamSlow(e)*dt,nx=e.x+ux*sp,ny=e.y+uy*sp;
   // (one in blocked ground with no open ground found nearby still walks on, rather than freezing there)
   // (sliding along rock checks for a wall too: a slide used to carry swarmers through the end of a wall that met the rock)
   const inG=glassEAt(e.x,e.y),blk=(x,y)=>hordeBlocked(x,y)||(!inG&&glassEAt(x,y));
   let ws=null;const slideOk=(x,y,dx,dy)=>{if(blk(x,y))return false;const w2=wallAt(x+Math.sign(dx)*e.r,y+Math.sign(dy)*e.r,true);if(w2){ws=ws||w2;return false}return true};
   if(!blk(nx,ny)||inB){e.x=nx;e.y=ny}else if(slideOk(nx,e.y,nx-e.x,0))e.x=nx;else if(slideOk(e.x,ny,0,ny-e.y))e.y=ny;
-  else if(ws){e.jamT=e.wjT=S.t;if(e.cd<=0){damageWall(ws,e.dmg*1.5);spark(ws.x,ws.y,C.enemy,1);e.cd=0.8;wallTouch(ws,e)}} // (held by the wall's end: it hits the wall instead)
+  else if(ws){e.jamT=e.wjT=S.t;probeMark(e);if(e.cd<=0){damageWall(ws,e.dmg*1.5);spark(ws.x,ws.y,C.enemy,1);e.cd=0.8;wallTouch(ws,e)}} // (held by the wall's end: it hits the wall instead)
   e.ang=Math.atan2(uy,ux);
 }
 // v4: a wave moves as a pack instead of trickling in. It musters first: everything that spawned
@@ -18245,7 +18334,9 @@ function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
   let n=Math.max(1,Math.round(seedMult(v)*(pressureOn('tide')?1.3:1)*WAVE_BASE_N[v.band]*th.n*(feeders.length?Math.min(3,0.4+0.6*feed):NEST_STRAGGLERS)));
   const n0=n;n=Math.round(n*balSp('spEcho')); // ([Debug] Balance)
   n=Math.min(n,Math.max(0,foeCap()-foesAlive())); // (no room left in the crowd: a smaller wave, or none)
-  spawnHorde(v,Math.min(Math.round(n0*balSp('spHorde')),Math.max(0,foeCap()-foesAlive())),feeders,big);
+  let hn=Math.min(Math.round(n0*balSp('spHorde')),Math.max(0,foeCap()-foesAlive()));
+  {const fl=wavePlanTake(v,n,hn,th,big);n-=fl.n;hn-=fl.hn} // (a planned wave: part of it comes from its second side, at once or later)
+  spawnHorde(v,hn,feeders,big);
   {const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null,a=v.waveDir;
     if(top){const d=dist(top,v)||1;spawnLancers(v,{x:top.x+(v.x-top.x)/d*(top.r+30),y:top.y+(v.y-top.y)/d*(top.r+30)})}
     else spawnLancers(v,{x:v.x+Math.cos(a)*WAVE_SPAWN_DIST,y:v.y+Math.sin(a)*WAVE_SPAWN_DIST})}
@@ -22316,6 +22407,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
   const allies=S.troops.concat(S.harvesters).concat(S.builders);
   updateWaveWarn(dt);
   if(S.enemies.some(e=>e.horde))updateFlow();
+  probeTick();updateWavePlans();
   updatePacks(dt);
   const DT0=dt;S._dtL=DT0; // (how long this step was: a bullet leads its target by how far it moved in it)
   S.enemies.forEach(e=>{
@@ -22433,7 +22525,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
     const dx=aim.x-e.x,dy=aim.y-e.y,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,look=e.r+6,perp=e.r*0.6;
     const probes=[{x:e.x+ux*look,y:e.y+uy*look},{x:e.x+ux*look-uy*perp,y:e.y+uy*look+ux*perp},{x:e.x+ux*look+uy*perp,y:e.y+uy*look-ux*perp}];
     let w=null; for(const pt of probes){w=wallAt(pt.x,pt.y,true); if(w)break}
-    if(w){e.jamT=e.wjT=S.t;if(e.kind==='fracture'){e.hp=0;return}if(e.cd<=0){damageWall(w,e.dmg*1.5);spark(w.x,w.y,C.enemy,2);e.cd=0.8;wallTouch(w,e)}return}
+    if(w){e.jamT=e.wjT=S.t;probeMark(e);if(e.kind==='fracture'){e.hp=0;return}if(e.cd<=0){damageWall(w,e.dmg*1.5);spark(w.x,w.y,C.enemy,2);e.cd=0.8;wallTouch(w,e)}return}
     const factor=enemyPace(e);
     moveToward(e,aim,e.speed*factor*(e.linkT>S.t?CHOIR_HASTE:1)*jamSlow(e),dt);
   });
@@ -24328,7 +24420,7 @@ function drawWaveWarn(vw,vh){
   const col=w.big?'255,40,40':'255,92,77',fade=left<0?Math.max(0,1+left/2.5):1;
   ctx.save();ctx.font='700 13px '+css('--mono');ctx.textAlign='center';ctx.textBaseline='middle';
   w.src.forEach(p=>{
-    const sx=(p.x-cam.x)*cam.z+vw/2,sy=(p.y-cam.y)*cam.z+vh/2,m=40,ang=Math.atan2(sy-vh/2,sx-vw/2),label=left>0?`${w.big?'GREAT WAVE':'WAVE'} ${Math.ceil(left)}s`:'INCOMING';
+    const sx=(p.x-cam.x)*cam.z+vw/2,sy=(p.y-cam.y)*cam.z+vh/2,m=40,ang=Math.atan2(sy-vh/2,sx-vw/2),label=left>0?`${w.tag||(w.big?'GREAT WAVE':'WAVE')} ${Math.ceil(left)}s`:'INCOMING';
     if(sx>m&&sx<vw-m&&sy>m&&sy<vh-m){
       ctx.globalAlpha=fade*(0.4+0.6*pulse);ctx.strokeStyle=`rgb(${col})`;ctx.lineWidth=3;
       ctx.beginPath();ctx.arc(sx,sy,(36+pulse*12)*(w.big?1.4:1),0,Math.PI*2);ctx.stroke();ctx.fillStyle=`rgb(${col})`;ctx.fillText(label,sx,sy-58);return}
