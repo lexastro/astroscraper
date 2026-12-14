@@ -3627,7 +3627,7 @@ const STEER_BIG=1.2, STEER_FULL_R=1.0;
 // v4: needle steadiness — each healthy Stabilizer divides the turbulence by (1+STAB_CALM×its health);
 // the sway turns round over NEEDLE_SWAY_T s; a drift only counts after DRIFT_GRACE s off the band
 const STAB_CALM=0.5, NEEDLE_SWAY_T=0.6, DRIFT_GRACE=0.8;
-const RED_GRACE=4, RED_RECOVER=1, STEER_LAG=2.5, STEER_MAX=0.85, STEER_REF_R=0.55, STEER_WOBBLE=0.4, STRAIN_AGGRO_R=520, STRAIN_KICK=0.6;
+const RED_GRACE=4, ZD_RED_BURN=0.025, RED_RECOVER=1, STEER_LAG=2.5, STEER_MAX=0.85, STEER_REF_R=0.55, STEER_WOBBLE=0.4, STRAIN_AGGRO_R=520, STRAIN_KICK=0.6;
 function steerShape(v){
   const cs=veinStabs(v).map(st=>{const k=0.3+0.7*st.hp/st.maxHp;return {st,x:(st.x-v.x)*k,y:(st.y-v.y)*k}});
   if(cs.length<3)return {cs,area:0,auth:0,reach:0,cx:0,cy:0};
@@ -4125,7 +4125,7 @@ function doStrike(){
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(m.zd){v.meter.zd=m.zd;v.meter.seamDone=true;m.zd.phase='drill'} // (the hub's disc has no groove)
-  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. Patches of red break through and grow as you drill: they swallow the zones they reach. The first wave\'s countdown starts now. Press B to bank what you have and leave.');sfx.resume();return}
+  if(m.zd&&m.zd.drain){Object.assign(v.meter,{yieldSlot:-1,hereSlot:-1,tot:{},totT:0,seamDone:true});msg('Struck. Every zone the needle sits on is drained: a third of it pays Standard, two thirds Fine, all of it Pristine. Steer on to the next zone when you have what you want. Patches of red break through and grow as you drill: they swallow the zones they reach, and while the needle sits in red it burns the Rig. The first wave\'s countdown starts now. Press B to bank what you have and leave.');sfx.resume();return}
   if(m.strip.bands){const sl=hit.slot==null?-1:hit.slot,b=sl>=0?v.offer[sl]:null;Object.assign(v.meter,{yieldSlot:sl,hereSlot:sl,tot:{},totT:0,seamDone:true});
     msg(b?`Struck the ${tierName(b.tier)} band${b.shown?': '+bandName(b):''}. Hold the needle in it: the longer you hold it, the better the piece.`:'Struck bare rock. Steer the needle onto a band, or the vein pays Dat only.');sfx.resume();return}
   if(hit.jackpot){msg(`JACKPOT — struck the ${tierName(tier)} sliver! The vein is overcharged. Hold the Stabilizers to keep it.`);sfx.win();shakeScreen(5,0.3);burst(v.mine.x,v.mine.y,TIER_COLOR[tier],30,180,0.8)}
@@ -4170,10 +4170,13 @@ function updateMeter(v,dt){
   // for RED_GRACE seconds; get the needle out in time and it drains away again (RED_RECOVER × as
   // fast). No yield is earned while the needle sits in the red.
   if(here.red){
-    if(!m.inRed){m.inRed=true;banner('ALARM — needle in the red! Steer out.','danger')}
+    const burn=m.zd&&m.zd.drain&&!tutHold(v); // (FIELD DRAIN: the red burns the Rig while the needle sits in it, ZD_RED_BURN of its hull a second, instead of rupturing the vein)
+    if(!m.inRed){m.inRed=true;banner(burn?'Needle in the red: it burns the Rig. Steer out.':'ALARM — needle in the red! Steer out.','danger')}
     m.redT=(m.redT||0)+dt;if(m.strip.bands)m.totT=(m.totT||0)+dt;
     m.alarmT=(m.alarmT||0)-dt;if(m.alarmT<=0){m.alarmT=0.3;m.alarmHi=!m.alarmHi;tone(m.alarmHi?980:740,0.13,'square',0.07)}
-    if(m.redT>=RED_GRACE){if(tutHold(v)){m.redT=RED_GRACE*0.5;msg('In a real run the vein would have ruptured by now. Steer out of the red.')}else{ruptureVein(v,'The drill needle stayed in the red too long — the vein ruptured!');return}}
+    if(burn){const B=S.base,d=B.maxHp*ZD_RED_BURN*dt;B.hp-=d;B.lastHitBy='rupture';m.burnN=(m.burnN||0)+d;m.burnT=(m.burnT||0)-dt;m.redT=Math.min(m.redT,RED_GRACE);
+      if(m.burnT<=0){m.burnT=0.5;hitFlash(B);floatText(B.x,B.y-46,'-'+Math.max(1,Math.round(m.burnN)),C.enemy);m.burnN=0}}
+    else if(m.redT>=RED_GRACE){if(tutHold(v)){m.redT=RED_GRACE*0.5;msg('In a real run the vein would have ruptured by now. Steer out of the red.')}else{ruptureVein(v,'The drill needle stayed in the red too long — the vein ruptured!');return}}
     return;
   }
   if(m.inRed){m.inRed=false;msg('Needle back out of the red — hold it steady.')}
@@ -4322,7 +4325,7 @@ function updateMeterUI(){
     hint._tc='Stop on a good band. Thin sliver: a tier up. Red: rupture.';
     if(m.strip.bands){const b=h.slot!=null?v.offer[h.slot]:null;yieldEl._tc=h.red?'RUPTURE':b?(b.shown?bandName(b):tierName(b.tier)+' band'):'Bare rock';hint._tc='Stop the needle on the band you want. Red: rupture.'}
   }else{
-    title._tc=m.phase==='zoom'?'Struck — locking in…':m.inRed?`⚠ RUPTURE IN ${Math.max(0,RED_GRACE-m.redT).toFixed(1)}s — steer out of the red!`:m.redT>0?`Drilling — danger easing (${Math.round(100*m.redT/RED_GRACE)}%)`
+    title._tc=m.phase==='zoom'?'Struck — locking in…':m.inRed?(m.zd&&m.zd.drain?'⚠ In the red: the Rig is burning. Steer out!':`⚠ RUPTURE IN ${Math.max(0,RED_GRACE-m.redT).toFixed(1)}s — steer out of the red!`):m.redT>0?`Drilling — danger easing (${Math.round(100*m.redT/RED_GRACE)}%)`
       :m.over==='offer'?(tutWait(v)?'Vein tapped — bank it (F) or overdrill (O)':`Vein tapped — bank it or overdrill (${Math.ceil(m.offerT??OVER_OFFER_T)}s)`):m.over==='run'?`OVERDRILL — hold on ${Math.ceil(OVER_T-m.overT)}s`
       :m.drift?`⚠ Needle on ${tierName(m.hereTier)} — yield slipping!`:m.seam?`GROOVE open — ${Math.ceil(m.seam.t)}s · ${Math.round(100*m.seam.hold/SEAM_HOLD)}% tapped`
       :v.stalled?'Drilling — STALLED':v.paused?'Drilling — PAUSED':'Drilling';
@@ -7185,7 +7188,7 @@ document.getElementById('dbgCardQ').addEventListener('input',renderDbgCards);
 document.getElementById('dbgCardQ').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();dbgCardsShow(false)}});
 document.getElementById('dbgCardX').onclick=()=>dbgCardsShow(false);
 const dbgBoardName=()=>'Mining test: '+(BOARD_FDRAIN?'FIELD DRAIN':BOARD_FALT?'FIELD ALT':BOARD_FIELD?'FIELD':BOARD_DRAIN?'DRAIN':BOARD_ON?'BOARD':'off');
-const dbgBoardBtn=dbgButton(dbgBoardName(),b=>{const n=((BOARD_FDRAIN?5:BOARD_FALT?4:BOARD_FIELD?3:BOARD_DRAIN?2:BOARD_ON?1:0)+1)%6,wasD=(BOARD_DRAIN||BOARD_FIELD)+'|'+BOARD_FDRAIN;BOARD_ON=n===1||n===2;BOARD_DRAIN=n===2;BOARD_FIELD=n>=3;BOARD_FALT=n>=4;BOARD_FDRAIN=n===5;try{localStorage.setItem('dbgBoard',String(n))}catch(e){}if(S&&NEWART&&wasD!==(BOARD_DRAIN||BOARD_FIELD)+'|'+BOARD_FDRAIN)startTerrainPaint(); /* (New art: the Drain test's veins are painted as mining fields) */b.textContent=dbgBoardName();b.style.background=n?'#5a2a12':'#2a1a12';msg(n===5?'Debug: mining test FIELD DRAIN. FIELD ALT\'s strike and steering, with the Drain test\'s payout: every reward zone the needle sits on is drained and pays for itself (a third: Standard, two thirds: Fine, all of it: Pristine). Steer on to the next one. Patches of red break through inside the vein and grow, each at its own rate. B banks.':n===4?'Debug: mining test FIELD ALT. As FIELD, but the reward spots on the ground stay where they are after the strike, and the hub dial does not zoom either: its triangle, weight and needle sit exactly where they are on the ground, and the needle comes to rest on the weight.':n===3?'Debug: mining test FIELD. The next vein you drill uses the Rig hub\'s strike and dial, and is drawn on the ground as a mining field: its reward spots light the cracks, and grow where you strike. Hold Tab for the mining view.':n===2?'Debug: mining test DRAIN. The next vein you drill is mined on the ground: read and drain its spots with the Stabilizer lasers.':n===1?'Debug: mining test BOARD. The next vein you drill uses the one-board pad (no strike).':'Debug: mining test off. The next vein you drill uses the normal strike and strip.')});if(BOARD_ON||BOARD_FIELD)dbgBoardBtn.style.background='#5a2a12';
+const dbgBoardBtn=dbgButton(dbgBoardName(),b=>{const n=((BOARD_FDRAIN?5:BOARD_FALT?4:BOARD_FIELD?3:BOARD_DRAIN?2:BOARD_ON?1:0)+1)%6,wasD=(BOARD_DRAIN||BOARD_FIELD)+'|'+BOARD_FDRAIN;BOARD_ON=n===1||n===2;BOARD_DRAIN=n===2;BOARD_FIELD=n>=3;BOARD_FALT=n>=4;BOARD_FDRAIN=n===5;try{localStorage.setItem('dbgBoard',String(n))}catch(e){}if(S&&NEWART&&wasD!==(BOARD_DRAIN||BOARD_FIELD)+'|'+BOARD_FDRAIN)startTerrainPaint(); /* (New art: the Drain test's veins are painted as mining fields) */b.textContent=dbgBoardName();b.style.background=n?'#5a2a12':'#2a1a12';msg(n===5?'Debug: mining test FIELD DRAIN. FIELD ALT\'s strike and steering, with the Drain test\'s payout: every reward zone the needle sits on is drained and pays for itself (a third: Standard, two thirds: Fine, all of it: Pristine). Steer on to the next one. Patches of red break through inside the vein and grow, each at its own rate: the needle in red burns the Rig a little every second instead of rupturing the vein. B banks.':n===4?'Debug: mining test FIELD ALT. As FIELD, but the reward spots on the ground stay where they are after the strike, and the hub dial does not zoom either: its triangle, weight and needle sit exactly where they are on the ground, and the needle comes to rest on the weight.':n===3?'Debug: mining test FIELD. The next vein you drill uses the Rig hub\'s strike and dial, and is drawn on the ground as a mining field: its reward spots light the cracks, and grow where you strike. Hold Tab for the mining view.':n===2?'Debug: mining test DRAIN. The next vein you drill is mined on the ground: read and drain its spots with the Stabilizer lasers.':n===1?'Debug: mining test BOARD. The next vein you drill uses the one-board pad (no strike).':'Debug: mining test off. The next vein you drill uses the normal strike and strip.')});if(BOARD_ON||BOARD_FIELD)dbgBoardBtn.style.background='#5a2a12';
 const dbgCardsBtn=dbgButton('Give card',()=>dbgCardsShow(dbgCards.hidden));
 // Give gear (debug): every piece of squad gear and Rig gear; click one and it is in the Rig's stash. Squad gear comes at the
 // quality picked at the top. Loadout (debug): the fitting screen for the stop being played, where a change takes effect at
@@ -7340,7 +7343,7 @@ function beginZd(v){const P=BOARD_FIELD&&v._zdPre&&v._zdPre.zd.fld===(BOARD_FALT
   if(P){zdPreSize(v,P);D=Object.assign(P.zd,zdNew(P.zd.zs,P.zd.fld),{F:P.zd.F,view:null})}else D=zdNew(L.zs,BOARD_FIELD?(BOARD_FALT?2:1):0);
   D.drain=BOARD_FDRAIN;D.ring=DRAIN_RING[0];D.redOn=false;D.fin=false;D.on=null;D.queue=[];D.qHold=null;D.qDown=null;D.idle=false;D.idleT=0;D.zs.forEach(z=>{z.d=0;z.gone=false;z.rs=null;z.got=null;z.paid=0;z.payT=0;z.payN=0});
   v.meter={phase:'strike',strip:P?P.strip:L.strip,p:0.5,dir:1,t:0,zd:D};updateMeterUI();
-  msg('Hold F (or press on the dial) while the line points at a spot, and let go to drop the needle on it. Red ruptures the vein. Hold Tab to mine on the ground itself.')}
+  msg(`Hold F (or press on the dial) while the line points at a spot, and let go to drop the needle on it. ${BOARD_FDRAIN?'Red burns the Rig while the needle sits in it.':'Red ruptures the vein.'} Hold Tab to mine on the ground itself.`)}
 const zdRay=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
 // what is at a point of the vein: a rupture patch (or off the vein's edge), a band, or bare rock
 function zdAt(m,p){const D=m.zd,inz=z=>Math.hypot(p.x-z.x,p.y-z.y)<z.r;if(Math.hypot(p.x,p.y)>0.98||D.zs.some(z=>z.q.red&&inz(z)))return {red:true};
