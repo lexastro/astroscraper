@@ -241,6 +241,28 @@ def pack_from_dir(folder):
         print(len(missing), 'missing (the game speaks these with the browser voice):', ', '.join(missing))
 
 
+def add_from_dir(folder, lines_file):
+    """Add (or replace) the takes for the lines in lines_file (a list of [clip id, text]) in the existing vox/vesper.json,
+    keeping every other clip: for lines read_lines() doesn't find, such as the lesson steps' own (tut:<lesson>:<step>)."""
+    import soundfile as sf
+    path = os.path.join(ROOT, 'vox', 'vesper.json')
+    pack = json.load(open(path))
+    files = {os.path.splitext(f)[0]: os.path.join(folder, f) for f in os.listdir(folder)}
+    added, missing = 0, []
+    for cid, _ in json.load(open(lines_file, encoding='utf-8')):
+        f = files.get(slug(cid))
+        if not f:
+            missing.append(slug(cid))
+            continue
+        s, sr = sf.read(f, dtype='float32', always_2d=True)
+        pack['clips'][cid] = base64.b64encode(encode(s.mean(axis=1), sr)).decode()
+        added += 1
+    json.dump(pack, open(path, 'w'), separators=(',', ':'))
+    print('wrote', path, os.path.getsize(path) // 1024, 'KB,', added, 'added,', len(pack['clips']), 'clips in all')
+    if missing:
+        print(len(missing), 'missing:', ', '.join(missing))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--models')
@@ -253,7 +275,11 @@ def main():
     ap.add_argument('--first', type=int, default=0, help='--from-long: index of the take first line in the script')
     ap.add_argument('--count', type=int, help='--from-long: how many lines the take holds')
     ap.add_argument('--out', default=os.path.join(ROOT, 'vox', 'takes'), help='where --from-long writes the clips')
+    ap.add_argument('--add-dir', help='add the takes in this folder for the lines in --lines to the existing pack')
+    ap.add_argument('--lines', help='--add-dir: a JSON list of [clip id, text]')
     a = ap.parse_args()
+    if a.add_dir:
+        return add_from_dir(a.add_dir, a.lines)
     if a.script:
         return write_script()
     if a.from_long:

@@ -38,7 +38,8 @@ def transcribe(take):
 
 take, first, count, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 force = set(sys.argv[5].split(',')) if len(sys.argv) > 5 else set()  # slugs checked by ear/eye
-lines = list(vr.read_lines().items())[first:first + count]
+# VOX_LINES=<file.json>: take the lines from a list of [clip id, text] instead (lines read_lines doesn't know, e.g. lesson steps)
+lines = (json.load(open(os.environ['VOX_LINES'], encoding='utf-8')) if os.environ.get('VOX_LINES') else list(vr.read_lines().items()))[first:first + count]
 COMPASS = re.compile(r'\b(north|south) (east|west)\b')
 def norm(s):
     s = re.sub(r'[^a-z0-9 ]', ' ', s.lower().replace("'", ''))
