@@ -805,6 +805,7 @@ body.alInP .alFilt .alIc[aria-pressed="true"]{background:rgba(255,255,255,0.06);
 .ldGrid{display:grid;grid-template-columns:repeat(4,58px);gap:6px}
 .secArmy .ldCell,.secArmy button.ldCell{box-sizing:border-box;width:58px;height:58px;margin:0;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:5px;background:none}
 .secArmy button.ldCell{cursor:pointer}.secArmy .ldCell.e{border:1px dashed #2f3944;background:#0c1014}.secArmy .ldCell.on{border-color:#fff;box-shadow:0 0 0 1px #fff}.secArmy .ldCell.out{opacity:.6}
+.secArmy .ldCell.dim{opacity:.25;filter:grayscale(1)}.secArmy .ldCell.fit{border-color:#fff;box-shadow:0 0 0 1px #fff;background:rgba(255,255,255,.06)}.secArmy button.gS.pick .gT{border-style:solid;border-color:#f2b63c;box-shadow:0 0 0 1px #f2b63c,0 0 8px rgba(242,182,60,.6)} /* (a picked open slot: what fits it in the storage is lit, the rest greyed) */
 .secArmy button.ldCell.e.can{border-color:#fff;background:rgba(255,255,255,.06)}.secArmy button.ldCell.e.can:hover{background:rgba(255,255,255,.16)}
 .ldPlusW{position:relative;display:inline-flex}
 .ldPop{position:absolute;left:0;bottom:calc(100% + 6px);z-index:5;display:flex;gap:6px;padding:6px;width:max-content;max-width:min(600px,86vw);flex-wrap:wrap;background:rgba(14,19,24,.97);border:1px solid #3d5266;border-radius:6px;box-shadow:0 8px 22px rgba(0,0,0,.6)}
@@ -6749,7 +6750,11 @@ function secRefill(C,q){const miss=q.size-carryN(C,q),cost=carryRefillCost(C,q);
 function secRecruit(C,k){const n=sqSizeOf(k),cost=unitPrice(k)*n;if(C.sqs.length>=(C.sqMax||SQ_MAX))return 'Your army is full.';if(C.dat<cost)return `A squad of ${sqKindName(k)} costs \u25c6${cost}.`;
   C.dat-=cost;const used=new Set(C.sqs.map(q=>q.name)),free=SQ_NAMES.filter(x=>!used.has(x));C.sqSeq=(C.sqSeq||0)+1;
   const q={id:C.sqSeq,name:free.length?free[Math.floor(Math.random()*free.length)]:'Squad '+C.sqSeq,kind:k,xp:0,rank:0,size:n,last:n};C.sqs.push(q);carryAdd(C,q,n);return ''}
-let secGearSel=null,secRigSel=null,secArmyMsg=''; // (secArmyMsg: a refusal shown once in the screen's footer)
+let secGearSel=null,secRigSel=null,secArmyMsg='',secSlot=null,secSlotRe=null; // (secArmyMsg: a refusal shown once in the screen's footer; secSlot: an open slot picked first, {rig:key} or {q:id,s}, and secSlotRe redraws the screen it is on)
+// clicking anywhere but a slot or a piece of storage lets go of a picked slot, on the Loadout before a run and on the Army screens
+document.addEventListener('click',e=>{const t=e.target;if(!t||!t.closest)return;
+  if(musterSlot!=null&&!t.closest('[data-mh],[data-ms],[data-mr]')){musterSlot=null;renderMuster()}
+  if(secSlot&&!t.closest('[data-q],[data-rs],[data-g],[data-rg]')){secSlot=null;if(secSlotRe)secSlotRe()}});
 function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const C=live||(RUN&&RUN.carry),dp=el.id==='dpArmy';if(!el)return;
   if(live)rigApply(); // (debug Loadout, mid-stop: every change re-renders, so Rig gear switches on and off here)
 
@@ -6760,16 +6765,22 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
   // slots with the geodes, blueprints and what is being left behind beside them, then the squads as cards with their gear slots
   const RMd=C.mods||(C.mods={}),RG=rigOf(RMd),rs=rigStashOf(RMd);if(secRigSel!=null&&secRigSel>=rs.length)secRigSel=null;const rsel=secRigSel!=null?RIG_GEAR[rs[secRigSel]]:null;
   const RC=RIG_CLASSES[S&&S.rigClass]||RIG_CLASSES[rigClassId()]||RIG_CLASSES.needle,worn=RIG_SLOTS.map(([k])=>RG[k]).filter(id=>id&&RIG_GEAR[id]),rigU=ldRigUrl(worn),nSt=storeCount(C);
+  // an open slot picked first (secSlot): only the pieces in the storage that fit it stay lit
+  secSlotRe=()=>{if(dp)renderDepot();else renderSecArmy(el,live)};
+  {const L=secSlot;if(L&&(sel||rsel||(L.rig?RG[L.rig]||!RIG_SLOTS.some(x=>x[0]===L.rig):(()=>{const q=C.sqs.find(x=>x.id===L.q);return !q||(L.s==='x'?q.gear||q.uni||Math.max(sqSlots(q),sqWorn(q))!==1:q[L.s]||Math.max(sqSlots(q),sqWorn(q))<2)})())))secSlot=null}
+  const SL=secSlot,slQ=SL&&SL.q!=null?C.sqs.find(x=>x.id===SL.q):null,slR=SL&&SL.rig?RIG_SLOTS.find(x=>x[0]===SL.rig):null,
+    gFit=g=>!!(slQ&&KITS[g.id]&&gearFits(g.id,slQ)&&(SL.s==='x'||SL.s===gearSlotOf(g.id))),rFit=id=>!!(slR&&RIG_GEAR[id]&&RIG_GEAR[id].slot===slR[2]),
+    fz=ok=>SL?(ok?' fit':' dim'):'';
   let h=`<div class="saH"><b>Army</b><span>${live?'Changes apply at once.':'Fit gear before you travel.'} A squad gets one gear slot at ${SQ_RANK[1]}, which takes either kind of gear. At ${SQ_RANK[2]} it has two: one for its own class of gear, one for any-squad gear.</span></div>`
     +`<div class="ldRig${sel||rsel?' ok':''}" style="--kc:${RC.col}"><div class="ldShip"><div class="saH"><b${nSt>STORE_CAP?' style="color:#ff8a5c"':''}>Rig's storage · ${nSt} / ${STORE_CAP}</b></div><div class="ldGrid">`
-    +st.map((g,i)=>KITS[g.id]?`<button type="button" class="saG ldCell${i===secGearSel?' on':''}" data-g="${i}" style="--tc:${gearTc(g.id)}" aria-label="${esc(gearName(g.id,g.ql))}"${gearTipAttr(g.id,g.ql,false,i===secGearSel?'Click again to put it down.':'Click it, then a squad\u2019s slot.')}>${gearTile(g.id,{z:56,ql:g.ql})}</button>`:'').join('')
-    +rs.map((id,i)=>RIG_GEAR[id]?`<button type="button" class="ldCell${i===secRigSel?' on':''}" data-rg="${i}" style="--tc:${gearTc(id,1)}" aria-label="${esc(RIG_GEAR[id].name)}"${gearTipAttr(id,0,1,i===secRigSel?'Click again to put it down.':'Click it, then one of the Rig\u2019s slots.')}>${gearTile(id,{z:56,rig:1})}</button>`:'').join('')
+    +st.map((g,i)=>KITS[g.id]?`<button type="button" class="saG ldCell${i===secGearSel?' on':''}${fz(gFit(g))}" data-g="${i}" style="--tc:${gearTc(g.id)}" aria-label="${esc(gearName(g.id,g.ql))}"${gearTipAttr(g.id,g.ql,false,SL&&gFit(g)?'Click to fit it in the picked slot.':i===secGearSel?'Click again to put it down.':'Click it, then a squad\u2019s slot.')}>${gearTile(g.id,{z:56,ql:g.ql})}</button>`:'').join('')
+    +rs.map((id,i)=>RIG_GEAR[id]?`<button type="button" class="ldCell${i===secRigSel?' on':''}${fz(rFit(id))}" data-rg="${i}" style="--tc:${gearTc(id,1)}" aria-label="${esc(RIG_GEAR[id].name)}"${gearTipAttr(id,0,1,SL&&rFit(id)?'Click to fit it in the picked slot.':i===secRigSel?'Click again to put it down.':'Click it, then one of the Rig\u2019s slots.')}>${gearTile(id,{z:56,rig:1})}</button>`:'').join('')
     +'<span class="ldCell e"></span>'.repeat(Math.max(0,STORE_CAP-nSt))
     +`</div><small>${nSt?'Gear you earn at a stop is held here. Click a piece, then a slot.':'Empty. Gear you earn at a stop is held here.'}</small></div>`
     +`<div class="ldRigPic" data-uk="rig" data-ux="${esc(RC.name)}: your base on every stop.">${rigU?`<img src="${rigU}" alt="">`:sqBanHtml('rig',{col:RC.col,svg:GT_RIG})}<b>${esc(RC.name)}</b><small>${esc(RC.tag||'')}</small></div><div class="ldRigR">`
     +`<div class="saH"><b>The Rig</b><span>Two Rig slots, walls, Relays, one auxiliary and two turret slots. Click a piece of Rig gear in the storage, then a slot.</span></div><div class="ldSlots">`
     +RIG_SLOTS.map(([key,lab,slot])=>{const P=RG[key]&&RIG_GEAR[RG[key]]||null,can=!!(rsel&&rsel.slot===slot);
-      return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}" data-rs="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(RG[key],0,1,can?'Click to swap it for '+rsel.name+'.':'Click to send it back to the storage.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(rsel.name)+' here.':'Empty. Click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?RG[key]:null,{z:56,rig:1})}</button><b>${P?esc(P.name):'Empty'}</b><small>${lab}</small></span>`}).join('')+`</div>`;
+      return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}${SL&&SL.rig===key?' pick':''}" data-rs="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(RG[key],0,1,can?'Click to swap it for '+rsel.name+'.':'Click to send it back to the storage.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(rsel.name)+' here.':SL&&SL.rig===key?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':'Empty. Click it to see what fits, or click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?RG[key]:null,{z:56,rig:1})}</button><b>${P?esc(P.name):'Empty'}</b><small>${lab}</small></span>`}).join('')+`</div>`;
   {const GL=(C.geodes||(C.geodes=[])),cr=C.cracks==null?GEODE_CRACKS:C.cracks,can=!live&&cr>0;
     h+=`<div class="saGeoW"><div class="saGeoHd"><span class="saL">Geodes · ${live?'unpacked between stops':cr>0?'the Rig can unpack '+cr+' more':'no more unpacking at this stop'}</span>`
       +(GL.some(geoP)&&!live?`<i class="saGeoNote">${cr>0?'Click one to unpack it before you travel. The rest come along sealed.':'The rest come along sealed.'}</i>`:'')+`</div><div class="saStash saGeo">`+(GL.some(geoP)?GL.map((g,i)=>{const P=geoP(g);if(!P)return '';const rig=g.k==='rig';
@@ -6786,7 +6797,7 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
     +(TR.length?`<i class="saWarn">⚠ Lost for good when you travel. Click a piece to take it back.</i>`:`<i class="saNone">${pick?'':'Select a piece in the storage to leave it here. '}Anything left here is lost for good when you travel.</i>`)+`</div>`;
   h+=`</div></div><div class="saH" style="margin-top:6px"><b>Squads</b><span>${C.sqs.length} squad${C.sqs.length===1?'':'s'}. Click a piece of squad gear in the storage, then a slot on a highlighted squad.${live?'':` You have <b style="color:var(--dat)">\u25c6${Math.floor(C.dat)}</b> Dat. This is the only place new squads join, and a short squad is refilled here too.`}</span></div><div class="ldRow">`;
   C.sqs.forEach(q=>{sqGearFix(q);const col=SQ_COL[q.kind]||'#cfe9ff',K=q.gear&&KITS[q.gear]||null,U=q.uni&&KITS[q.uni]||null,ns=Math.max(sqSlots(q),sqWorn(q)),ok=!!(sel&&ns>0&&gearFits(sel.id,q)),sk=sel&&ok?gearSlotOf(sel.id):null;
-    const sb=(s,P,id,ql,lab)=>{const can=!!(sk&&(s==='x'||s===sk||ns<2));return `<button type="button" class="saS gS${P?' full':''}${can?' can':''}" data-q="${q.id}" data-s="${s}" aria-label="${P?esc(gearName(id,ql)):lab||'Gear slot'}"${P?gearTipAttr(id,ql,false,can?'Click to swap it for '+gearName(sel.id,sel.ql)+'.':'Click to send it back to the storage.'):` data-sl="${lab||'Gear slot'}" data-st="${can?'Click to fit '+esc(gearName(sel.id,sel.ql))+' here.':'Empty. Click a piece in the storage, then this slot.'}"`}>${gearTile(P?id:null,{z:34,ql})}</button>`},
+    const sb=(s,P,id,ql,lab)=>{const can=!!(sk&&(s==='x'||s===sk||ns<2));const pk=!P&&SL&&SL.q===q.id&&SL.s===s;return `<button type="button" class="saS gS${P?' full':''}${can?' can':''}${pk?' pick':''}" data-q="${q.id}" data-s="${s}" aria-label="${P?esc(gearName(id,ql)):lab||'Gear slot'}"${P?gearTipAttr(id,ql,false,can?'Click to swap it for '+gearName(sel.id,sel.ql)+'.':'Click to send it back to the storage.'):` data-sl="${lab||'Gear slot'}" data-st="${can?'Click to fit '+esc(gearName(sel.id,sel.ql))+' here.':pk?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':'Empty. Click it to see what fits, or click a piece in the storage, then this slot.'}"`}>${gearTile(P?id:null,{z:34,ql})}</button>`},
       off=t=>`<span class="saS gS ldOff" data-sl="Gear slot" data-st="${esc(t)}">${gearTile(null,{z:34})}</span>`;
     const slots=ns>=2?sb('gear',K,q.gear,q.gearQ,'Class slot')+sb('uni',U,q.uni,q.uniQ,'Any-squad slot')
       :ns===1?(K?sb('gear',K,q.gear,q.gearQ,''):U?sb('uni',U,q.uni,q.uniQ,''):sb('x',null,null,0,'Gear slot'))+off(q.cap?'The Captain wears no class gear, so his second slot stays shut.':'Opens at '+SQ_RANK[2]+'.')
@@ -6796,19 +6807,26 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
     h+=`<div class="ldCard${sel&&!ok?' dim':''}${ok?' ok':''}" style="--kc:${col}"><div class="ldU"${unitTipAttr(q.kind,r,{name:sqTitle(q),n,size:q.size,cap:q.cap,xp:q.xp})}><div class="bd"${pu?` style="background-image:url(${pu})"`:''}><div class="row"><span class="rk">${'▲'.repeat(r)}</span><span class="pips">${'<i></i>'.repeat(n)}${'<i style="opacity:.25"></i>'.repeat(Math.max(0,q.size-n))}</span></div><span class="med">${gtSvg(q.cap?SQ_BAN_SVG.captain||SQ_BAN_SVG.troop:SQ_BAN_SVG[q.kind]||SQ_BAN_SVG.troop)}</span></div></div>`
       +`<b class="nm">${esc(q.name)}</b><small>${q.cap?'Captain':sqKindName(q.kind)} · ${n}/${q.size}</small><small>${SQ_RANK[r]}</small><span class="ldBt">${slots}</span>${!live&&n>0&&n<q.size&&!q.cap&&!q.echo?(rc=>`<button type="button" class="saRf" data-rf="${q.id}"${C.dat<rc?' disabled':''} title="Bring ${esc(q.name)} back to ${q.size}: ${q.size-n} more for \u25c6${rc}. It keeps its rank">Refill \u25c6${rc}</button>`)(carryRefillCost(C,q)):''}</div>`});
   if(!live){const mx=C.sqMax||SQ_MAX,full=C.sqs.length>=mx;h+=`<div class="saRc"><b class="nm">Recruit a squad</b><small>${C.sqs.length} / ${mx} squads</small>`+(full?'<small>Your army is full.</small>':carryRecruitKeys().map(k=>{const rc=unitPrice(k)*sqSizeOf(k);return `<button type="button" class="saRf" data-rb="${k}" style="--kc:${SQ_COL[k]||'#cfe9ff'}"${C.dat<rc?' disabled':''}${unitTipAttr(k,0)}>${sqSizeOf(k)} ${esc(sqKindName(k))} \u25c6${rc}</button>`}).join(''))+'</div>'}
-  h+=`</div><div class="saF">${secArmyMsg?`<b style="color:#ff8a5c">${secArmyMsg}</b>`:sel?`Click a slot on a highlighted squad to fit ${gearName(sel.id,sel.ql)}, or leave it behind.`:st.length?'Click a piece of gear, then a squad’s slot. Click fitted gear to return it to the stash.':'Click fitted gear to return it to the stash.'}</div>`;
+  h+=`</div><div class="saF">${secArmyMsg?`<b style="color:#ff8a5c">${secArmyMsg}</b>`:SL?'What goes in this slot? The pieces that fit it are lit: click one. Click anywhere else to let go.':sel?`Click a slot on a highlighted squad to fit ${gearName(sel.id,sel.ql)}, or leave it behind.`:st.length?'Click a piece of gear, then a squad’s slot. Click fitted gear to return it to the stash.':'Click fitted gear to return it to the stash.'}</div>`;
   secArmyMsg='';
   el.innerHTML=h;geoPaint();
-  el.querySelectorAll('.saG').forEach(b=>b.onclick=()=>{const i=+b.dataset.g;secGearSel=secGearSel===i?null:i;sfx.click();renderSecArmy(el,live)});
+  el.onclick=e=>{const t=e.target;if(secSlot&&t&&t.closest&&!t.closest('[data-q],[data-rs],[data-g],[data-rg]')){secSlot=null;secSlotRe()}}; // (and inside the screen too: the debug Loadout pane keeps its clicks from the page)
+  el.querySelectorAll('.saG').forEach(b=>b.onclick=()=>{const i=+b.dataset.g;if(b.dataset.g==null)return;
+    if(SL){secSlot=null;const g=st[i];if(g&&gFit(g)){st.splice(i,1);st.push(...sqWear(slQ,g.id,g.ql))}sfx.click();if(dp)renderDepot();else renderSecArmy(el,live);return} // (a lit piece goes into the picked slot; a greyed one just lets go of it)
+    secGearSel=secGearSel===i?null:i;sfx.click();renderSecArmy(el,live)});
   el.querySelectorAll('.saS').forEach(b=>b.onclick=()=>{const q=C.sqs.find(x=>x.id===+b.dataset.q);if(!q)return;
+    if(secGearSel==null&&secRigSel==null&&(b.dataset.s==='x'||!q[b.dataset.s])){const s=b.dataset.s;secSlot=SL&&SL.q===q.id&&SL.s===s?null:{q:q.id,s};sfx.click();if(dp)renderDepot();else renderSecArmy(el,live);return}
     if(secGearSel!=null){const g=st[secGearSel];if(!g||!gearFits(g.id,q)||!Math.max(sqSlots(q),sqWorn(q)))return;st.splice(secGearSel,1);st.push(...sqWear(q,g.id,g.ql));secGearSel=null}
     else{const k=b.dataset.s;if(k==='x'||!q[k])return;if(!live&&storeFull(C)){secArmyMsg=`The Rig's storage is full (${STORE_CAP}). Leave a piece behind first to take this one off.`;renderSecArmy(el,live);return}st.push({id:q[k],ql:q[k+'Q']||0});q[k]=null;q[k+'Q']=0}
     sfx.click();if(dp)renderDepot();else renderSecArmy(el,live)});
   const again=()=>{sfx.click();if(dp)renderDepot();else renderSecArmy(el,live)},M=C.mods||(C.mods={});
   if(!live){el.querySelectorAll('[data-rf]').forEach(b=>b.onclick=()=>{const q=C.sqs.find(x=>x.id===+b.dataset.rf);if(!q)return;secArmyMsg=secRefill(C,q);again()});
     el.querySelectorAll('[data-rb]').forEach(b=>b.onclick=()=>{secArmyMsg=secRecruit(C,b.dataset.rb);again()})}
-  el.querySelectorAll('[data-rg]').forEach(b=>b.onclick=()=>{const i=+b.dataset.rg;secRigSel=secRigSel===i?null:i;secGearSel=null;again()});
+  el.querySelectorAll('[data-rg]').forEach(b=>b.onclick=()=>{const i=+b.dataset.rg;
+    if(SL){secSlot=null;const id=rigStashOf(M)[i];if(rFit(id))rigFit(M,id,SL.rig);again();return}
+    secRigSel=secRigSel===i?null:i;secGearSel=null;again()});
   el.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>{const key=b.dataset.rs;
+    if(secRigSel==null&&!rigOf(M)[key]){secSlot=SL&&SL.rig===key?null:{rig:key};secGearSel=null;again();return}
     if(secRigSel!=null){const id=rigStashOf(M)[secRigSel];if(!rigFit(M,id,key))return;secRigSel=null}else{if(!live&&rigOf(M)[key]&&storeFull(C)){secArmyMsg=`The Rig's storage is full (${STORE_CAP}). Leave a piece behind first to take this one off.`;again();return}if(!rigUnfit(M,key))return}
     again()});
   el.querySelectorAll('[data-tl]').forEach(b=>b.onclick=()=>{if(!TR)return;
@@ -8339,7 +8357,7 @@ function musterGet(){const ks=musterKinds();let A=Array.isArray(meta.muster)?met
     else if(typeof a==='string'&&h.t==='rig'){const sl=RIG_SLOTS.find(x=>x[0]===a);ok=!!sl&&sl[2]===P.slot&&!seen.has(a)}
     if(ok&&a!=null)seen.add(a);if(!ok)h.at=null});
   meta.muster=A;return A}
-let musterSel=null,musterAdd=false; // (musterAdd: the row of squads to add is open)
+let musterSel=null,musterAdd=false,musterSlot=null; // (musterAdd: the row of squads to add is open; musterSlot: an open slot clicked first, so the storage shows only what fits it)
 // the Rig's picture on the Loadout screen: the game's own Rig model, drawn once per set of fitted gear (hull pieces show on it)
 const ldRigUrls=new Map();
 function ldRigUrl(ids){const key='2|'+rigClassId()+'|'+ids.slice().sort().join(',');let u=ldRigUrls.get(key);if(u)return u;u='';
@@ -8348,7 +8366,7 @@ function ldRigUrl(ids){const key='2|'+rigClassId()+'|'+ids.slice().sort().join('
     try{S.mods={...m};ids.forEach(id=>{S.mods[id]=true});ctx=g;g.setTransform(K,0,0,K,280-B.x*K,835-B.y*K);drawRigTower(B);drawRigTop(B)}finally{ctx=o;S.mods=m;Object.assign(B,keep)}
     u=c.toDataURL('image/png')}catch(e){u=''}
   if(u){if(ldRigUrls.size>12)ldRigUrls.clear();ldRigUrls.set(key,u)}return u}
-function openMuster(){musterSel=null;musterAdd=false;document.getElementById('prepOverlay')._hd=true;document.getElementById('musterOverlay')._hd=false;renderMuster()}
+function openMuster(){musterSel=null;musterSlot=null;musterAdd=false;document.getElementById('prepOverlay')._hd=true;document.getElementById('musterOverlay')._hd=false;renderMuster()}
 function renderMuster(){const el=document.getElementById('musterBody');if(!el)return;const A=musterGet(),H=meta.hold,used=musterCost(A),left=MUSTER_PTS-used,ks=musterKinds();
   if(musterSel!=null&&(!H[musterSel]||H[musterSel].at!=null))musterSel=null;
   const sel=musterSel!=null?H[musterSel]:null,SP=sel?holdP(sel):null,esc=t=>String(t).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
@@ -8359,8 +8377,14 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     aboard=H.map((x,i)=>[x,i]).filter(([x])=>x.at==null),along=H.map((x,i)=>[x,i]).filter(([x])=>x.at==='stash'),
     worn=RIG_SLOTS.map(([key])=>{const g=H.find(x=>x.at===key);return g?g.id:R[key]}).filter(id=>id&&RIG_GEAR[id]),rigU=ldRigUrl(worn),
     port=(k,r)=>{const u=sqPortUrl(k+'|'+r,()=>sqPortSprite(k,r),k);return u?` style="background-image:url(${u})"`:''},over=c=>musterCC(used+c)>musterCC(used)?` (+${musterCC(used+c)-musterCC(used)}⬢)`:'',rkCC=musterCC(used+MUSTER_RANK)-musterCC(used);
+  // an open slot picked first (musterSlot): only the pieces in either storage that fit it stay lit
+  const mSlotOk=k=>{if(k==null||sel)return false;const rs=RIG_SLOTS.find(r=>r[0]===k);if(rs)return !H.some(x=>x.at===k)&&!(R[k]&&RIG_GEAR[R[k]]);if(k==='cap')return musterR(meta.musterCap)>=1&&!H.some(x=>x.at==='cap');
+      const mm=/^q(\d+)(u?)$/.exec(k),q=mm&&A[+mm[1]];if(!q||q.r<1)return false;if(q.r<2)return !mm[2]&&!H.some(x=>x.at==='q'+mm[1]||x.at==='q'+mm[1]+'u');return !H.some(x=>x.at===k)},
+    mFit=x=>{const k=musterSlot;if(k==null)return false;const P=holdP(x),rs=RIG_SLOTS.find(r=>r[0]===k);if(rs)return x.t==='rig'&&P.slot===rs[2];if(x.t!=='gear')return false;if(k==='cap')return !P.kind;
+      const mm=/^q(\d+)(u?)$/.exec(k),q=mm&&A[+mm[1]];if(!q)return false;return q.r<2?!P.kind||P.kind===q.k:mm[2]?!P.kind:P.kind===q.k};
+  if(!mSlotOk(musterSlot))musterSlot=null;
   // the top block: the ship's storage as a grid on the left, the Rig's picture, then its slots and what rides in its storage
-  const cell=(x,i,on,note)=>`<button type="button" class="ldCell${on?' on':''}" data-mh="${i}" style="--tc:${tc(holdP(x))}" aria-label="${esc(holdP(x).name)}"${gearTipAttr(x.id,x.ql|0,x.t==='rig',note)}>${gearTile(x.id,{z:56,ql:x.ql|0,rig:x.t==='rig'})}</button>`,
+  const cell=(x,i,on,note)=>{const fz=musterSlot!=null?(mFit(x)?' fit':' dim'):'';return `<button type="button" class="ldCell${on?' on':''}${fz}" data-mh="${i}" style="--tc:${tc(holdP(x))}" aria-label="${esc(holdP(x).name)}"${gearTipAttr(x.id,x.ql|0,x.t==='rig',fz===' fit'?'Click to fit it in the picked slot.':note)}>${gearTile(x.id,{z:56,ql:x.ql|0,rig:x.t==='rig'})}</button>`},
     nShip=Math.max(16,Math.ceil(aboard.length/4)*4),free=Math.max(0,room-along.length),
     out=RIG_SLOTS.filter(([k])=>R[k]&&RIG_GEAR[R[k]]&&H.some(x=>x.t==='rig'&&x.at===k&&x.id!==R[k])).map(([k])=>R[k]);
   let h=`<div class="ldRig${sel&&sel.t==='rig'?' ok':''}" style="--kc:${RC.col}"><div class="ldShip"><div class="saH"><b>Ship's storage</b></div><div class="ldGrid">`
@@ -8369,7 +8393,7 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     +`<div class="ldRigPic" data-uk="rig" data-ux="${esc(RC.name)}: your base on every stop.">${rigU?`<img src="${rigU}" alt="">`:sqBanHtml('rig',{col:RC.col,svg:GT_RIG})}<b>${esc(RC.name)}</b><small>${esc(RC.tag||'')}</small></div><div class="ldRigR">`
     +`<div class="saH"><b>The Rig</b><span>Two Rig slots, walls, Relays, one auxiliary and two turret slots. Click a piece of Rig gear in the ship's storage, then a slot.</span></div><div class="ldSlots">`
     +RIG_SLOTS.map(([key,lab,slot])=>{const g=H.find(x=>x.at===key),P=g?holdP(g):R[key]&&RIG_GEAR[R[key]]||null,can=!!(sel&&sel.t==='rig'&&SP.slot===slot);
-      return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}" data-mr="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(g?g.id:R[key],0,1,can?'Click to swap it for '+SP.name+'.':g?'Click to send it back to storage.':'Comes with the '+RC.name+' Rig.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(SP.name)+' here.':'Empty. Click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?(g?g.id:R[key]):null,{z:56,rig:1})}</button><b>${P?esc(P.name):'Empty'}</b><small>${lab}</small></span>`}).join('')+`</div>`
+      return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}${musterSlot===key?' pick':''}" data-mr="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(g?g.id:R[key],0,1,can?'Click to swap it for '+SP.name+'.':g?'Click to send it back to storage.':'Comes with the '+RC.name+' Rig.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(SP.name)+' here.':musterSlot===key?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':'Empty. Click it to see what fits, or click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?(g?g.id:R[key]):null,{z:56,rig:1})}</button><b>${P?esc(P.name):'Empty'}</b><small>${lab}</small></span>`}).join('')+`</div>`
     +`<div class="saH"><b style="font-size:12px">Rig's storage · ${along.length+pushed} / ${STORE_CAP}</b><span>Spare gear to fit later in the run. Click a piece in the ship's storage, then an empty slot here.</span></div><div class="ldGrid ldGridR">`
     +along.map(([x,i])=>cell(x,i,false,'Click to send it back to the ship.')).join('')
     +out.map(id=>`<span class="ldCell out"${gearTipAttr(id,0,1,'Pushed out of its slot by the Rig gear you fitted. It rides here.')}>${gearTile(id,{z:56,rig:1})}</span>`).join('')
@@ -8381,7 +8405,7 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
   const gsel=sel&&sel.t==='gear'?SP:null,
     slot=d=>{const P=d.g?holdP(d.g):null;
       if(!d.on)return `<span class="saS gS ldOff" data-sl="Gear slot" data-st="${esc(d.off)}">${gearTile(null,{z:34})}</span>`;
-      return `<button type="button" class="saS gS${P?' full':''}${d.can?' can':''}" data-ms="${d.at}" aria-label="${P?esc(P.name):'Gear slot'}"${P?gearTipAttr(d.g.id,d.g.ql|0,false,d.can?'Click to swap it for '+SP.name+'.':'Click to send it back to storage.'):` data-sl="${d.lab}" data-st="${d.can?'Click to fit '+esc(SP.name)+' here.':esc(d.empty)}"`}>${gearTile(P?d.g.id:null,{z:34,ql:d.g?d.g.ql|0:0})}</button>`},
+      return `<button type="button" class="saS gS${P?' full':''}${d.can?' can':''}${!P&&musterSlot===d.at?' pick':''}" data-ms="${d.at}" aria-label="${P?esc(P.name):'Gear slot'}"${P?gearTipAttr(d.g.id,d.g.ql|0,false,d.can?'Click to swap it for '+SP.name+'.':'Click to send it back to storage.'):` data-sl="${d.lab}" data-st="${d.can?'Click to fit '+esc(SP.name)+' here.':musterSlot===d.at?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':esc(d.empty)}"`}>${gearTile(P?d.g.id:null,{z:34,ql:d.g?d.g.ql|0:0})}</button>`},
     tile=o=>{const fits=o.sl.some(d=>d.on&&d.can),top=o.r>=MUSTER_TOP;
     return `<div class="ldCard${sel&&!fits?' dim':''}${fits?' ok':''}" style="--kc:${o.col}"><div class="ldTab">`
       +`<button type="button" class="ldDn" data-rd="${o.id}"${o.r?'':' disabled'} title="${o.r?'Back to '+SQ_RANK[o.r-1]+': frees '+MUSTER_RANK+' points of the allowance':SQ_RANK[0]+' is the lowest rank'}" aria-label="Rank down">▼</button>`
@@ -8402,15 +8426,21 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     if(musterAdd)h+=`<div class="ldPop" role="menu">`+ks.map(k=>`<button type="button" data-ma="${k}" role="menuitem" style="--kc:${SQ_COL[k]}"${unitTipAttr(k,0)}${!musterCan(used+MUSTER_COST[k])?' disabled':''}><span class="icon">${gtSvg(SQ_BAN_SVG[k]||SQ_BAN_SVG.troop)}</span><span>${sqKindName(k)}</span><span class="cost">${SQ_SIZE[k]} unit${SQ_SIZE[k]>1?'s':''}<br>costs ${MUSTER_COST[k]}${over(MUSTER_COST[k])}</span></button>`).join('')+`</div>`;
     h+=`</span>`}
   h+=`</div>`
-    +`<div class="saF">${sel?`Where does ${SP.name} go? Click it again to put it down.`:'Click fitted gear to send it back to storage. Gear that goes down with the Rig leaves the storage for good.'}</div>`;
-  el.innerHTML=h;el.onclick=e=>{if(musterAdd&&!e.target.closest('.ldPlusW')){musterAdd=false;renderMuster()}};
+    +`<div class="saF">${musterSlot!=null?'What goes in this slot? The pieces that fit it are lit: click one. Click anywhere else to let go.':sel?`Where does ${SP.name} go? Click it again to put it down.`:'Click fitted gear to send it back to storage. Gear that goes down with the Rig leaves the storage for good.'}</div>`;
+  el.innerHTML=h;el.onclick=e=>{if(musterAdd&&!e.target.closest('.ldPlusW')){musterAdd=false;renderMuster()}if(musterSlot!=null&&!e.target.closest('[data-mh],[data-ms],[data-mr]')){musterSlot=null;renderMuster()}};
   const done=()=>{saveMeta();sfx.click();renderMuster()},clear=at=>H.forEach(x=>{if(x.at===at)x.at=null});
-  el.querySelectorAll('[data-mh]').forEach(b=>b.onclick=()=>{const i=+b.dataset.mh,x=H[i];if(!x)return;if(x.at!=null){x.at=null;musterSel=null}else musterSel=musterSel===i?null:i;done()});
+  // fitting a piece (x) into a squad's slot (at) or one of the Rig's (key); false if it can't go there
+  const fitGear=(x,at)=>{const P=holdP(x),mm=/^q(\d+)/.exec(at),q=mm?A[+mm[1]]:null,cap=at==='cap';if(!q&&!cap)return false;
+      const r=cap?musterR(meta.musterCap):q.r,base=cap?'cap':'q'+mm[1],k=cap?(P.kind?null:'cap'):P.kind?(P.kind===q.k?base:null):base+'u';if(!k||r<1)return false;
+      if(r<2){clear(base);clear(base+'u')}else clear(k);x.at=k;return true},
+    fitRig=(x,key)=>{const was=H.map(y=>y.at);clear(key);x.at=key;if(H.filter(y=>y.at==='stash').length>musterRoom(H)){H.forEach((y,j)=>y.at=was[j]);return false}return true};
+  el.querySelectorAll('[data-mh]').forEach(b=>b.onclick=()=>{const i=+b.dataset.mh,x=H[i];if(!x)return;
+    if(musterSlot!=null){const k=musterSlot,ok=mFit(x);musterSlot=null;if(ok){if(x.t==='rig')fitRig(x,k);else fitGear(x,k)}done();return} // (a lit piece goes into the picked slot; a greyed one just lets go of it)
+    if(x.at!=null){x.at=null;musterSel=null}else musterSel=musterSel===i?null:i;done()});
   el.querySelectorAll('[data-ms]').forEach(b=>b.onclick=()=>{const at=b.dataset.ms,mm=/^q(\d+)/.exec(at),q=mm?A[+mm[1]]:null,cap=at==='cap';if(!q&&!cap)return;
-    if(sel){if(sel.t!=='gear')return;const r=cap?musterR(meta.musterCap):q.r,base=cap?'cap':'q'+mm[1],k=cap?(SP.kind?null:'cap'):SP.kind?(SP.kind===q.k?base:null):base+'u';if(!k||r<1)return;
-      if(r<2){clear(base);clear(base+'u')}else clear(k);sel.at=k;musterSel=null}else clear(at);done()});
+    if(sel){if(sel.t!=='gear'||!fitGear(sel,at))return;musterSel=null}else if(!H.some(x=>x.at===at)){musterSlot=musterSlot===at?null:at;sfx.click();renderMuster();return}else{clear(at);musterSlot=null}done()});
   el.querySelectorAll('[data-mr]').forEach(b=>b.onclick=()=>{const key=b.dataset.mr,sl=RIG_SLOTS.find(x=>x[0]===key);if(!sl)return;
-    if(sel){if(sel.t!=='rig'||SP.slot!==sl[2])return;const was=H.map(x=>x.at);clear(key);sel.at=key;if(along.length>musterRoom(H)){H.forEach((x,j)=>x.at=was[j]);return}musterSel=null}else clear(key);done()});
+    if(sel){if(sel.t!=='rig'||SP.slot!==sl[2]||!fitRig(sel,key))return;musterSel=null}else if(!H.some(x=>x.at===key)&&!(R[key]&&RIG_GEAR[R[key]])){musterSlot=musterSlot===key?null:key;sfx.click();renderMuster();return}else{clear(key);musterSlot=null}done()});
   el.querySelectorAll('[data-mt]').forEach(b=>b.onclick=()=>{if(!sel||along.length>=room)return;sel.at='stash';musterSel=null;done()});
   // (gear that no longer has a slot after a rank down goes back to the ship: musterGet checks every place on the next draw)
   el.querySelectorAll('[data-ru]').forEach(b=>b.onclick=()=>{const id=b.dataset.ru;if(!musterCan(used+MUSTER_RANK))return;if(id==='cap'){if(meta.musterCap>=MUSTER_TOP)return;meta.musterCap=musterR(meta.musterCap)+1}else{const s=A[+id];if(!s||s.r>=MUSTER_TOP)return;s.r++}done()});
