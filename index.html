@@ -3624,6 +3624,7 @@ function updateHotspots(v){
   if(!v.hot)return;
   v.hot.forEach(h=>{
     if(h.stab)return; // pinned under its Stabilizer
+    if(h.sa!=null){h.x=v.x+Math.cos(h.sa)*h.sr;h.y=v.y+Math.sin(h.sa)*h.sr;return} // (a lesson's hotspot, on its own circle: see tutLeadTick)
     const rr=v.hotLock?v.r*STEER_FULL_R:v.r*(HOT_R[0]+(HOT_R[1]-HOT_R[0])*(0.5+0.5*Math.sin(S.t*h.rs+h.rp))), a=v.hotLock?h.a0:h.a0+S.t*h.spin; // (hotLock: the mining test map's hotspots stand still, out wide)
     h.x=v.x+Math.cos(a)*rr; h.y=v.y+Math.sin(a)*rr;
   });
@@ -4142,6 +4143,7 @@ function doStrike(){
   if(v.meter.zd&&!v.meter.zd.go){zdPress(v);return}
   const m=v.meter, hit=m.zd?zdAt(m,m.zd.c):stripAt(m.strip,m.p);
   if(hit.red){if(tutHold(v)){tutorial.reds=(tutorial.reds||0)+1;note('That was red: in a real run the vein would rupture. Try again');tone(240,0.18,'square',0.06);return}ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
+  if(m.zd&&tutHold(v)&&tutorial.lvl.strikeOk&&!tutorial.lvl.strikeOk(m.zd.c)){tutorial.miss=(tutorial.miss||0)+1;note('That missed the marked spot. Try again.');tone(240,0.18,'square',0.06);return} // (a lesson can ask for one spot)
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(m.zd){v.meter.zd=m.zd;v.meter.seamDone=true;m.zd.phase='drill'} // (the hub's disc has no groove)
@@ -7346,7 +7348,7 @@ function zdLayout(v){if(!v.meter&&v.offer&&BOARD_FDRAIN!==(v.offer.length>3))v.o
   segs.slice().sort((a,b)=>(BOARD_FALT?(b.red?1:0)-(a.red?1:0):0)||(BOARD_FDRAIN?(b.slot||0)-(a.slot||0):0)||(b.b-b.a)-(a.b-a.a)).forEach(q=>{const gi=q.slot!=null?Math.min(2,q.slot>>1):0;const big=BOARD_FALT&&!q.red?ZD_FLAT_BIG:1;
     for(let k=big,done=false;!done&&k>=0.99;k=k>1?Math.max(1,k-0.2):0){const r0=q.red?0.115:BOARD_FDRAIN?ZD_DRAIN_R[gi]*k/big:(0.06+(q.b-q.a)*1.1)*k;
       for(let t=0;t<800;t++){const a=rnd(0,Math.PI*2),d=rnd(0.12,0.9-r0),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.03))continue;zs.push({x,y,r0,kb:k,r:r0,q,gi});done=true;break}}});
-  return {strip,zs,nst:veinStabs(v).length}}
+  return {strip,zs:tutZd()&&tutorial.lvl.lay?tutorial.lvl.lay(zs):zs,nst:veinStabs(v).length}} // (a lesson can lay the spots out by hand)
 const zdNew=(zs,fld)=>({zs,fld,phase:'aim1',ang:rnd(0,Math.PI*2),u:0,dir:1,go:false,c:{x:0,y:0},n:{x:0,y:0},aim:{x:0,y:0},wn:{x:0,y:0},flash:0,t:0});
 // The FIELD tests survey a vein before the Rig is on it. As soon as a vein is found its spots are laid out (v._zdPre,
 // a stand-in for the meter with phase 'pre'), the cracks are lit live and the Stabilizers' pulses read the spots. Each further
@@ -7373,12 +7375,12 @@ const zdRay=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
 // what is at a point of the vein: a rupture patch (or off the vein's edge), a band, or bare rock
 function zdAt(m,p){const D=m.zd,inz=z=>Math.hypot(p.x-z.x,p.y-z.y)<z.r;if(Math.hypot(p.x,p.y)>0.98||D.zs.some(z=>z.q.red&&inz(z)))return {red:true};
   const z=D.zs.find(z=>!z.q.red&&!z.gone&&inz(z));return z?z.q:{tier:m.strip.floor}}
-function zdAim(v,m,dt){const D=m.zd;zdFieldStep(v,m,dt);m.t+=dt;D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);const k=Math.max(D.fld===2?ZD_FLAT_MIN:STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);D.zs.forEach(z=>{if(!z.q.red)z.r=z.r0*k});
+function zdAim(v,m,dt){const D=m.zd;zdFieldStep(v,m,dt);if(!tutHold(v))m.t+=dt; /* (a lesson's strike waits for you: no shrinking) */D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);const k=Math.max(D.fld===2?ZD_FLAT_MIN:STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);D.zs.forEach(z=>{if(!z.q.red)z.r=z.r0*k});
   if(D.phase==='aim1')D.ang+=2.3*dt;else{D.u+=D.dir*1.2*dt;if(D.u>=1){D.u=1;D.dir=-1}if(D.u<=0){D.u=0;D.dir=1}}}
 function zdPress(v){const D=v.meter.zd;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;D.pt=D.t;D.spk=[];tone(660,0.06,'sine',0.05)}}
 function zdRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D)return;D.drag=false;if(D.qDown)zdQueueUp(v,m);if(m.phase!=='strike'||D.phase!=='aim2')return;
   D.c=zdRay(D,D.u);D.go=true;D.flash=1;doStrike();if(v.meter&&v.meter.phase==='strike'&&v.meter.zd){D.go=false;D.phase='aim1'}
-  else if(D.fld===2&&v.meter&&v.meter.zd===D){D.n={x:D.c.x,y:D.c.y};D.aim={x:D.c.x,y:D.c.y};v.meter.w={x:D.c.x*v.r,y:D.c.y*v.r};v.meter.wFree=true}} // (FIELD ALT: no zoom. The needle is a point of the vein itself, and starts where you struck)
+  else if(D.fld===2&&v.meter&&v.meter.zd===D){D.n={x:D.c.x,y:D.c.y};D.aim={x:D.c.x,y:D.c.y};v.meter.w={x:D.c.x*v.r,y:D.c.y*v.r};v.meter.wFree=true;if(zdQOn(D)){const z=zdZoneAt(D,D.c.x,D.c.y);if(z)D.queue=[z]}}} // (FIELD DRAIN: the spot the needle lands in is first in the queue) // (FIELD ALT: no zoom. The needle is a point of the vein itself, and starts where you struck)
 function zdStep(v,m,sv,K,sig,dt){const D=m.zd,N=D.n,A=D.aim,W=D.wn,sh=sv.sh;D.t+=dt;zdQueueStep(v,m,sh,dt);D.flash=Math.max(0,D.flash-dt*2.5);
   const flat=D.fld===2,on=m.w&&sh.cs.length>=3,tx=flat?(on?m.w.x/v.r:D.c.x):on?(m.w.x-sh.cx)/v.r*ZD_R:0,ty=flat?(on?m.w.y/v.r:D.c.y):on?(m.w.y-sh.cy)/v.r*ZD_R:0,la=Math.min(1,dt/STEER_LAG);A.x+=(tx-A.x)*la;A.y+=(ty-A.y)*la;
   const se=sig/(1+STAB_CALM*stabHold(v)*(m.over==='run'?OVER_CALM:1)),sw=se*Math.sqrt(K/2),g=Math.sqrt(2*dt/NEEDLE_SWAY_T);
@@ -7397,14 +7399,15 @@ const zdQOn=D=>!!(D&&D.drain&&D.fld===2);
 function zdZoneAt(D,x,y){let hit=null;D.zs.forEach(z=>{if(!z.q.red&&!z.gone&&Math.hypot(x-z.x,y-z.y)<=z.r+0.02)hit=z});return hit}
 // a spot the weight cannot be brought onto (it lies outside the Stabilizers' triangle) cannot be queued, and leaves the queue if the triangle shrinks
 function zdReach(v,z){const sh=steerShape(v);if(sh.cs.length<3)return false;const c=clampToShape(sh.cs,z.x*v.r,z.y*v.r);return Math.hypot(c.x-z.x*v.r,c.y-z.y*v.r)<=(z.r+0.01)*v.r}
-function zdQueueShift(D,x,y){const z=zdZoneAt(D,x,y),Q=D.queue||(D.queue=[]);if(!z){if(Q.length){D.queue=[];tone(330,0.05,'sine',0.04)}return}const i=Q.indexOf(z);if(i<0&&S.activeVein&&!zdReach(S.activeVein,z)){tone(200,0.08,'square',0.04);note('That spot is outside your Stabilizers\' reach.');return}if(i>=0)Q.splice(i,1);else{if(!Q.length){const v=S.activeVein,m=v&&v.meter,w=m&&m.w,c=w?zdZoneAt(D,w.x/v.r,w.y/v.r):D.on;if(c&&c!==z&&!c.gone)Q.push(c)}Q.push(z)}tone(i>=0?440:780,0.04,'sine',0.04)}
+function zdQueueShift(D,x,y){const z=zdZoneAt(D,x,y),Q=D.queue||(D.queue=[]);if(tutHold(S.activeVein)&&tutorial.lvl.qOk&&!tutorial.lvl.qOk(z))return; /* (a lesson can say what may be queued) */if(!z){if(Q.length){D.queue=[];tone(330,0.05,'sine',0.04)}return}const i=Q.indexOf(z);if(i<0&&S.activeVein&&!zdReach(S.activeVein,z)){tone(200,0.08,'square',0.04);note('That spot is outside your Stabilizers\' reach.');return}if(i>=0)Q.splice(i,1);else{if(!Q.length){const v=S.activeVein,m=v&&v.meter,w=m&&m.w,c=w?zdZoneAt(D,w.x/v.r,w.y/v.r):D.on;if(c&&c!==z&&!c.gone)Q.push(c)}Q.push(z)}tone(i>=0?440:780,0.04,'sine',0.04)}
 function zdQueueDown(D,x,y){D.qDown={x,y,moved:false}}
 function zdQueueMove(D,x,y){const q=D.qDown;if(q&&Math.hypot(x-q.x,y-q.y)>0.035)q.moved=true}
-function zdQueueUp(v,m){const D=m.zd,q=D.qDown;if(!q)return;D.qDown=null;D.qRel=performance.now();
+function zdQueueUp(v,m){const D=m.zd,q=D.qDown;if(!q)return;D.qDown=null;if(tutDragLock(v))return;D.qRel=performance.now();
   if(!q.moved){const c=zdZoneAt(D,q.x,q.y);if(c&&zdReach(v,c)){D.queue=[c];D.qHold=null;return}}
   const w=m.w?{x:m.w.x/v.r,y:m.w.y/v.r}:q,z=zdZoneAt(D,w.x,w.y);D.qHold=z||null;if(z&&zdReach(v,z)){const Q=D.queue=(D.queue||[]).filter(c=>c!==z);Q.unshift(z)}} // (held where it was dropped, and first in the queue)
 function zdQueueStep(v,m,sh,dt){const D=m.zd;D.qMoved=false;if(!zdQOn(D))return;const Q=D.queue=(D.queue||[]).filter(z=>!z.gone&&D.zs.includes(z));if(D.qHold&&D.qHold.gone)D.qHold=null;
   if(!Q.length||D.drag||zdWDrag||D.qHold||sh.cs.length<3)return;if(performance.now()-(D.qRel||0)<ZQ_GRACE*1000){D.qMoved=true;return} // (waiting out the pause after a drag is not idling)
+  if(tutHold(v)&&tutorial.lvl.qStop&&tutorial.lvl.qStop())return; // (a lesson can make the queue wait)
   if(!zdReach(v,Q[0])){Q.shift();return}
   const z=Q[0],w=m.w||{x:D.n.x*v.r,y:D.n.y*v.r},dx=z.x*v.r-w.x,dy=z.y*v.r-w.y,d=Math.hypot(dx,dy),st=Math.min(d,ZQ_SPEED*v.r*dt);if(d<0.5)return;
   zdUnfree(m,sh);const nw=clampLeash(m,sh.cs,w.x+dx/d*st,w.y+dy/d*st);D.qMoved=Math.hypot(nw.x-w.x,nw.y-w.y)>st*0.2;m.w=nw} // (qMoved: false when the leash stops it short of the spot)
@@ -7458,12 +7461,12 @@ function zdRedSpawn(v,D){const N=D.n;for(let t=0;t<60;t++){const a=rnd(0,Math.PI
     const z={x,y,r0:0.02,r:0.02,q:{red:true},grow:rnd(ZD_RED_GROW[0],ZD_RED_GROW[1]),live:true};D.zs.push(z);
     if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
     tone(200,0.2,'square',0.04);return z}return null}
-function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=DRAIN_RED_TIER[0];D.on=null;dt*=ZD_SLOW;
+function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=DRAIN_RED_TIER[0];D.on=null;dt*=ZD_SLOW*(tutHold(v)&&tutorial.lvl.drainK||1);
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(z.rs==null)z.rs=z.r;if((z.d||0)>=0.33)k=Math.max(k,DRAIN_RED_TIER[Math.max(0,Math.min(DRAIN_RED_TIER.length-1,TIER_ORDER.indexOf(z.q.tier)))])});D.redK=k;
   // the red: new patches, and the live ones growing
   D.redT=(D.redT==null?ZD_RED_FIRST:D.redT)-(tutNoRed(v)?0:dt*k);const nr=D.zs.filter(z=>z.live).length;
   if(D.redT<=0&&nr<ZD_RED_MAX){D.redT=ZD_RED_EVERY;if(zdRedSpawn(v,D)&&!D.redOn){D.redOn=true;bannerAt(v,'The vein is waking: red is breaking through.','danger')}}
-  D.zs.forEach(z=>{if(!z.live)return;z.r=z.r0=Math.min(ZD_RED_R,z.r+z.grow*k*dt);
+  D.zs.forEach(z=>{if(!z.live)return;z.r=z.r0=Math.min(z.max||ZD_RED_R,z.r+z.grow*k*dt);
     D.zs.forEach(q=>{if(!q.q.red&&!q.gone&&Math.hypot(q.x-z.x,q.y-z.y)<z.r)zdDrainTake(v,q,'red')})});
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(Math.hypot(N.x-z.x,N.y-z.y)<=z.r+0.012)D.on=z});
   const red=Math.hypot(N.x,N.y)>0.98||D.zs.some(z=>z.q.red&&Math.hypot(N.x-z.x,N.y-z.y)<z.r);
@@ -7480,13 +7483,13 @@ function zdViewClamp(V){const lim=1-1/V.z,d=Math.hypot(V.x,V.y);if(d>lim){const 
 function zdViewZoom(D,p,f){const V=zdView(D),q=zdUnview(D,p);V.z=Math.max(1,Math.min(ZD_VIEW_MAX,V.z*f));V.x=q.x-p.x/V.z;V.y=q.y-p.y/V.z;zdViewClamp(V)}
 function zdViewPan(D,dx,dy){const V=zdView(D);V.x-=dx/V.z;V.y-=dy/V.z;zdViewClamp(V)}
 function zdUnfree(m,sh){if(!m.wFree)return;m.wFree=false;const c=m.w?clampToShape(sh.cs,m.w.x,m.w.y):null;m.wOut=c?Math.hypot(m.w.x-c.x,m.w.y-c.y):0} // (the first move: how far outside the triangle the weight stands is its leash)
-function zdSetW(v,m,p){const sh=steerShape(v);if(sh.cs.length<3)return;zdUnfree(m,sh);p=zdUnview(m.zd,p);if(m.zd&&m.zd.fld===2){m.w=clampLeash(m,sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
+function zdSetW(v,m,p){if(tutDragLock(v))return;const sh=steerShape(v);if(sh.cs.length<3)return;zdUnfree(m,sh);p=zdUnview(m.zd,p);if(m.zd&&m.zd.fld===2){m.w=clampLeash(m,sh.cs,p.x/ZD_R*v.r,p.y/ZD_R*v.r);return}m.w=clampToShape(sh.cs,p.x/ZD_R*v.r+sh.cx,p.y/ZD_R*v.r+sh.cy)}
 // On the ground (hold Tab while drilling: the drill view): the same picture is drawn on the vein itself, at the size where
 // the Stabilizer triangle falls on the real Stabilizers. The weight is then a spot of ground between them, dragged with
 // the mouse, and the needle comes to rest on it.
 let zdWDrag=false;
 const zdLive=()=>{const v=S&&S.activeVein,m=v&&v.meter;return m&&m.zd&&S.base.locked&&!v.done?m:null};
-function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3)return;zdUnfree(v.meter,sh);v.meter.w=clampLeash(v.meter,sh.cs,w.x-v.x,w.y-v.y)}
+function zdWorldSet(w){const v=S.activeVein,sh=steerShape(v);if(sh.cs.length<3||tutDragLock(v))return;zdUnfree(v.meter,sh);v.meter.w=clampLeash(v.meter,sh.cs,w.x-v.x,w.y-v.y)}
 function zdWorldDown(w,e){const m=zdLive();if(!m)return;if(m.phase==='strike'){if(strikeReady()){zdPress(S.activeVein);zdWDrag=true}}else if(m.phase==='drill'){const D=m.zd,v=S.activeVein;if(zdQOn(D)){const qx=(w.x-v.x)/v.r,qy=(w.y-v.y)/v.r;if(e&&e.shiftKey){zdQueueShift(D,qx,qy);return}zdQueueDown(D,qx,qy)}zdWDrag=true;zdWorldSet(w)}}
 function zdWorldMove(w){const m=zdLive();if(m&&m.phase==='drill'){const v=S.activeVein;if(zdQOn(m.zd))zdQueueMove(m.zd,(w.x-v.x)/v.r,(w.y-v.y)/v.r);zdWorldSet(w)}}
 function zdWorldUp(strike){if(!zdWDrag)return;zdWDrag=false;if(strike)zdRelease();else{const m=zdLive();if(m&&m.zd.qDown)zdQueueUp(S.activeVein,m);if(m&&m.phase==='strike'&&m.zd.phase==='aim2')m.zd.phase='aim1'}} // (Tab let go mid-strike: the strike is called off, not dropped)
@@ -7677,6 +7680,8 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
     x.fillStyle=b&&b.shown?'#fff':col;x.font=`700 ${r*1.05}px ui-monospace,Consolas,monospace`;x.fillText(b?(b.shown?(b.k==='dat'?'◆':b.k==='rig'?'R':b.k==='gear'?'G':'✦'):'?'):z.q.jackpot?'★':'',cx,cy+r*0.06)});
   if(D.drain&&drill){D.zs.forEach(z=>{if(z.q.red||z.gone||!(z.d>0))return;x.strokeStyle='#fff';x.lineWidth=W/130;x.beginPath();x.arc(vx(z.x),vy(z.y),vr(z.r)+W/90,-Math.PI/2,-Math.PI/2+TAU*z.d);x.stroke()});if(zdQOn(D))zdQueueDraw(x,v,m,vx,vy,vr,W/260); // (FIELD DRAIN: how much of each zone is drained, and the red closing in)
     }
+  if(tutorial)D.zs.forEach(z=>{if(!z.tutMk||z.gone)return;const cx=vx(z.x),cy=vy(z.y),r=vr(z.r)+W/50,k=(performance.now()/800)%1;x.strokeStyle=HUB_GOLD;x.lineWidth=W/120;x.setLineDash([W/50,W/80]);x.beginPath();x.arc(cx,cy,r,0,TAU);x.stroke();x.setLineDash([]);x.globalAlpha=1-k;x.beginPath();x.arc(cx,cy,r+W/22*k,0,TAU);x.stroke();x.globalAlpha=1; // (a lesson's marked spot)
+    if(!wd){x.font=`700 ${W/24}px ui-monospace,Consolas,monospace`;const ty=cy-r-W/28<W/14?cy+r+W/28:cy-r-W/28;x.lineWidth=W/70;x.strokeStyle='rgba(0,0,0,.85)';x.strokeText(z.tutMk,cx,ty);x.fillStyle=HUB_GOLD;x.fillText(z.tutMk,cx,ty)}});
   // everything from here keeps its size: the Stabilizer triangle (centred, north up), the weight, the needle
   const sh=steerShape(v),tri=sh.cs.length>=3,ox=tri&&!flat?sh.cx:0,oy=tri&&!flat?sh.cy:0,hx=q=>px((q-ox)/v.r*ZD_R),hy=q=>py((q-oy)/v.r*ZD_R);
   if(tri){x.beginPath();sh.cs.forEach((q,i)=>i?x.lineTo(hx(q.x),hy(q.y)):x.moveTo(hx(q.x),hy(q.y)));x.closePath();x.fillStyle='rgba(94,200,255,.08)';x.fill();x.strokeStyle='#5d7f9c';x.lineWidth=W/200;x.stroke()}
@@ -8913,6 +8918,7 @@ let tutorial=null;
 let tutModes=null;
 const tutZd=()=>!!(tutorial&&tutorial.lvl.fdrain);
 const tutPlain=()=>!!(tutorial||tutorialMap)&&!tutZd();
+const tutDragLock=v=>!!(tutHold(v)&&tutorial.lvl.dragLock&&tutorial.lvl.dragLock()); // (a lesson can hold off steering by hand)
 const tutNoRed=v=>!!(tutorial&&v&&v===tutorial.vein&&tutorial.lvl.noRed&&tutorial.lvl.noRed()); // (a lesson can hold the red back until it gets to it)
 function tutModesSet(on){
   if(on){if(!tutModes)tutModes=[HUB_UI,BOARD_ON,BOARD_DRAIN,BOARD_FIELD,BOARD_FALT,BOARD_FDRAIN];HUB_UI=true;BOARD_ON=BOARD_DRAIN=false;BOARD_FIELD=BOARD_FALT=BOARD_FDRAIN=true}
@@ -9512,36 +9518,93 @@ const TUT_LEVELS=[
   ]},
 ];
 // ---- the mining lesson again, for the Field Drain mining test and the Rig hub (lvl.fdrain: see tutModesSet) ----
-// The same ridge and the same drive as First Light. From the vein on, everything is the hub's: the Stabilizers read the vein's
-// reward spots, the strike is made on the hub's dial, and each spot is drained for itself. The red is held back until its step.
+// The same ridge and the same drive as First Light. From the vein on, everything is the hub's, and nothing is left to chance:
+// the vein's reward spots, the places its Stabilizers go and its one red patch are laid out by hand (TUT_FD), and the lesson
+// walks through them in a set order. The hooks it uses in the mining code are lvl.lay (the spots), lvl.stabAim (where a
+// Stabilizer may be fired), lvl.strikeOk (where the strike may land), lvl.qOk (what may be queued), lvl.dragLock (no steering
+// by hand yet), lvl.qStop (the queue waits) and lvl.drainK (spots drain faster).
+// TUT_FD is in the vein's own units (1 = its radius; x east, y south). spots: by reward slot (0 and 1 the lowest grade, 4 and
+// 5 the best). Slot 0 is the spot to strike, 1 and 4 the two to queue; 2 is also inside the triangle; 3 and 5 lie outside it.
+// pins: where the three Stabilizers go, in the order they are fired. red: the patch that comes up between spots 1 and 4.
+const TUT_FD={spots:[[-0.05,0.50],[-0.40,0.36],[0.04,0.00],[0.50,0.42],[-0.42,-0.28],[0.56,-0.22]],size:0.85,
+  pins:[[0.00,-0.82],[-0.88,0.10],[0.15,0.86]],red:[-0.41,0.10,0.105],spin:0.9};
 const tutD=()=>{const v=tutVein(),m=v&&v.meter;return m&&m.zd?m.zd:null}; // the lesson vein's dial, once the Rig is on it
 const tutPreD=()=>{const v=tutVein();return tutD()||(v&&v._zdPre?v._zdPre.zd:null)}; // ...or its survey, before that
 const tutSpots=()=>{const D=tutPreD();return D?D.zs.filter(z=>!z.q.red):[]};
+const tutSpot=s=>tutSpots().find(z=>z.q.slot===s)||null;
+const tutSpotRing=(s,label)=>{const v=tutVein(),z=tutSpot(s);return z&&!z.gone?{x:v.x+z.x*v.r,y:v.y+z.y*v.r,r:z.r*v.r+8,label}:null};
+const tutMk=map=>tutSpots().forEach(z=>{z.tutMk=map[z.q.slot]||null}); // the spots a step marks on the dial (zdPaint draws z.tutMk)
 const tutReachN=()=>{const v=tutVein();return v?tutSpots().filter(z=>!z.gone&&zdReach(v,z)).length:0};
+const tutReadN=()=>tutSpots().filter(z=>z._fs&&z._fs.read>=1).length;
 const tutSpotGrades=()=>{const v=tutVein(),ts=[...new Set((v&&v.offer||[]).map(b=>b.tier))];return ts.map(t=>`<b style="color:${CARD_TIER_COLOR[t]}">${tierName(t)}</b> (${TIER_COL_WORD[t]||''})`).join(', ')};
-// the pin step's guide: the triangle your Stabilizers would make right now (those standing, and the free hotspots where they
-// are drifting), and how many reward spots it takes in (inside it, or touching it): green once it has them all
-function tutDrawReach(){const v=tutVein();if(!v||!v.hot)return;const z=1/cam.z,P=v.hot.map(h=>h.stab?{x:h.stab.x,y:h.stab.y}:{x:h.x,y:h.y});if(P.length<3)return;
-  const seg=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-dx*t,p.y-a.y-dy*t)},
-    side=(p,a,b)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x),ins=p=>{const k=[0,1,2].map(i=>side(p,P[i],P[(i+1)%3]));return k.every(q=>q>=0)||k.every(q=>q<=0)};
-  const sp=tutSpots().filter(q=>!q.gone),n=sp.filter(q=>{const p={x:v.x+q.x*v.r,y:v.y+q.y*v.r};return ins(p)||Math.min(...[0,1,2].map(i=>seg(p,P[i],P[(i+1)%3])))<=q.r*v.r}).length,col=n>=sp.length?'#9ad36a':'#ffb33c';tutorial.encN=n;
-  ctx.save();ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.closePath();ctx.globalAlpha=0.07;ctx.fillStyle=col;ctx.fill();ctx.globalAlpha=0.9;ctx.strokeStyle=col;ctx.lineWidth=2*z;ctx.setLineDash([9*z,6*z]);ctx.stroke();ctx.setLineDash([]);
-  const t=`${n} OF ${sp.length} SPOTS IN YOUR TRIANGLE`,ty=v.y+v.r+14*z;ctx.font=`700 ${11*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';ctx.lineWidth=3*z;ctx.strokeStyle='rgba(0,0,0,.8)';ctx.strokeText(t,v.x,ty);ctx.fillStyle=col;ctx.fillText(t,v.x,ty);ctx.restore()}
 const tutTook=()=>tutSpots().filter(z=>z.got).length;
 const tutHubB=k=>document.querySelector('#hubBtns>.hbB[data-k="'+k+'"]');
 const tutOnPct=()=>{const D=tutD();return D&&D.on?Math.floor((D.on.d||0)*100):0};
+// the laid-out vein: one spot per reward slot, at its place, and none of the red the strip would have had
+function tutFdLay(zs){const seen=new Set();return zs.filter(z=>!z.q.red&&z.q.slot!=null&&!seen.has(z.q.slot)&&seen.add(z.q.slot)).map(z=>{const p=TUT_FD.spots[z.q.slot];if(p){z.x=p[0];z.y=p[1]}z.r0=z.r=ZD_DRAIN_R[z.gi||0]*TUT_FD.size;return z})}
+// ---- pinning, one hotspot at a time ----
+// The lesson's hotspots circle the vein at a steady rate (h.sa: where on its circle, h.sr: how far out, h.sw: how fast; see
+// updateHotspots), each on the circle its Stabilizer's place lies on. A pin step brings its hotspot round to the point it
+// must be at for a Stabilizer fired from the Rig to meet it at that place, then freezes time (the tactical pause) and waits
+// for the shot: only a click on the marker fires, and the shot is put exactly on the place. tutorial.lead: {i, st}, st 'run'
+// (coming round), 'hold' (frozen, waiting for you) or 'shot' (fired).
+const tutPin=i=>{const v=tutVein(),p=TUT_FD.pins[i];return {x:v.x+p[0]*v.r,y:v.y+p[1]*v.r}};
+const tutLeadHeld=i=>!!(tutorial.lead&&tutorial.lead.i===i&&tutorial.lead.st==='hold');
+const tutLeadShot=i=>!!(tutorial.lead&&tutorial.lead.i===i&&tutorial.lead.st==='shot');
+function tutLeadTick(i){const v=tutVein(),h=v.hot[i],T=tutorial,TAU=Math.PI*2;if(h.stab){T.lead=null;return}
+  const L=T.lead&&T.lead.i===i?T.lead:(T.lead={i,st:'run',w:null,lap:null}),P=tutPin(i),dur=Math.max(0.45,dist(P,S.base)/STAB_FLIGHT_SPEED),pre=Math.atan2(P.y-v.y,P.x-v.x)-TUT_FD.spin*dur,rem=((pre-h.sa)%TAU+TAU)%TAU;
+  if(L.st==='run'){if(S.tacPause||S.paused)return;if(L.lap==null)L.lap=rem<1.2;if(L.lap&&rem>1.2&&rem<4)L.lap=false; /* (too close to watch it come: it goes round once more) */if(L.w==null){const go=rem+(L.lap?TAU:0);L.w=go/Math.max(2.5,go/0.9)}h.sw=Math.max(0.15,L.w); // (round to its place in a few seconds, however far it has to come)
+    if(!L.lap&&(rem<0.03||rem>TAU-0.3)){h.sa=pre;h.sw=TUT_FD.spin;L.st='hold';L.w=null;S.tacPause=true;updateHotspots(v);sfx.click()}}
+  else if(L.st==='hold'){h.sa=pre;h.sw=TUT_FD.spin;updateHotspots(v);if(!S.tacPause)S.tacPause=true} // (time stays frozen until you fire)
+  else if(!S.stabShots.length&&!h.stab){L.st='run';L.w=null;L.lap=null}} // (the shot never flew, or missed: round again)
+// leaving a pin step any other way (Skip): the Stabilizer is set for you, so the rest of the lesson has its triangle
+function tutLeadEnd(i){const v=tutVein(),h=v.hot[i];if(tutorial.lead&&tutorial.lead.i===i)tutorial.lead=null;S.tacPause=false;if(h.stab)return;S.stabShots=[];
+  const P=tutPin(i);h.sa=Math.atan2(P.y-v.y,P.x-v.x);updateHotspots(v);landStabilizer({tx:h.x,ty:h.y})}
+function tutLeadTarget(i){const v=tutVein(),h=v.hot[i];if(h.stab)return null;const P=tutPin(i);
+  return tutLeadHeld(i)?[{x:P.x,y:P.y,r:24,label:'FIRE HERE'},{x:h.x,y:h.y,r:16,label:'HOTSPOT'}]:tutLeadShot(i)?null:{x:h.x,y:h.y,r:22,label:'WATCH THIS HOTSPOT'}}
+// the hotspot's path from where it is to where the Stabilizer goes, with an arrowhead: the lead, drawn
+function tutDrawLead(i){const v=tutVein(),h=v.hot[i];if(h.stab||!tutLeadHeld(i))return;const z=1/cam.z,P=tutPin(i),TAU=Math.PI*2,a1=Math.atan2(P.y-v.y,P.x-v.x),d=((a1-h.sa)%TAU+TAU)%TAU;
+  ctx.save();ctx.strokeStyle='#f2b63c';ctx.fillStyle='#f2b63c';ctx.lineWidth=2.5*z;ctx.setLineDash([7*z,6*z]);ctx.beginPath();ctx.arc(v.x,v.y,h.sr,h.sa,h.sa+d);ctx.stroke();ctx.setLineDash([]);
+  const ex=v.x+Math.cos(a1-24*z/h.sr)*h.sr,ey=v.y+Math.sin(a1-24*z/h.sr)*h.sr,ta=a1+Math.PI/2-24*z/h.sr;ctx.translate(ex,ey);ctx.rotate(ta);ctx.beginPath();ctx.moveTo(9*z,0);ctx.lineTo(-7*z,-7*z);ctx.lineTo(-7*z,7*z);ctx.closePath();ctx.fill();ctx.restore()}
+// where a Stabilizer may be fired: only at the marker, and only while its hotspot is held for you (it is put exactly on the place)
+function tutFdAim(w){const L=tutorial.lead;if(tutVein().hot.every(h=>h.stab))return w;
+  if(!L||L.st!=='hold'){note(L&&L.st==='shot'?'One is on its way.':'Not yet: wait for the hotspot to be marked.');return null}
+  const P=tutPin(L.i);if(dist(w,P)>50){note('Click the FIRE HERE marker, ahead of the hotspot.');tone(200,0.08,'square',0.04);return null}
+  L.st='shot';S.tacPause=false;return P}
+// ---- the queue, by the book ----
+// the next spot the lesson wants queued (slot 1, then slot 4), or null once both are in
+function tutQWant(){const D=tutD();if(!D||tutorial.cDone)return null;const Q=D.queue||[],b=tutSpot(1),c=tutSpot(4);return b&&!b.gone&&!Q.includes(b)?b:c&&!c.gone&&!Q.includes(c)?c:null}
+function tutFdQOk(z){if(tutorial.cDone)return true;if(tutorial.step<tutIdx('Line them up')||!z||z!==tutQWant()){note(tutorial.step<tutIdx('Line them up')?'Not yet.':'Shift-click the marked spot.');tone(200,0.08,'square',0.04);return false}return true}
+// the lesson's red patch, between the second and third spots of the queue: it grows fast to its size and stays there
+function tutFdRed(){const D=tutD();if(!D||tutorial.redPut)return;tutorial.redPut=true;const [x,y,r]=TUT_FD.red,z={x,y,r0:0.02,r:0.02,q:{red:true},grow:0.07,live:true,max:r};D.zs.push(z);D.redOn=true;
+  if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
+  tone(200,0.2,'square',0.04);bannerAt(tutVein(),'The vein is waking: red is breaking through.','danger')}
+// the pin steps' triangle: the one your Stabilizers make (or would, with the free hotspots where they are), and how many reward spots it takes in
+function tutDrawReach(){const v=tutVein();if(!v||!v.hot)return;const z=1/cam.z,P=v.hot.map(h=>h.stab?{x:h.stab.x,y:h.stab.y}:{x:h.x,y:h.y});if(P.length<3)return;
+  const seg=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-dx*t,p.y-a.y-dy*t)},
+    side=(p,a,b)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x),ins=p=>{const k=[0,1,2].map(i=>side(p,P[i],P[(i+1)%3]));return k.every(q=>q>=0)||k.every(q=>q<=0)};
+  const sp=tutSpots().filter(q=>!q.gone),n=sp.filter(q=>{const p={x:v.x+q.x*v.r,y:v.y+q.y*v.r};return ins(p)||Math.min(...[0,1,2].map(i=>seg(p,P[i],P[(i+1)%3])))<=q.r*v.r}).length,col='#9ad36a';tutorial.encN=n;
+  ctx.save();ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.closePath();ctx.globalAlpha=0.07;ctx.fillStyle=col;ctx.fill();ctx.globalAlpha=0.9;ctx.strokeStyle=col;ctx.lineWidth=2*z;ctx.setLineDash([9*z,6*z]);ctx.stroke();ctx.setLineDash([]);
+  const t=`${n} OF ${sp.length} SPOTS IN YOUR TRIANGLE`,ty=v.y+v.r+14*z;ctx.font=`700 ${11*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';ctx.lineWidth=3*z;ctx.strokeStyle='rgba(0,0,0,.8)';ctx.strokeText(t,v.x,ty);ctx.fillStyle=col;ctx.fillText(t,v.x,ty);ctx.restore()}
 TUT_LEVELS.splice(1,0,
  {id:'drain',name:'Field Drain',topic:'Mining: Field Drain',
-  blurb:'The mining lesson for the Field Drain test and the Rig hub: read a vein, strike on the dial and drain its spots.',
-  outro:`Vein banked. Well done, Commander! You caught the vein's spots in your triangle, struck a spot, drained it, steered the drill on and banked what you'd taken. That's Field Drain: take what you want from a vein, and leave when the red makes it not worth staying. Next, let's get some walls up.`,
+  blurb:'The mining lesson for the Field Drain test and the Rig hub: find a vein, pin it, strike on the dial and drain its spots.',
+  outro:`Vein banked. Well done, Commander! You led your Stabilizers onto their hotspots, struck a spot, queued two more, steered the drill round the red and banked what you'd taken. That's Field Drain: take what you want from a vein, and leave when the red makes it not worth staying. Next, let's get some walls up.`,
   fdrain:true,bands:true,next:'build',noSel:true,
   noStrike:()=>tutorial.step<tutIdx('Strike the vein'), // (no striking before the lesson has shown you the dial)
-  noRed:()=>tutorial.step<tutIdx('Mind the red'),       // (and no red before the lesson gets to it)
+  noRed:()=>true,                                        // (no red of the vein's own: the lesson places its one patch)
+  lay:tutFdLay,stabAim:tutFdAim,qOk:tutFdQOk,drainK:2,
+  strikeOk:c=>{const z=tutSpot(0);return !z||Math.hypot(c.x-z.x,c.y-z.y)<=z.r},
+  dragLock:()=>{const b=tutSpot(1);return !tutorial.cDone&&!(b&&b.gone)},      // (no steering by hand until the drill has finished the second spot)
+  qStop:()=>{const b=tutSpot(1);return !tutorial.cDone&&!!(b&&b.gone)},        // (then the queue waits at the red until you have taken the drill round it)
   map:TUT_LEVELS[0].map,marks:TUT_LEVELS[0].marks,
   probe:[-300,118], // (where the Probe step asks you to aim: on the line from the first marker to the vein)
-  setup:()=>{const v=tutorial.vein=S.veins[0];v.seen=false;v.mine.found=false;S.sel.base=false}, // (the vein is there, but not on your map until a Probe has flown over it)
-  tick:()=>{if(tutSpots().some(z=>(z.d||0)>=1))tutorial.full=true},
-  medals:[{id:'full',name:'To the last drop',desc:'Drain a spot all the way',fail:()=>false,ok:()=>!!tutorial.full},
+  setup:()=>{const v=tutorial.vein=S.veins[0];v.seen=false;v.mine.found=false;S.sel.base=false; // (the vein is there, but not on your map until a Probe has flown over it)
+    v.hot.forEach((h,i)=>{const p=TUT_FD.pins[i];h.sr=Math.hypot(p[0],p[1])*v.r;h.sa=Math.atan2(p[1],p[0])-2.2-i*1.1;h.sw=TUT_FD.spin});updateHotspots(v)},
+  tick:()=>{const T=tutorial,v=tutVein(),D=tutD(),dt=Math.max(0,S.t-(T.hT==null?S.t:T.hT));T.hT=S.t;v.hot.forEach(h=>{if(!h.stab)h.sa+=h.sw*dt}); // (the hotspots, round their circles)
+    if(D&&!T.cDone&&D.on&&D.on===tutSpot(4))T.cDone=true; // (the needle is on the third spot: the script is over, the vein is yours)
+    if(D&&T.step>=tutIdx('Mind the red'))tutFdRed()},
+  medals:[{id:'clean',name:'Clean strike',desc:'Land your first strike on the marked spot',fail:()=>(tutorial.miss||0)+(tutorial.reds||0)>0},
           {id:'steady',name:'Out of the red',desc:'Never let the needle sit in the red',fail:()=>{const m=tutVein()&&tutVein().meter;return !!(m&&m.phase==='drill'&&(m.redT||0)>0.6)}}],
   steps:[
    ...TUT_LEVELS[0].steps.slice(0,4).map(st=>({...st,voxLvl:'mine'})), // (the ridge, the camera, the Rig and the first drive: First Light's own steps and lines)
@@ -9565,25 +9628,48 @@ TUT_LEVELS.splice(1,0,
     target:()=>{const p=TP(...tutorial.lvl.marks.over),q=tutorial.by,B=S.base,L=[B.dest,...(B.queue||[])],via=tutorial.routeQ||L.some(d=>d&&dist(d,p)<90);
       return [...(via?[]:[{x:p.x,y:p.y,r:40,label:'1  SHIFT + RIGHT-CLICK'}]),{x:q.x,y:q.y,r:40,label:via?'2  SHIFT + RIGHT-CLICK':'2  THEN HERE'}]},
     done:()=>{const B=S.base;if(B.queue&&B.queue.length)tutorial.routeQ=true;return dist(B,tutorial.by)<100}},
-   {title:'Pin the hotspots',
+   {title:'Reward spots',
+    text:()=>`The pale patches on the vein are its <b>reward spots</b>: what there is to mine here. Hold <kbd>Tab</kbd> for the <b>mining view</b> to see them clearly. Before the Rig can mine, the vein needs three <b>Stabilizers</b>, and a Stabilizer can only go into a <b>hotspot</b>: one of the three gold marks circling the vein.`,
+    vox:"See the pale patches on the vein? Those are its reward spots. Hold Tab to see them clearly. Before we can mine, the vein needs three Stabilizers, and they only go into the hotspots circling it.",
+    target:()=>{const v=tutVein();return (v.hot||[]).filter(h=>!h.stab).map(h=>({x:h.x,y:h.y,r:22,label:'HOTSPOT'}))},
+    done:()=>true},
+   {title:'Lead the shot',
     ui:()=>tutUiEl(tutHubB('stab'),'STABILIZER  E'),
-    text:()=>{const N=tutSpots().length,n=tutorial.encN||0;return `The pale patches on the vein are its <b>reward spots</b>; hold <kbd>Tab</kbd> for the <b>mining view</b> to see them clearly. The drill can only reach the spots that lie <b>inside a triangle of three Stabilizers</b>, or touch it, so what you want is a triangle that <b>takes in as many spots as you can</b>. A Stabilizer can only go into one of the three <b>hotspots</b> drifting over the vein. The dashed triangle is the one you would get if you pinned all three right now: <b>${n} of ${N}</b> spots inside. <b>Watch it, and when it covers the spots you want</b>, press <kbd>E</kbd> and click a hotspot to fire a Stabilizer into it; lead it a little. Each Stabilizer also <b>reads</b> the spots near it, and they take the colour of their grade. Pinned: ${veinStabs(tutVein()).length} / 3.`},
-    vox:"See the pale patches on the vein? Those are its reward spots. Hold Tab to see them clearly. The drill only reaches the spots inside a triangle of three Stabilizers, so you want a triangle that takes in as many spots as you can. Stabilizers go into the hotspots drifting over the vein. Watch the dashed triangle, and when it covers the spots you want, press E and fire a Stabilizer into each hotspot.",
+    tick:()=>tutLeadTick(0),leave:()=>tutLeadEnd(0),draw:()=>tutDrawLead(0),target:()=>tutLeadTarget(0),
+    text:()=>tutLeadHeld(0)?`<b>Time is frozen.</b> A Stabilizer takes a moment to fly, and a hotspot never stops moving, so you fire at where it <b>will be</b>, not where it is. The dashed line is this hotspot's path. Press <kbd>E</kbd> and <b>click the FIRE HERE marker</b>, ahead of the hotspot: they meet there.`
+      :tutLeadShot(0)?`Fired. Watch the hotspot run into it.`
+      :`A Stabilizer takes a moment to fly, and a hotspot never stops moving. <b>Watch the marked hotspot</b>: when it reaches the right place, time will freeze so you can line up the shot.`,
+    vox:"A Stabilizer takes a moment to fly, and a hotspot never stops moving. So you fire at where it will be, not where it is. I'll freeze time for you. Press E, and click the marker ahead of the hotspot.",
+    done:()=>!!tutVein().hot[0].stab},
+   {title:'What a Stabilizer finds',
+    ui:()=>tutUiEl(tutVis('hubVeins')||'hubVeinBtn','WHAT IT FOUND',{h:18}),
+    text:()=>`Pinned. A Stabilizer <b>reads the reward spots near it</b>: <b>${tutReadN()}</b> of the ${tutSpots().length} have taken a colour, the colour of their <b>grade</b> (lowest to highest: ${tutSpotGrades()}), and the <b>vein list</b> by the hub shows what they hold: <b>gear</b>, or <span class="dat">Dat</span>. The bigger the spot, the more is in it. The spots still pale are out of this Stabilizer's range: the next two will read them.`,
+    vox:"Pinned. See that? A Stabilizer reads the reward spots near it. They take the colour of their grade, and the vein list shows what they hold. The pale ones are out of its range. The next two will read those.",
+    done:()=>true},
+   {title:'The second Stabilizer',
+    ui:()=>tutUiEl(tutHubB('stab'),'STABILIZER  E'),
+    tick:()=>tutLeadTick(1),leave:()=>tutLeadEnd(1),draw:()=>tutDrawLead(1),target:()=>tutLeadTarget(1),
+    text:()=>tutLeadHeld(1)?`<b>Time is frozen</b> again. Same as before: press <kbd>E</kbd> and <b>click the FIRE HERE marker</b>, ahead of the hotspot on its path.`
+      :tutLeadShot(1)?`Fired. Watch it land.`:`Now the second hotspot. Watch it: time will freeze when it is in place.`,
+    vox:"Now the second one. Same again: fire ahead of the hotspot.",
+    done:()=>!!tutVein().hot[1].stab},
+   {title:'The third Stabilizer',
+    ui:()=>tutUiEl(tutHubB('stab'),'STABILIZER  E'),
+    tick:()=>tutLeadTick(2),leave:()=>tutLeadEnd(2),draw:()=>tutDrawLead(2),target:()=>tutLeadTarget(2),
+    text:()=>tutLeadHeld(2)?`<b>Time is frozen.</b> One more: press <kbd>E</kbd> and <b>click the FIRE HERE marker</b>.`
+      :tutLeadShot(2)?`Fired. Watch it land.`:`And the last hotspot. Watch it: time will freeze when it is in place.`,
+    vox:"And the last one. Lead it, and fire.",
+    done:()=>!!tutVein().hot[2].stab},
+   {title:'The triangle',
+    ui:()=>tutUiEl('hubCv','THE VEIN',{fx:0.26,h:40}),
     draw:()=>tutDrawReach(),
-    alt:TUT_REPIN,
-    target:()=>{const v=tutVein(),hs=(v.hot||[]).filter(h=>!h.stab);return hs.length?hs.map(h=>({x:h.x,y:h.y,r:24})):null},
-    done:()=>veinStabs(tutVein()).length>=3},
-   {title:'Read the field',
-    ui:()=>[tutUiEl('hubCv','THE VEIN',{fx:0.26,h:40}),tutUiEl(tutVis('hubVeins')||'hubVeinBtn','WHAT IT HOLDS',{h:18})],
-    text:()=>{const n=tutReachN(),N=tutSpots().length;return `The hub now shows the vein from above, and the <b>vein list</b> beside it shows what was found: <b>six reward spots, two of each grade</b>, from lowest to highest ${tutSpotGrades()}. A spot holds <b>gear</b>, or <span class="dat">Dat</span>. The <b>bigger</b> the spot, the more is in it and the longer it takes to drain. Your triangle takes in <b>${n} of ${N}</b> spots${n<N?': press <b>Reset Stabilizers</b> if you want to pin again and catch more':''}.`},
-    vox:"The hub now shows the vein from above, and the list beside it shows what's in it. Six reward spots, two of each grade. The bigger the spot, the more it holds, and the longer it takes to drain.",
-    draw:()=>tutDrawReach(),
-    alt:TUT_REPIN,
+    target:()=>{const v=tutVein();return tutSpots().filter(z=>!zdReach(v,z)).map(z=>({x:v.x+z.x*v.r,y:v.y+z.y*v.r,r:z.r*v.r+8,label:'OUT OF REACH'}))},
+    text:()=>{const n=tutReachN(),N=tutSpots().length;return `All three are pinned, and every spot is read. Your Stabilizers make a <b>triangle</b>, and the drill can only work <b>inside it</b>. The <b>${n}</b> spots inside the triangle <b>can be mined</b>. The <b>${N-n}</b> outside it are <b>out of reach</b>, whatever they hold. So where you pin decides what you can take: on a vein of your own, pin the hotspots where the triangle takes in the spots you want.`},
+    vox:"All three pinned. Your Stabilizers make a triangle, and the drill can only work inside it. The spots inside can be mined. The ones outside are out of reach, whatever they hold. So where you pin decides what you can take.",
     done:()=>true},
    {title:'Park on the mining point',
-    text:()=>{const n=tutReachN(),N=tutSpots().length;return (n>=N?`<b>Nice shooting</b>: your triangle takes in every spot. `:`Your triangle takes in <b>${n} of ${N}</b> spots. `)+`Select the Rig (<kbd>R</kbd>) and <b>right-click the mining point</b> at the heart of the vein to park on it.`},
+    text:()=>`Select the Rig (<kbd>R</kbd>) and <b>right-click the mining point</b> at the heart of the vein to park on it.`,
     vox:"Now select the Rig, and right-click the mining point to park on it.",
-    alt:TUT_REPIN,
     target:()=>{const v=tutVein();return {x:v.mine.x,y:v.mine.y,r:40,label:'MINING POINT'}},
     done:()=>canLockdown()===tutVein()||S.base.locked},
    {title:'Begin drilling',
@@ -9592,30 +9678,31 @@ TUT_LEVELS.splice(1,0,
     done:()=>S.base.locked&&!!tutVein().meter},
    {title:'Strike the vein',
     ui:()=>[tutUiEl('hubCv','THE DIAL',{fx:0.26,h:40}),tutUiEl('hubPlate','WHAT TO DO',{h:18})],
-    text:()=>`A <b>gold line</b> sweeps round the dial. <b>Hold</b> <kbd>F</kbd> (or hold the mouse on the dial) when the line points at the spot you want: the line stops, and a marker runs out along it. <b>Let go</b> when the marker is on the spot. That is where the drill bites first. Go for a big spot inside your triangle, and <b>keep off the <span style="color:#ff5c4d">red</span></b>.`,
-    vox:"Watch the gold line sweep round the dial. Hold F when it points at the spot you want, then let go when the marker is on it. That's where the drill bites first.",
+    mk:()=>({0:'STRIKE HERE'}),target:()=>tutSpotRing(0,'STRIKE HERE'),
+    text:()=>`A <b>gold line</b> sweeps round the dial. <b>Hold</b> <kbd>F</kbd> (or hold the mouse on the dial) when the line points at the <b>marked spot</b>: the line stops, and a marker runs out along it. <b>Let go</b> when the marker is on the spot. That is where the drill's needle lands. Miss, and you just go again.`,
+    vox:"Watch the gold line sweep round the dial. Hold F when it points at the marked spot, then let go when the marker is on it. That's where the needle lands.",
     done:()=>{const m=tutVein().meter;return !!m&&(m.phase==='zoom'||m.phase==='drill')}},
    {title:'Drain the spot',
     ui:()=>[tutUiEl('hubPlate','HOW FAR',{h:18}),tutUiEl(document.querySelector('#hubVeins .hvV.act .hvS'),'FILLS AS IT DRAINS',{h:18})],
-    text:()=>{const D=tutD();return (D&&D.on?`The needle is on a spot, and the spot is <b>draining</b>: <b>${tutOnPct()}%</b>. `:`The needle is on <b>bare rock</b>, which pays nothing: <b>click a spot</b> on the dial to send the drill there. `)+`Gear drained <b>a third</b> of the way comes out <b>Standard</b>, <b>two thirds</b> Fine, <b>all of it</b> Pristine; <span class="dat">Dat</span> is paid as it drains. The spot's tile in the vein list fills as it goes. Take this one to a third.`},
-    vox:"The drill is running. While the needle sits on a spot, the spot drains. A third of the way pays a Standard piece, two thirds Fine, and all of it Pristine. Take this one to a third.",
-    done:()=>{const v=tutVein();return v.done||tutSpots().some(z=>(z.d||0)>=0.33)}},
-   {title:'Steer the drill',
-    enter:()=>{const D=tutD();tutorial.z0=D?D.on||tutSpots().find(z=>(z.d||0)>=0.33):null},
-    ui:()=>tutUiEl('hubCv','DRAG THE WEIGHT, OR CLICK A SPOT',{fx:0.26,h:40}),
-    text:()=>`That spot will pay now, whenever you leave it. To move on, <b>drag the white weight</b> between your Stabilizers, on the dial or on the ground: the needle follows it. Or just <b>click a spot</b>, and the drill walks there by itself. <b>Move the drill to another spot.</b>`,
-    vox:"That one will pay now, whenever you leave it. To move on, drag the white weight between your Stabilizers, or just click a spot, and the drill walks there. Try another spot.",
-    done:()=>{const v=tutVein(),D=tutD();return v.done||!!(D&&D.on&&D.on!==tutorial.z0)||tutSpots().filter(z=>!z.gone).length<2}},
+    text:()=>`Landed. The spot the needle lands in goes <b>first in the drill's queue</b>: that's the <b>1</b> beside it. While the needle sits on a spot the spot <b>drains</b>: <b>${tutOnPct()}%</b>. Gear drained <b>a third</b> of the way comes out <b>Standard</b>, <b>two thirds</b> Fine, <b>all of it</b> Pristine; <span class="dat">Dat</span> is paid as it drains. Its tile in the vein list fills as it goes.`,
+    vox:"Landed. The spot the needle lands in goes first in the drill's queue. While the needle sits on it, it drains. A third of the way pays a Standard piece, two thirds Fine, and all of it Pristine.",
+    done:()=>{const v=tutVein(),z=tutSpot(0);return v.done||!z||z.gone||(z.d||0)>=0.25}},
    {title:'Line them up',
-    ui:()=>tutUiEl('hubCv','SHIFT + CLICK SPOTS',{fx:0.26,h:40}),
-    text:()=>`You can give the drill a list. <b>Hold</b> <kbd>Shift</kbd> <b>and click spots</b> in the order you want them: each gets a number, and the drill finishes one and walks to the next by itself. In a real run that leaves your hands free for the fight. <b>Queue two spots.</b>`,
-    vox:"You can give the drill a list. Hold Shift and click the spots in the order you want them. The drill finishes one and walks to the next by itself. Queue two.",
-    done:()=>{const v=tutVein(),D=tutD();return v.done||!!(D&&(D.queue||[]).length>=2)||tutSpots().filter(z=>!z.gone).length<3}},
+    ui:()=>tutUiEl('hubCv','SHIFT + CLICK THE MARKED SPOT',{fx:0.26,h:40}),
+    mk:()=>{const w=tutQWant();return w?{[w.q.slot]:'SHIFT + CLICK'}:{}},target:()=>{const w=tutQWant();return w?tutSpotRing(w.q.slot,'SHIFT + CLICK'):null},
+    text:()=>`The drill works through its queue by itself: it drains a spot dry, then walks to the next. Add to the queue with <kbd>Shift</kbd> + <b>click</b>. <b>Shift-click the marked spot</b>, on the dial or on the ground, then the next one that lights up: they become <b>2</b> and <b>3</b>.`,
+    vox:"The drill works through its queue by itself. Add to it with Shift and click. Shift-click the marked spot, then the next one.",
+    done:()=>tutVein().done||!tutQWant()},
    {title:'Mind the red',
-    enter:()=>{const D=tutD();if(D&&!D.redOn)D.redT=Math.min(D.redT==null?9:D.redT,0.4)},
-    text:()=>{const D=tutD();return (D&&D.redOn?`<b style="color:#ff5c4d">Red</b> is breaking through. `:`Draining a vein wakes it, and <b style="color:#ff5c4d">red</b> starts to break through. `)+`Each patch <b>grows</b>, and a spot it reaches is <b>swallowed</b>: you keep what you had drained of it and lose the rest. The better the grade you drain, the faster the red comes. The queue walks in a straight line and won't go round a patch: its route turns red where it would cross one. <b>Keep the needle out of the red</b>: in a real run it <b>burns the Rig</b> for as long as the needle sits in it.`},
-    vox:"Here's the catch. Draining a vein wakes it, and red starts to break through. Each patch grows, and swallows the spots it reaches. Keep the needle out of it: in a real run, the red burns the Rig for as long as the needle sits in it.",
-    done:()=>{const v=tutVein(),D=tutD();return v.done||!!(D&&D.redOn)}},
+    text:()=>{const a=tutSpot(0),b=tutSpot(1);return `Draining a vein wakes it, and <b style="color:#ff5c4d">red</b> breaks through in patches that <b>grow</b>. A patch <b>swallows</b> any spot it reaches, and while the needle sits in red it <b>burns the Rig</b>. One has come up right <b>between spots 2 and 3</b>. The queue only ever walks in a <b>straight line</b>: look at its route, drawn <b style="color:#ff5c4d">red</b> where it would cross the patch. Let the drill finish what it is on: `+(a&&!a.gone?`spot 1 is at <b>${Math.floor((a.d||0)*100)}%</b>.`:b&&!b.gone?`spot 2 is at <b>${Math.floor((b.d||0)*100)}%</b>.`:`done.`)},
+    vox:"Here's the catch. Draining a vein wakes it, and red breaks through. It swallows any spot it reaches, and it burns the Rig while the needle sits in it. One's come up right between spots two and three, and the queue only walks in a straight line. Let the drill finish what it's on.",
+    done:()=>{const b=tutSpot(1);return tutVein().done||!b||b.gone}},
+   {title:'Steer round the red',
+    ui:()=>tutUiEl('hubCv','DRAG THE WHITE WEIGHT',{fx:0.26,h:40}),
+    mk:()=>({4:'DRAG TO HERE'}),target:()=>tutSpotRing(4,'DRAG TO HERE'),
+    text:()=>`The drill has <b>stopped</b>: its straight route to spot 3 runs through the red. Take it round yourself. <b>Drag the white weight</b>, on the dial or on the ground, <b>in a wide arc round the red patch</b> and onto the marked spot. The needle trails behind the weight, so don't cut the corner. Steering by hand <b>doesn't touch the queue</b>: let go on the spot and the drill carries on from there.`,
+    vox:"The drill has stopped: its route runs straight through the red. Take it round yourself. Drag the white weight in a wide arc round the patch, and onto the marked spot. Steering by hand doesn't touch the queue.",
+    done:()=>tutVein().done||!!tutorial.cDone},
    {title:'Bank the vein',
     ui:()=>tutUiEl('hubPlate','B: BANK',{h:18}),
     text:()=>`Drain what you want, then press <kbd>B</kbd> to <b>bank</b>: every spot pays what has been drained of it, and the Rig is free to move. Drain every spot and the vein banks by itself. It's quiet out here, so take your time. Spots taken so far: <b>${tutTook()}</b>.`,
@@ -9627,7 +9714,7 @@ TUT_LEVELS.splice(1,0,
       +` Between stops the Rig <b>unpacks ${GEODE_CRACKS} geodes</b>, and you fit the gear to a squad or the Rig. The rack holds <b>${GEODE_CAP}</b> geodes; between stops you can leave behind the ones you won't use.`,
     vox:()=>(geodesOf().length?"Vein banked. Your gear came out as geodes, and they're in the Rig's storage.":"Vein banked. Those spots paid Dat. A gear spot pays a geode into the Rig's storage.")+" The piece is sealed inside. Between stops the Rig unpacks a couple, and you fit the gear to a squad or the Rig.",
     done:()=>true},
-  ]});
+  ].map(st=>{const t=st.tick;return {...st,tick:()=>{tutMk(st.mk?st.mk():{});if(t)t()}}})});
 // the Squads lesson: a click on a card has selected exactly one squad; a squad type has used its ability this step
 // (it is recharging or running); and a pointer at the ability button of the first squad of a type.
 const tutSqSel=()=>S.sqs.some(q=>{const m=sqMembers(q);return m.length>0&&S.sel.troops.size===m.length&&m.every(t=>S.sel.troops.has(t.id))});
@@ -16567,6 +16654,7 @@ function inHarvestRange(p){
   return S.relays.some(r=>r.built&&r.tetherOk&&dist(p,r)<=BUILD_R);
 }
 function fireStabilizer(w){
+  if(tutorial&&tutorial.lvl.stabAim){w=tutorial.lvl.stabAim(w);if(!w)return} // (a lesson can say where a Stabilizer may go)
   if(S.mods.anchorPod)return fireAnchorPod(w);
   const src=stabSourceFor(w);
   if(!src){note('Too far — get the Rig or a live Relay closer');return}
