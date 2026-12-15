@@ -14722,7 +14722,7 @@ const sqSizeOf=k=>SQ_SIZE[k]||1;
 function sqNew(kind){const used=new Set(S.sqs.map(q=>q.name)),free=SQ_NAMES.filter(n=>!used.has(n)),name=free.length?free[Math.floor(Math.random()*free.length)]:'Squad '+(S.sqSeq+1);
   const q={id:++S.sqSeq,name,kind,xp:0,rank:0,size:sqSizeOf(kind),last:0};S.sqs.push(q);return q}
 function sqFit(u,q){if(u.hp0==null)u.hp0=u.maxHp/(1+SQ_HP*(u.sqR||0));const f=u.hp/u.maxHp;u.maxHp=Math.round(u.hp0*(1+SQ_HP*q.rank));u.hp=Math.max(1,Math.round(u.maxHp*f));u.sqR=q.rank}
-function sqJoin(u,q){u.sq=q.id;u.hp0=null;u.sqR=0;sqFit(u,q)}
+function sqJoin(u,q){u.sq=q.id;u.hp0=null;u.sqR=0;sqFit(u,q);const o=S.troops.find(t=>t!==u&&t.sq===q.id&&t.grp!=null);if(o)u.grp=o.grp} // (a new member joins its squad's control group)
 // (reinforcements join the control group the squad's survivors are in)
 function sqSpawn(q,n){const B=S.base,out=[],g=sqGroup(sqMembers(q));for(let i=0;i<n;i++){const a=rnd(0,Math.PI*2),u=mkTroop(Date.now()+Math.floor(Math.random()*1e5)+i,q.kind);u.x=B.x+Math.cos(a)*(B.r+12);u.y=B.y+Math.sin(a)*(B.r+12);S.troops.push(u);guardBastion(u);sqJoin(u,q);if(g!=null)u.grp=g;out.push(u);burst(u.x,u.y,C.ally,8,90,0.35)}return out}
 // buying a unit buys a squad of them
@@ -15265,7 +15265,17 @@ function sqTipShow(){const tip=document.getElementById('sqTip');if(!tip)return;c
   if(!card){tip.hidden=true;return}
   tip.innerHTML=sqTipHtml(q);tip.hidden=false;const z=uiZ(),r=card.getBoundingClientRect(),w=tip.offsetWidth*z,rf=card.querySelector('.sqRf');
   tip.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))/z+'px';tip.style.bottom=(innerHeight-r.top)/z+(rf?24:8)+'px'}
-let sqUiT=0,sqUiSig='',sqClk={id:null,t:0};
+let sqUiT=0,sqUiSig='',sqClk={id:null,t:0},sqDrag=null,sqDragEndT=0;
+// A squad card dragged along the bar: dropped beside another card it moves there (and joins that card's control group, or
+// leaves its own when that card has none); dropped on a group's box it joins that group; dropped on the bar's empty space it
+// leaves its group and goes to the end. The bar's order is S.sqs' order.
+function sqDropApply(d){const q=S.sqs.find(x=>x.id===d.id),T=d.tgt;if(!q||!T)return;
+  const m=sqMembers(q),was=sqGroup(m),g=T.g,L=S.sqs.filter(x=>x!==q);let i;
+  if(T.id!=null)i=L.findIndex(x=>x.id===T.id)+(T.after?1:0);
+  else if(g!=null){let k=-1;L.forEach((x,j)=>{if(sqGroup(sqMembers(x))===g)k=j});i=k>=0?k+1:L.length}
+  else i=L.length;
+  L.splice(Math.max(0,i),0,q);S.sqs.splice(0,S.sqs.length,...L);m.forEach(t=>{t.grp=g});
+  if(was!==g)note(g!=null?`${sqTitle(q)} joined group ${g}`:`${sqTitle(q)} left group ${was}`);sfx.click()}
 // HUD layout (Settings): the corner one has the drill console as a panel in the bottom-right corner; the centre one
 // (body.hudB) keeps it across the middle above the squad cards, which fold down while drilling
 const hudB=()=>document.body.classList.contains('hudB');
@@ -15306,7 +15316,10 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       '.sqCard.tg .bd{border-color:#ffd27a;box-shadow:0 0 0 1px #ffd27a,0 0 10px rgba(255,210,122,.55)}.sqCard.ntg{opacity:.45}'+
       '.sqCard .st{position:absolute;top:20px;left:3px;display:flex;flex-direction:column;gap:1px;font-size:8px;line-height:9px;text-shadow:0 0 2px #000,0 0 2px #000}.sqCard .st i{font-style:normal}'+
       '.sqGrp{pointer-events:auto;display:flex;flex-direction:column;align-items:stretch}.sqGL{font-size:8.5px;font-weight:700;letter-spacing:.12em;text-align:center;color:#cfe9ff;background:rgba(14,19,24,.94);border:1px solid #3d5266;border-bottom:0;border-radius:4px 4px 0 0;padding:1px 6px 2px;cursor:pointer;user-select:none}'+
-      '.sqGL:hover{color:#fff;border-color:#5ec8ff}.sqGL.sel{background:#263444;color:#fff}.sqGC{display:flex;gap:5px;border:1px solid #3d5266;border-top:0;border-radius:0 0 4px 4px;padding:6px 3px 3px;background:rgba(14,19,24,.55)}'+
+      '.sqGL:hover{color:#fff;border-color:#5ec8ff}.sqGL.sel{background:#263444;color:#fff}.sqGC{display:flex;gap:5px;border:1px solid #3d5266;border-top:0;border-radius:0 0 4px 4px;padding:6px 3px 3px;background:rgba(14,19,24,.55);transition:padding-top .12s}'+
+      '.sqGrp.has .sqGC{padding-top:22px}#sqBar.col .sqGrp.has .sqGC{padding-top:10px}'+ // (a selected card grows up out of its box: room so it doesn\'t cover the group\'s label)
+      '.sqCard{touch-action:none}.sqCard.drag{opacity:.35}#sqGhost{position:fixed;z-index:40;pointer-events:none;opacity:.85;margin:0;transform:rotate(-3deg)}'+
+      '.sqCard.dropL .bd{box-shadow:-5px 0 0 #ffd27a}.sqCard.dropR .bd{box-shadow:5px 0 0 #ffd27a}.sqGrp.dropIn .sqGC,.sqGrp.dropIn .sqGL{border-color:#ffd27a}.sqGrp.dropIn .sqGC{background:rgba(255,210,122,.14)}#sqBar.dropOut{outline:1px dashed #ffd27a;outline-offset:3px}'+
       '#sqTip{position:fixed;z-index:30;box-sizing:border-box;padding:4px 7px 5px;background:#10151b;border:1px solid #2c3742;border-radius:4px;box-shadow:0 6px 16px rgba(0,0,0,.55);font:10px/1.35 var(--mono);color:var(--fg);pointer-events:none;white-space:nowrap}#sqTip[hidden]{display:none}'+
       '#sqTip .tH{display:flex;justify-content:space-between;gap:10px;font-size:10.5px}#sqTip .tR{color:#ffd27a;font-weight:700;letter-spacing:-.02em}#sqTip .tB{color:#ffd27a}#sqTip .tB.none{color:var(--muted)}'+
       '#sqTip .tS{display:grid;grid-template-columns:auto 96px auto;gap:2px 7px;align-items:center;margin:3px 0}#sqTip .tS>span:first-child,#sqTip .tS>span:nth-child(3n+1){color:var(--muted)}#sqTip .tS .bar{display:flex;height:5px;background:#1c232c;border-radius:2px;overflow:hidden}#sqTip .tS .bar i{display:block;height:100%}#sqTip .tS b{font-weight:400;color:var(--muted);text-align:right}#sqTip .tS b.up{color:#ffd27a;font-weight:700}'+
@@ -15316,8 +15329,26 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
     document.head.appendChild(st);
     el.addEventListener('pointerdown',e=>{const ab=e.target.closest('.sqAb');if(ab&&(e.button||0)===0){e.preventDefault();sqAbUse(+ab.dataset.id,+ab.dataset.slot||0);sqUiSig=''}}); // (on the press, not the click: the bar is redrawn often in a fight, and a click that straddles a redraw is lost)
     el.addEventListener('keydown',e=>{const ab=(e.key==='Enter'||e.key===' ')&&e.target.closest('.sqAb');if(ab){e.preventDefault();sqAbUse(+ab.dataset.id,+ab.dataset.slot||0);sqUiSig=''}});
-    el.addEventListener('click',e=>{if(e.target.closest('.sqColBtn')){sqColMan=!sqCollapsed();sfx.click();sqUiSig='';sqUiT=0;return}if(e.target.closest('.sqAdd')){setFolder(buildFolder==='units'?null:'units');sfx.click();sqUiSig='';return}if(e.target.closest('.sqAb')){e.stopPropagation();return}const gl=e.target.closest('.sqGL');if(gl){recallGroup(+gl.dataset.g);sqUiSig='';return}const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}if(e.target.closest('#sqAsk')){sqAskOn=!sqAskOn;sqUiSig='';return}const r=e.target.closest('.sqCard');if(r&&sqPendClick(+r.dataset.id)){sqUiSig='';return}if(r){const id=+r.dataset.id,now=performance.now(),dbl=sqClk.id===id&&now-sqClk.t<400;sqClk=dbl?{id:null,t:0}:{id,t:now};sqSelect(id,dbl,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}}); // (a double-click also brings the camera to the squad; counted here, since the first click redraws the bar and the browser's own dblclick never arrives)
+    el.addEventListener('click',e=>{if(performance.now()-sqDragEndT<300)return;if(e.target.closest('.sqColBtn')){sqColMan=!sqCollapsed();sfx.click();sqUiSig='';sqUiT=0;return}if(e.target.closest('.sqAdd')){setFolder(buildFolder==='units'?null:'units');sfx.click();sqUiSig='';return}if(e.target.closest('.sqAb')){e.stopPropagation();return}const gl=e.target.closest('.sqGL');if(gl){recallGroup(+gl.dataset.g);sqUiSig='';return}const rf=e.target.closest('.sqRf');if(rf){e.stopPropagation();sqReinforce(+rf.dataset.id);sqUiSig='';return}if(e.target.closest('#sqAsk')){sqAskOn=!sqAskOn;sqUiSig='';return}const r=e.target.closest('.sqCard');if(r&&sqPendClick(+r.dataset.id)){sqUiSig='';return}if(r){const id=+r.dataset.id,now=performance.now(),dbl=sqClk.id===id&&now-sqClk.t<400;sqClk=dbl?{id:null,t:0}:{id,t:now};sqSelect(id,dbl,e.shiftKey||e.ctrlKey||e.metaKey);sqUiSig=''}}); // (a double-click also brings the camera to the squad; counted here, since the first click redraws the bar and the browser's own dblclick never arrives)
     el.addEventListener('contextmenu',e=>{if(sqPend().length&&sqAskOn){e.preventDefault();sqAskOn=false;sqUiSig=''}});
+    // drag a card to reorder the bar, or to move a squad in and out of a control group (see sqDropApply)
+    el.addEventListener('pointerdown',e=>{if((e.button||0)!==0||e.target.closest('.sqAb,.sqRf,.sqColBtn,.sqAdd,.sqGL,#sqAsk'))return;const c=e.target.closest('.sqCard');if(!c)return;
+      sqDrag={id:+c.dataset.id,x:e.clientX,y:e.clientY,on:false,el:c,pid:e.pointerId,tgt:null}});
+    const dropClr=()=>{el.querySelectorAll('.dropL,.dropR,.dropIn').forEach(x=>x.classList.remove('dropL','dropR','dropIn'));el.classList.remove('dropOut')};
+    const dragEnd=(e,ok)=>{const d=sqDrag;if(!d||e.pointerId!==d.pid)return;sqDrag=null;if(!d.on)return;if(d.ghost)d.ghost.remove();d.el.classList.remove('drag');dropClr();
+      if(ok)sqDropApply(d);sqClk={id:null,t:0};sqDragEndT=performance.now();sqUiSig='';sqUiT=0};
+    addEventListener('pointermove',e=>{const d=sqDrag;if(!d||e.pointerId!==d.pid)return;const z=uiZ();
+      if(!d.on){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<6)return;if(!document.body.contains(d.el)){const c=el.querySelector(`.sqCard[data-id="${d.id}"]`);if(!c){sqDrag=null;return}d.el=c}
+        d.on=true;const r=d.el.getBoundingClientRect();d.dx=d.x-r.left;d.dy=d.y-r.top;const g=d.el.cloneNode(true);g.id='sqGhost';g.classList.remove('sel','hit');g.style.width=r.width/z+'px';el.appendChild(g);d.ghost=g;
+        d.el.classList.add('drag');sqTipId=null;sqTipShow()}
+      d.ghost.style.left=(e.clientX-d.dx)/z+'px';d.ghost.style.top=(e.clientY-d.dy)/z+'px';dropClr();
+      const t=document.elementFromPoint(e.clientX,e.clientY),card=t&&t.closest('#sqBar .sqCard:not(#sqGhost)'),gp=t&&t.closest('#sqBar .sqGrp'),br=el.getBoundingClientRect();
+      if(card&&+card.dataset.id!==d.id){const r=card.getBoundingClientRect(),after=e.clientX>r.left+r.width/2,cg=card.closest('.sqGrp');d.tgt={id:+card.dataset.id,after,g:cg?+cg.dataset.g:null};card.classList.add(after?'dropR':'dropL')}
+      else if(card)d.tgt=null; // (back over its own place: no change)
+      else if(gp){d.tgt={g:+gp.dataset.g};gp.classList.add('dropIn')}
+      else if(e.clientX>=br.left&&e.clientX<=br.right&&e.clientY>=br.top-20&&e.clientY<=br.bottom){d.tgt={g:null};el.classList.add('dropOut')}
+      else d.tgt=null});
+    addEventListener('pointerup',e=>dragEnd(e,true));addEventListener('pointercancel',e=>dragEnd(e,false));
     {
      addEventListener('keydown',e=>{if(e.key!=='Escape'||menuOpen)return;if(sqAbMode!=null){sqAbCancel();e.stopImmediatePropagation()}else if(S&&S.sqm&&sqPend().length&&sqAskOn){sqAskOn=false;sqUiSig='';e.stopImmediatePropagation()}},true)} // (taken before the game's own Esc, so it doesn't also open the pause menu)
     const tip=document.createElement('div');tip.id='sqTip';tip.hidden=true;tip.setAttribute('role','tooltip');document.body.appendChild(tip);
@@ -15325,6 +15356,7 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
     el.addEventListener('mouseleave',()=>{sqTipId=null;sqTipShow()});
     const shf=e=>{const v=!!e.shiftKey;if(v!==sqTipMore){sqTipMore=v;if(sqTipId!=null)sqTipShow()}};addEventListener('keydown',shf);addEventListener('keyup',shf);addEventListener('blur',()=>{sqTipMore=false})}
   el.hidden=!on;document.body.classList.toggle('sqBarOn',on);if(!on){sqTipShow();return}
+  if(sqDrag&&sqDrag.on)return; // (held still while a card is dragged)
   const now=performance.now();if(now-sqUiT<150)return;sqUiT=now;
   const rows=S.sqs.map(q=>{const m=sqMembers(q),n=m.reduce((a,t)=>a+(t.holo?0:1),0),sel=m.some(t=>S.sel.troops.has(t.id)),near=n<q.size&&sqNearRig(q),cost=n<q.size?sqReinfCost(q):0,
       hp=n?m.reduce((a,t)=>a+t.hp/t.maxHp,0)/Math.max(q.size,n):0,hit=m.some(t=>t.flashT>0),nx=q.rank<SQ_XP.length-1?(q.xp-SQ_XP[q.rank])/(SQ_XP[q.rank+1]-SQ_XP[q.rank]):1;return {q,n,sel,near,cost,hp,hit,nx,st:sqStatus(m),g:sqGroup(m)}});
@@ -15345,7 +15377,7 @@ function sqUI(){let el=document.getElementById('sqBar');const on=!!(S&&S.sqm&&S.
       (n<q.size?`<button class="sqRf${near?'':' far'}" data-id="${q.id}" title="${near?'Reinforce to full strength':'Bring a member inside the heal ring round the Rig to reinforce'}">+◆${cost}</button>`:'')+`</div>`};
     // squads saved as a control group stand together under its label; the rest follow
     const gs=[...new Set(rows.filter(r=>r.g!=null).map(r=>r.g))].sort((a,b)=>a-b);
-    el.innerHTML=(cb?`<button type="button" class="sqColBtn" title="${col?'Show the squad cards in full':'Fold the squad cards down'}" aria-label="${col?'Expand the squad cards':'Collapse the squad cards'}" aria-expanded="${!col}"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="${col?'M2 8 L6 4 L10 8':'M2 4 L6 8 L10 4'}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:'')+gs.map(g=>{const rs=rows.filter(r=>r.g===g);return `<div class="sqGrp"><div class="sqGL${rs.every(r=>r.sel)?' sel':''}" data-g="${g}" title="Group ${g}: click to select it, or press ${g}">GROUP ${g}</div><div class="sqGC">${rs.map(card).join('')}</div></div>`}).join('')+rows.filter(r=>r.g==null).map(card).join('')+((tutorial&&!rc.keys)||sqRecruitLocked()?'':`<button type="button" class="sqAdd ${rc.cls}${buildFolder==='units'?' open':''}" title="${rc.tip}" aria-expanded="${buildFolder==='units'}"><b>+</b><span>${rc.l1}</span><small>${rc.l2}</small></button>`)+
+    el.innerHTML=(cb?`<button type="button" class="sqColBtn" title="${col?'Show the squad cards in full':'Fold the squad cards down'}" aria-label="${col?'Expand the squad cards':'Collapse the squad cards'}" aria-expanded="${!col}"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="${col?'M2 8 L6 4 L10 8':'M2 4 L6 8 L10 4'}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:'')+gs.map(g=>{const rs=rows.filter(r=>r.g===g);return `<div class="sqGrp${rs.some(r=>r.sel)?' has':''}" data-g="${g}"><div class="sqGL${rs.every(r=>r.sel)?' sel':''}" data-g="${g}" title="Group ${g}: click to select it, or press ${g}">GROUP ${g}</div><div class="sqGC">${rs.map(card).join('')}</div></div>`}).join('')+rows.filter(r=>r.g==null).map(card).join('')+((tutorial&&!rc.keys)||sqRecruitLocked()?'':`<button type="button" class="sqAdd ${rc.cls}${buildFolder==='units'?' open':''}" title="${rc.tip}" aria-expanded="${buildFolder==='units'}"><b>+</b><span>${rc.l1}</span><small>${rc.l2}</small></button>`)+
       (pk0?`<i id="sqAskBrk"></i><div id="sqAsk" class="${sqAskOn?'':'off'}" title="${sqAskOn?'Esc or right-click to put this aside for now':'Click to use it now'}">${sqAskOn?`▲ ${pk0.name}: ${S.sqs.some(pk0.ok)?pk0.ask:'no squad can use it yet. It waits'}`:`▲ ${pk0.name} waiting: click here to use it`}${pd.length>1?` <small>(+${pd.length-1} more)</small>`:''}</div>`:'')}
   if(el.classList.contains('col')!==col){void el.offsetWidth;el.classList.toggle('col',col)} // (the cards are drawn at their old size first, so the fold animates)
   if(sqTipId!=null)sqTipShow();
