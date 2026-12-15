@@ -16,6 +16,8 @@ A post file looks like:
 
     Paragraph two.
 
+    IMG: picture.jpg | A caption (the image goes in devlog/img/<week>/)
+
 To add a week: append it to builds.json (sha null while the week is still going, the week's last
 master commit once it's over), write devlog/posts/<week>.md, run this, commit.
 """
@@ -48,6 +50,10 @@ h1{font:500 26px/1.25 var(--mono);margin:0 0 6px;color:var(--fg)}
 .summary li{margin:3px 0}
 .summary li::marker{color:var(--accent)}
 .body p{margin:0 0 1.05em}
+figure{margin:22px 0 26px;text-align:center}
+figure a{display:inline-block;max-width:100%}
+figure img{display:block;max-width:100%;max-height:560px;width:auto;height:auto;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+figcaption{font:12.5px/1.5 var(--mono);color:var(--muted);margin-top:8px;text-align:left}
 .play{display:inline-flex;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--accent);
 color:var(--fg);font:500 13px var(--mono);text-decoration:none;padding:10px 16px;border-radius:20px;margin:6px 0 22px}
 .play:hover{background:#26303c}
@@ -113,6 +119,17 @@ def safe(text):
     return html.escape(text, quote=False).replace('&lt;strong&gt;', '<strong>').replace('&lt;/strong&gt;', '</strong>')
 
 
+def block(text, week):
+    """A body paragraph, or a figure for a line 'IMG: file.jpg | caption' (images live in devlog/img/<week>/)."""
+    if text.startswith('IMG:'):
+        f, _, cap = text[4:].partition('|')
+        src = f'../img/{week}/{f.strip()}'
+        cap = cap.strip()
+        return (f'<figure><a href="{src}"><img src="{src}" alt="{html.escape(cap)}" loading="lazy"></a>'
+                f'<figcaption>{safe(cap)}</figcaption></figure>')
+    return f'<p>{safe(text)}</p>'
+
+
 def fmt(d):
     return datetime.date.fromisoformat(d).strftime('%b %-d') if os.name != 'nt' else \
         datetime.date.fromisoformat(d).strftime('%b %#d')
@@ -147,7 +164,7 @@ def main():
 <h1>{html.escape(p['title'])}</h1>
 <a class="play" href="play/"><span class="tri">▶</span> Play this version <small>{playnote}</small></a>
 <div class="panel summary"><ul>{''.join(f'<li>{safe(s)}</li>' for s in p['summary'])}</ul></div>
-<div class="body">{''.join(f'<p>{safe(t)}</p>' for t in p['paras'])}</div>
+<div class="body">{''.join(block(t, p['week']) for t in p['paras'])}</div>
 <details><summary>Every change this week ({len(p['changes'])})</summary><ul class="changes">{chg}</ul></details>
 <div class="pager"><span>{f'<a href="../{prev_["week"]}/">← Week {prev_["n"]}: {html.escape(prev_["title"])}</a>' if prev_ else ''}</span>
 <span>{f'<a href="../{next_["week"]}/">Week {next_["n"]}: {html.escape(next_["title"])} →</a>' if next_ else ''}</span></div>"""
