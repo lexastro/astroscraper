@@ -2047,7 +2047,7 @@ const RELAY_RECONNECT_T=2.5;
 // ---- [Debug] Balance (Settings): multipliers that can be moved at any time, a run in progress included. 1 = the game as designed.
 // They are kept between sessions (localStorage 'balTweak') until "Reset all".
 const BAL_ROWS=[['Scale test (F9 shows frame rate and enemy count)'],['cap','Enemy limit','How many enemies can be alive at once (600 at 100%, 420 of them swarmers). Waves shrink or skip at the limit, so raise this together with Swarm size'],['march','March speed','How fast enemies cross open ground. Near your units, the Rig or a wall they slow to their normal pace'],['mapSize','Map size','How wide each stop\'s map is, from the next stop you travel to (50% to 250%). It holds the same number of veins, nests and wrecks, spread further apart, unless the three sliders below add more'],['mcVein','Veins on the map','How many veins a stop holds, and how many are live at once. Auto: follows Map size, so a map twice as wide has four times as many'],['mcNest','Nests on the map','How many nests a stop starts with. Auto: follows Map size'],['mcWreck','Wrecks on the map','How many wrecks a stop holds. Auto: follows Map size'],['spdUnit','Army speed','How fast your units move'],['spdRig','Rig speed','How fast the Rig walks'],['Enemies'],['spawn','Wave rate','How often waves come'],['swarm','Swarm size','How many come in each wave'],['elite','Tougher enemies','How often Rams, Lancers, Phalanxes, Hulks, Splinters and Shards come'],['dmgFoe','Enemy damage','What enemies deal to everything of yours'],['pad','Crowd spacing','How much room enemies keep between each other: higher makes a pile-up at a wall stack further back. 0% is shoulder to shoulder'],
-  ['Enemy tactics'],['plan','Wave plans','How often a wave comes with a plan instead of a straight push: a split from two sides, or a feint with the main body behind it. 100% is every second wave, 200% every wave, 0% never'],['planFlank','Flank size','How much of a planned wave takes the second side (100%: just under half of a split, most of a feint)'],['probe','Rerouting','How much of a pile-up at a wall peels off to find another way in or a weaker stretch of wall (100%: four in ten). 0% turns it off'],['probeT','Reroute wait','How long a pile-up presses on a wall before part of it peels off (100%: 6 seconds)'],
+  ['Enemy tactics'],['plan','Wave plans','How often a wave comes with a plan instead of a straight push: a split from two sides, or a feint with the main body behind it. 100% is every second wave, 200% every wave, 0% never'],['planFlank','Flank size','How much of a planned wave takes the second side (100%: just under half of a split, most of a feint)'],['aim','Target spread','How much of a wave picks its own target instead of all going for the nearest Turret: some head straight for your walls, others split up over the other Turrets nearby. 0% is the old way, everyone on the nearest'],['probe','Rerouting','How much of a pile-up at a wall peels off to find another way in or a weaker stretch of wall (100%: four in ten). 0% turns it off'],['probeT','Reroute wait','How long a pile-up presses on a wall before part of it peels off (100%: 6 seconds)'],
   ['Enemy health'],['hpFoe','Ordinary enemies','Echoes, swarms, saboteurs, roamers and Darts'],['hpElite','Tougher enemies','Everything bigger: Rams, Lancers, Phalanxes, Hulks, Shards, bosses and the rest'],['hpNest','Nests'],
   ['Health'],['hpUnit','Troops'],['hpRig','Rig'],['hpWall','Walls'],['hpTurret','Turrets'],['hpRelay','Relays'],
   ['Fire rate'],['rateUnit','Units'],['rateTurret','Turrets'],['rateRelay','Relays','Tesla relays: how often they arc'],
@@ -7081,6 +7081,21 @@ function megaExtras(m,n,patrol){const E=S.megaEruptInA,A=S.megaAssaults||1,dead=
 // as ENEMY_SPREAD more distance to it (so a wave fans out over your line instead of piling onto the first unit in
 // reach), and the unit an enemy is already on counts ENEMY_STICK closer, so it doesn't flick between targets
 const ENEMY_SPREAD=30,ENEMY_STICK=20;
+// Target spread: a wave doesn't all go for the nearest Turret. Each one that comes for you takes a part the first
+// time it picks a target: 'wall' makes straight for the Rig and so for the wall in its way (AIM_WALL of them, and
+// every Ram), 'gun' takes one of the Turrets near the nearest, whichever has the fewest on it (AIM_GUN), and the
+// rest go for the nearest as before. A wall breaker with no wall ahead of it behaves like the rest.
+// ([Debug] Balance: Target spread scales both shares)
+const AIM_WALL=0.25,AIM_GUN=0.4,AIM_SPAN=450,AIM_WALL_T=1.5,AIM_FACE=70;
+function aimRole(e){if(e.aim)return e.aim;const k=BALV.aim,w=e.kind==='ram'&&k>0?1:Math.min(0.6,AIM_WALL*k),g=Math.min(0.9-Math.min(0.6,AIM_WALL*k),AIM_GUN*k),r=Math.random();return e.aim=r<w?'wall':r<w+g?'gun':'near'}
+// is there a standing wall between it and the Rig (nearer than the Rig, and nearer the Rig than it is)?
+function aimWallAhead(e){if(e._awT>S.t)return e._aw;e._awT=S.t+AIM_WALL_T;const B=S.base,db=dist(e,B);let ok=false;
+  for(const L of S.wallLines||[]){if(L.powered===false)continue;for(const sl of L.slats){if(sl.dead||sl.up<0.6||sl.downT>0)continue;if(dist(sl,e)<db&&dist(sl,B)<db){ok=true;break}}if(ok)break}
+  return e._aw=ok}
+// the Turret a 'gun' one goes for, in place of the nearest (near): kept while it stands
+function aimGun(e,near){const live=tu=>tu&&tu.built&&tu.hp>0&&tu.powered!==false&&S.turrets.includes(tu);if(live(e.aimT))return e.aimT;
+  const lim=dist(e,near)+AIM_SPAN,n=new Map();S.enemies.forEach(x=>{if(x.aimT&&x.hp>0)n.set(x.aimT,(n.get(x.aimT)||0)+1)});
+  let best=near,bs=Infinity;S.turrets.forEach(tu=>{if(!live(tu))return;const d=dist(e,tu);if(d>lim)return;const sc=(n.get(tu)||0)*1e4+d;if(sc<bs){bs=sc;best=tu}});return e.aimT=best}
 function enemyLoad(){if(S._ldT===S.t&&S._ld)return S._ld;const m=new Map();S.enemies.forEach(x=>{if(x.hp>0&&x.target)m.set(x.target,(m.get(x.target)||0)+1)});S._ld=m;S._ldT=S.t;return m}
 function megaHomeStep(e,dt){e.target=null;const h=e.patrol&&e.patrol.a;if(!h)return;if(dist(e,h)>12)moveToward(e,waypointFor(e,h.x,h.y),e.speed*0.8*enemyPace(e),dt)}
 // a rim crystal is destroyed (any unit can do it; Rocketeers' rockets hit it ROCKET_VS_BIG times as hard,
@@ -9074,6 +9089,8 @@ function tutSpawn(n,x,y,kind,jit,o){const out=[];
   sfx.wave();return out}
 // the lessons' heavy hitter: a Big Echo (horns, much tougher), marked so a step can point at it
 const tutBig=(n,x,y,jit)=>tutSpawn(n,x,y,'wave',jit,{bigP:1}).map(e=>{e.tutBig=true;return e});
+// Rams that come with a lesson's wave: they make for the walls
+function tutRams(n,x,y,jit){const out=[];for(let i=0;i<n;i++){const p=TP(x+rnd(-jit,jit),y+rnd(-jit,jit)),q=nearestPlain(p.x,p.y);spawnRam(q.x,q.y,false);out.push(S.enemies[S.enemies.length-1])}return out}
 // Splinters that come for you like a wave does: they stand off and shoot, so a lesson can show what a Shield Turret is for
 function tutSplinters(n,x,y,jit){const out=[];for(let i=0;i<n;i++){const p=TP(x+rnd(-jit,jit),y+rnd(-jit,jit)),q=nearestPlain(p.x,p.y);spawnSplinter(q.x,q.y,false);const e=S.enemies[S.enemies.length-1];e.aggro=1e9;out.push(e)}return out}
 // how T picks a turret type that turret gear gives (see turKeyDown), said for a step's text; and a step's pointer at that type on the hub
@@ -9406,7 +9423,7 @@ const TUT_LEVELS=[
     target:()=>{const L=tutRingWall(0.79);return L?{x:(L.x0+L.x1)/2,y:(L.y0+L.y1)/2,r:40,label:'MAN THIS WALL'}:null},
     done:()=>S.troops.some(t=>t.kind==='brawler'&&t.manning)},
    {title:'First wave',
-    enter:()=>tutSend('w1',tutSpawn(8,1080,-880,'wave',80)),
+    enter:()=>tutSend('w1',[...tutSpawn(8,1080,-880,'wave',80),...tutRams(1,1120,-920,30)]),
     text:()=>`The first wave is coming down the <b>north-east pass</b>. Your Turrets and wall crews can handle this one: watch them work.`,
     vox:"First wave, north-east pass.",
     target:()=>{const m=tutMid(tutorial.w1&&tutorial.w1.es);return m?{x:m.x,y:m.y,r:60}:null},
@@ -9421,7 +9438,7 @@ const TUT_LEVELS=[
     done:()=>!!tutorial.used.orbital||tutCalls()<tutorial.callN},
    {title:'Freeze them',
     ui:()=>{const b=document.querySelector('#callDock [data-call="stasis"]');return tutVis(b)?tutUiEl(b,'STASIS FIELD'):tutUiEl('callDock','CALL-DOWNS  C')},
-    enter:()=>{if(!(S.calls.stasis>0))grantCall('stasis',1);tutSend('w2',[...tutSpawn(10,1080,-880,'wave',80),...tutBig(2,1120,-920,30)])},
+    enter:()=>{if(!(S.calls.stasis>0))grantCall('stasis',1);tutSend('w2',[...tutSpawn(10,1080,-880,'wave',80),...tutBig(2,1120,-920,30),...tutRams(2,1150,-950,40)])},
     text:()=>`Another pack, with two <b>Big Echoes</b>. Press <kbd>C</kbd> and drop a <b>Stasis Field</b> on them as they reach the wall: everything inside freezes while your guns work.`,
     vox:"Two Big Echoes in this one. Freeze them with a Stasis Field when they hit the wall.",
     target:()=>{const bs=tutAlive(tutorial.w2&&tutorial.w2.es).filter(e=>e.tutBig);if(bs.length)return bs.map(e=>({x:e.x,y:e.y,r:34,label:'BIG ECHO'}));const m=tutMid(tutorial.w2&&tutorial.w2.es);return m?{x:m.x,y:m.y,r:70}:null},
@@ -9438,7 +9455,7 @@ const TUT_LEVELS=[
   tick:()=>{{const v=tutVein(),m=v&&v.meter,D=m&&m.zd;if(D&&m.phase==='drill'&&!v.done&&!D.drag){const Q=D.queue||(D.queue=[]);D.zs.forEach(z=>{if(!z.q.red&&!z.gone&&!Q.includes(z)&&zdReach(v,z))Q.push(z)})}} // (the drill is given every pocket in reach to work through: this lesson's work is on the walls)
     // the waves while the last of the vein drains: every 18 s, from one pass then the other
     if(tutorial.step!==tutIdx('Hold till it\'s tapped')||S.t<tutorial.waveT)return;const k=tutorial.waveN++;tutorial.waveT=S.t+18;
-    const p=k%2?[1080,880]:[1080,-880];tutSpawn(6+k,p[0],p[1],'wave',80);if(k%2)tutBig(1,p[0],p[1],30);
+    const p=k%2?[1080,880]:[1080,-880];tutSpawn(6+k,p[0],p[1],'wave',80);if(k%2)tutBig(1,p[0],p[1],30);else tutRams(1+(k>1?1:0),p[0],p[1],40);
     banner(`Wave incoming from the ${k%2?'south-east':'north-east'} pass!`,'danger')}},
  {id:'dense',name:'Into the Glass',topic:'The Dense Field',
   blurb:'Learn the Dense Field: cables, Relays, Sanity and the glass that hunts there.',
@@ -22694,13 +22711,17 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
     if(e.kind==='roam'||e.kind==='brute'){
       if(!tgt&&(e.waveHulk||dist(e,B)<(e.provT>S.t?PROVOKE_R:e.aggro+120)))tgt=B;
     } else if(e.kind!=='saboteur'){
-      if(!tgt||bd>220){let bt=B,btd=dist(e,B);
+      // (one with a part of its own, a wall breaker or one sent for another Turret, only breaks off for a unit right in its face)
+      const role=aimRole(e),own=tgt&&bd<=220;
+      if(!tgt||bd>(role==='near'?220:AIM_FACE)){let bt=B,btd=dist(e,B);
+        if(role==='wall'&&aimWallAhead(e))tgt=B;else{
         // v4: only live infrastructure draws them: a dark Turret or a cut-off Relay left at an old vein is ignored
         S.turrets.forEach(tu=>{if(!tu.built||tu.powered===false)return;const d=dist(e,tu);if(d<btd*0.6){bt=tu;btd=d}});
         S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false)return;const d=dist(e,r);if(d<btd*0.6){bt=r;btd=d}});
         S.depots.forEach(de=>{if(!de.built||de.hp<=0)return;const d=dist(e,de);if(d<btd*0.6){bt=de;btd=d}});
         S.stabs.forEach(st=>{if(!st.built||st.hp<=0)return;const d=dist(e,st);if(d<btd*0.8){bt=st;btd=d}});
-        tgt=bt;}
+        const gun=role==='gun'&&S.turrets.includes(bt);if(gun)bt=aimGun(e,bt);
+        if(!own||gun)tgt=bt;}}
       // some of every drilling wave is sent specifically to knock out the Stabilizers — they only
       // break off for an ally that's right in their face
       if(e.stabHunter){let bs=null,bsd=Infinity;S.stabs.forEach(st=>{if(!st.built||st.hp<=0)return;const d=dist(e,st);if(d<bsd){bsd=d;bs=st}});
