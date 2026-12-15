@@ -1486,6 +1486,8 @@ async function run(d){
   <div class="unitActions" id="unitActions">
     <button id="bFollow" hidden><span class="icon">➤</span><span id="bFollowLabel">Follow Rig</span><span class="key">Z</span></button>
     <button id="bHold" hidden><span class="icon">⚓</span><span>Hold</span><span class="key">X</span></button>
+    <button id="bStabX" hidden title="Destroy this Stabilizer: its hotspot is free to pin again, and you get the charge back"><span class="icon">✕</span><span>Destroy Stabilizer</span><span class="key">Del</span></button>
+    <button id="bTurFree" hidden title="The selected Turrets stop focusing their target and choose their own again"><span class="icon">◎</span><span>Free fire</span></button>
     <button id="bGroup" hidden title="Save the selected units as a control group (Ctrl+1–9)"><span class="icon">⧉</span><span id="bGroupLabel">Save group</span></button>
     <button id="bDeselect" hidden title="Clear the selection"><span class="icon">✕</span><span>Deselect</span></button>
   </div>
@@ -5087,7 +5089,7 @@ function reset(landing){
       grenFireRateMult:1,grenSplashMult:1,squadRangeMult:1,heavyArmour:false,pointDefence:false,deflector:false,riftShield:false,wallTowers:false,podTowers:false,siegeRing:false,wallType:null,
       energySurgeLevel:0,armedRelays:false,relayOff:null,relayDef:null,teslaLevel:0,martyrs:false,fabRateMult:1},
     rewardChoice:null,pingRing:null,pings:[],reanim:[],stabs:[],stabShots:[],pods:[],stabCharges:3,stabRechargeT:0,probes:[],probeCharges:3,probeRechargeT:0,paused:false,
-    sel:{base:false,troops:new Set(),harv:new Set(),bu:new Set()},
+    sel:{base:false,troops:new Set(),harv:new Set(),bu:new Set(),stab:null,tur:new Set()},
     // v2: harvesters, builders, depots and walls are gone — their arrays stay (always empty) so
     // the shared unit/structure code paths keep working untouched.
     fab:{},fabShots:[],drones:[],droneNoDatMsgT:-99,runUnlock:{},nestSproutT:NEST_SPROUT_T};
@@ -11766,7 +11768,7 @@ const TUR_TURN=2.5, TUR_SPREAD=0.08, TUR_RATE=[2.5,14], TUR_SPIN_UP=1.5, TUR_SPI
 function turLead(tu,e){let vx=0,vy=0;if(e._fx!=null&&S._dtL>0){vx=(e.x-e._fx)/S._dtL;vy=(e.y-e._fy)/S._dtL;if(Math.hypot(vx,vy)>400){vx=0;vy=0}}const tt=Math.hypot(e.x-tu.x,e.y-tu.y)/BULLET_SPEED;return Math.atan2(e.y+vy*tt-tu.y,e.x+vx*tt-tu.x)}
 const turOk=(tu,e)=>!!e&&e.hp>0&&dist(e,tu)<TURRET_RANGE&&(e.fly||shotLos(tu,e,e.r));
 function turretStep(tu,dt){const dA=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));if(tu.ang==null)tu.ang=0;
-  let tg=tu._tg;if(tg&&!(turOk(tu,tg)&&S.enemies.includes(tg)))tg=null;
+  let tg=turFoc(tu,TURRET_RANGE)||tu._tg;if(tg&&!(turOk(tu,tg)&&S.enemies.includes(tg)))tg=null;
   if(!tg){let bs=1e9;S.enemies.forEach(e=>{if(!turOk(tu,e))return;const sc=Math.abs(dA(Math.atan2(e.y-tu.y,e.x-tu.x),tu.ang))*80+dist(e,tu);if(sc<bs){bs=sc;tg=e}})}
   tu._tg=tg;let off=9;if(tg){const d=dA(turLead(tu,tg),tu.ang),m=TUR_TURN*dt;tu.ang+=Math.max(-m,Math.min(m,d));off=Math.abs(d)-Math.min(m,Math.abs(d))}
   const sp=tu.spin||0;let fire=false;
@@ -14259,10 +14261,11 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 // a double-click (or double-tap) on a unit selects every unit of its kind on screen (the one clicked always)
 // the Captain's squad (the Captain and his escorts): not Troopers, so picking "all Troopers" leaves them out
 function capSet(){const q=S.sqs&&S.sqs.find(x=>x.cap);return new Set(q?sqMembers(q):[])}
-function selectAllOfKind(t,h,bu){const vis=x=>inView(x.x,x.y,0);
+function selectAllOfKind(t,h,bu,tu){const vis=x=>inView(x.x,x.y,0);
   if(t){const kind=t.kind||'troop',cs=capSet(),isCap=cs.has(t);S.troops.forEach(x=>{if((x.kind||'troop')===kind&&cs.has(x)===isCap&&(x===t||vis(x)))S.sel.troops.add(x.id)})}
   else if(h)S.harvesters.forEach(x=>{if(x===h||vis(x))S.sel.harv.add(x.id)});
   else if(bu)S.builders.forEach(x=>{if(x===bu||vis(x))S.sel.bu.add(x.id)});
+  else if(tu)S.turrets.forEach(x=>{if(x.built&&x.hp>0&&x.kind===tu.kind&&(x===tu||vis(x)))S.sel.tur.add(x)}); // (every Turret of that kind on screen)
 }
 cv.addEventListener('pointerdown',e=>{
   try{cv.setPointerCapture(e.pointerId)}catch(err){}
@@ -14275,7 +14278,7 @@ cv.addEventListener('pointerdown',e=>{
     if(touchPts.size>=3){ // a three-finger tap: deselect everything
       if(longPressTimer){clearTimeout(longPressTimer);longPressTimer=null}
       pinch=null;mouse.touchStart=null;mouse.drag=null;mouse.form=null;mouse.panning=false;
-      if(anySelected()){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu();sfx.click();if(navigator.vibrate)navigator.vibrate(10)}
+      if(anySelected()){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;selOffClr();closeProdMenu();sfx.click();if(navigator.vibrate)navigator.vibrate(10)}
       return;
     }
     if(touchPts.size>=2){
@@ -14394,11 +14397,11 @@ cv.addEventListener('pointerup',e=>{
   if(mouse.drag){w={x:mouse.drag.x1,y:mouse.drag.y1};moved=mouse.drag.moved}
   else if(mouse.touchStart){w={x:mouse.touchStart.wx,y:mouse.touchStart.wy}}
   else{mouse.touchStart=null;return}
-  const hadSelection=S.sel.troops.size>0||S.sel.harv.size>0||S.sel.bu.size>0||S.sel.base;
+  const hadSelection=anySelected();
 
   if(moved){
     const d=mouse.drag;
-    const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}
+    const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;selOffClr();closeProdMenu()}
     const x0=Math.min(d.x0,d.x1),x1=Math.max(d.x0,d.x1),y0=Math.min(d.y0,d.y1),y1=Math.max(d.y0,d.y1);
     S.troops.forEach(t=>{if(t.x>=x0&&t.x<=x1&&t.y>=y0&&t.y<=y1)S.sel.troops.add(t.id)});
     S.harvesters.forEach(h=>{if(h.x>=x0&&h.x<=x1&&h.y>=y0&&h.y<=y1)S.sel.harv.add(h.id)});
@@ -14409,25 +14412,28 @@ cv.addEventListener('pointerup',e=>{
     const t=bq?sqMembers(bq).find(t=>!t.hidden&&t.hp>0):S.troops.find(t=>Math.hypot(t.x-w.x,t.y-(t.perch||t.ride!=null?unitLift(t):0)-w.y)<t.r+8);
     const h=!t&&S.harvesters.find(h=>dist(h,w)<h.r+8);
     const bu=!t&&!h&&S.builders.find(bu=>bu.state!=='dock'&&dist(bu,w)<bu.r+8);
-    const hitBase=!t&&!h&&!bu&&rigHitScore(w)<1;
+    const tuH=!t&&!h&&!bu?turretAt(w):null, stH=!t&&!h&&!bu&&!tuH?stabAt(w):null;
+    const hitBase=!t&&!h&&!bu&&!tuH&&!stH&&rigHitScore(w)<1;
     if(isTouch){
       const now=performance.now();
       const isDouble=lastTap&&now-lastTap.t<350&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<24;
       lastTap={t:now,x:e.clientX,y:e.clientY};
-      if(isDouble&&(t||h||bu)){
-        const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}
-        selectAllOfKind(t,h,bu);
+      if(isDouble&&(t||h||bu||tuH)){
+        const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;selOffClr();closeProdMenu()}
+        selectAllOfKind(t,h,bu,tuH);
         lastTap=null;mouse.drag=null;mouse.down=false;mouse.touchStart=null;return;
       }
     }
-    if(isTouch&&!t&&!h&&!bu&&!hitBase&&hadSelection){
+    if(isTouch&&!t&&!h&&!bu&&!tuH&&!stH&&!hitBase&&hadSelection){
       rightClick(w);
     }else{
-      const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}
+      const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;selOffClr();closeProdMenu()}
       if(bq)sqMembers(bq).forEach(u=>{if(!u.hidden&&u.hp>0)S.sel.troops.add(u.id)});
       else if(t)S.sel.troops.add(t.id);
       else if(h)S.sel.harv.add(h.id);
       else if(bu)S.sel.bu.add(bu.id);
+      else if(tuH)S.sel.tur.add(tuH);
+      else if(stH)S.sel.stab=stH;
       else if(hitBase){S.sel.base=true;prodMenuOpen=true}
     }
   }
@@ -14439,9 +14445,10 @@ cv.addEventListener('dblclick',e=>{
   const t=S.troops.find(t=>Math.hypot(t.x-w.x,t.y-(t.perch||t.ride!=null?unitLift(t):0)-w.y)<t.r+8);
   const h=!t&&S.harvesters.find(h=>dist(h,w)<h.r+8);
   const bu=!t&&!h&&S.builders.find(bu=>bu.state!=='dock'&&dist(bu,w)<bu.r+8);
-  if(!t&&!h&&!bu)return;
-  const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}
-  selectAllOfKind(t,h,bu);
+  const tu=!t&&!h&&!bu?turretAt(w):null;
+  if(!t&&!h&&!bu&&!tu)return;
+  const add=e.shiftKey; if(!add){S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;selOffClr();closeProdMenu()}
+  selectAllOfKind(t,h,bu,tu);
 });
 // v4: a mouse wheel zooms a fixed 10% a notch; a trackpad (lots of small pixel deltas, or a pinch, which the
 // browser sends as ctrl+wheel) zooms by how far the fingers actually move, so it doesn't race. Never more than a
@@ -14488,6 +14495,7 @@ addEventListener('keydown',e=>{
   else if(e.key.toLowerCase()==='g'){tryProbe()}
   else if(e.key.toLowerCase()==='o'){const m=S.base.locked&&S.activeVein&&S.activeVein.meter;if(m&&m.over==='offer')overdrillChoice(true)}
   else if(e.key.toLowerCase()==='x'){holdSelected()}
+  else if((e.key==='Delete'||e.key==='Backspace')&&S.sel.stab){destroyStab()}
   else if(e.key.toLowerCase()==='j'){if(!e.repeat&&S.mods.lanceGraft)tryLance()}
   else if(e.key.toLowerCase()==='k'){if(!e.repeat&&S.mods.lanternHeart)tryHeart()}
   else if(e.key==='`'){setDebugMode(!debugNoFog)}
@@ -14562,7 +14570,7 @@ function positionPoiBtns(){
   const g=S.strand;
   if(g&&g.seen&&!g.done&&g.units.length){const reach=strandInReach();place(sb,g.x,g.y+38,`⚑ Take on Squad<span class="c">◆${g.cost}</span>${reach?'':'<span class="n">get closer</span>'}`,!reach||S.dat<g.cost)}else sb._hd=true;
 }
-document.getElementById('bFollow').onclick=followSelected;document.getElementById('bHold').onclick=holdSelected;
+document.getElementById('bFollow').onclick=followSelected;document.getElementById('bHold').onclick=holdSelected;document.getElementById('bStabX').onclick=destroyStab;document.getElementById('bTurFree').onclick=turFree;
 // Shared by the top HUD selector buttons, their mobile equivalents next to the zoom controls, and
 // the T/H/U hotkeys — one selection path for "select every unit of this kind" everywhere it appears.
 // v4: control groups. Ctrl+number (Cmd on a Mac) assigns the selected units to that number (a unit is
@@ -14579,7 +14587,7 @@ function assignGroup(n){
 function recallGroup(n){
   const g=S.troops.filter(t=>t.grp===n&&t.hp>0);
   if(!g.length){note(`Group ${n} is empty`);return}
-  S.sel.base=false;S.sel.harv.clear();S.sel.bu.clear();closeProdMenu();
+  S.sel.base=false;S.sel.harv.clear();S.sel.bu.clear();selOffClr();closeProdMenu();
   S.sel.troops.clear();g.forEach(t=>S.sel.troops.add(t.id));
   const now=performance.now();
   if(lastGroupKey.n===n&&now-lastGroupKey.t<400){cam.x=g.reduce((a,t)=>a+t.x,0)/g.length;cam.y=g.reduce((a,t)=>a+t.y,0)/g.length;clampCam()}
@@ -14600,12 +14608,24 @@ function selectAllUnitsOfKind(kind){
 document.addEventListener('selectstart',e=>{const t=e.target;if(!(t&&t.closest&&t.closest('input,textarea,[contenteditable]')))e.preventDefault()});
 document.getElementById('selBaseBtn2').onclick=()=>selectAllUnitsOfKind('base');
 // ---- on-screen controls (they fill the gaps keys leave on a phone, and work with a mouse too)
-const anySelected=()=>S.sel.troops.size>0||S.sel.harv.size>0||S.sel.bu.size>0||S.sel.base;
+const anySelected=()=>S.sel.troops.size>0||S.sel.harv.size>0||S.sel.bu.size>0||S.sel.base||!!S.sel.stab||S.sel.tur.size>0;
+// Turrets and Stabilizers are picked by a direct click only (a box selection never takes them). A selected Stabilizer can be
+// destroyed (Del, or the button) to free its hotspot and get its charge back; selected Turrets fire on the enemy you right-click.
+function selOffClr(){if(!S.sel.tur)return;S.sel.stab=null;S.sel.tur.clear()}
+function turretAt(w){return S.turrets.find(tu=>tu.built&&tu.hp>0&&(dist(tu,w)<20||Math.hypot(tu.x-w.x,tu.y-16-w.y)<18))||null}
+function stabAt(w){return S.stabs.find(st=>st.built&&st.hp>0&&(dist(st,w)<st.r+10||Math.hypot(st.x-w.x,st.y-14-w.y)<16))||null}
+function turEnemyAt(w){let en=null,enD=Infinity;S.enemies.forEach(e=>{if(e.hp<=0||!(visible(e)||e.mega&&e.seen))return;const d=dist(e,w),th=tallH(e),hw=Math.max(12,hitR(e)),tall=th>0&&Math.abs(w.x-e.x)<hw&&w.y<=e.y&&w.y>e.y-th;
+  if(d<hitR(e)+10||tall){const k=Math.min(tall?Math.abs(w.x-e.x)/hw:9,d/(hitR(e)+10));if(k<enD){enD=k;en=e}}});return en}
+// the enemy a Turret was told to fire on, while it is alive and in its reach (else null: the Turret picks its own)
+function turFoc(tu,R,min=0,los=true){const f=tu.focus;if(!f)return null;if(f.hp<=0||!S.enemies.includes(f)){tu.focus=null;return null}const d=dist(f,tu);return d<R&&d>=min&&(!los||f.fly||shotLos(tu,f,f.r))?f:null}
+function destroyStab(){const st=S.sel.stab;if(!st||st.hp<=0)return;st.hp=0;st.silent=true;S.sel.stab=null;S.stabCharges=Math.min(STAB_CHARGES,S.stabCharges+1);
+  burst(st.x,st.y,'#9ad36a',10,90,0.4);sfx.click();note('Stabilizer removed: its charge is back. Pin a hotspot again.');updateBuildBar()}
+function turFree(){let n=0;S.sel.tur.forEach(tu=>{if(tu.focus){tu.focus=null;n++}});if(n){sfx.click();note('Turrets choose their own targets again')}updateBuildBar()}
 function cancelMode(){sqAbCancel();mouse.wallDraw=null;mouse.form=null;if(lanceMode)setLanceMode(false);if(heartMode)setHeartMode(false);if(callMode)setCallMode(null);if(buildMode)setBuild(null);if(probeMode)setProbeMode(false);if(pingMode)setPingMode(false)}
 document.getElementById('cancelBtn').onclick=()=>{cancelMode();sfx.click()};
 document.getElementById('tacBtn').onclick=()=>toggleTacPause();
 document.getElementById('camBtn').onclick=()=>{cam.x=S.base.x;cam.y=S.base.y;clampCam();sfx.click()};
-document.getElementById('bDeselect').onclick=()=>{S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu();sfx.click()};
+document.getElementById('bDeselect').onclick=()=>{S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;selOffClr();closeProdMenu();sfx.click()};
 // Save group: the selected units become a control group (the group they already all share, else the
 // lowest free number 1–9); its chip then appears by the minimap — tap to select it, twice to look.
 document.getElementById('bGroup').onclick=()=>{const sel=S.troops.filter(t=>S.sel.troops.has(t.id));if(!sel.length)return;
@@ -14722,7 +14742,7 @@ function sqReinforce(id){const q=S.sqs.find(x=>x.id===id);if(!q||S.over)return;i
   if(sqRecruitLocked()&&sqReal(q).some(u=>!unitCalm(u))){note(`${sqTitle(q)} is in a fight: reinforcements come once it has been clear for ${UNIT_REGEN_CALM} seconds`);return}
   if(!payDat(sqReinfCost(q),'Reinforcements'))return;
   sqSpawn(q,miss);q.last=q.size;sndAt(S.base.x,S.base.y,()=>sfx.build());note(`${sqTitle(q)} back to full strength`);updateBuildBar()}
-function sqSelect(id,look,add){const q=S.sqs.find(x=>x.id===id);if(!q)return;const m=sqMembers(q);if(!m.length)return;if(!add){S.sel.base=false;S.sel.troops.clear()}m.forEach(t=>S.sel.troops.add(t.id));closeProdMenu();
+function sqSelect(id,look,add){const q=S.sqs.find(x=>x.id===id);if(!q)return;const m=sqMembers(q);if(!m.length)return;if(!add){S.sel.base=false;S.sel.troops.clear();selOffClr()}m.forEach(t=>S.sel.troops.add(t.id));closeProdMenu();
   if(look){cam.x=m.reduce((a,t)=>a+t.x,0)/m.length;cam.y=m.reduce((a,t)=>a+t.y,0)/m.length;clampCam()}sfx.click()}
 // experience is for damage dealt: every SQ_XP_DMG health a squad's shots, blows and shells take off enemies is one
 // point (damage to a nest counts half; overkill counts nothing). damageEnemy credits the unit that struck, and a
@@ -15758,6 +15778,8 @@ function updateBuildBar(){
   fb.classList.toggle('on',anyFollowSel);
   const hb=document.getElementById('bHold'),selT=[...S.sel.troops].map(id=>S.troops.find(x=>x.id===id)).filter(Boolean);
   hb._hd=selT.length===0;hb.classList.toggle('on',selT.length>0&&selT.every(t=>t.hold));
+  S.sel.tur.forEach(tu=>{if(!S.turrets.includes(tu)||tu.hp<=0)S.sel.tur.delete(tu)});if(S.sel.stab&&(S.sel.stab.hp<=0||!S.stabs.includes(S.sel.stab)))S.sel.stab=null;
+  document.getElementById('bStabX')._hd=!S.sel.stab;document.getElementById('bTurFree')._hd=![...S.sel.tur].some(tu=>tu.focus&&tu.focus.hp>0);
 }
 function clampCam(){cam.x=Math.max(0,Math.min(W,cam.x));cam.y=Math.max(0,Math.min(H,cam.y))}
 
@@ -15973,7 +15995,7 @@ function callAnchors(){const A=[S.base];S.relays.forEach(r=>{if(r.built&&r.hp>0&
 // v4: a call-down can land near the network, or anywhere you can see right now (units, probes, pings)
 function inCallRange(w){return callAnchors().some(a=>dist(a,w)<=BUILD_R)||debugNoFog||visibleNow(w)}
 function grantCall(id,n){if(!CALLDOWNS[id])return;S.calls[id]=(S.calls[id]||0)+(n||1);updateBuildBar()}
-function setCallMode(id){callMode=id;S.callStart=null;if(id){sqAbCancel();S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;closeProdMenu()}updateBuildBar()}
+function setCallMode(id){callMode=id;S.callStart=null;if(id){sqAbCancel();S.sel.troops.clear();S.sel.harv.clear();S.sel.bu.clear();S.sel.base=false;selOffClr();closeProdMenu()}updateBuildBar()}
 function tryCall(id){
   if(callMode===id){setCallMode(null);return}
   if(!((S.calls[id]||0)>0)&&S.dat<callPrice(id)){note(`${CALLDOWNS[id].name} costs ◆${callPrice(id)}`);return}
@@ -16850,6 +16872,9 @@ function rightClick(w,queue){
   if(probeMode){setProbeMode(false);return}
   if(pingMode){setPingMode(false);return}
   if(buildMode){setBuild(null);return}
+  if(S.sel.tur.size){const en=turEnemyAt(w0),tl=[...S.sel.tur].filter(tu=>S.turrets.includes(tu)&&tu.hp>0);
+    tl.forEach(tu=>{tu.focus=en;if(en)tu._tg=null});if(en){S.attackFx={e:en,t0:performance.now()};sfx.click()}
+    if(!S.sel.troops.size&&!S.sel.harv.size&&!S.sel.bu.size&&!S.sel.base){if(!en&&tl.length)note('Turrets choose their own targets again');return}}
   const rawT=[...S.sel.troops].map(id=>S.troops.find(t=>t.id===id)).filter(Boolean);
   const rawH=[...S.sel.harv].map(id=>S.harvesters.find(h=>h.id===id)).filter(Boolean);
   const rawBu=[...S.sel.bu].map(id=>S.builders.find(b=>b.id===id)).filter(Boolean);
@@ -21193,6 +21218,7 @@ function podTurretStep(tu,dt){
   if(tu.pods==null)tu.pods=PODT_CELLS;
   if(!tu.volley&&tu.pods<PODT_CELLS){tu.podT=(tu.podT||0)+dt;if(tu.podT>=PODT_RELOAD){tu.podT=0;tu.pods++;tu.podGrewT=S.t}}
   if(!tu.volley){let best=null,bd=PODT_RANGE;S.enemies.forEach(e=>{const d=dist(e,tu);if(d<bd){bd=d;best=e}});
+    {const f=turFoc(tu,PODT_RANGE,0,false);if(f){best=f;bd=dist(f,tu)}}
     tu._aimD=best?bd:tu._aimD;if(best){const want=Math.atan2(best.y-tu.y,best.x-tu.x);tu.ang+=Math.atan2(Math.sin(want-tu.ang),Math.cos(want-tu.ang))*Math.min(1,dt*8);
       if(tu.pods>=PODT_CELLS){tu.volley=true;tu.volT=0;tu.volTgt=best;tu.volAt=null}}
     return}
@@ -21209,19 +21235,19 @@ function gearTurretStep(tu,dt){const k=tu.kind;
   if(k==='shieldturret'){if(tu.pool==null)tu.pool=SHT_POOL;if(S.t-(tu.soakT??-99)>SHT_WAIT)tu.pool=Math.min(SHT_POOL,tu.pool+SHT_REGEN*dt);if(tu.down&&tu.pool>=SHT_POOL*0.5){tu.down=false;sndAt(tu.x,tu.y,()=>tone(520,0.18,'sine',0.04,0,880))}return}
   const fly=e=>e.hp>0&&e.kind!=='nest'&&!e.hidden;
   if(k==='flakturret'){let best=null,bd=GTUR[k].rng,air=false;S.enemies.forEach(e=>{if(!fly(e))return;const d=dist(e,tu),ef=!!e.fly;if(d>=GTUR[k].rng||air&&!ef)return; // (anything in the air comes first, nearest of them; the ground only with nothing flying in reach)
-      if((ef&&!air||d<bd)&&(ef||shotLos(tu,e,e.r))){bd=d;best=e;air=ef}});tu._aimD=best?bd:tu._aimD;
+      if((ef&&!air||d<bd)&&(ef||shotLos(tu,e,e.r))){bd=d;best=e;air=ef}});{const f=turFoc(tu,GTUR[k].rng);if(f){best=f;bd=dist(f,tu)}}tu._aimD=best?bd:tu._aimD;
     if(!best)return;const want=Math.atan2(best.y-tu.y,best.x-tu.x);tu.ang+=Math.atan2(Math.sin(want-tu.ang),Math.cos(want-tu.ang))*Math.min(1,dt*10);
     if(tu.cd>0)return;const mz={x:tu.x+Math.cos(tu.ang)*14,y:tu.y+Math.sin(tu.ang)*14};
     launchProjectile(mz,{x:best.x+(best.vx||0)*0.15,y:best.y+(best.vy||0)*0.15},{speed:620,minDur:0.12,dmg:FLAKT_DMG,splashR:FLAKT_SPLASH,color:GTUR[k].col,kit:'flak'});
     tu.cd=FLAKT_CD;tu.shotT=S.t;tu.side=!tu.side;sndAt(tu.x,tu.y,()=>{noiseCrack(0.06,0.06,1400);tone(160,0.08,'square',0.03)});return}
   if(k==='mortarturret'){if(tu.cd>0)return;let best=null,bs=0;const R=GTUR[k].rng;
-    S.enemies.forEach(e=>{if(!fly(e)||e.fly)return;const d=dist(e,tu);if(d>R||d<MORT_MIN)return;let n=0;S.enemies.forEach(o=>{if(o.hp>0&&!o.fly&&dist(o,e)<MORT_SPLASH)n++});if(n>bs){bs=n;best=e}});
+    S.enemies.forEach(e=>{if(!fly(e)||e.fly)return;const d=dist(e,tu);if(d>R||d<MORT_MIN)return;let n=0;S.enemies.forEach(o=>{if(o.hp>0&&!o.fly&&dist(o,e)<MORT_SPLASH)n++});if(n>bs){bs=n;best=e}});{const f=turFoc(tu,R,MORT_MIN,false);if(f&&!f.fly)best=f}
     if(!best)return;tu.ang=Math.atan2(best.y-tu.y,best.x-tu.x);tu._aimD=dist(best,tu);
     launchProjectile({x:tu.x,y:tu.y-10},{x:best.x,y:best.y},{speed:MORT_SPEED,minDur:0.9,dmg:MORT_DMG,splashR:MORT_SPLASH,color:GTUR[k].col,big:true,style:'mortar'});
     tu.cd=MORT_CD;tu.shotT=S.t;sndAt(tu.x,tu.y,()=>{tone(90,0.2,'sine',0.07,0,50);noiseCrack(0.1,0.08,500)});return}
   if(k==='lanceturret'){const R=GTUR[k].rng;
     if(tu.windT!=null){tu.windT-=dt;if(tu.windT>0)return;tu.windT=null;lanceFire(tu,R);return}
-    let best=null,bd=R;S.enemies.forEach(e=>{if(!fly(e))return;const d=dist(e,tu);if(d<bd&&d>=LNCT_MIN&&(e.fly||shotLos(tu,e,e.r))){bd=d;best=e}});tu._aimD=best?bd:tu._aimD;
+    let best=null,bd=R;S.enemies.forEach(e=>{if(!fly(e))return;const d=dist(e,tu);if(d<bd&&d>=LNCT_MIN&&(e.fly||shotLos(tu,e,e.r))){bd=d;best=e}});{const f=turFoc(tu,R,LNCT_MIN);if(f){best=f;bd=dist(f,tu)}}tu._aimD=best?bd:tu._aimD;
     if(!best)return;const want=Math.atan2(best.y-tu.y,best.x-tu.x),da=Math.atan2(Math.sin(want-tu.ang),Math.cos(want-tu.ang));tu.ang+=Math.sign(da)*Math.min(Math.abs(da),LNCT_TURN*dt);
     if(tu.cd<=0&&Math.abs(da)<0.06){tu.windT=LNCT_WIND;tu.windT0=S.t;sndAt(tu.x,tu.y,()=>tone(300,LNCT_WIND,'sawtooth',0.03,0,1200))}}}
 function lanceFire(tu,R){const ux=Math.cos(tu.ang),uy=Math.sin(tu.ang),a={x:tu.x+ux*16,y:tu.y+uy*16};let L=R;
@@ -24384,6 +24410,10 @@ function draw(){
     }else if(n.style){if(n.style==='mortar'){const f=Math.max(0,Math.min(1,n.t/n.dur)),R=4+MORTAR_SPLASH*0.4*f;ctx.save();ctx.fillStyle='#000';ctx.globalAlpha=0.12+0.4*f*f;ctx.beginPath();ctx.ellipse(n.tx,n.ty,R,R*0.6,0,0,Math.PI*2);ctx.fill();ctx.restore()}drawArcRound(n)}
     else{ctx.fillStyle=n.color||C.accent;ctx.beginPath();ctx.arc(n.x,n.y,n.big?6:4,0,Math.PI*2);ctx.fill()}
   });
+  // selected Turrets (and the enemy each was told to fire on) and a selected Stabilizer
+  if(S.sel.tur.size||S.sel.stab){ctx.save();ctx.lineWidth=1.5;S.sel.tur.forEach(tu=>{ctx.strokeStyle=C.accent;ctx.beginPath();ctx.ellipse(tu.x,tu.y,20,14,0,0,Math.PI*2);ctx.stroke();
+      const f=tu.focus;if(f&&f.hp>0){ctx.strokeStyle='rgba(255,92,106,0.55)';ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(tu.x,tu.y);ctx.lineTo(f.x,f.y);ctx.stroke();ctx.setLineDash([]);ctx.strokeStyle='#ff5c6a';ctx.beginPath();ctx.arc(f.x,f.y,(f.r||10)+6,0,Math.PI*2);ctx.stroke()}});
+    const st=S.sel.stab;if(st){ctx.strokeStyle=C.zone;ctx.beginPath();ctx.ellipse(st.x,st.y,st.r+8,(st.r+8)*0.7,0,0,Math.PI*2);ctx.stroke()}ctx.restore()}
   // harvesters
   S.harvesters.forEach(h=>{if(h.hidden)return;const sel=S.sel.harv.has(h.id);if(sel){ctx.strokeStyle=C.harv;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(h.x,h.y,h.r+5,0,Math.PI*2);ctx.stroke()}
     ctx.fillStyle=h.flashT>0?'#fff':C.harv;ctx.fillRect(h.x-h.r,h.y-h.r,h.r*2,h.r*2);
