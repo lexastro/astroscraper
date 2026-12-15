@@ -1,14 +1,13 @@
-"""Unpack each dev log week's playable build into the Pages site.
+"""Unpack each dev log post's playable build into the Pages site.
 
 Usage: python3 tools/devlog_snapshots.py <repo dir> <site dir>
 
-For every week in devlog/builds.json, writes the game as it stood at that week's commit to
-<site>/devlog/<week>/play/ (the game file plus the assets it loads: vox/, icons/, ...), straight
-from git history, so the repo itself holds no copies. A week whose sha is null (the week still in
-progress) uses the repo's current HEAD.
+For every post in devlog/posts.json with a sha, writes the game as it stood at that commit to
+<site>/devlog/play/<sha7>/ (the game file plus the assets it loads: vox/, icons/, ...), straight
+from git history, so the repo itself holds no copies. Posts whose sha is null link to the live game.
 
 Each copy gets a small script injected at the top of <head> that
-  - keeps its saves apart from the live game's (every localStorage key gets a per-week prefix,
+  - keeps its saves apart from the live game's (every localStorage key gets a per-build prefix,
     so an old build can neither read nor overwrite today's progress), and
   - points its title-screen changelog at its own commit instead of today's master.
 """
@@ -29,12 +28,16 @@ def shim(week, sha):
 
 
 def main(repo, site):
-    with open(os.path.join(repo, 'devlog', 'builds.json'), encoding='utf-8') as fh:
-        builds = json.load(fh)
-    for b in builds:
-        week = b['week']
-        sha = b.get('sha') or subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
-        out = os.path.join(site, 'devlog', week, 'play')
+    with open(os.path.join(repo, 'devlog', 'posts.json'), encoding='utf-8') as fh:
+        cfg = json.load(fh)
+    shas = []
+    for era in cfg['eras']:
+        for p in era['posts']:
+            if p.get('sha') and p['sha'] not in shas:
+                shas.append(p['sha'])
+    for sha in shas:
+        tag = sha[:7]
+        out = os.path.join(site, 'devlog', 'play', tag)
         shutil.rmtree(out, ignore_errors=True)
         os.makedirs(out)
         tar = subprocess.check_output(['git', '-C', repo, 'archive', '--format=tar', sha])
@@ -47,11 +50,11 @@ def main(repo, site):
             if not os.path.exists(p):
                 continue
             html = open(p, encoding='utf-8').read()
-            html, n = re.subn(r'<head>', '<head>' + shim(week, sha), html, count=1, flags=re.I)
+            html, n = re.subn(r'<head>', '<head>' + shim(tag, sha), html, count=1, flags=re.I)
             if not n:
-                html = shim(week, sha) + html
+                html = shim(tag, sha) + html
             open(p, 'w', encoding='utf-8').write(html)
-        print(week, sha[:7], '->', out)
+        print(tag, '->', out)
 
 
 if __name__ == '__main__':
