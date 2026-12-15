@@ -4639,13 +4639,14 @@ function emergeVein(site,o){
   return v;
 }
 // A free site in the band for a new vein: never one the Rig is within VEIN_WAKE_CLEAR of or any
-// of your units within VEIN_WAKE_UNIT_CLEAR of (a vein and its guards mustn't spring up underfoot);
+// of your units in sight of its ground (a vein and its guards must not spring up underfoot);
 // far from the Rig and clear of other live veins where possible. v4: never a site you've drained
 // (st.spent) — a mined vein stays dead for the rest of the map. Nothing allowed: null, and the
 // respawn waits and tries again.
-const VEIN_WAKE_CLEAR=480, VEIN_WAKE_UNIT_CLEAR=260;
+// (v4: far enough that its guards, who stand anywhere on its ground, are out of everyone's sight: at 260 they popped up in plain view)
+const VEIN_WAKE_CLEAR=480, VEIN_WAKE_SEEN=ZONE_R+40;
 function pickSite(band){
-  const free=S.sites.filter(st=>st.band===band&&!st.vein&&!st.spent&&dist(st,S.base)>VEIN_WAKE_CLEAR&&!S.troops.some(t=>dist(t,st)<VEIN_WAKE_UNIT_CLEAR)&&!S.harvesters.some(h=>dist(h,st)<VEIN_WAKE_UNIT_CLEAR)&&!S.builders.some(b=>dist(b,st)<VEIN_WAKE_UNIT_CLEAR));
+  const free=S.sites.filter(st=>st.band===band&&!st.vein&&!st.spent&&dist(st,S.base)>VEIN_WAKE_CLEAR&&foeGap(st.x,st.y)>=VEIN_WAKE_SEEN);
   if(!free.length)return null;
   const good=free.filter(st=>dist(st,S.base)>700&&!S.veins.some(v=>veinAlive(v)&&dist(v,st)<700));
   const pool=good.length?good:free;
@@ -5584,8 +5585,8 @@ function subClearOfVeins(q){const av=[...S.veins,...S.sites,...(S.hiveSites||[])
 function raiseSubs(){S.subs=S.subSites.map((q,i)=>{const c=subClearOfVeins(q),p=nearestPlain(c.x,c.y);return {x:p.x,y:p.y,gate:!!q.gate,id:i,p:0,done:false,linked:false,held:false,waveT:SUB_FIRST_WAVE,sab:false,started:false,seed:Math.floor(rnd(0,1e4))}});S.subDome=pickSubDome();S.subBoot={p:0,on:false,run:false,done:false,waveT:SUB_BOOT_FIRST,k:0,why:''}}
 const subsLeft=()=>S.subs?S.subs.filter(s=>!s.done).length:0;
 function subLinkRelay(s){let best=null,bd=SUB_LINK_R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false)return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
-function subWave(s){const n=Math.round((5+2*(RUN?RUN.stop:0))*(STOP_BAND==='rim'?1:1.3)),a0=rnd(0,Math.PI*2);
-  for(let i=0;i<n;i++){const a=a0+rnd(-0.35,0.35),d=SUB_SPAWN_D+rnd(-40,60),p=nearestPlain(Math.max(30,Math.min(W-30,s.x+Math.cos(a)*d)),Math.max(30,Math.min(H-30,s.y+Math.sin(a)*d)));spawnEnemy(p.x,p.y,'wave')}}
+function subWave(s){const n=Math.round((5+2*(RUN?RUN.stop:0))*(STOP_BAND==='rim'?1:1.3)),q=arriveAt(s,SUB_SPAWN_D,rnd(0,Math.PI*2));
+  for(let i=0;i<n;i++){const p=arriveSpread(q,rnd(-150,150),rnd(-150,150));spawnEnemy(p.x,p.y,'wave')}return q}
 function subPowered(s){s.done=true;s.p=1;S.dat+=SUB_DAT;
   S.pings.push({x:s.x,y:s.y,r:SUB_SIGHT,t:1e9,probe:true,sub:true});
   burst(s.x,s.y,'#8fe3ff',40,240,0.9);burst(s.x,s.y,'#e8fbff',20,160,0.7);shakeScreen(5,0.4);tone(392,0.15,'triangle',0.06);tone(587,0.15,'triangle',0.06,0.12);tone(784,0.4,'triangle',0.06,0.24);
@@ -5600,9 +5601,9 @@ function subBootTry(){const B=S.subBoot;if(!S.subs||!S.subs.length||!B||B.on||B.
   if(subsLeft()){note(`The Rig is parked at the depot. Power every substation (${S.subs.length-subsLeft()} of ${S.subs.length} done), then press F here to reboot it`);return true}
   B.on=true;B.run=false;B.why='';B.waveT=SUB_BOOT_FIRST;sfx.wave();
   bannerAt(subBootSpot(),'Depot reboot started. Keep the Rig here and every substation linked: the hive is coming for all of them.','danger');return true}
-function subBootWave(B){B.k++;const s=S.subs[B.k%S.subs.length],r=s.relay;subWave(s);
-  if(r){const a=rnd(0,Math.PI*2);for(let i=0,ns=balCnt(2,'spSab');i<ns;i++){const q=nearestPlain(Math.max(20,Math.min(W-20,r.x+Math.cos(a)*SUB_SPAWN_D+rnd(-60,60))),Math.max(20,Math.min(H-20,r.y+Math.sin(a)*SUB_SPAWN_D+rnd(-60,60))));spawnEnemy(q.x,q.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=r}}
-  bannerAt(s,`A wave is going for the ${s.gate?'gate ':''}substation.`,'danger')}
+function subBootWave(B){B.k++;const s=S.subs[B.k%S.subs.length],r=s.relay,w=subWave(s);
+  if(r){const c=arriveAt(r,SUB_SPAWN_D,rnd(0,Math.PI*2));for(let i=0,ns=balCnt(2,'spSab');i<ns;i++){const q=arriveSpread(c,rnd(-60,60),rnd(-60,60));spawnEnemy(q.x,q.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=r}}
+  bannerAt(s,`A wave is going for the ${s.gate?'gate ':''}substation from the ${compassName(w.a)||'dark'}.`,'danger')}
 // the depot under reboot draws a drill's waves: it stands in for the vein (a Rare one, at full strength from the start),
 // so the nests round it feed the waves and open breaches toward it, and everything that comes heads for the Rig parked there
 const SUB_BOOT_VEIN_FIRST=WAVE_WARN_T+3;
@@ -10690,6 +10691,35 @@ function drawLanceScars(){const Ls=(S.wallLines||[]).filter(q=>q.trench&&!q.lane
     ctx.restore();
     if(hot>0){brGlow(cx,cy,26,'255,110,50',0.6*hot);brRising(cx,cy,30,18,t,'#ff8a50',0.7*hot,1.4,c.t0*100|0)}});
 }
+// ---------- where enemies may arrive ----------
+// Anything that comes at you from outside (a wave with no nest, a patrol, an ambush, Saboteurs, a Quaker...) has to walk in:
+// it never appears where one of yours can see, nor within ARRIVE_PAD of that. These spots used to be a set distance from
+// the vein (or Relay, or wreck) on some bearing, then pushed back inside the map, with nobody asking where your units were.
+// foeGap: how far a point is outside everyone's sight (negative: in sight).
+const ARRIVE_PAD=60,ARRIVE_EDGE=40;
+function foeGap(x,y){const vm=S.mods.visionMult,tr=TROOP_VISION*vm*S.mods.squadRangeMult;let g=Math.hypot(S.base.x-x,S.base.y-y)-BASE_VISION*vm;
+  const L=(a,r)=>{for(const u of a){if(u.hp<=0)continue;const d=Math.hypot(u.x-x,u.y-y)-r;if(d<g)g=d}};
+  L(S.troops,tr);L(S.harvesters,HARV_VISION*vm);L(S.builders,BUILDER_VISION*vm);L(S.relays.filter(r=>r.built),RELAY_VISION*vm);return g}
+const arriveBad=(x,y)=>x<ARRIVE_EDGE||y<ARRIVE_EDGE||x>W-ARRIVE_EDGE||y>H-ARRIVE_EDGE||plainBlocked(x,y)||hordeBlocked(x,y)||!!wallAt(x,y)||!FLOW.dist||!(FLOW.dist[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]<Infinity);
+// a spot about d out from c on bearing a: on the map, with a way to the Rig, out of sight. It keeps the bearing if it can
+// (further out first, then round to either side). None at all: the best hidden of those it looked at.
+function arriveAt(c,d,a){
+  if(tutorial||tutorialMap)return {x:Math.max(20,Math.min(W-20,c.x+Math.cos(a)*d)),y:Math.max(20,Math.min(H-20,c.y+Math.sin(a)*d)),a}; // (lessons place their own)
+  updateFlow();let best=null,bg=-Infinity;
+  for(let k=0;k<=24;k++){const b=a+(k%2?1:-1)*Math.ceil(k/2)*Math.PI/12;
+    for(const m of [1,1.15,1.3,1.5,1.75]){const x=c.x+Math.cos(b)*d*m,y=c.y+Math.sin(b)*d*m;if(arriveBad(x,y))continue;
+      const g=foeGap(x,y);if(g>=ARRIVE_PAD)return {x,y,a:b};if(g>bg){bg=g;best={x,y,a:b}}}}
+  if(best)return best;
+  const q=nearestPlain(Math.max(40,Math.min(W-40,c.x+Math.cos(a)*d)),Math.max(40,Math.min(H-40,c.y+Math.sin(a)*d)));return {x:q.x,y:q.y,a}}
+// one of a group arriving at p, dx,dy off its middle: pulled in towards the middle if it would stand in sight or off the map
+function arriveSpread(p,dx,dy){
+  if(tutorial||tutorialMap)return nearestPlain(Math.max(20,Math.min(W-20,p.x+dx)),Math.max(20,Math.min(H-20,p.y+dy)));
+  for(const k of [1,0.6,0.3,0.12]){const x=p.x+dx*k,y=p.y+dy*k;if(!arriveBad(x,y)&&foeGap(x,y)>=ARRIVE_PAD*0.5)return {x,y}}
+  return nearestPlain(p.x+rnd(-14,14),p.y+rnd(-14,14))}
+// where a wave with no nest behind it comes from: settled when its warning starts, so the marker is true, and only moved
+// if one of yours has come within sight of it since
+function waveLine(v,n){const L=v.waveAt;if(L&&L.n===n)return L;const q=arriveAt(v,WAVE_SPAWN_DIST,v.waveDir);return v.waveAt={n,x:q.x,y:q.y,a:q.a}}
+function waveLineNow(v,n){const L=waveLine(v,n);if(!tutorial&&foeGap(L.x,L.y)<0){const q=arriveAt(v,WAVE_SPAWN_DIST,L.a);v.waveAt={n,x:q.x,y:q.y,a:q.a}}return v.waveAt}
 function spawnEnemy(x,y,kind,opts){
   const core=(opts&&opts.core)||bandAt(x,y)==='core';
   // Brutes only ever show up as a rare roll on a Core roam spawn — never on a wave/saboteur/
@@ -11353,8 +11383,8 @@ const BUR_FROM=3, BUR_MORE_FROM=5, BUR_MAX=3, BUR_WARN_R=420;
 function burrowersFor(v,big){if((v.waveNo||0)<BUR_FROM)return big?1:0;return Math.min(BUR_MAX,1+(big?1:0)+(RUN&&RUN.stop>=2&&v.waveNo>=BUR_MORE_FROM?1:0))}
 // one Choir, Fractures and a Burrower join a drilling wave, from where the wave comes
 function denseSpecials(v,feeders,big){if(v.band!=='dense'&&v.band!=='core')return;
-  const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null,a=v.waveDir;
-  let src;if(top){const d=dist(top,v)||1;src={x:top.x+(v.x-top.x)/d*(top.r+40),y:top.y+(v.y-top.y)/d*(top.r+40)}}else src={x:v.x+Math.cos(a)*WAVE_SPAWN_DIST,y:v.y+Math.sin(a)*WAVE_SPAWN_DIST};
+  const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null;
+  let src;if(top){const d=dist(top,v)||1;src={x:top.x+(v.x-top.x)/d*(top.r+40),y:top.y+(v.y-top.y)/d*(top.r+40)}}else{const L=waveLine(v,v.waveNo||0);src={x:L.x,y:L.y}}
   const at=()=>nearestPlain(Math.max(30,Math.min(W-30,src.x+rnd(-50,50))),Math.max(30,Math.min(H-30,src.y+rnd(-50,50))));
   // (v4: each Choir comes out beside a different Echo of the fresh wave, so they're spread through it, not side by side)
   if(v.waveNo>=CHOIR_FROM){const pool=shuffled(S.enemies.filter(x=>choirLinkable(x)&&x.kind==='wave'&&!x.pack)); // (no pack yet: this wave's own
@@ -11613,7 +11643,7 @@ function colossusSlam(e){const fx=e.x+Math.cos(e.ang)*(e.r+10),fy=e.y+Math.sin(e
   [B].concat(S.troops,S.harvesters,S.builders,S.turrets.filter(t=>t.built),S.relays.filter(r=>r.built&&r.hp>0),S.stabs.filter(st=>st.built&&st.hp>0),S.depots.filter(de=>de.built&&de.hp>0)).forEach(u=>{if(u.hp>0&&Math.hypot(u.x-fx,u.y-fy)<COL_SLAM_R+(u===B?BASE_R:(u.r||10)))shardHit(u,e.dmg,e)});
   for(const rr of [8,28,48,66])for(let i=0;i<12;i++){const a=i/12*Math.PI*2,w=wallAt(fx+Math.cos(a)*rr,fy+Math.sin(a)*rr);if(w)hit.add(w)}
   hit.forEach(w=>damageWall(w,COL_WALL_DMG));e.ringAt=S.t;e.rx=fx;e.ry=fy;burst(fx,fy,'#3a0910',16,170,0.5);shakeScreen(5,0.3);sndAt(fx,fy,()=>sfx.explode())}
-function spawnColossus(v){const c0=waveSources(v)[0],cd=Math.hypot(v.x-c0.x,v.y-c0.y)||1,c={x:c0.x+(v.x-c0.x)/cd*70,y:c0.y+(v.y-c0.y)/cd*70},p=nearestPlain(Math.max(60,Math.min(W-60,c.x)),Math.max(60,Math.min(H-60,c.y)));spawnShard(p.x,p.y,'colossus','wave');
+function spawnColossus(v){const p=arriveFrom(v,waveSources(v)[0]);spawnShard(p.x,p.y,'colossus','wave');
   bannerAt(p,`A Colossus is coming from the ${compassName(Math.atan2(p.y-v.y,p.x-v.x))||'dark'} — burst its three cores.`,'danger');sfx.wave();/*SND*/ensClip('roar',p.x,p.y,{far:true})}
 // the smear a Colossus leaves: slows your units while it lasts
 function updateSmears(){if(S.smears.length&&S.t-S.smears[0].t>SMEAR_LIFE)S.smears=S.smears.filter(p=>S.t-p.t<=SMEAR_LIFE)}
@@ -11944,7 +11974,7 @@ function spawnPhalanx(x,y,v){const hp=Math.round(PHX_HP*stopHpMult());
 function spawnPhalanxes(v,feeders,big){if(tutorial||(v.waveNo||0)<PHX_FROM)return;
   const n=Math.min(Math.round((PHX_MAX[v.band]||0)*Math.max(1,balSp('spPhalanx')))-S.enemies.filter(e=>e.kind==='phalanx'&&e.hp>0).length,Math.round((big?2:1)*balSp('spPhalanx')));if(n<=0)return;
   const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null;let sx,sy;
-  if(top){const d=dist(top,v)||1;sx=top.x+(v.x-top.x)/d*(top.r+150);sy=top.y+(v.y-top.y)/d*(top.r+150)}else{const a=v.waveDir;sx=v.x+Math.cos(a)*(WAVE_SPAWN_DIST-130);sy=v.y+Math.sin(a)*(WAVE_SPAWN_DIST-130)}
+  if(top){const d=dist(top,v)||1,ux=(v.x-top.x)/d,uy=(v.y-top.y)/d,o=top.r+(foeGap(top.x+ux*(top.r+150),top.y+uy*(top.r+150))<60?40:150);sx=top.x+ux*o;sy=top.y+uy*o}else{const L=waveLine(v,v.waveNo||0);sx=L.x;sy=L.y}
   for(let i=0;i<n;i++){const p=nearestPlain(Math.max(20,Math.min(W-20,sx+rnd(-50,50))),Math.max(20,Math.min(H-20,sy+rnd(-50,50))));spawnPhalanx(p.x,p.y,v);
     for(let j=0;j<PHX_ESC_OWN&&hordeAlive()<hordeCap();j++){const q=nearestPlain(p.x+rnd(-40,40),p.y+rnd(-40,40));spawnEnemy(q.x,q.y,'swarm',{horde:true,hp:Math.round(HORDE_HP*(v.band==='core'?CORE_ENEMY_HP_MULT:1))})}}
   if(!S.phxMsg){S.phxMsg=true;logMsg('A Phalanx is marching ahead of the wave. Shots from the front barely scratch it, and it covers the Echoes right behind it. Hit it from the side or from behind.')}}
@@ -12067,8 +12097,7 @@ function drawLancerX(e){glUse();const k=Math.min(1,e.charge/LANCE_CHARGE),red=e.
   let sp=haloShards(e.x,e.y,z,e.ang||0,R,e.rel?LANCE_SHARDS:(e.shards||0),e.spin||0,17,5.2,false,k);if(e.rel)sp=sp.filter((_,i)=>!(e.rel>>i&1));
   glassCore(e.x,e.y,z,7.6,red,e.flashT>0,0.45+0.5*k,sp,col);if(e.hp<e.maxHp)hpbar(e.x,e.y-z*0.5-18,e.r*2+6,e.hp/e.maxHp)}
 
-function spawnCaller(v){const a=rnd(0,Math.PI*2),d=WAVE_SPAWN_DIST*0.95;
-  const p=nearestPlain(Math.max(60,Math.min(W-60,v.x+Math.cos(a)*d)),Math.max(60,Math.min(H-60,v.y+Math.sin(a)*d))),hp=Math.round(CALLER_HP*stopHpMult());
+function spawnCaller(v){const p=arriveAt(v,WAVE_SPAWN_DIST*0.95,rnd(0,Math.PI*2)),a=p.a,hp=Math.round(CALLER_HP*stopHpMult());
   S.enemies.push({x:p.x,y:p.y,r:CALLER_R,hp,maxHp:hp,speed:CALLER_SPEED,dmg:0,cd:0,kind:'caller',core:false,target:null,aggro:0,home:{x:p.x,y:p.y},ang:rnd(0,Math.PI*2),faceT:9,stunT:0,vein:v,chant:0,restT:0,relT:0,seed:rnd(0,100)});
   bannerAt(S.enemies[S.enemies.length-1],`A Caller is coming from the ${compassName(a)||'dark'}. Kill it fast.`,'danger');sfx.wave()}
 function callerNear(e){let o=S.base,d=dist(e,S.base);S.troops.forEach(t=>{if(t.hp<=0)return;const q=dist(e,t);if(q<d){d=q;o=t}});
@@ -12121,8 +12150,7 @@ function ramRoom(band){const lv=heavyLvl(band),rams=S.enemies.filter(e=>e.kind==
 function quakerRoom(v){const lv=heavyLvl(v.band),qk=S.enemies.filter(e=>e.kind==='quaker'&&e.hp>0).length;
   return lv===0?false:lv===1?qk<1&&!S.enemies.some(e=>e.kind==='ram'&&e.hp>0):qk<QUAKER_MAX[v.band]}
 function spawnQuaker(v){
-  const a=rnd(0,Math.PI*2), d=WAVE_SPAWN_DIST*1.1;
-  const p=nearestPlain(Math.max(60,Math.min(W-60,v.x+Math.cos(a)*d)),Math.max(60,Math.min(H-60,v.y+Math.sin(a)*d)));
+  const p=arriveAt(v,WAVE_SPAWN_DIST*1.1,rnd(0,Math.PI*2)), a=p.a;
   const core=bandAt(p.x,p.y)==='core', hp=Math.round(QUAKER_HP*(core?CORE_ENEMY_HP_MULT:1)*stopHpMult());
   S.enemies.push({x:p.x,y:p.y,r:QUAKER_R,hp,maxHp:hp,speed:QUAKER_SPEED,dmg:0,cd:0,kind:'quaker',core,target:null,aggro:0,home:{x:p.x,y:p.y},
     ang:rnd(0,Math.PI*2),faceT:9,stunT:0,vein:v,jumpT:rnd(1.5,3),air:0,airT:0,from:null,land:null,hop:false,dazeT:-99});
@@ -12259,6 +12287,7 @@ const NEST_DENSE_EDGE=520, NEST_DENSE_SITE_GAP=520;
 // v4: on Glass-choked ground (sector map) every other nest sits only NEST_GLASS_SITE_GAP out from a vein room,
 // so the waves aren't all a long march through the glass
 const NEST_GLASS_SITE_GAP=160;
+const NEST_SPROUT_GAP=150; // (one sprouting mid-run: its guards stand round it, and they have to be out of sight too)
 function placeNest(size,band,hidden,near){
   const sites=[...S.sites,S.contractSite,...(S.hiveSites||[]),S.rigSite].filter(Boolean), nests=liveNests();
   // v4: on the Dense Field stops nests sit well inland, away from the map's edges
@@ -12272,7 +12301,7 @@ function placeNest(size,band,hidden,near){
     if(sites.some(st=>dist(st,p)<ZONE_R+(near?NEST_GLASS_SITE_GAP:edge>120&&t<110?NEST_DENSE_SITE_GAP:120)))continue; // dense stops: out in the rift, well away from the vein rooms
     if(near&&t<150&&!sites.some(st=>dist(st,p)<ZONE_R+NEST_GLASS_SITE_GAP+100))continue; // (and a near one really is near one)
     if(nests.some(o=>dist(o,p)<NEST_GAP))continue;
-    if(hidden&&visible(p))continue;
+    if(hidden&&foeGap(p.x,p.y)<NEST_SPROUT_GAP)continue;
     return makeNest(p.x,p.y,size);
   }
   return null;
@@ -12368,7 +12397,7 @@ function updateMounds(dt){
       msg('A Hive vein: a crimson vein ringed by brood mounds. Its waves pour out of every mound still standing — break them first. Drain it for Blooded rewards.')}
     v.moundSlots.forEach(sl=>{
       if(sl.nest&&sl.nest.hp>0&&S.enemies.includes(sl.nest)){sl.regrowT=MOUND_REGROW_T;return}
-      if(visible(sl)||relayGuards(sl))return; // nothing regrows while you're watching, or near a live Relay
+      if(visible(sl)||foeGap(sl.x,sl.y)<100||relayGuards(sl))return; // nothing regrows while you're watching, or near a live Relay
       sl.regrowT-=dt;
       if(sl.regrowT<=0){sl.nest=makeNest(sl.x,sl.y,sl.size);sl.nest.hiveVein=v;sl.regrowT=MOUND_REGROW_T;
         if(v.seen){sl.nest.seen=true;sl.nest.regrownT=S.t;const side=compassName(Math.atan2(sl.y-v.y,sl.x-v.x));bannerAt(sl,`A brood mound has regrown ${side?'on the '+side+' side of':'by'} the ${v.hive?'Hive':'contract'} vein.`,'danger')}}
@@ -12603,8 +12632,8 @@ function updatePOIs(dt){
     const bOn=!B.locked&&dist(B,w)<WRECK_REACH, uOn=S.troops.some(t=>t.hp>0&&dist(t,w)<WRECK_REACH*0.85);
     if(!bOn&&!uOn)return;
     if(!w.ambushed){w.ambushed=true;
-      const n=WRECK_AMBUSH[w.band], a=rnd(0,Math.PI*2);
-      for(let i=0;i<n;i++){const p=nearestPlain(Math.max(40,Math.min(W-40,w.x+Math.cos(a)*WRECK_AMBUSH_D+rnd(-80,80))),Math.max(40,Math.min(H-40,w.y+Math.sin(a)*WRECK_AMBUSH_D+rnd(-80,80))));spawnEnemy(p.x,p.y,'wave')}
+      const n=WRECK_AMBUSH[w.band], src=arriveAt(w,WRECK_AMBUSH_D,rnd(0,Math.PI*2)), a=src.a;
+      for(let i=0;i<n;i++){const p=arriveSpread(src,rnd(-80,80),rnd(-80,80));spawnEnemy(p.x,p.y,'wave')}
       msg(`Salvaging — hold position${bOn?` ${WRECK_T}s`:` (units salvage slower than the Rig)`}. The racket is drawing something in from the ${compassName(a)||'dark'}…`);sfx.wave();
     }
     w.prog=Math.min(1,w.prog+dt/WRECK_T*(bOn?1:WRECK_UNIT_RATE));
@@ -12960,14 +12989,14 @@ function spawnOffZonePatrol(){
   const center=miningActivityCenter();
   const band=bandAt(center.x,center.y);
   const n=balCnt(Math.round(OFFZONE_PATROL_N[band]*patrolPressure()),'spRoam');
-  const a=rnd(0,Math.PI*2), sx=center.x+Math.cos(a)*OFFZONE_PATROL_DIST, sy=center.y+Math.sin(a)*OFFZONE_PATROL_DIST;
+  const src=arriveAt(center,OFFZONE_PATROL_DIST,rnd(0,Math.PI*2)), a=src.a;
   const px=-Math.sin(a), py=Math.cos(a);
   for(let i=0;i<n;i++){
     const lat=rnd(-WAVE_FRONT_HALF,WAVE_FRONT_HALF), dep=rnd(-70,70);
-    const p=nearestPlain(Math.max(20,Math.min(W-20,sx+px*lat+Math.cos(a)*dep)),Math.max(20,Math.min(H-20,sy+py*lat+Math.sin(a)*dep)));
+    const p=arriveSpread(src,px*lat+Math.cos(a)*dep,py*lat+Math.sin(a)*dep);
     spawnEnemy(p.x,p.y,'wave');
   }
-  banner('A patrol has spotted you.','danger');
+  banner(`A patrol has spotted you: it is coming from the ${compassName(a)||'dark'}.`,'danger');
   sfx.wave();
 }
 // Gameplay announcements render as a dismissible toast stack (see .toasts in the CSS) instead of
@@ -15179,9 +15208,9 @@ function gfabTick(dt){if(!S.gearInit)gearMapInit();const F=S.gfab;if(!F||F.done)
   const v=S.activeVein;F.busy=!!(v&&v.site&&v.site.pattern&&S.base.locked&&!v.done);F.prog=Math.min(1,(F.tot||0)/GFAB_PRINT_T);
   if(!F.busy)return;F.tot+=dt;if(F.linked)F.on+=dt;if(F.tot>=GFAB_PRINT_T){gfabFinish(v.site.pattern);return} // (the print is done)
   if(!F.started){F.started=true;msg(F.linked?'The gear fabricator is printing. Hold the link: the steadier it holds, the better the piece.':'You are mining the blueprint, but the gear fabricator has no link to the Rig. Run Relays to it.',F.linked?'success':'warning')}
-  if(F.linked&&relay&&(F.sabT-=dt)<=0){F.sabT=GFAB_SAB_T;const a=rnd(0,Math.PI*2),k=balCnt(2+(RUN?RUN.stop:0),'spSab');
-    for(let i=0;i<k;i++){const q=nearestPlain(Math.max(20,Math.min(W-20,relay.x+Math.cos(a)*SUB_SPAWN_D+rnd(-60,60))),Math.max(20,Math.min(H-20,relay.y+Math.sin(a)*SUB_SPAWN_D+rnd(-60,60))));spawnEnemy(q.x,q.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=relay}
-    bannerAt(relay,'Saboteurs heading for the Relay that links the gear fabricator.','danger');sfx.saboteurs()}}
+  if(F.linked&&relay&&(F.sabT-=dt)<=0){F.sabT=GFAB_SAB_T;const c=arriveAt(relay,SUB_SPAWN_D,rnd(0,Math.PI*2)),k=balCnt(2+(RUN?RUN.stop:0),'spSab');
+    for(let i=0;i<k;i++){const q=arriveSpread(c,rnd(-60,60),rnd(-60,60));spawnEnemy(q.x,q.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=relay}
+    bannerAt(relay,`Saboteurs heading for the Relay that links the gear fabricator, from the ${compassName(c.a)||'dark'}.`,'danger');sfx.saboteurs()}}
 function patternMined(v){const pat=v.site.pattern,sh=patShare(v);v.site.pattern=null;if(!S.sqm||!patP(pat))return;const rig=patRig(pat),id=patId(pat),nm=patP(pat).name,F=S.gfab,P=S.patterns||(S.patterns=[]);
   // (FIELD DRAIN: sh is the share of the blueprint's pieces that was drained; under PAT_NEED the blueprint is lost)
   if(sh!=null&&sh<PAT_NEED){let txt=`The blueprint of ${nm} was lost: only ${Math.round(sh*100)}% of it was mined, and it takes ${Math.round(PAT_NEED*100)}%.`;if(F&&!F.done)txt=gfabFinish(pat,true)+' '+txt;setTimeout(()=>{if(S&&!S.over)msg(txt,'warning')},900);return}
@@ -18160,9 +18189,13 @@ const BREACH_FAR=900,BREACH_D=[520,650],BREACH_SPREAD=0.44,BREACH_WARN=3,BREACH_
 const brHash=(a,b,c)=>glHash(Math.floor(a),Math.floor(b),Math.floor(c||0));
 const BREACH_CLEAR=46,breachBad=(x,y)=>terrainAt(x,y)===2||hordeBlocked(x,y)||plainBlocked(x,y)||!!glassHit(x,y,10);
 // where a far nest's share comes up on this wave (null: it walks)
-function breachSpot(nn,v,w){if(dist(nn,v)<=BREACH_FAR)return null;const a0=Math.atan2(nn.y-v.y,nn.x-v.x);
+// (the spot is picked clear of your units, BREACH_UNIT_CLEAR, and kept from the wave's warning on: breachLock is set while one starts)
+const BREACH_UNIT_CLEAR=200,BREACH_RIG_CLEAR=250,BR_SPOT=new WeakMap();let breachLock=false;
+function breachSpot(nn,v,w){const K=BR_SPOT.get(nn);if(!breachLock&&K&&K.v===v&&K.w===w)return K.p;const p=breachPick(nn,v,w);if(breachLock)BR_SPOT.set(nn,{v,w,p});return p}
+const breachCrowded=(x,y)=>S.troops.some(u=>u.hp>0&&Math.hypot(u.x-x,u.y-y)<BREACH_UNIT_CLEAR)||Math.hypot(S.base.x-x,S.base.y-y)<BREACH_RIG_CLEAR;
+function breachPick(nn,v,w){if(dist(nn,v)<=BREACH_FAR)return null;const a0=Math.atan2(nn.y-v.y,nn.x-v.x);
   for(let k=0;k<14;k++){const a=a0+(brHash(nn.x,w,k)-0.5)*2*BREACH_SPREAD*(k<7?0.6:1),d=BREACH_D[0]+brHash(nn.y,w,k+40)*(BREACH_D[1]-BREACH_D[0]),x=v.x+Math.cos(a)*d,y=v.y+Math.sin(a)*d;
-    if(x<60||y<60||x>W-60||y>H-60||terrainAt(x,y)===2||wallAt(x,y))continue;
+    if(x<60||y<60||x>W-60||y>H-60||terrainAt(x,y)===2||wallAt(x,y)||breachCrowded(x,y))continue;
     // (the whole mouth has to be on ground the swarm can walk: its middle and a ring round it clear of rock, crystal and anything else impassable)
     {let bad=breachBad(x,y);for(let j=0;j<8&&!bad;j++)bad=breachBad(x+Math.cos(j*Math.PI/4)*BREACH_CLEAR,y+Math.sin(j*Math.PI/4)*BREACH_CLEAR);if(bad)continue}
     if(S.veins.some(o=>dist(o.mine||o,{x,y})<140)||(S.barrier&&S.barrier.mask&&S.barrier.mask[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]))continue;
@@ -18246,7 +18279,7 @@ function waveSources(v){
     const wt=g=>g.m.reduce((t,p)=>t+p.w,0);
     return groups.sort((p,q)=>wt(q)-wt(p)).slice(0,WARN_MAX_MARKERS).map(g=>{let x=0,y=0;g.m.forEach(p=>{x+=p.x;y+=p.y});return{x:x/g.m.length,y:y/g.m.length}});
   }
-  return [{x:Math.max(20,Math.min(W-20,v.x+Math.cos(v.waveDir)*WAVE_SPAWN_DIST)),y:Math.max(20,Math.min(H-20,v.y+Math.sin(v.waveDir)*WAVE_SPAWN_DIST))}];
+  const L=waveLine(v,(v.waveNo||0)+1);return [{x:L.x,y:L.y}];
 }
 function nextWaveBig(v){return ((v.waveNo||0)+1)%HORDE_BIG_EVERY===0}
 function hordeAlive(){let c=0;for(const e of S.enemies)if(e.horde)c++;return c}
@@ -18264,9 +18297,9 @@ function spawnHorde(v,n,feeders,big){
   k=Math.max(0,Math.min(k,hordeCap()-hordeAlive(),foeCap()-foesAlive()));if(!k)return;
   const o={horde:true,hp:Math.round(HORDE_HP*(v.band==='core'?CORE_ENEMY_HP_MULT:1))};
   if(feeders.length){const fn=gfabNests(feeders);let left=k;feeders.forEach((nn,i)=>{const m=i===feeders.length-1?left:Math.round(k/feeders.length);left-=m;if(m>0){const fb=fn.has(nn),b=breachFor(nn,v,fb?S.gfab:null);if(b)breachQueue(b,'swarm',m,o,0);else nestSpawn(nn,m,'swarm',o).forEach(e=>{if(e&&(fb||(gfabOn()&&rnd(0,1)<GFAB_HUNT)))e.fabHunter=true})}});return}
-  const a=v.waveDir, sx=v.x+Math.cos(a)*WAVE_SPAWN_DIST, sy=v.y+Math.sin(a)*WAVE_SPAWN_DIST, px=-Math.sin(a), py=Math.cos(a);
+  const src=waveLine(v,v.waveNo||0), a=src.a, px=-Math.sin(a), py=Math.cos(a);
   for(let i=0;i<k;i++){const lat=rnd(-1.5,1.5)*WAVE_FRONT_HALF, dep=rnd(-120,160);
-    const p=nearestPlain(Math.max(20,Math.min(W-20,sx+px*lat+Math.cos(a)*dep)),Math.max(20,Math.min(H-20,sy+py*lat+Math.sin(a)*dep)));
+    const p=arriveSpread(src,px*lat+Math.cos(a)*dep,py*lat+Math.sin(a)*dep);
     spawnEnemy(p.x,p.y,'swarm',o)}
 }
 // ---- v4 enemy tactics ([Debug] Balance: Enemy tactics) ----
@@ -18286,7 +18319,7 @@ function planSpot(v,a0){updateFlow();
     {let bad=breachBad(x,y);for(let j=0;j<8&&!bad;j++)bad=breachBad(x+Math.cos(j*Math.PI/4)*BREACH_CLEAR,y+Math.sin(j*Math.PI/4)*BREACH_CLEAR);if(bad)continue}
     if(S.veins.some(o=>dist(o.mine||o,{x,y})<140)||(S.barrier&&S.barrier.mask&&S.barrier.mask[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]))continue;
     if(!FLOW.dist||FLOW.dist[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]===Infinity)continue; // (no way to the Rig from there)
-    if(S.troops.some(u=>dist(u,{x,y})<60)||dist(S.base,{x,y})<S.base.r+90)continue;
+    if(breachCrowded(x,y))continue;
     return{x,y}}
   return null}
 function wavePlanRoll(v,src,all){const no=(v.waveNo||0)+1;v.plan=null;
@@ -18354,7 +18387,7 @@ function probeTick(){const J=S.jams;if(S.t<S.rrT&&S.t>(S.rrT||0)-REROUTE_TICK*2)
   if(any){if(fresh)FLOW2.t=-99;flowFill(FLOW2,probePen)}}
 // The warning before a wave: a rumble that builds and red markers on the side it's coming from.
 function startWaveWarn(v,lead){
-  const big=nextWaveBig(v), src=waveSources(v);
+  v.waveAt=null;breachLock=true;let src;try{src=waveSources(v)}finally{breachLock=false}const big=nextWaveBig(v);
   const c=src[0],side=compassName(Math.atan2(c.y-v.y,c.x-v.x))||'near side';
   wavePlanRoll(v,c,src);const P=v.plan,split=!!P&&P.kind==='split';
   if(split)src.push({x:P.x,y:P.y}); // (a split shows both sides from the start; a feint shows its second side only once the feint has landed)
@@ -18539,16 +18572,19 @@ function musterStep(e,dt){const P=e.pack,R=P.rally,d=dist(e,R);
     if(!hordeBlocked(nx,ny)||hordeBlocked(e.x,e.y)){e.x=nx;e.y=ny}else if(!hordeBlocked(nx,e.y))e.x=nx;else if(!hordeBlocked(e.x,ny))e.y=ny;
     e.ang=Math.atan2(uy,ux)}
 }
-function spawnHulks(v,n,src){src=src||waveSources(v)[0];
-  for(let i=0;i<n;i++){const p=nearestPlain(Math.max(40,Math.min(W-40,src.x+rnd(-70,70))),Math.max(40,Math.min(H-40,src.y+rnd(-70,70))));
+// (they walk in from out of sight on the wave's side, not up out of bare ground at its marker)
+const arriveFrom=(v,q,d)=>arriveAt(v,Math.max(d||0,Math.hypot(q.x-v.x,q.y-v.y)),Math.atan2(q.y-v.y,q.x-v.x));
+function spawnHulks(v,n,src){if(!(n>0))return;src=arriveFrom(v,src||waveSources(v)[0]);
+  for(let i=0;i<n;i++){const p=arriveSpread(src,rnd(-70,70),rnd(-70,70));
     spawnEnemy(p.x,p.y,'brute');const e=S.enemies[S.enemies.length-1];e.waveHulk=true;e.aggro=340}}
 // a seam opening draws Split Hulks of its own: a small pack that musters and comes for the Rig
 const HULK_SEAM_D=950;
 function seamHulks(v){const n=balAdv?balCnt(HULK_SEAM[v.band]||0,'spHulk'):HULK_SEAM[v.band]||0;if(!n)return;const s0=waveSources(v)[0],dd=Math.hypot(s0.x-v.x,s0.y-v.y)||1,k=Math.min(1,HULK_SEAM_D/dd),
-    src=nearestPlain(v.x+(s0.x-v.x)*k,v.y+(s0.y-v.y)*k),from=S.enemies.length;
+    src=arriveFrom(v,{x:v.x+(s0.x-v.x)*k,y:v.y+(s0.y-v.y)*k}),from=S.enemies.length;
   spawnHulks(v,n,src);formPacks(v,from,[src],false);S.packs.slice(-1).forEach(P=>{if(P.m.some(e=>e.kind==='brute'))P.end=S.t+2});
   logAt(src,`${n>1?n+' Split Hulks are':'A Split Hulk is'} coming for the groove from the ${compassName(Math.atan2(src.y-v.y,src.x-v.x))||'dark'}.`)}
 function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
+  if(!feedingNests(v).length)waveLineNow(v,(v.waveNo||0)+1);
   const th=veinThreat(v),packFrom=S.enemies.length,packSrc=waveSources(v);
   if(o&&o.hulks)spawnHulks(v,Math.round(o.hulks*balSp('spHulk')),packSrc[0]);
   v.waveNo=(v.waveNo||0)+1;v.warnSent=false;const big=v.waveNo%HORDE_BIG_EVERY===0;
@@ -18563,9 +18599,9 @@ function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
   let hn=Math.min(Math.round(n0*balSp('spHorde')),Math.max(0,foeCap()-foesAlive()));
   {const fl=wavePlanTake(v,n,hn,th,big);n-=fl.n;hn-=fl.hn} // (a planned wave: part of it comes from its second side, at once or later)
   spawnHorde(v,hn,feeders,big);
-  {const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null,a=v.waveDir;
+  {const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null;
     if(top){const d=dist(top,v)||1;spawnLancers(v,{x:top.x+(v.x-top.x)/d*(top.r+30),y:top.y+(v.y-top.y)/d*(top.r+30)})}
-    else spawnLancers(v,{x:v.x+Math.cos(a)*WAVE_SPAWN_DIST,y:v.y+Math.sin(a)*WAVE_SPAWN_DIST})}
+    else spawnLancers(v,waveLine(v,v.waveNo))}
   denseSpecials(v,feeders,big);
   if(S.sqm)spawnPhalanxes(v,feeders,big);
   // (v4: a share of each wave used to spawn out past the most-strained Stabilizer, from a side the
@@ -18585,11 +18621,11 @@ function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
     bannerAt(top,`${heavy} incoming from the ${compassName(Math.atan2(top.y-v.y,top.x-v.x))||'near side'}!`,'danger');
     sfx.wave();return;
   }
-  const a=v.waveDir, sx=v.x+Math.cos(a)*WAVE_SPAWN_DIST, sy=v.y+Math.sin(a)*WAVE_SPAWN_DIST;
+  const src=waveLine(v,v.waveNo), a=src.a;
   const px=-Math.sin(a), py=Math.cos(a);
   for(let i=0;i<n;i++){
     const lat=rnd(-WAVE_FRONT_HALF,WAVE_FRONT_HALF), dep=rnd(-70,70);
-    const p=nearestPlain(Math.max(20,Math.min(W-20,sx+px*lat+Math.cos(a)*dep)),Math.max(20,Math.min(H-20,sy+py*lat+Math.sin(a)*dep)));
+    const p=arriveSpread(src,px*lat+Math.cos(a)*dep,py*lat+Math.sin(a)*dep);
     spawnEnemy(p.x,p.y,'wave',{bigP:th.big});
     if(rnd(0,1)<th.hunt)S.enemies[S.enemies.length-1].stabHunter=true;
     if(gfabOn()&&rnd(0,1)<GFAB_HUNT)S.enemies[S.enemies.length-1].fabHunter=true;
@@ -22157,13 +22193,13 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
         if(stabs.length)target=strainedStab(v)||stabs[Math.floor(Math.random()*stabs.length)];
         else{target=liveRelays[0];let rbd=dist(v,target);liveRelays.forEach(r=>{const d=dist(v,r);if(d<rbd){rbd=d;target=r}})}
         const dx=target.x-v.x,dy=target.y-v.y,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L;
-        const sx=target.x+ux*SABOTEUR_SPAWN_DIST, sy=target.y+uy*SABOTEUR_SPAWN_DIST;
+        const src=arriveAt(target,SABOTEUR_SPAWN_DIST,Math.atan2(uy,ux)),from=compassName(src.a)||'dark';
         const n=balCnt(Math.max(1,Math.round(SABOTEUR_BASE_N[v.band]*Math.sqrt(veinThreat(v).n))),'spSab');
         for(let i=0;i<n;i++){
-          const p=nearestPlain(Math.max(20,Math.min(W-20,sx+rnd(-100,100))),Math.max(20,Math.min(H-20,sy+rnd(-100,100))));
+          const p=arriveSpread(src,rnd(-100,100),rnd(-100,100));
           spawnEnemy(p.x,p.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=target;
         }
-        bannerAt(target,target.kind==='stabilizer'||S.stabs.includes(target)?'Saboteurs heading for a Stabilizer.':'Saboteurs heading for a Relay.','danger');
+        bannerAt(target,target.kind==='stabilizer'||S.stabs.includes(target)?`Saboteurs heading for a Stabilizer from the ${from}.`:`Saboteurs heading for a Relay from the ${from}.`,'danger');
         sfx.saboteurs();
       }
     }
