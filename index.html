@@ -14817,6 +14817,8 @@ function sqFx(x,y,r,life,col){(S.sqFx||(S.sqFx=[])).push({x,y,r,life,col,t:0})}
 const sqLineEnd=(a,w)=>{const d=Math.hypot(w.x-a.x,w.y-a.y);if(d<1)return {x:a.x+SQ_SALVO_LEN,y:a.y};const k=Math.min(SQ_SALVO_LEN,Math.max(60,d))/d;return {x:a.x+(w.x-a.x)*k,y:a.y+(w.y-a.y)*k}};
 // Power shot bites on Echoes and everything medium or larger (Callers, Lancers, Rams, Brutes, nests...): the bolt and its
 // blasts pass over the small swarming ones (the swarm, horde runners, Splinters, Saboteurs, Darts, Statics).
+// the enemies one Marksman's bolt goes through, fired along (ux,uy) (the aim preview marks the same ones)
+const sqPowerLine=(t,ux,uy)=>S.enemies.filter(e=>{if(e.hp<=0||!sqPowerOk(e))return false;const rx=e.x-t.x,ry=e.y-t.y,al=rx*ux+ry*uy;return al>=0&&al<=SQ_POWER_RANGE+(e.r||0)&&Math.abs(rx*uy-ry*ux)<(e.r||8)+5});
 const sqPowerOk=e=>e.kind==='nest'||e.boss||(e.r||8)>=SQ_POWER_MIN_R||((e.kind==='wave'||e.kind==='roam')&&!e.horde);
 // Suppressing fire: the lane a Trooper squad is spraying (q.abLane, from a to b) and what is pinned in it. A pinned enemy
 // (e.sqSupT) moves at SQ_SUP_SLOW speed and can't start a charge, a leap or a lunge; a Ram winding up breaks off.
@@ -14844,7 +14846,7 @@ const SQ_AB={
   power:{name:'Power shot',tag:'SHOT',icon:'➤',cd:25,aim:'point',ask:'Power shot: click where to aim',desc:'Each Marksman fires a heavy bolt along the line you aim. It goes through every Echo and every medium or larger enemy on the line; each one it went through flashes, then explodes wherever it has got to: the nearest after 1.5 seconds, then the blasts roll outwards along the line. The bolt and its blasts pass over small swarming enemies (the swarm, Splinters, Darts).',
     go(q,w){const m=sqMembers(q),got=new Map();
       m.forEach(t=>{const a=Math.atan2(w.y-t.y,w.x-t.x),ux=Math.cos(a),uy=Math.sin(a);t.ang=a;t.chargeT=0;t.chargeTgt=null;
-        S.enemies.filter(e=>{if(e.hp<=0||!sqPowerOk(e))return false;const rx=e.x-t.x,ry=e.y-t.y,al=rx*ux+ry*uy;return al>=0&&al<=SQ_POWER_RANGE+(e.r||0)&&Math.abs(rx*uy-ry*ux)<(e.r||8)+5})
+        sqPowerLine(t,ux,uy)
           .forEach(e=>{const nest=e.kind==='nest';damageEnemy(e,MARK_DMG*SQ_POWER_K*S.mods.troopDmgMult,t);if(nest)return;if(e.hp<=0)e.hp=1; // (the bolt never kills outright: what it went through carries the charge, and can't be killed, until it goes off)
             const al=(e.x-t.x)*ux+(e.y-t.y)*uy;e.sqPrimeT=S.t+9;if(!got.has(e)||al<got.get(e))got.set(e,al)});
         tracer(gunMuzzle(t,16),{x:t.x+ux*SQ_POWER_RANGE,y:t.y+uy*SQ_POWER_RANGE},'#ffe6ad',7);t.shotT=S.t;t.cd=Math.max(t.cd,0.8)});
@@ -14971,7 +14973,13 @@ function sqAbDraw(){if(!S||!S.sqm)return;const z=cam.z;drawLanes();ctx.save();
   if(A){const m=sqMembers(q),w={x:mouse.wx,y:mouse.wy},col=SQ_COL[q.kind]||C.accent,ok=!A.range||sqAbStart||sqAbReach(m,w,A.range);ctx.lineWidth=1.5/z;
     if(A.range&&!sqAbStart&&k!=='wedge'){ctx.globalAlpha=0.3;ctx.strokeStyle=col;ctx.setLineDash([8/z,8/z]);m.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,A.range,0,Math.PI*2);ctx.stroke()});ctx.setLineDash([])}
     ctx.globalAlpha=0.85;ctx.strokeStyle=ok?col:C.enemy;
-    if(k==='power')m.forEach(t=>{const a=Math.atan2(w.y-t.y,w.x-t.x);ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(t.x+Math.cos(a)*SQ_POWER_RANGE,t.y+Math.sin(a)*SQ_POWER_RANGE);ctx.stroke()});
+    if(k==='power'){const hit=new Set();m.forEach(t=>{const a=Math.atan2(w.y-t.y,w.x-t.x),ux=Math.cos(a),uy=Math.sin(a);ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.lineTo(t.x+ux*SQ_POWER_RANGE,t.y+uy*SQ_POWER_RANGE);ctx.stroke();
+        sqPowerLine(t,ux,uy).forEach(e=>{if(visible(e)||e.seen)hit.add(e)})});
+      // what the bolt will go through: a pulsing gold ring on each one that will blow up (a Nest only takes the hit: a plain ring);
+      // the small ones it passes over get nothing
+      const pu=0.5+0.5*Math.sin(S.t*10+performance.now()/90);hit.forEach(e=>{const r=hitR(e)+6,nest=e.kind==='nest';ctx.strokeStyle='#ffd27a';ctx.setLineDash(nest?[5/z,4/z]:[]);
+        ctx.globalAlpha=nest?0.7:0.65+0.35*pu;ctx.lineWidth=(nest?1.5:2.5)/z;ctx.beginPath();ctx.arc(e.x,e.y,r+(nest?0:2*pu),0,Math.PI*2);ctx.stroke();
+        if(!nest){ctx.globalAlpha=0.14+0.1*pu;ctx.fillStyle='#ffd27a';ctx.fill()}});ctx.setLineDash([]);ctx.globalAlpha=0.85;ctx.strokeStyle=ok?col:C.enemy;ctx.lineWidth=1.5/z}
     else if(k==='bombard'){ctx.beginPath();ctx.arc(w.x,w.y,SQ_BOMB_R+20,0,Math.PI*2);ctx.stroke()}
     else if(k==='mines'){ctx.beginPath();ctx.arc(w.x,w.y,GMINE_R+MINE_TRIP,0,Math.PI*2);ctx.stroke()}
     else if(k==='harpoon'){ctx.beginPath();ctx.arc(w.x,w.y,HARP_PICK*0.5,0,Math.PI*2);ctx.moveTo(w.x-20/z,w.y);ctx.lineTo(w.x+20/z,w.y);ctx.moveTo(w.x,w.y-20/z);ctx.lineTo(w.x,w.y+20/z);ctx.stroke()}
