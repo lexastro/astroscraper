@@ -14118,8 +14118,13 @@ function mkNoise(){const N=64,L=new Float32Array(N*N);for(let i=0;i<N*N;i++)L[i]
   const val=(x,y)=>{const ix=Math.floor(x),iy=Math.floor(y),fx=sm(x-ix),fy=sm(y-iy);
     const a=at(ix,iy),b=at(ix+1,iy),c=at(ix,iy+1),d=at(ix+1,iy+1);return a+(b-a)*fx+(c-a)*fy+(a-b-c+d)*fx*fy};
   return (x,y,o)=>{let s=0,amp=0.5,f=1,tot=0;for(let k=0;k<(o||3);k++){s+=val(x*f+k*17.3,y*f-k*9.1)*amp;tot+=amp;amp*=0.5;f*=2.03}return s/tot}}
+// The map-sized canvases (the ground, its blur steps, the painter's overlays) are made once and reused, cleared, for every
+// build: a new stop builds the ground two or three times over, and fresh canvases each time left hundreds of MB waiting on the
+// garbage collector, enough to crash the page on a Mac. Setting the size, even to the same size, clears it and frees the old pixels.
+const CV_POOL={};
+function poolCv(k,w,h){const c=CV_POOL[k]||(CV_POOL[k]=document.createElement('canvas'));c.width=w;c.height=h;return c}
 function buildTerrainCanvas(){
-  const cv2=document.createElement('canvas'); cv2.width=W;cv2.height=H; const x2=cv2.getContext('2d');
+  const cv2=poolCv('terr',W,H); const x2=cv2.getContext('2d');
   const glassAt=id=>!!(S&&S.glass&&S.glass[id]),barAt=id=>!!(S&&S.barrier&&S.barrier.type===2&&S.barrier.mask&&S.barrier.mask[id]);
   // per-cell indicators: 0 ground, 1 mud, 2 rock, 3 rift (glass ground counts as rift-coloured)
   const kind=new Uint8Array(TGX*TGY);
@@ -14160,7 +14165,7 @@ function buildTerrainCanvas(){
       r+=(54*rl-r)*a;g+=(61*rl-g)*a;b+=(68*rl-b)*a}
     const o=i*4;D[o]=r;D[o+1]=g;D[o+2]=b;D[o+3]=255;
   }
-  const pc=document.createElement('canvas');pc.width=PW;pc.height=PH;pc.getContext('2d').putImageData(img,0,0);
+  const pc=poolCv('terrPc',PW,PH);pc.getContext('2d').putImageData(img,0,0);
   x2.imageSmoothingEnabled=true;x2.imageSmoothingQuality='high';x2.drawImage(pc,0,0,PW*TERR_SR,PH*TERR_SR);
   const at=(arr,x,y)=>arr[Math.min(PH-1,Math.max(0,Math.floor(y/TERR_SR)))*PW+Math.min(PW-1,Math.max(0,Math.floor(x/TERR_SR)))];
   // cracks and seams across the rock faces
@@ -24316,8 +24321,8 @@ let fogBlurC=document.createElement('canvas'), fogBlurX=fogBlurC.getContext('2d'
 let terrainBlurC=document.createElement('canvas');
 function buildTerrainBlur(){
   const w=Math.max(1,Math.round(W/TERRAIN_BLUR_DOWN)),h=Math.max(1,Math.round(H/TERRAIN_BLUR_DOWN));
-  const a=document.createElement('canvas');a.width=Math.round(W/2);a.height=Math.round(H/2);const ax=a.getContext('2d');ax.imageSmoothingEnabled=true;ax.drawImage(terrainCv,0,0,a.width,a.height);
-  const b=document.createElement('canvas');b.width=Math.round(W/4);b.height=Math.round(H/4);const bx=b.getContext('2d');bx.imageSmoothingEnabled=true;bx.drawImage(a,0,0,b.width,b.height);
+  const a=poolCv('blurA',Math.round(W/2),Math.round(H/2));const ax=a.getContext('2d');ax.imageSmoothingEnabled=true;ax.drawImage(terrainCv,0,0,a.width,a.height);
+  const b=poolCv('blurB',Math.round(W/4),Math.round(H/4));const bx=b.getContext('2d');bx.imageSmoothingEnabled=true;bx.drawImage(a,0,0,b.width,b.height);
   terrainBlurC.width=w;terrainBlurC.height=h;const tx=terrainBlurC.getContext('2d');tx.imageSmoothingEnabled=true;
   tx.filter=`blur(${FOG_BLUR_PX*0.6}px)`;tx.drawImage(b,0,0,w,h);tx.filter='none'; // one blur, at build time only
 }
@@ -24426,7 +24431,7 @@ function rimVariant(){if(!RUN)return 2;if(RUN.rimVar==null)RUN.rimVar=Math.floor
 function startTerrainPaint(loading){
   if(!terrainWorker||!S.crackNet)return;
   loading=loading||TPAINT.loading; // (a repaint while the loading screen is up, e.g. a resumed save cutting its breach again, keeps the loading screen tracking it)
-  const id=++TPAINT.id;TPAINT.depth=NEWART?new Uint8Array(W*H):null;TPAINT.ov=null;TPAINT.ckc=null;if(NEWART){const o=document.createElement('canvas');o.width=Math.ceil(W/2);o.height=Math.ceil(H/2);TPAINT.ov=o;const q=document.createElement('canvas');q.width=o.width;q.height=o.height;TPAINT.ckc=q} // (ov: where rock stands in front of the ground behind it, for hiding light that lies on that ground)
+  const id=++TPAINT.id;TPAINT.depth=NEWART?new Uint8Array(W*H):null; /* (a new array each time: unit and wall caches spot a repaint by it) */TPAINT.ov=null;TPAINT.ckc=null;if(NEWART){TPAINT.ov=poolCv('tpOv',Math.ceil(W/2),Math.ceil(H/2));TPAINT.ckc=poolCv('tpCk',Math.ceil(W/2),Math.ceil(H/2))} // (ov: where rock stands in front of the ground behind it, for hiding light that lies on that ground)
   TPAINT.items=null;TPAINT.buckets=null;TPAINT.got=0;TPAINT.done=new Set();TPAINT.on=true;TPAINT.NTX=Math.ceil(W/TP_TS);TPAINT.todo=TPAINT.NTX*Math.ceil(H/TP_TS);
   const sites=(S.crackSites||[]).filter(Boolean).map(st=>({x:st.x,y:st.y,ang:st.knotAng||[]}));
   const shards=(S.glassShards||[]).map(sh=>({x:sh.x,y:sh.y,r:sh.r}));
