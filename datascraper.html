@@ -463,6 +463,9 @@ body.tutDock #depotOverlay{justify-content:flex-start}
 .stCard{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;text-align:left;overflow-y:auto;display:flex;flex-direction:column;gap:10px;font-size:13px;line-height:1.45}
 .stCard h2{margin:0;font-size:18px;font-weight:600}.stCard .stS{font-family:var(--mono);font-size:11px;color:var(--sc)}.stCard p{max-width:none;font-size:13px}.stCard .stNote{font-size:12px;color:#d9b27a}
 .stNeed{display:flex;flex-direction:column;gap:5px}.stNeed div{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:8px}.stNeed svg{width:20px;height:20px}.stNeed small{display:block;font-size:11px;color:var(--muted)}
+.stCard .stOn{color:#9ad36a}.stBps{display:flex;flex-direction:column;gap:8px}.stBps>div{display:grid;grid-template-columns:40px 1fr auto;align-items:center;gap:9px}.stBps small{display:block;font-size:11px;color:var(--muted)}.overlay .stBps button{padding:6px 12px;font-size:12px}
+.stCost{display:flex;flex-wrap:wrap;gap:2px 8px;font:600 12px var(--mono)}.stCost span,.scanM{display:inline-flex;align-items:center;gap:3px}.stCost svg{width:15px;height:15px}.stCost .no{color:#ff8a5c}
+.scanV{display:grid;grid-template-columns:64px 1fr;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:12px}.scanP{display:flex;flex-wrap:wrap;gap:4px 5px;align-items:center}.scanM{font:600 12px var(--mono);color:var(--c)}.scanM svg{width:18px;height:18px}.scanP small,.scanN{color:var(--muted)}
 .stNeed i{font:600 13px var(--mono);color:#ff8a5c}.stNeed .ok i{color:var(--dat)}
 .stTest{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;flex:none;padding:6px;border:1px dashed #a0522d;border-radius:6px;font-size:12px;color:#d9b27a}.overlay .stTest button{padding:6px 12px;font-size:12px}
 @media (max-width:820px){#settleOverlay .stMain{flex:none;display:flex;flex-direction:column}.stStage{height:auto;border:0;background:none;overflow:visible}.stStage canvas{position:static;height:min(56vw,300px);border-radius:8px}
@@ -3145,7 +3148,7 @@ const TIER_MULT={Common:0.6,Rare:1,Epic:1.5,Legendary:2,Hive:3};
 // v4: the Rim tops out at Rare — its ladder keeps three steps so its veins ripen and collapse on the same clock
 const TIER_LADDER={rim:['Common','Rare','Rare'],dense:['Rare','Epic','Legendary'],core:['Rare','Epic','Legendary'],hive:['Epic','Legendary','Hive']};
 // v2: a hive vein has its own ladder topping out at the Hive tier; every other vein uses its band's.
-function veinLadder(v){if(STOP_SPLIT&&v.band==='rim'&&!v.hive)return SPLIT_LADDER;return TIER_LADDER[v.hive?'hive':v.band]}
+function veinLadder(v){if((v._sp!=null?v._sp:STOP_SPLIT)&&v.band==='rim'&&!v.hive)return SPLIT_LADDER;return TIER_LADDER[v.hive?'hive':v.band]}
 const TIER_ORDER_ALL=['Common','Rare','Epic','Legendary'];
 // ---------- BANDS: the drill's bands are the reward ----------
 // (Every vein but the contract vein, outside the tutorial: bandsOn. The tutorial still teaches the older drill.)
@@ -3168,11 +3171,11 @@ const seedMult=v=>{const n=v.seedN||0;return 1+SEED_WAVE*n*(n+1)/2};
 // cards are out of the vein and depot pools for now (user, 2026-12-04), until it is decided which of them become gear:
 // a band holds gear, or Dat where its grade has none. Hive veins still hold their Blooded cards.
 const REWARD_CARDS=false;
-function bandRoll(tier,skip){
+function bandRoll(tier,skip,C){const M=C?C.mods:S.mods; // (C: rolled for a stop not landed on yet, see scanRoll)
   const gear=Object.keys(KITS).filter(id=>KITS[id].tier===tier&&(!KITS[id].kind||fabUnlocked(KITS[id].kind))&&!skip.has('gear:'+id));
-  const pool=tier==='Hive'?((S.mods.bloodN||0)<BLOODED_MAX?UPGRADES.Hive:UPGRADES.Legendary):tierCards(tier);
+  const pool=tier==='Hive'?((M.bloodN||0)<BLOODED_MAX?UPGRADES.Hive:UPGRADES.Legendary):tierCards(tier);
   const cards=REWARD_CARDS||tier==='Hive'?pool.filter(cardOpen).filter(u=>!u.kit&&u.id&&!skip.has('card:'+u.id)):[];
-  const rig=S.sqm?Object.keys(RIG_GEAR).filter(id=>RIG_GEAR[id].tier===tier&&!RIG_NO_POOL.has(id)&&!rigOwned(S.mods,id)&&!skip.has('rig:'+id)):[];
+  const rig=C||S.sqm?Object.keys(RIG_GEAR).filter(id=>RIG_GEAR[id].tier===tier&&!RIG_NO_POOL.has(id)&&!rigOwned(M,id)&&!skip.has('rig:'+id)):[];
   if(rig.length&&(Math.random()<BAND_RIG_P||(!gear.length&&!cards.length)))return {k:'rig',id:rig[Math.floor(Math.random()*rig.length)]};
   if(gear.length&&(Math.random()<BAND_GEAR_P||!cards.length))return {k:'gear',id:gear[Math.floor(Math.random()*gear.length)]};
   if(cards.length)return {k:'card',id:wShuffle(cards)[0].id};
@@ -3185,16 +3188,18 @@ const PAT_SPOTS=4,PAT_DAT=2,PAT_DAT_X=2,PAT_RED=3,PAT_NEED=0.5,PAT_FINE=0.75,PAT
 const patVein=v=>!!(BOARD_FDRAIN&&S.sqm&&v&&v.site&&v.site.pattern&&!v.contract&&!v.hive&&!v.breach&&patP(v.site.pattern));
 const patPieces=v=>(v.offer||[]).filter(b=>b.k==='pat').length;
 function patShare(v){const D=v.meter&&v.meter.zd,n=patPieces(v);if(!D||!D.drain||!n)return null;let t=0;D.zs.forEach(z=>{const b=!z.q.red&&z.q.slot!=null?v.offer[z.q.slot]:null;if(b&&b.k==='pat')t+=z.d||0});return t/n}
-function veinOffer(v){if(v.offer&&patVein(v)&&!v.meter&&!patPieces(v))v.offer=null; /* (its pieces were rolled before the pattern was placed) */if(v.offer)return v.offer;const skip=new Set();
-  if(patVein(v)){const P=patP(v.site.pattern),L=bandLadder(v),top=L[L.length-1],pt=TIER_ORDER.includes(P.tier)?P.tier:top;
-    v.offer=[];for(let i=0;i<PAT_SPOTS;i++)v.offer.push({tier:pt,k:'pat',id:v.site.pattern,shown:false});for(let i=0;i<PAT_DAT;i++)v.offer.push({tier:top,k:'dat',id:top,x:PAT_DAT_X,shown:false});return matOffer(v)}
-  v.offer=(BOARD_FDRAIN?bandLadder(v).flatMap(t=>[t,t]):bandLadder(v)).map(tier=>{ // (FIELD DRAIN: six pieces, two of each grade, every one a zone of its own)
-    const r=bandRoll(tier,skip);skip.add(r.k+':'+r.id);return {tier,...r,shown:false}});return matOffer(v)}
+function veinOffer(v){if(v.offer&&patVein(v)&&!v.meter&&!patPieces(v))v.offer=null; /* (its pieces were rolled before the pattern was placed) */if(v.offer)return v.offer;
+  return v.offer=scanTake(v)||offerRoll(v,patVein(v)?v.site.pattern:null)}
+// (pat: the blueprint it holds, if any)
+function offerRoll(v,pat,C){const skip=new Set(),L=bandLadder(v),top=L[L.length-1],o=[];
+  if(pat){const P=patP(pat),pt=TIER_ORDER.includes(P.tier)?P.tier:top;for(let i=0;i<PAT_SPOTS;i++)o.push({tier:pt,k:'pat',id:pat,shown:false});for(let i=0;i<PAT_DAT;i++)o.push({tier:top,k:'dat',id:top,x:PAT_DAT_X,shown:false})}
+  else (BOARD_FDRAIN?L.flatMap(t=>[t,t]):L).forEach(tier=>{const r=bandRoll(tier,skip,C);skip.add(r.k+':'+r.id);o.push({tier,...r,shown:false})}); // (FIELD DRAIN: six pieces, two of each grade, every one a zone of its own)
+  return matOffer(v,o)}
 function bandCard(b){return depotCard(b.id)||cardById(b.id)}
 function bandName(b){if(b.k==='mat')return b.n+' '+SETTLE_RES[b.id].name;if(b.k==='rig')return RIG_GEAR[b.id]?RIG_GEAR[b.id].name:'Rig gear';if(b.k==='gear')return KITS[b.id]?KITS[b.id].name:'Gear';if(b.k==='card'){const u=bandCard(b);return u?String(u.name):'Upgrade'}if(b.k==='pat')return 'Blueprint piece: '+patP(b.id).name;return balDat(TIER_TRADE_DAT[b.tier]*(b.x||1),'datVein')+' Dat'}
 function bandKind(b){return b.k==='mat'?'Material':b.k==='pat'?'Blueprint · 1 of '+PAT_SPOTS:b.k==='rig'?'Rig gear · '+RIG_SLOT_NAME[RIG_GEAR[b.id].slot]:b.k==='gear'?'Gear · '+gearFor(KITS[b.id]):b.k==='card'?'Upgrade':'Dat Crystal'}
 // a band's picture on the drill console: the gear's own tile, else a tier-coloured tile with a mark (Dat, an upgrade, or ? unrevealed)
-function bandArt(b){const z=40;if(b.shown&&b.k==='mat')return `<span class="gT" style="--z:${z}px;--tc:${SETTLE_RES[b.id].c}"><span style="position:absolute;inset:16%">${settleIcon(b.id)}</span></span>`;if(b.shown&&b.k==='pat'&&patP(b.id))return patTile(b.id,{z,piece:true});if(b.shown&&b.k==='gear'&&KITS[b.id])return gearTile(b.id,{z});if(b.shown&&b.k==='rig'&&RIG_GEAR[b.id])return gearTile(b.id,{z,rig:true});
+function bandArt(b,z=40){if(b.shown&&b.k==='mat')return `<span class="gT" style="--z:${z}px;--tc:${SETTLE_RES[b.id].c}"><span style="position:absolute;inset:16%">${settleIcon(b.id)}</span></span>`;if(b.shown&&b.k==='pat'&&patP(b.id))return patTile(b.id,{z,piece:true});if(b.shown&&b.k==='gear'&&KITS[b.id])return gearTile(b.id,{z});if(b.shown&&b.k==='rig'&&RIG_GEAR[b.id])return gearTile(b.id,{z,rig:true});
   return `<span class="gT" style="--z:${z}px;--tc:${CARD_TIER_COLOR[b.tier]||'#7f8b98'}"><i class="gG">${!b.shown?'?':b.k==='card'?'✦':'◆'}</i></span>`}
 function bandTip(b){if(b.k==='mat')return 'For the settlement. It goes into the Rig’s hold; drain part of the pocket and you get part of it.';if(b.k==='pat')return `One of ${PAT_SPOTS} pieces of this blueprint. Drain ${Math.round(PAT_NEED*100)}% of all the pieces together to keep the blueprint${patRig(b.id)?'.':`; ${Math.round(PAT_FINE*100)}% makes it Fine, and all of it Pristine. A depot prints at the blueprint's grade, and a better blueprint has more prints in it: ${PAT_PRINTS.join(', ')}.`}`;if(b.k==='rig')return RIG_GEAR[b.id].solo;if(b.k==='gear')return KITS[b.id].solo;if(b.k==='card'){const u=bandCard(b);try{return u?plainDesc(u):''}catch(e){return ''}}return 'Dat Crystal, paid at once.'}
 // each Stabilizer standing on a vein reveals one more band (it stays revealed if the Stabilizer is lost)
@@ -3577,9 +3582,10 @@ const gearFor=K=>K.kind?sqKindName(K.kind):'Any squad';
 // The Rig's storage holds STORE_CAP pieces of gear (squad gear and Rig gear together). Full, a new piece of squad gear is left on the
 // ground where it was won (at = {x,y}, else beside the Rig) for a squad to fetch or wear, and a piece of Rig gear is traded for its
 // grade's Dat. Returns false when it didn't go into storage. The storage panel (top bar) can dump pieces mid-stop to make room
-const STORE_CAP=8;
+const STORE_CAP=8, STORE_MORE=4; // (STORE_MORE: the settlement's Workshop, half repaired)
+const storeCap=muster=>STORE_CAP+((muster?SETTLE_ON&&settleWorks('shop',1):perk('store'))?STORE_MORE:0); // (muster: before a run, on the Loadout screen)
 const storeCount=M=>{M=M||S;return M?(M.stash||[]).length+(M.mods&&M.mods.rigStash?M.mods.rigStash.length:0):0};
-const storeFull=M=>storeCount(M)>=STORE_CAP;
+const storeFull=M=>storeCount(M)>=storeCap();
 // Geodes: what a vein's gear band pays. The crystal holds the real piece (squad gear or Rig gear), sealed inside, so it can't be worn,
 // fitted or copied. They ride in a rack of their own (GEODE_CAP, apart from the gear storage) and the Rig unpacks GEODE_CRACKS of them
 // open at each rest between stops (the army screen): the piece then joins the stash. Geodes not unpacked come along to the next stop.
@@ -5415,7 +5421,7 @@ function reset(landing){
     fab:{},fabShots:[],drones:[],droneNoDatMsgT:-99,runUnlock:{},nestSproutT:NEST_SPROUT_T};
   Object.keys(FABS).forEach(k=>{S.fab[k]={n:FABS[k].charges,rt:0}});
   S.exped=!tutorialMap&&!!(RUN&&RUN.exped);S.frScanCd=0;
-  S.sqm=tutorialMap?tutSqm:!!(RUN&&RUN.sqm);S.sqs=[];S.sqSeq=0;S.sqMax=SQ_MAX;
+  S.sqm=tutorialMap?tutSqm:!!(RUN&&RUN.sqm);S.sqs=[];S.sqSeq=0;S.sqMax=SQ_MAX+(perk('army')?1:0);
   addDrones(tutorialMap?TUT_DRONES:DRONE_COUNT);
   for(let i=0;i<(S.sqm?SQ_START*SQ_SIZE.troop:pressureOn('lean')?4:SQUAD_START_N);i++){const u=mkTroop(i);S.troops.push(u);guardBastion(u)}
   if(!pressureOn('lean'))for(let i=0;i<(S.sqm?SQ_START*SQ_SIZE.brawler:tutorialMap?4:BRAWL_START_N);i++){ /* the tutorial gets a few Paladins to show the shield wall */const u=mkTroop(100+i,'brawler');S.troops.push(u);guardBastion(u)}
@@ -5674,7 +5680,7 @@ function pressureNote(){return RUN&&RUN.pressure&&RUN.pressure.ids.length?` Pres
 // Pressure and Loadout, and everything carried into the stop (cards, Dat, units, call-downs, kits).
 // Resume (main menu) rebuilds that stop from there. It's cleared when the run ends.
 const RUN_SAVE_KEY='astroscraper_v4_run';
-function saveRun(carry){if(!RUN||tutorialMap||RUN.custom)return;try{localStorage.setItem(RUN_SAVE_KEY,JSON.stringify({v:1,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,matK:RUN.matK||null},carry:carry||null}))}catch(e){}}
+function saveRun(carry){if(!RUN||tutorialMap||RUN.custom)return;try{localStorage.setItem(RUN_SAVE_KEY,JSON.stringify({v:1,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,matK:RUN.matK||null,perk:RUN.perk||null},carry:carry||null}))}catch(e){}}
 // v4: the live save — the whole stop as it stands, so Resume puts you back mid-fight. The map itself is
 // built again from its seed (same spawn, same stop directions), then everything that changes in play is
 // laid back over it: units, enemies, veins and the drill, walls, Relays, Turrets, Stabilizers, nests,
@@ -5711,7 +5717,7 @@ let liveSaveAt=0;
 function liveSave(){if(!RUN||tutorialMap||RUN.custom||!S||S.over||S.rewardChoice||(S.landing&&!S.landing.touch)||menuOpen||TPAINT.loading||!S._spawn)return;
   try{const top={};for(const k of Object.keys(S)){if(k[0]==='_'||SNAP_SKIP.has(k))continue;top[k]=S[k]}
     let fog=null;try{fog=fogC.toDataURL()}catch(e){}
-    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,matK:RUN.matK||null},carry:RUN.stopCarry||null,
+    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,matK:RUN.matK||null,perk:RUN.perk||null},carry:RUN.stopCarry||null,
       live:{mapSeed,spawn:S._spawn,entry:ENTRY_EDGE,exitDir:EXIT_DIR,cam:{x:cam.x,y:cam.y,z:cam.z},fog,terrain:b64enc(terrain),tg:[TGX,TGY],snap:snapEncode(top)}};
     localStorage.setItem(RUN_SAVE_KEY,JSON.stringify(d));liveSaveAt=performance.now()}catch(e){console.warn('live save failed',e)}}
 function liveSaveTick(){if(performance.now()-liveSaveAt>LIVE_SAVE_T*1000)liveSave()}
@@ -5723,7 +5729,7 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   // didn't store them, and for those the saved state itself says which were on)
   if(d.run.sqm==null)d.run.sqm=!!top.sqm;if(d.run.exped==null)d.run.exped=!!top.exped;
   if(d.run.fd==null)d.run.fd=true; // (a mid-stop save didn't store Field Drain until now, so a resumed stop fell back to the old mining and its fields weren't drawn: those saves are all Field Drain runs)
-  RUN={stop:d.run.stop,carry:null,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stopCarry:d.carry||null,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),matK:d.run.matK||null};mineModeFor(RUN.fd);
+  RUN={stop:d.run.stop,carry:null,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stopCarry:d.carry||null,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),matK:d.run.matK||null,perk:d.run.perk||null};mineModeFor(RUN.fd);
   if(RUN.stopCarry&&RUN.stopCarry.sqs)RUN.stopCarry.sqs=JSON.parse(JSON.stringify(RUN.stopCarry.sqs,sqCarryKey)); // (older saves carried a copy of the Rig in every squad)
   menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   STOP_BAND=RUN_STOPS[RUN.stop].band;STOP_SPLIT=!!RUN_STOPS[RUN.stop].split;ENTRY_EDGE=L.entry;EXIT_DIR=L.exitDir;
@@ -5754,13 +5760,13 @@ function loadRunSave(){try{const d=JSON.parse(localStorage.getItem(RUN_SAVE_KEY)
 function clearRunSave(){try{localStorage.removeItem(RUN_SAVE_KEY)}catch(e){}}
 function resumeRun(){const d=loadRunSave();if(!d)return;
   if(d.v===2&&d.live){try{resumeLive(d);return}catch(e){console.warn('live resume failed, going back to the start of the stop',e)}}
-  RUN={stop:d.run.stop,carry:d.carry,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),matK:d.run.matK||null};mineModeFor(RUN.fd);
+  RUN={stop:d.run.stop,carry:d.carry,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),matK:d.run.matK||null,perk:d.run.perk||null};mineModeFor(RUN.fd);
   menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   buildStop(d.carry);msg(`Run resumed — back at the start of stop ${RUN.stop+1} of ${RUN_STOPS.length}.`)}
 // Restart (pause menu): a fresh run with the same Pressure (already paid for, so not charged again)
 function restartRun(){const p=RUN&&RUN.pressure,mu=RUN&&RUN.muster||null;document.getElementById('pauseOverlay')._hd=true;
   if(tutorial||tutorialMap){startTutorial();return}
-  if(!RUN)return;clearRunSave();RUN={stop:0,carry:null,pressure:p||{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,muster:mu,mats:RUN.mats?{}:null};mineModeFor(true);RUN.sector=genSector();RUN.path=[];showSector(0,'Sector map')}
+  if(!RUN)return;clearRunSave();RUN={stop:0,carry:null,pressure:p||{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,muster:mu,mats:RUN.mats?{}:null,perk:RUN.mats?settlePerks():null};mineModeFor(true);RUN.sector=genSector();RUN.path=[];showSector(0,'Sector map')}
 // ---------- hand-made stops (the map editor, editor.html) ----------
 // A map made in the editor stands in for one stop of a run: its ground (open, mud, rock, rift and the barrier, painted
 // cell by cell), the landing, its veins, the breach vein, nests and enemy groups are laid out as drawn instead of rolled
@@ -7139,10 +7145,10 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
   const SL=secSlot,slQ=SL&&SL.q!=null?C.sqs.find(x=>x.id===SL.q):null,slR=SL&&SL.rig?RIG_SLOTS.find(x=>x[0]===SL.rig):null,
     gFit=g=>!!(slQ&&KITS[g.id]&&gearFits(g.id,slQ)&&(SL.s==='x'||SL.s===gearSlotOf(g.id))),rFit=id=>!!(slR&&RIG_GEAR[id]&&RIG_GEAR[id].slot===slR[2]),
     fz=ok=>SL?(ok?' fit':' dim'):'';
-  let h=`<div class="ldRig${sel||rsel?' ok':''}" style="--kc:${RC.col}"><div class="ldShip"><div class="saH"><b${nSt>STORE_CAP?' style="color:#ff8a5c"':''}>Rig's storage · ${nSt} / ${STORE_CAP}</b></div><div class="ldGrid${sellOn?' sell':''}">`
+  let h=`<div class="ldRig${sel||rsel?' ok':''}" style="--kc:${RC.col}"><div class="ldShip"><div class="saH"><b${nSt>storeCap()?' style="color:#ff8a5c"':''}>Rig's storage · ${nSt} / ${storeCap()}</b></div><div class="ldGrid${sellOn?' sell':''}">`
     +st.map((g,i)=>KITS[g.id]?`<span class="ldCw"><button type="button" class="saG ldCell${i===secGearSel?' on':''}${fz(gFit(g))}" data-g="${i}" style="--tc:${gearTc(g.id)}" aria-label="${esc(gearName(g.id,g.ql))}"${gearTipAttr(g.id,g.ql,false,SL&&gFit(g)?'Click to fit it in the picked slot.':i===secGearSel?'Click again to put it down.':'Click it, then a squad\u2019s slot.')}>${gearTile(g.id,{z:56,ql:g.ql})}</button>${sellB(`data-sg="${i}"`,depotSell(g.id,g.ql,0),gearName(g.id,g.ql))}</span>`:'').join('')
     +rs.map((id,i)=>RIG_GEAR[id]?`<span class="ldCw"><button type="button" class="ldCell${i===secRigSel?' on':''}${fz(rFit(id))}" data-rg="${i}" style="--tc:${gearTc(id,1)}" aria-label="${esc(RIG_GEAR[id].name)}"${gearTipAttr(id,0,1,SL&&rFit(id)?'Click to fit it in the picked slot.':i===secRigSel?'Click again to put it down.':'Click it, then one of the Rig\u2019s slots.')}>${gearTile(id,{z:56,rig:1})}</button>${sellB(`data-sr="${i}"`,depotSell(id,0,1),RIG_GEAR[id].name)}</span>`:'').join('')
-    +'<span class="ldCell e"></span>'.repeat(Math.max(0,STORE_CAP-nSt))
+    +'<span class="ldCell e"></span>'.repeat(Math.max(0,storeCap()-nSt))
     +`</div>`;
   // Leaving behind: pieces put here don't count against the storage and are lost for good when you travel (C.trash; the next stop
   // is built from the stash only). Click a piece here to take it back while there's room
@@ -7184,7 +7190,7 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
   el.querySelectorAll('.saS').forEach(b=>b.onclick=()=>{const q=C.sqs.find(x=>x.id===+b.dataset.q);if(!q)return;
     if(secGearSel==null&&secRigSel==null&&(b.dataset.s==='x'||!q[b.dataset.s])){const s=b.dataset.s;secSlot=SL&&SL.q===q.id&&SL.s===s?null:{q:q.id,s};sfx.click();if(dp)renderDepot();else renderSecArmy(el,live);return}
     if(secGearSel!=null){const g=st[secGearSel];if(!g||!gearFits(g.id,q)||!Math.max(sqSlots(q),sqWorn(q)))return;st.splice(secGearSel,1);st.push(...sqWear(q,g.id,g.ql));secGearSel=null}
-    else{const k=b.dataset.s;if(k==='x'||!q[k])return;if(!live&&storeFull(C)){secArmyMsg=`Storage is full (${STORE_CAP}): leave a piece behind first.`;renderSecArmy(el,live);return}st.push({id:q[k],ql:q[k+'Q']||0});q[k]=null;q[k+'Q']=0}
+    else{const k=b.dataset.s;if(k==='x'||!q[k])return;if(!live&&storeFull(C)){secArmyMsg=`Storage is full (${storeCap()}): leave a piece behind first.`;renderSecArmy(el,live);return}st.push({id:q[k],ql:q[k+'Q']||0});q[k]=null;q[k+'Q']=0}
     sfx.click();if(dp)renderDepot();else renderSecArmy(el,live)});
   const again=()=>{sfx.click();if(dp)renderDepot();else renderSecArmy(el,live)},M=C.mods||(C.mods={});
   if(sellOn)el.querySelectorAll('.saSell').forEach(b=>b.onclick=e=>{e.stopPropagation();const d=b.dataset;let pr=0;
@@ -7200,7 +7206,7 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
     secRigSel=secRigSel===i?null:i;secGearSel=null;again()});
   el.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>{const key=b.dataset.rs;
     if(secRigSel==null&&!rigOf(M)[key]){secSlot=SL&&SL.rig===key?null:{rig:key};secGearSel=null;again();return}
-    if(secRigSel!=null){const id=rigStashOf(M)[secRigSel];if(!rigFit(M,id,key))return;secRigSel=null}else{if(!live&&rigOf(M)[key]&&storeFull(C)){secArmyMsg=`Storage is full (${STORE_CAP}): leave a piece behind first.`;again();return}if(!rigUnfit(M,key))return}
+    if(secRigSel!=null){const id=rigStashOf(M)[secRigSel];if(!rigFit(M,id,key))return;secRigSel=null}else{if(!live&&rigOf(M)[key]&&storeFull(C)){secArmyMsg=`Storage is full (${storeCap()}): leave a piece behind first.`;again();return}if(!rigUnfit(M,key))return}
     again()});
   el.querySelectorAll('[data-tl]').forEach(b=>b.onclick=()=>{if(!TR)return;
     if(secGearSel!=null){const g=st[secGearSel];if(g){st.splice(secGearSel,1);TR.push({t:'gear',id:g.id,ql:g.ql|0})}}
@@ -7208,12 +7214,12 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
     secGearSel=null;secRigSel=null;again()});
   el.querySelectorAll('[data-tb]').forEach(b=>b.onclick=()=>{const i=+b.dataset.tb,x=TR&&TR[i];if(!x)return;
     if(x.t==='geode'){const GL=C.geodes||(C.geodes=[]);if(GL.length>=GEODE_CAP){secArmyMsg=`The geode rack is full (${GEODE_CAP}): leave another geode behind first.`;again();return}TR.splice(i,1);GL.push({k:x.k,id:x.id,ql:x.ql|0});again();return}
-    if(storeFull(C)){secArmyMsg=`Storage is full (${STORE_CAP}): leave a piece behind first.`;again();return}
+    if(storeFull(C)){secArmyMsg=`Storage is full (${storeCap()}): leave a piece behind first.`;again();return}
     TR.splice(i,1);if(x.t==='rig')rigStashOf(M).push(x.id);else st.push({id:x.id,ql:x.ql|0});again()});
   el.querySelectorAll('.saGx').forEach(b=>b.onclick=e=>{e.stopPropagation();if(live||!TR)return;const i=+b.dataset.gx,g=C.geodes&&C.geodes[i];if(!g)return;C.geodes.splice(i,1);TR.push({t:'geode',k:g.k,id:g.id,ql:g.ql|0});secGearSel=null;secRigSel=null;again()});
   el.querySelectorAll('.saGd').forEach(b=>b.onclick=()=>{if(live)return;const i=+b.dataset.gd,g=C.geodes&&C.geodes[i],cr=C.cracks==null?GEODE_CRACKS:C.cracks;if(!g||!geoP(g))return;
     if(cr<1){secArmyMsg='No unpacking left at this stop. The geode comes along sealed.';again();return}
-    if(storeFull(C)){secArmyMsg=`Storage is full (${STORE_CAP}): leave a piece behind first.`;again();return}
+    if(storeFull(C)){secArmyMsg=`Storage is full (${storeCap()}): leave a piece behind first.`;again();return}
     const rc=(b.querySelector('.geoC')||b).getBoundingClientRect(),br=b.getBoundingClientRect(),pid=el.id;
     C.geodes.splice(i,1);C.cracks=cr-1;if(g.k==='rig')rigStashOf(M).push(g.id);else st.push({id:g.id,ql:g.ql|0});secGearSel=null;secRigSel=null;again();
     // the unpack plays in place (geoUnpackFx): the piece's new tile waits hidden, and a gap holds the geode's place in its row meanwhile
@@ -7233,6 +7239,7 @@ function renderSecBrief(){const el=document.getElementById('secBrief'),sc=RUN.se
   if(n.gfab)h+=`<div class="row"><b style="color:#8fe3ff">◆ Gear fabricator</b>One vein here holds a blueprint. Link the fabricator to the Rig with Relays while you drill it: the steadier the link, the better the piece.</div>`;
   if(n.shop)h+=`<div class="row"><b style="color:${DEPOT_COL}">■ Supply depot</b>On the way in: sell salvage and gear, buy gear, and print from your blueprints.</div>`;
   if(n.type==='sub'&&RUN.sqm)h+=`<div class="row"><b style="color:${DEPOT_COL}">■ Abandoned depot</b>Power the substations to open it: free gear, and a vault that takes Condensed Crystal.</div>`;
+  if(can)h+=scanHtml(ci,i);
   if(RUN.mats)h+=`<div class="row"><b>Hold</b>${matSlots()} of ${SETTLE_SLOTS} slots. ${matText(RUN.mats)||'No materials yet'}.</div>`;
   if(can)h+=`<button id="secGoBtn" type="button">${secCol===0?'Land here':'Travel here'}</button>`;
   el.innerHTML=h;const b=document.getElementById('secGoBtn');if(b)b.onclick=()=>sectorTravel(i)}
@@ -7300,7 +7307,7 @@ function renderDepot(){if(!DP)return;const C=RUN.carry,st=DP.st,vault=DP.kind===
   const el=document.getElementById('dpBody');el.innerHTML=`<div class="secArmy dpPanel">${h}</div>`;
   const pay=(n,cur)=>{if(cur==='con')C.condensed=(C.condensed||0)-n;else C.dat=(C.dat||0)-n};
   el.querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>{const a=b.dataset.a,i=+b.dataset.i;
-    if((a==='print'||a==='gear')&&storeFull(C)){note(`Storage is full (${STORE_CAP}): sell or fit something first.`);return}
+    if((a==='print'||a==='gear')&&storeFull(C)){note(`Storage is full (${storeCap()}): sell or fit something first.`);return}
     else if(a==='print'&&patRig(b.dataset.id)){const r=patId(b.dataset.id),pr=depotRigPrice(r);if(!RIG_GEAR[r]||rigOwned(C.mods,r)||!can(pr,'dat'))return;pay(pr,'dat');rigStashOf(C.mods).push(r);if(!patUse(C.patterns,b.dataset.id))note(`That was the last print in the ${RIG_GEAR[r].name} blueprint: it is used up.`)}
     else if(a==='print'){const id=patId(b.dataset.id),ql=Math.max(vault?1:0,patQl(b.dataset.id)),pr=Math.round(depotGearPrice(id,ql)*DEPOT_PRINT/5)*5;if(!KITS[id]||!can(pr,'dat'))return;pay(pr,'dat');stash.push({id,ql});if(!patUse(C.patterns,b.dataset.id))note(`That was the last print in the ${KITS[id].name} blueprint: it is used up.`)}
     else if(a==='gear'){const g=st.gear[i];if(!g||g.sold||!can(g.price,g.cur))return;pay(g.price,g.cur);g.sold=true;stash.push({id:g.id,ql:g.ql})}
@@ -8218,11 +8225,11 @@ function hubRing(el,n,k,col,rest,span=1){let sv=el.querySelector('.hbRing');if(!
   const key=n+'|'+k+'|'+col+'|'+rest+'|'+span;if(sv._k===key)return;sv._k=key;const r=12.6,C=2*Math.PI*r,A=C*span,N=Math.max(1,n),gap=N>1?Math.min(2.2,A/N*0.3):0,seg=span<1?(A-gap*(N-1))/N:C/N-gap,rot=span<1?90+180*(1-span):-90; // (span<1: an arc open at the bottom, from the lower left over the top)
   const arc=(i,c)=>`<circle cx="14" cy="14" r="${r}" fill="none" stroke="${c}" stroke-width="2.2" stroke-dasharray="${seg.toFixed(2)} ${(C-seg).toFixed(2)}" stroke-dashoffset="${(-i*(seg+gap)-(span<1?0:gap/2)).toFixed(2)}" transform="rotate(${rot} 14 14)"/>`;
   let h='';for(let i=0;i<N;i++)h+=arc(i,n&&i<k?col:rest);sv.innerHTML=h}
-function hubSideSync(){if(!hubS.moved||!S)return;const cb=document.getElementById('crewBtn'),sb=document.getElementById('storeBtn'),N=S.drones.length,n=droneRigN(),it=storeItems().length,gn=geodesOf().length,full=it>=STORE_CAP;
-  hubRing(cb,N,n,'#4fd1c5',N?'#8fb4d8':'#2c3742',0.75);hubRing(sb,STORE_CAP,it,full?'#ff8a5c':'#d9b27a','#2c3742');
+function hubSideSync(){if(!hubS.moved||!S)return;const cb=document.getElementById('crewBtn'),sb=document.getElementById('storeBtn'),N=S.drones.length,n=droneRigN(),it=storeItems().length,gn=geodesOf().length,full=it>=storeCap();
+  hubRing(cb,N,n,'#4fd1c5',N?'#8fb4d8':'#2c3742',0.75);hubRing(sb,storeCap(),it,full?'#ff8a5c':'#d9b27a','#2c3742');
   const set=(el,tn,tt,tip,c)=>{if(el.title){el._title=el.title;el.removeAttribute('title')}if(el.dataset.tn!==tn)el.dataset.tn=tn;if(el.dataset.tt!==tt)el.dataset.tt=tt;if(el.dataset.tip!==tip)el.dataset.tip=tip;el.style.setProperty('--tc',c)};
   set(cb,'Repair drones',N?`${N} drone${N===1?'':'s'}`:'None yet',N?`${n} minding the Rig, ${N-n} on everything else. Click to change the balance.`:'Drones mend the Rig and what you build.','#4fd1c5');
-  set(sb,'Storage',`${it} of ${STORE_CAP} slots filled`,(full?'Full: nothing more can be picked up. ':'')+(RUN&&RUN.mats?`Materials: ${matSlots()} of ${SETTLE_SLOTS} slots. `:'')+(gn?`${gn} geode${gn===1?'':'s'} to crack. `:'')+'Click to see what it holds.',full?'#ff8a5c':'#d9b27a')}
+  set(sb,'Storage',`${it} of ${storeCap()} slots filled`,(full?'Full: nothing more can be picked up. ':'')+(RUN&&RUN.mats?`Materials: ${matSlots()} of ${SETTLE_SLOTS} slots. `:'')+(gn?`${gn} geode${gn===1?'':'s'} to crack. `:'')+'Click to see what it holds.',full?'#ff8a5c':'#d9b27a')}
 function hubDock(on){if(on===!!hubS.moved)return;
   if(on){hubS.moved=['crewBtn','storeBtn'].map(id=>{const n=document.getElementById(id);return [n,n.parentNode,n.nextSibling]});const cu=document.querySelector('.hud .stat.currencies');hubS.moved.push([cu,cu.parentNode,cu.nextSibling]);
     const tl=document.getElementById('tlPanel');tl.appendChild(hubSep);tl.appendChild(cu);const hub=hubEl.firstChild;[[0,24],[1,47]].forEach(([i,a])=>{const n=hubS.moved[i][0],[x,y]=hubSpot(a);n.style.left=x+'px';n.style.top=y+'px';hub.appendChild(n)})}
@@ -8492,13 +8499,13 @@ function audioTick(){const b=BUS;if(!b||b.ac.state!=='running')return;const ac=b
 function startAudioEngine(){if(audioTimer)return;if(!audioBus())return;audioTimer=setInterval(audioTick,90)}
 // the engine starts on the first click or key press (browsers only allow audio after one)
 ['pointerdown','keydown'].forEach(ev=>addEventListener(ev,()=>startAudioEngine(),{once:false,passive:true}));
-function startRun(){
+function startRun(mu){
   // v4: a run is a journey of stops (see "the run")
   // pay for the chosen Pressure (anything no longer affordable is dropped)
   // (Pressure is switched off for now: PRESSURE_ON. Its button is hidden and no run starts under it.)
   const ids=[];if(PRESSURE_ON)meta.pressure.forEach(id=>{if(PRESSURE.some(p=>p.id===id)&&pressureCost([...ids,id])<=meta.condensedBank)ids.push(id)});
   meta.condensedBank-=pressureCost(ids);saveMeta();
-  RUN={stop:0,carry:null,pressure:{ids,bonus:pressureBonus(ids)},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,mats:SETTLE_ON?{}:null};mineModeFor(true);
+  RUN={stop:0,carry:null,pressure:{ids,bonus:pressureBonus(ids)},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,mats:SETTLE_ON?{}:null,perk:SETTLE_ON?settlePerks():null,muster:mu||null};mineModeFor(true);
   menuOpen=false;
   ['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   RUN.sector=genSector();RUN.path=[];showSector(0,'Sector map');
@@ -8686,7 +8693,9 @@ document.getElementById('unlocksBackBtn').onclick=()=>{
 // ---- The settlement (a test, behind [Debug] Settlement, off by default) ----
 // Where a run starts and ends: one picture with sites to repair using materials. While the switch is on, Play, the Expedition
 // screen's Back and the end of a run all lead here. It has a save of its own (SETTLE_KEY), apart from the real progress in meta.
-// So far: the view, the repairs, the save, and the materials a run brings home (see matAdd). A repaired site changes nothing in a run yet.
+// What a repaired site does: the Barracks adds a squad (musterMore), the Workshop makes the Rig's storage bigger (storeCap) and then prints
+// from blueprints brought home (settlePrint), the Scanner mast shows what the next stops' veins hold (scanRoll). A run keeps the effects
+// it started with (RUN.perk). The Launch gate and the Robot bay do nothing yet.
 const SETTLE_ON_KEY='datascraper_settle_on',SETTLE_KEY='datascraper_settle_v1'+SAVE_SUFFIX,SETTLE_MAX=999;
 let SETTLE_ON=false;try{SETTLE_ON=localStorage.getItem(SETTLE_ON_KEY)==='1'}catch(e){}
 // the materials: c colour, at where it comes from, t the test button's handful, d the icon (24x24)
@@ -8706,20 +8715,23 @@ const SETTLE_RES={
 // the sites: x,y in the picture (1080x560), tag how far below that its label sits, start the state it begins in (0 ruined, 1 half
 // repaired, 2 working), steps what each repair takes it up by one costs, gives what it will do once it works
 const SETTLE_SITES={
-  gate:{name:'Launch gate',x:540,y:165,tag:44,start:0,steps:[{plating:8,conduit:6},{plating:10,conduit:8,coolant:3,nav:1}],gives:'Travel to other planets.'},
-  mast:{name:'Scanner mast',x:215,y:220,tag:40,start:0,steps:[{plating:4,conduit:4},{conduit:6,cell:2,optics:2}],gives:'The sector map shows what veins hold before you pick a stop.'},
-  bay:{name:'Robot bay',x:865,y:215,tag:62,start:0,locked:1,steps:[],gives:'One robot squad to take on each run.'},
-  shop:{name:'Workshop',x:265,y:405,tag:62,start:0,steps:[{plating:5,conduit:3},{plating:6,coolant:2,glass:2}],gives:'Print gear from blueprints you own, and store more of it.'},
-  pad:{name:'Landing pad',x:545,y:400,tag:78,start:2,steps:[],gives:'Runs start and end here.'},
-  barracks:{name:'Barracks',x:820,y:405,tag:62,start:1,steps:[{plating:6,servo:2,resin:2}],gives:'One more squad in the army.'},
+  gate:{name:'Launch gate',x:540,y:165,tag:44,start:0,steps:[{plating:8,conduit:6},{plating:10,conduit:8,coolant:3,nav:1}],gives:{2:'Travel to other planets.'}},
+  mast:{name:'Scanner mast',x:215,y:220,tag:40,start:0,steps:[{plating:4,conduit:4},{conduit:6,cell:2,optics:2}],gives:{2:'The sector map shows what the veins hold at each stop you can pick next.'}},
+  bay:{name:'Robot bay',x:865,y:215,tag:62,start:0,locked:1,steps:[],gives:{2:'One robot squad to take on each run.'}},
+  shop:{name:'Workshop',x:265,y:405,tag:62,start:0,steps:[{plating:5,conduit:3},{plating:6,coolant:2,glass:2}],gives:{1:`The Rig's storage holds ${STORE_CAP+STORE_MORE} pieces of gear, not ${STORE_CAP}.`,2:'Prints gear from the blueprints you bring home.'}},
+  pad:{name:'Landing pad',x:545,y:400,tag:78,start:2,steps:[],gives:{2:'Runs start and end here.'}},
+  barracks:{name:'Barracks',x:820,y:405,tag:62,start:1,steps:[{plating:6,servo:2,resin:2}],gives:{2:'One more squad: the Loadout takes 7, with 2 more points to spend, and the squad limit in a run goes up by one.'}},
 };
 const SETTLE_STATE=[['Ruined','#ff8a5c'],['Half repaired','#f2b63c'],['Working','#9ad36a']];
-function settleNew(){return {stock:{},sites:Object.fromEntries(Object.entries(SETTLE_SITES).map(([k,s])=>[k,s.start]))}}
+function settleNew(){return {stock:{},bps:[],sites:Object.fromEntries(Object.entries(SETTLE_SITES).map(([k,s])=>[k,s.start]))}}
 function settleLoad(){const d=settleNew();try{const r=JSON.parse(localStorage.getItem(SETTLE_KEY)||'null');if(r&&typeof r==='object'){
   for(const k in SETTLE_RES)d.stock[k]=Math.max(0,Math.min(SETTLE_MAX,(r.stock&&r.stock[k])|0));
-  for(const k in SETTLE_SITES)if(r.sites&&r.sites[k]!=null)d.sites[k]=Math.max(SETTLE_SITES[k].start,Math.min(2,r.sites[k]|0))}}catch(e){}return d}
+  for(const k in SETTLE_SITES)if(r.sites&&r.sites[k]!=null)d.sites[k]=Math.max(SETTLE_SITES[k].start,Math.min(2,r.sites[k]|0));
+  if(Array.isArray(r.bps))d.bps=r.bps.filter(p=>typeof p==='string'&&p.length<60).slice(0,60)}}catch(e){}return d}
 let settle=settleLoad(),settleSel='shop';
 function settleSave(){try{localStorage.setItem(SETTLE_KEY,JSON.stringify(settle))}catch(e){}}
+const settleWorks=(k,l=2)=>settle.sites[k]>=l;
+const settlePerks=()=>({army:settleWorks('barracks'),store:settleWorks('shop',1),scan:settleWorks('mast')}), perk=k=>!!(RUN&&RUN.perk&&RUN.perk[k]&&!tutorial&&!tutorialMap);
 const settleHas=k=>settle.stock[k]||0;
 function settleAdd(k,n){settle.stock[k]=Math.max(0,Math.min(SETTLE_MAX,settleHas(k)+n))}
 const settleStep=k=>{const s=SETTLE_SITES[k];return s.locked?null:s.steps[settle.sites[k]-s.start]||null}; // (what the next repair costs, or null when there is none)
@@ -8741,17 +8753,54 @@ function matKill(e){const k=MAT_KILL[e.kind];if(!k||!RUN||!RUN.mats)return;const
 // A vein (FIELD DRAIN's six pockets) gives up two pockets to materials: Plating for a lesser one, Conduit for a middling one. Some
 // Dense Field and Core veins hold a Logic core in one of their best. A blueprint's vein turns one of its two Dat pockets into a basic.
 const MAT_VEIN={rim:2,dense:3,core:4},MAT_CORE_P={dense:0.3,core:0.45};
-function matOffer(v){const o=v.offer;if(!RUN||!RUN.mats||!BOARD_FDRAIN||tutorial||o.length<6)return o;const n=MAT_VEIN[v.band]||2,put=(i,k,n)=>{o[i]={tier:o[i].tier,k:'mat',id:k,n,shown:false}};
+function matOffer(v,o){if(!RUN||!RUN.mats||!BOARD_FDRAIN||tutorial||o.length<6)return o;const n=MAT_VEIN[v.band]||2,put=(i,k,n)=>{o[i]={tier:o[i].tier,k:'mat',id:k,n,shown:false}};
   if(o.some(b=>b.k==='pat')){put(o.length-1,Math.random()<0.5?'plating':'conduit',n+1);return o}
   put(0,'plating',n);put(2,'conduit',n);if(Math.random()<(MAT_CORE_P[v.band]||0))put(4,'core',1);return o}
 const bandFc=b=>b.k==='mat'?SETTLE_RES[b.id].c:b.k==='dat'?C.dat:null;
 const matIm={};function matDraw(g,k,x,y,r){let m=matIm[k];if(!m){m=matIm[k]=new Image();m.src='data:image/svg+xml,'+encodeURIComponent(settleIcon(k).replace('<svg ','<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" '))}if(!m.complete||!m.naturalWidth)return false;g.drawImage(m,x-r,y-r,r*2,r*2);return true}
 const matChips=m=>Object.keys(SETTLE_RES).filter(k=>m[k]>0).map(k=>`<span class="stRes">${settleIcon(k)}${SETTLE_RES[k].name}<b>${m[k]}</b></span>`).join('');
 function matPanel(){const M=RUN&&RUN.mats;if(!M||tutorial)return '';const L=Object.keys(SETTLE_RES).filter(k=>M[k]>0);return `<b class="stH">Materials · ${matSlots()} / ${SETTLE_SLOTS} slots</b>`+(L.length?`<div class="stL">${L.map(k=>`<div class="stI"><span style="flex:none;width:24px;height:24px">${settleIcon(k)}</span><span>${M[k]} ${SETTLE_RES[k].name}<small>${Math.ceil(M[k]/settleStack(k))} slot${M[k]>settleStack(k)?'s':''} · ${settleStack(k)} to a slot</small></span><button type="button" class="stD" data-dm="${k}" title="Drop one slot of it for good, to make room">Drop</button></div>`).join('')}</div>`:'<i class="stE">None yet. They go home to the settlement.</i>')}
+// ---- The Scanner mast: what the veins hold at the stops you can pick next ----
+// A vein's contents are normally rolled once you are there. With the mast working they are rolled as the sector map shows the stop
+// (node.scan, kept with the map), and the stop's own veins then take those very rolls (scanTake), so what you were shown is what is there.
+// [{b: the band, hive, breach, pat: the blueprint it holds, o: the offer}]
+function scanRoll(ci,i){const n=RUN.sector.cols[ci][i],st=RUN_STOPS[ci];if(n.scan)return n.scan;if(!perk('scan')||!RUN.sqm||!BOARD_FDRAIN||n.type==='nest')return null;
+  const C=RUN.carry,m=RUN.muster||{},M=C?C.mods:{},D={mods:M},E=[];
+  if(!C){const G=rigOf(M),R=RIG_CLASSES[rigClassId()].rig||{};Object.assign(G,R,m.rig||{});rigStashOf(M).push(...(m.rigStash||[]),...Object.values(R),...(meta.unlockPodTurret?['tPod']:[]))} // (the first stop: what is being taken along)
+  const nv=Math.max(1,Math.round((VEINS_PER_BAND+1)*BALV.mcVein)),band=st.split?'rim':st.band; // (only the veins a stop is sure to have: at the Rim / Dense edge the map may have no room for its Dense ones)
+  if(n.type!=='sub'&&!st.final)E.push({b:st.band,breach:1});
+  const own=[];for(let k=0;k<nv;k++)own.push({b:band});
+  if(!st.final){const p=patPick(Math.random,(C?C.sqs.map(q=>q.kind):(m.sqs||[]).map(q=>q.k)),M,C&&C.patterns||[]);if(p){const e=own.splice(Math.floor(Math.random()*own.length),1)[0];e.pat=p;own.unshift(e)}}
+  E.push(...own);if(n.type==='hive')E.push({b:'dense',hive:1},{b:'dense',hive:1});
+  E.forEach(e=>{e.o=offerRoll({band:e.b,hive:!!e.hive,_sp:!!st.split},e.pat||null,D)});return n.scan=E}
+const scanHere=()=>{const n=perk('scan')&&BOARD_FDRAIN?curNode():null;return n&&n.scan||null};
+const scanPat=()=>{const E=(scanHere()||[]).find(e=>e.pat);return E&&!(patRig(E.pat)&&rigOwned(S.mods,patId(E.pat)))?E:null};
+const scanBand=vs=>{const E=scanPat(),w=E?vs.filter(v=>v.band===E.b):[];return w.length?w:vs}; // (the blueprint goes to a vein of the band it was shown in)
+function scanTake(v){const E=scanHere();if(!E||v.contract||v.rig||tutorial)return null;const U=S.scanUsed||(S.scanUsed=[]);if(v.scanI!=null){const j=U.indexOf(v.scanI);if(j>=0)U.splice(j,1);v.scanI=null} // (rolled again: its first roll goes back)
+ const pat=patVein(v)?v.site.pattern:null;
+  const i=E.findIndex((e,j)=>!U.includes(j)&&(pat?e.pat===pat:!e.pat&&e.b===v.band&&!!e.hive===!!v.hive&&!!e.breach===!!v.breach));if(i<0)return null;v.scanI=i;U.push(i);
+  const skip=new Set();return E[i].o.map(b=>b.k==='rig'&&rigOwned(S.mods,b.id)?{tier:b.tier,...bandRoll(b.tier,skip),shown:false}:{...b,shown:false})} // (Rig gear you got since, at a depot on the way, is rolled again)
+function scanHtml(ci,i){const E=scanRoll(ci,i);if(!E)return '';
+  return `<div class="row"><b>Scanner mast</b>${E.map(e=>{const L=e.o.filter((b,j,A)=>b.k!=='dat'&&(b.k!=='pat'||A.findIndex(x=>x.k==='pat')===j)),dat=e.o.length-L.length-(e.pat?PAT_SPOTS-1:0);
+    return `<div class="scanV"><span>${e.breach?'Breach vein':e.hive?'Hive vein':e.pat?'Blueprint vein':'Vein'}</span><span class="scanP">${L.map(b=>b.k==='mat'?`<span class="scanM" title="${SETTLE_RES[b.id].name}" style="--c:${SETTLE_RES[b.id].c}">${settleIcon(b.id)}${b.n}</span>`:`<span${b.k==='pat'?gearTipAttr(patId(b.id),0,patRig(b.id)):b.k==='gear'||b.k==='rig'?gearTipAttr(b.id,0,b.k==='rig'):` title="${bandEsc(bandName(b))}"`}>${bandArt({...b,shown:true},30)}</span>`).join('')}${dat>0?`<small>+ Dat</small>`:''}</span></div>`}).join('')}<small class="scanN">There can be more veins than these.</small></div>`}
+// ---- The Workshop: printing between runs ----
+// Blueprints the Rig carries come home on a win or a recall, like gear (settle.bps, written as in S.patterns). A print costs materials by the
+// piece's grade and one of the blueprint's prints, and the piece goes to the ship's storage at the blueprint's grade.
+const PRINT_COST={Common:{plating:2,conduit:1},Rare:{plating:4,conduit:2},Epic:{plating:5,conduit:3,glass:1},Legendary:{plating:6,conduit:4,glass:1,core:1}};
+const printCost=p=>PRINT_COST[patP(p).tier]||PRINT_COST.Rare, printCan=p=>{const c=printCost(p);return Object.keys(c).every(k=>settleHas(k)>=c[k])}, settleBps=()=>settle.bps.filter(patP);
+function bpKeep(p){const B=settle.bps,i=B.findIndex(q=>patP(q)&&patRig(q)===patRig(p)&&patId(q)===patId(p));
+  if(i<0)B.push(patMk(patRig(p),patId(p),patQl(p),patN(p)));else B[i]=patMk(patRig(p),patId(p),Math.max(patQl(p),patQl(B[i])),Math.min(99,patN(B[i])+patN(p)))} // (one you have already: the prints are added up, and the better grade kept)
+function settlePrint(p){if(!settleWorks('shop')||!settle.bps.includes(p)||!patP(p)||!printCan(p))return;const c=printCost(p);for(const k in c)settleAdd(k,-c[k]);
+  if(!Array.isArray(meta.hold))musterGet();meta.hold.push(patRig(p)?{t:'rig',id:patId(p),at:null}:{t:'gear',id:patId(p),ql:patQl(p),at:null});settleMsg=`${patName(p,patQl(p))} printed. It’s in the ship’s storage.`;patUse(settle.bps,p);saveMeta();settleSave();sfx.click();renderSettle()}
+let settleMsg='';
+function settleShopHtml(){const B=settleBps(),on=settleWorks('shop');
+  if(!on)return B.length?`<p>${B.length} blueprint${B.length===1?' waits':'s wait'} here until the Workshop can print.</p>`:'';
+  return (settleMsg?`<p class="stNote">${settleMsg}</p>`:'')+`<b>Blueprints</b>`+(B.length?`<div class="stBps">${B.map(p=>{const c=printCost(p);return `<div><span${gearTipAttr(patId(p),patQl(p),patRig(p))}>${patTile(p,{z:40})}</span><span>${patName(p,patQl(p))}<small>${patPrintsTxt(p)}</small><span class="stCost">${Object.keys(c).map(k=>`<span class="${settleHas(k)>=c[k]?'':'no'}" title="${SETTLE_RES[k].name}">${settleIcon(k)}${c[k]}</span>`).join('')}</span></span><button type="button" data-bp="${p}"${printCan(p)?'':' disabled'}>Print</button></div>`}).join('')}</div>`:'<p>None yet. Mine one in a run, then win or recall to bring it home.</p>')}
 // The end of a run: the same share of the materials comes home as of the Condensed Crystal (all on a win, 75% on a recall, half if the Rig is lost)
-function settleHome(mult){const el=document.getElementById('ovMats'),M=RUN&&RUN.mats;el._hd=true;if(!M||tutorial||tutorialMap)return;RUN.mats=null;const got={};
-  for(const k in M){const n=Math.round(M[k]*mult);if(n>0){got[k]=n;settleAdd(k,n)}}settleSave();
-  el.innerHTML=Object.keys(got).length?`<span>Brought home to the settlement${mult<1?` (${Math.round(mult*100)}% of the hold)`:''}:</span><div class="stStock">${matChips(got)}</div>`:'<span>No materials came home to the settlement.</span>';el._hd=false}
+function settleHome(mult,src){const el=document.getElementById('ovMats'),M=RUN&&RUN.mats;el._hd=true;if(!M||tutorial||tutorialMap)return;RUN.mats=null;const got={};
+  for(const k in M){const n=Math.round(M[k]*mult);if(n>0){got[k]=n;settleAdd(k,n)}}
+  const bp=(src&&src.patterns||[]).filter(patP);bp.forEach(bpKeep);settleSave();
+  el.innerHTML=Object.keys(got).length?`<span>Brought home to the settlement${mult<1?` (${Math.round(mult*100)}% of the hold)`:''}:</span><div class="stStock">${matChips(got)}</div>`:'<span>No materials came home to the settlement.</span>';if(bp.length)el.innerHTML+=`<span>Blueprints brought home: ${bp.map(p=>patName(p,patQl(p))).join(', ')}.</span>`;el._hd=false}
 function settleRepair(k,free){const c=settleStep(k);if(!c||(!free&&!settleCan(k)))return;if(!free)for(const r in c)settleAdd(r,-c[r]);settle.sites[k]++;settleSave();sfx.click();renderSettle()}
 const settleIcon=k=>{const r=SETTLE_RES[k];return `<svg viewBox="0 0 24 24" fill="${r.c}" stroke="${r.c}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${r.d}</svg>`};
 const settleState=k=>SETTLE_SITES[k].locked?['Locked','#7f8b98']:SETTLE_STATE[settle.sites[k]];
@@ -8763,11 +8812,12 @@ function renderSettle(){const $=id=>document.getElementById(id);if($('settleOver
   tags.innerHTML=Object.keys(SETTLE_SITES).map(k=>{const t=settleState(k);return `<button type="button" data-st="${k}" class="${k===settleSel?'on':''}" aria-pressed="${k===settleSel}" style="--sc:${t[1]}">${SETTLE_SITES[k].name}<small>${t[0]}${settleCan(k)?' · can repair':''}</small></button>`}).join('');
   tags.querySelectorAll('button').forEach(b=>b.onclick=()=>{settleSel=b.dataset.st;sfx.click();renderSettle()});if(had)tags.querySelector('.on').focus();
   const k=settleSel,s=SETTLE_SITES[k],t=settleState(k),c=settleStep(k),lv=settle.sites[k];
-  $('stCard').innerHTML=`<div><h2>${s.name}</h2><span class="stS" style="--sc:${t[1]}">${t[0]}</span></div><p>${k==='pad'?'':'Once it works: '}${s.gives}</p>`+
+  $('stCard').innerHTML=`<div><h2>${s.name}</h2><span class="stS" style="--sc:${t[1]}">${t[0]}</span></div>${Object.keys(s.gives).map(l=>`<p>${k==='pad'?'':lv>=l?'<b class="stOn">Now:</b> ':l<2?'After the first repair: ':'Once it works: '}${s.gives[l]}</p>`).join('')}`+
     (s.locked?'<p class="stNote">This one can’t be repaired yet. It needs robot squads, which aren’t in the game.</p>':
      c?`<b>${lv+1<2?'First repair':'Last repair'}</b><div class="stNeed">${Object.keys(c).map(r=>`<div class="${settleHas(r)>=c[r]?'ok':''}">${settleIcon(r)}<span>${SETTLE_RES[r].name}<small>From ${SETTLE_RES[r].at}</small></span><i>${settleHas(r)} / ${c[r]}</i></div>`).join('')}</div><button id="stRepairBtn"${settleCan(k)?'':' disabled'}>Repair</button>`:
      k==='pad'?'<button id="stPadBtn">Expedition</button>':'')+
-    (k==='pad'||s.locked?'':'<p class="stNote">Test version: a working site doesn’t change your runs yet.</p>');
+    (k==='gate'?'<p class="stNote">There are no other planets yet, so repairing this does nothing for now.</p>':k==='shop'?settleShopHtml():'');settleMsg='';
+  $('stCard').querySelectorAll('[data-bp]').forEach(b=>b.onclick=()=>settlePrint(b.dataset.bp));
   const rb=$('stRepairBtn'),pb=$('stPadBtn');if(rb)rb.onclick=()=>settleRepair(k);if(pb)pb.onclick=()=>closeSettle('prepOverlay');
   $('stFixBtn')._ds=!c;const z=$('stResetBtn');z.dataset.armed='';z._tc='Reset settlement';settleDraw()}
 // The picture: placeholder art, flat-shaded blocks on an isometric ground (x runs down-right, y down-left, z up), light from the left.
@@ -8826,7 +8876,7 @@ document.getElementById('stCanvas').onclick=e=>{const A=settleAt,r=e.currentTarg
   let hit=null,bd=1;for(const k in SETTLE_SITES){const s=SETTLE_SITES[k],up=k==='gate'||k==='mast'?55:k==='pad'?0:15,d=Math.hypot((x-s.x)/125,(y-s.y+up)/(up>50?115:78));if(d<bd){bd=d;hit=k}}if(hit){settleSel=hit;sfx.click();renderSettle()}};
 document.getElementById('settleBackBtn').onclick=()=>closeSettle('mainMenuOverlay');
 document.getElementById('settleGoBtn').onclick=()=>closeSettle('prepOverlay');
-document.getElementById('stAddBtn').onclick=()=>{for(const k in SETTLE_RES)settleAdd(k,SETTLE_RES[k].t);settleSave();sfx.click();renderSettle()};
+document.getElementById('stAddBtn').onclick=()=>{for(const k in SETTLE_RES)settleAdd(k,SETTLE_RES[k].t);if(!settleBps().length){const p=patPick(Math.random,['troop','brawler'],{},[]);if(p)bpKeep(p)}settleSave();sfx.click();renderSettle()};
 document.getElementById('stFixBtn').onclick=()=>settleRepair(settleSel,true);
 document.getElementById('stResetBtn').onclick=e=>{const b=e.currentTarget;if(!b.dataset.armed){b.dataset.armed='1';b._tc='Click again to reset';return}settle=settleNew();settleSave();renderSettle()};
 addEventListener('resize',()=>requestAnimationFrame(()=>{if(!document.getElementById('settleOverlay').hidden)settleDraw()}));
@@ -8883,10 +8933,12 @@ const MUSTER_TOP=3, musterR=r=>Math.max(0,Math.min(MUSTER_TOP,r|0)); // (a squad
 const musterCost=A=>A.reduce((n,s)=>n+(MUSTER_COST[s.k]||0)+musterR(s.r)*MUSTER_RANK,0)+musterR(meta.musterCap)*MUSTER_RANK; // (the Captain himself is free; starting him a rank up is not)
 // Past the allowance, each point more is paid in banked Condensed Crystal (MUSTER_OVER a point), taken when you Deploy
 const MUSTER_OVER=5;
-const musterCC=pts=>Math.max(0,pts-MUSTER_PTS)*MUSTER_OVER, musterCan=pts=>musterCC(pts)<=(meta.condensedBank|0);
+// (the settlement's Barracks: one more squad, and the points for one)
+const musterMore=()=>SETTLE_ON&&settleWorks('barracks')?1:0, musterMax=()=>MUSTER_MAX+musterMore(), musterPts=()=>MUSTER_PTS+2*musterMore();
+const musterCC=pts=>Math.max(0,pts-musterPts())*MUSTER_OVER, musterCan=pts=>musterCC(pts)<=(meta.condensedBank|0);
 const holdP=h=>h.t==='rig'?RIG_GEAR[h.id]:KITS[h.id];
 // how many pieces can go along unfitted: the Rig's storage (STORE_CAP), less the class pieces that Rig gear fitted here pushes out of their slots
-const musterRoom=H=>{const R=RIG_CLASSES[rigClassId()].rig||{};return STORE_CAP-RIG_SLOTS.filter(([k])=>R[k]&&RIG_GEAR[R[k]]&&H.some(x=>x.t==='rig'&&x.at===k&&x.id!==R[k])).length};
+const musterRoom=H=>{const R=RIG_CLASSES[rigClassId()].rig||{};return storeCap(1)-RIG_SLOTS.filter(([k])=>R[k]&&RIG_GEAR[R[k]]&&H.some(x=>x.t==='rig'&&x.at===k&&x.id!==R[k])).length};
 function holdRoll(){const ks=musterKinds(),out=[],take=(L,n,t)=>L.map(id=>[Math.random(),id]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]).slice(0,n).forEach(id=>out.push({t,id,at:null}));
   [['Rare',HOLD_RARE],['Epic',HOLD_EPIC]].forEach(([tier,[ng,nr]])=>{
     take(Object.keys(KITS).filter(id=>KITS[id].tier===tier&&(!KITS[id].kind||ks.includes(KITS[id].kind))),ng,'gear');
@@ -8894,7 +8946,9 @@ function holdRoll(){const ks=musterKinds(),out=[],take=(L,n,t)=>L.map(id=>[Math.
   return out}
 function musterGet(){const ks=musterKinds();let A=Array.isArray(meta.muster)?meta.muster.filter(s=>s&&ks.includes(s.k)).map(s=>({k:s.k,r:musterR(s.r)})):[];meta.musterCap=musterR(meta.musterCap);
   if(!A.length)A=[{k:'troop',r:0},{k:'troop',r:0},{k:'brawler',r:0},{k:'brawler',r:0}];
-  while(A.length>MUSTER_MAX)A.pop();while(!musterCan(musterCost(A))){const q=A.find(s=>s.r);if(q)q.r--;else if(meta.musterCap)meta.musterCap--;else A.pop()}
+  while(A.length>musterMax())A.pop();
+  if(musterMore())meta.musterX=1;else if(meta.musterX){meta.musterX=0;while(A.length>1&&musterCost(A)>MUSTER_PTS){const q=A.find(s=>s.r);if(q)q.r--;else A.pop()}} // (an army made with the Barracks' points is cut back to the usual ones, not charged for)
+  while(!musterCan(musterCost(A))){const q=A.find(s=>s.r);if(q)q.r--;else if(meta.musterCap)meta.musterCap--;else A.pop()}
   if(!Array.isArray(meta.hold))meta.hold=holdRoll(); // (rolled once for a save; an emptied storage stays empty)
   const H=meta.hold=meta.hold.filter(h=>h&&holdP(h)),seen=new Set(),room=musterRoom(H);let nst=0;
   H.forEach(h=>{let a=h.at;const P=holdP(h);let ok=a==null;
@@ -8914,13 +8968,13 @@ function ldRigUrl(ids){const key='2|'+rigClassId()+'|'+ids.slice().sort().join('
     u=c.toDataURL('image/png')}catch(e){u=''}
   if(u){if(ldRigUrls.size>12)ldRigUrls.clear();ldRigUrls.set(key,u)}return u}
 function openMuster(){musterSel=null;musterSlot=null;musterAdd=false;document.getElementById('prepOverlay')._hd=true;document.getElementById('musterOverlay')._hd=false;fitReset('musterOverlay');renderMuster()}
-function renderMuster(){const el=document.getElementById('musterBody');if(!el)return;const A=musterGet(),H=meta.hold,used=musterCost(A),left=MUSTER_PTS-used,ks=musterKinds();
+function renderMuster(){const el=document.getElementById('musterBody');if(!el)return;const A=musterGet(),H=meta.hold,used=musterCost(A),left=musterPts()-used,ks=musterKinds();
   if(musterSel!=null&&(!H[musterSel]||H[musterSel].at!=null))musterSel=null;
   const sel=musterSel!=null?H[musterSel]:null,SP=sel?holdP(sel):null,esc=t=>String(t).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
   const tc=P=>TIER_COLOR[P.tier]||P.col||'#d7dde5',nm=h=>h.t==='rig'?'◆ '+holdP(h).name:'▣ '+gearName(h.id,h.ql|0),
     sub=h=>{const P=holdP(h);return tierName(P.tier)+' · '+(h.t==='rig'?RIG_SLOT_NAME[P.slot]:gearFor(P))},
     chip=(h,i,on)=>`<button type="button" class="saG gB${on?' on':''}" data-mh="${i}" style="--tc:${tc(holdP(h))}"${gearTipAttr(h.id,h.ql|0,h.t==='rig')}>${gearTile(h.id,{ql:h.ql|0,rig:h.t==='rig'})}<span class="gN">${h.t==='rig'?holdP(h).name:gearName(h.id,h.ql|0)}<small>${h.t==='rig'?RIG_SLOT_NAME[holdP(h).slot]:gearFor(holdP(h))}</small></span></button>`;
-  const RC=RIG_CLASSES[rigClassId()],R=RC.rig||{},room=musterRoom(H),pushed=STORE_CAP-room,
+  const RC=RIG_CLASSES[rigClassId()],R=RC.rig||{},room=musterRoom(H),pushed=storeCap(1)-room,
     aboard=H.map((x,i)=>[x,i]).filter(([x])=>x.at==null),along=H.map((x,i)=>[x,i]).filter(([x])=>x.at==='stash'),
     worn=RIG_SLOTS.map(([key])=>{const g=H.find(x=>x.at===key);return g?g.id:R[key]}).filter(id=>id&&RIG_GEAR[id]),rigU=ldRigUrl(worn),
     port=(k,r)=>{const u=sqPortUrl(k+'|'+r,()=>sqPortSprite(k,r),k);return u?` style="background-image:url(${u})"`:''},over=c=>musterCC(used+c)>musterCC(used)?` (+${musterCC(used+c)-musterCC(used)}⬢)`:'',rkCC=musterCC(used+MUSTER_RANK)-musterCC(used);
@@ -8942,13 +8996,13 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     +`<div class="saH"><b>The Rig</b></div><div class="ldSlots">`
     +RIG_SLOTS.map(([key,lab,slot])=>{const g=H.find(x=>x.at===key),P=g?holdP(g):R[key]&&RIG_GEAR[R[key]]||null,can=!!(sel&&sel.t==='rig'&&SP.slot===slot);
       return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}${musterSlot===key?' pick':''}" data-mr="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(g?g.id:R[key],0,1,can?'Click to swap it for '+SP.name+'.':g?'Click to send it back to storage.':'Comes with the '+RC.name+' Rig.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(SP.name)+' here.':musterSlot===key?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':'Empty. Click it to see what fits, or click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?(g?g.id:R[key]):null,{z:56,rig:1})}</button>${P?`<b>${esc(P.name)}</b>`:''}<small>${lab}</small></span>`}).join('')+`</div>`
-    +`<div class="saH"><b>Rig's storage · ${along.length+pushed} / ${STORE_CAP}</b><span>Spare gear to fit later</span></div><div class="ldGrid ldGridR">`
+    +`<div class="saH"><b>Rig's storage · ${along.length+pushed} / ${storeCap(1)}</b><span>Spare gear to fit later</span></div><div class="ldGrid ldGridR">`
     +along.map(([x,i])=>cell(x,i,false,'Click to send it back to the ship.')).join('')
     +out.map(id=>`<span class="ldCell out"${gearTipAttr(id,0,1,'Pushed out of its slot by the Rig gear you fitted. It rides here.')}>${gearTile(id,{z:56,rig:1})}</span>`).join('')
     +(sel?`<button type="button" class="ldCell e can" data-mt="1" aria-label="Take ${esc(SP.name)} along" data-sl="Empty slot" data-st="Click to take ${esc(SP.name)} along unfitted."></button>`:'<span class="ldCell e"></span>').repeat(free)
     +`</div></div></div>`;
   // the squads: a row of cards like the ones along the bottom of the screen in a run, and a plus tile that opens the squads you can add
-  h+=`<div class="saH"><b>Squads</b><span>${A.length} / ${MUSTER_MAX}</span><span>Points <b style="font-size:12px;color:${left<0?'var(--condensed)':'var(--fg)'}">${used} / ${MUSTER_PTS}</b>${left<0?` <b style="font-size:12px;color:var(--condensed)">· ${musterCC(used)} ⬢ on Deploy (you have ${meta.condensedBank|0})</b>`:` · extra points ${MUSTER_OVER} ⬢ each`}</span>`
+  h+=`<div class="saH"><b>Squads</b><span>${A.length} / ${musterMax()}</span><span>Points <b style="font-size:12px;color:${left<0?'var(--condensed)':'var(--fg)'}">${used} / ${musterPts()}</b>${left<0?` <b style="font-size:12px;color:var(--condensed)">· ${musterCC(used)} ⬢ on Deploy (you have ${meta.condensedBank|0})</b>`:` · extra points ${MUSTER_OVER} ⬢ each`}</span>`
     +`<span class="saF">${musterSlot!=null?'Click a lit piece to fit it here.':sel?`Click a lit slot for ${esc(SP.name)}.`:'Click a piece, then a slot. Gear comes home only if you win or recall.'}</span></div><div class="ldRow">`;
   // one tile: a tab on top (rank down, rank up, leave behind), the portrait, the name, rank and cost, then its two gear slots (dim until the rank that opens them)
   const gsel=sel&&sel.t==='gear'?SP:null,
@@ -8970,8 +9024,8 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     h+=tile({id:i,col:SQ_COL[s.k]||'#cfe9ff',r:s.r,n,icon:SQ_BAN_SVG[s.k]||SQ_BAN_SVG.troop,name:sqKindName(s.k),who:'this squad',cost:MUSTER_COST[s.k]+s.r*MUSTER_RANK,del:`data-md="${i}"`,port:port(s.k,s.r),tip:unitTipAttr(s.k,s.r,{n,size:n}),
       sl:s.r<2?[{on:s.r>=1,g:gi||ui,at:(gi||ui||{at:'q'+i}).at,can:okK,lab:'Gear slot',off:'Opens at '+SQ_RANK[1]+'.',empty:'Empty. Takes class gear or any-squad gear: click a piece in the storage, then this slot.'},{on:false,off:'Opens at '+SQ_RANK[2]+'.'}]
         :[{on:true,g:gi,at:'q'+i,can:!!(gsel&&gsel.kind===s.k),lab:'Class gear slot',empty:'Empty. Takes '+sqKindName(s.k)+' gear.'},{on:true,g:ui,at:'q'+i+'u',can:!!(gsel&&!gsel.kind),lab:'Any-squad gear slot',empty:'Empty. Takes any-squad gear.'}]})});
-  {const full=A.length>=MUSTER_MAX;if(full)musterAdd=false;
-    h+=`<span class="ldPlusW"><button type="button" class="ldCard ldPlus${musterAdd?' on':''}" data-mx="1"${full?' disabled':''} aria-expanded="${musterAdd}" title="${full?'You have the most squads the Rig takes':'Add a squad'}"><div class="bd"><i>+</i></div><b class="nm">Add a squad</b><small>${A.length} of ${MUSTER_MAX}</small></button>`;
+  {const full=A.length>=musterMax();if(full)musterAdd=false;
+    h+=`<span class="ldPlusW"><button type="button" class="ldCard ldPlus${musterAdd?' on':''}" data-mx="1"${full?' disabled':''} aria-expanded="${musterAdd}" title="${full?'You have the most squads the Rig takes':'Add a squad'}"><div class="bd"><i>+</i></div><b class="nm">Add a squad</b><small>${A.length} of ${musterMax()}</small></button>`;
     if(musterAdd)h+=`<div class="ldPop" role="menu">`+ks.map(k=>`<button type="button" data-ma="${k}" role="menuitem" style="--kc:${SQ_COL[k]}"${unitTipAttr(k,0)}${!musterCan(used+MUSTER_COST[k])?' disabled':''}><span class="icon">${gtSvg(SQ_BAN_SVG[k]||SQ_BAN_SVG.troop)}</span><span>${sqKindName(k)}</span><span class="cost">${SQ_SIZE[k]} unit${SQ_SIZE[k]>1?'s':''}<br>costs ${MUSTER_COST[k]}${over(MUSTER_COST[k])}</span></button>`).join('')+`</div>`;
     h+=`</span>`}
   h+=`</div>`;
@@ -8995,8 +9049,8 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
   el.querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>{const id=b.dataset.rd;if(id==='cap'){if(!meta.musterCap)return;meta.musterCap--}else{const s=A[+id];if(!s||!s.r)return;s.r--}done()});
   el.querySelectorAll('[data-md]').forEach(b=>b.onclick=()=>{const i=+b.dataset.md;if(A.length<2||!A[i])return;A.splice(i,1);
     H.forEach(x=>{const mm=typeof x.at==='string'&&/^q(\d+)(u?)$/.exec(x.at);if(mm){const j=+mm[1];x.at=j===i?null:j>i?'q'+(j-1)+mm[2]:x.at}});done()});
-  el.querySelectorAll('[data-mx]').forEach(b=>b.onclick=()=>{if(A.length>=MUSTER_MAX)return;musterAdd=!musterAdd;sfx.click();renderMuster()});
-  el.querySelectorAll('[data-ma]').forEach(b=>b.onclick=()=>{const k=b.dataset.ma;if(A.length>=MUSTER_MAX||!musterCan(used+(MUSTER_COST[k]||99)))return;A.push({k,r:0});musterAdd=false;done()})}
+  el.querySelectorAll('[data-mx]').forEach(b=>b.onclick=()=>{if(A.length>=musterMax())return;musterAdd=!musterAdd;sfx.click();renderMuster()});
+  el.querySelectorAll('[data-ma]').forEach(b=>b.onclick=()=>{const k=b.dataset.ma;if(A.length>=musterMax()||!musterCan(used+(MUSTER_COST[k]||99)))return;A.push({k,r:0});musterAdd=false;done()})}
 function musterSnap(){const A=musterGet(),H=meta.hold,rig={};H.forEach(x=>{if(x.t==='rig'&&x.at&&x.at!=='stash')rig[x.at]=x.id});
   return {sqs:A.map((s,i)=>{const g=H.find(x=>x.at==='q'+i);const u=H.find(x=>x.at==='q'+i+'u');return {k:s.k,r:s.r,g:g?g.id:null,gq:g?g.ql|0:0,u:u?u.id:null,uq:u?u.ql|0:0}}),cap:(()=>{const g=H.find(x=>x.at==='cap');return {r:musterR(meta.musterCap),g:g?g.id:null,gq:g?g.ql|0:0}})(),stash:H.filter(x=>x.t==='gear'&&x.at==='stash').map(x=>({id:x.id,ql:x.ql|0})),rig,rigStash:H.filter(x=>x.t==='rig'&&x.at==='stash').map(x=>x.id)}}
 // the first stop of a run: the mustered squads replace the usual starting troops, and the chosen gear goes where it was put
@@ -9035,7 +9089,7 @@ function recallRun(){if(!recallCan())return;const C=RUN.carry,pay=recallPays();i
   showOverlay('Recalled',`The Rig lifts off after stop ${RUN.stop+1} of ${RUN_STOPS.length} and everyone comes home. The recall cost ${RECALL_COST} Living Crystal${pay==='bank'?' from the bank':''}, and leaving early banks ${Math.round(RECALL_PAY*100)}% of the Condensed Crystal.`,RECALL_PAY)}
 document.getElementById('secRecallBtn').onclick=()=>{const b=document.getElementById('secRecallBtn');if(b.dataset.armed){recallRun();return}sfx.click();recallBtn(true)};
 document.getElementById('musterGoBtn').onclick=()=>{const cc=musterCC(musterCost(musterGet()));if(cc>(meta.condensedBank|0)){renderMuster();return}meta.condensedBank-=cc; // (an army past the allowance is paid for in Condensed Crystal)
-  const m=musterSnap();document.getElementById('musterOverlay')._hd=true;startRun();if(RUN){RUN.muster=m;meta.hold=meta.hold.filter(x=>x.at==null);saveMeta()}}; // what goes down with the Rig leaves the storage for good
+  const m=musterSnap();document.getElementById('musterOverlay')._hd=true;startRun(m);if(RUN){meta.hold=meta.hold.filter(x=>x.at==null);saveMeta()}}; // what goes down with the Rig leaves the storage for good
 document.getElementById('musterBackBtn').onclick=()=>{document.getElementById('musterOverlay')._hd=true;document.getElementById('prepOverlay')._hd=false;sfx.click()};
 document.getElementById('musterMineBtn').onclick=()=>{sfx.click();startMineTest()};
 document.getElementById('musterRollBtn').onclick=()=>{meta.hold=holdRoll();musterSel=null;saveMeta();sfx.click();renderMuster()};
@@ -16212,13 +16266,16 @@ const GFAB_RIG_P=0.3,patRig=p=>typeof p==='string'&&p.slice(0,4)==='rig:',patBar
   patCol=p=>{const P=patP(p);return patRig(p)?TIER_COLOR[P.tier]||P.col:P.col},patName=(p,ql)=>patRig(p)?RIG_GEAR[patId(p)].name:gearName(patId(p),ql),CRATE_BOX={t:15/128,b:109/128,l:9/128,r:119/128};
 // one print taken from the blueprint p in the list P: the last one uses it up. Returns the prints left.
 function patUse(P,p){const i=P.indexOf(p);if(i<0)return 0;const n=patN(p)-1;if(n<=0)P.splice(i,1);else P[i]=patMk(patRig(p),patId(p),patQl(p),n);return Math.max(0,n)}
+// which blueprint a stop holds (kindL: the squads you have, M: the Rig's gear, pats: the blueprints you carry)
+function patPick(R,kindL,M,pats){
+  const kinds=new Set(kindL),ids=Object.keys(KITS).filter(id=>!KITS[id].kind||fabUnlocked(KITS[id].kind)),mine=ids.filter(id=>!KITS[id].kind||kinds.has(KITS[id].kind)),pool=mine.length&&R()<0.75?mine:ids;
+  const rg=Object.keys(RIG_GEAR).filter(id=>!RIG_NO_POOL.has(id)&&!rigOwned(M,id)&&!pats.some(q=>patRig(q)&&patId(q)===id));
+  if(!pool.length&&!rg.length)return null;return rg.length&&(R()<GFAB_RIG_P||!pool.length)?'rig:'+rg[Math.floor(R()*rg.length)]:pool[Math.floor(R()*pool.length)];}
 function gearMapInit(){S.gearInit=true;S.patterns=S.patterns||[];
   if(!RUN||tutorial||tutorialMap||!STOP_BAND||megaStop()||(stopInfo()&&stopInfo().final))return;
-  const R=seededRng((Math.imul(mapSeed|0,69069)+4241)>>>0),vs=S.veins.filter(v=>!v.contract&&!v.breach&&!v.hive&&!v.done&&v.site),sites=vs.length?vs.map(v=>v.site):S.sites.filter(t=>!t.spent);
+  const R=seededRng((Math.imul(mapSeed|0,69069)+4241)>>>0),vs=scanBand(S.veins.filter(v=>!v.contract&&!v.breach&&!v.hive&&!v.done&&v.site)),sites=vs.length?vs.map(v=>v.site):S.sites.filter(t=>!t.spent);
   if(!sites.length)return;const site=sites[Math.floor(R()*sites.length)];
-  const kinds=new Set(S.sqs.map(q=>q.kind)),ids=Object.keys(KITS).filter(id=>!KITS[id].kind||fabUnlocked(KITS[id].kind)),mine=ids.filter(id=>!KITS[id].kind||kinds.has(KITS[id].kind)),pool=mine.length&&R()<0.75?mine:ids;
-  const rg=Object.keys(RIG_GEAR).filter(id=>!RIG_NO_POOL.has(id)&&!rigOwned(S.mods,id)&&!S.patterns.some(q=>patRig(q)&&patId(q)===id));
-  if(!pool.length&&!rg.length)return;site.pattern=rg.length&&(R()<GFAB_RIG_P||!pool.length)?'rig:'+rg[Math.floor(R()*rg.length)]:pool[Math.floor(R()*pool.length)];
+  const E=scanPat(),pat=E?E.pat:patPick(R,S.sqs.map(q=>q.kind),S.mods,S.patterns);if(!pat)return;site.pattern=pat;
   S.veins.forEach(v=>{if(v.site===site&&!v.meter){v.offer=null;v._zdPre=null}});
   const nd=curNode();let F=null;
   if(nd&&nd.gfab)for(let i=0;i<400&&!F;i++){const a=R()*Math.PI*2,d=420+R()*380,q={x:site.x+Math.cos(a)*d,y:site.y+Math.sin(a)*d};
@@ -19069,7 +19126,7 @@ const storeItems=()=>S?[...(S.stash||[]).map((g,i)=>({id:gearN(g).id,ql:gearN(g)
 let storeAsk=null; // a Rig-gear dump waiting for its second click
 let storeSig='';
 function storePanelSync(){const L=storeItems(),sig=L.map(it=>it.id+':'+it.ql+':'+it.rig).join(',')+'|'+storeAsk+'|'+geodesOf().map(g=>g.k+g.id+g.ql).join(',')+'|'+(S&&S.patterns||[]).join(',')+'|'+(RUN&&RUN.mats?JSON.stringify(RUN.mats):'');if(sig===storeSig&&$('storePanel').innerHTML)return;storeSig=sig;
-  $('storePanel').innerHTML=`<b>Storage · ${L.length} / ${STORE_CAP}</b>`+(L.length?`<div class="stL">${L.map(it=>{const P=it.rig?RIG_GEAR[it.id]:KITS[it.id];return `<div class="stI"${gearTipAttr(it.id,it.ql,it.rig)}>${gearTile(it.id,{ql:it.ql,rig:it.rig,z:30})}<span>${it.rig?P.name:gearName(it.id,it.ql)}<small>${it.rig?'Rig gear · '+RIG_SLOT_NAME[P.slot]:gearFor(P)}</small></span><button type="button" class="stD${storeAsk===(it.rig?'r':'g')+it.i?' ask':''}" data-dr="${it.rig?1:0}" data-di="${it.i}" title="${it.rig?'Dump it: its crate is put down beside the Rig, where a squad can fetch it back':'Dump it: it is put down beside the Rig, where a squad can fetch it or wear it'}">${storeAsk===(it.rig?'r':'g')+it.i?'Lose it?':'Dump'}</button></div>`}).join('')}</div>`:'<i class="stE">Empty. Gear you pick up rides here until you fit it between stops.</i>')
+  $('storePanel').innerHTML=`<b>Storage · ${L.length} / ${storeCap()}</b>`+(L.length?`<div class="stL">${L.map(it=>{const P=it.rig?RIG_GEAR[it.id]:KITS[it.id];return `<div class="stI"${gearTipAttr(it.id,it.ql,it.rig)}>${gearTile(it.id,{ql:it.ql,rig:it.rig,z:30})}<span>${it.rig?P.name:gearName(it.id,it.ql)}<small>${it.rig?'Rig gear · '+RIG_SLOT_NAME[P.slot]:gearFor(P)}</small></span><button type="button" class="stD${storeAsk===(it.rig?'r':'g')+it.i?' ask':''}" data-dr="${it.rig?1:0}" data-di="${it.i}" title="${it.rig?'Dump it: its crate is put down beside the Rig, where a squad can fetch it back':'Dump it: it is put down beside the Rig, where a squad can fetch it or wear it'}">${storeAsk===(it.rig?'r':'g')+it.i?'Lose it?':'Dump'}</button></div>`}).join('')}</div>`:'<i class="stE">Empty. Gear you pick up rides here until you fit it between stops.</i>')
     +(()=>{const GL=geodesOf().map((g,i)=>({g,i})).filter(x=>geoP(x.g));return `<b class="stH">Geodes · ${GL.length} / ${GEODE_CAP}</b>`+(GL.length?`<div class="stL">${GL.map(({g,i})=>{const rig=g.k==='rig',P=geoP(g);return `<div class="stI"${gearTipAttr(g.id,g.ql|0,rig,'Sealed in its geode. The Rig unpacks geodes between stops, where you can also leave one behind. Dump it to put it down beside the Rig, still sealed.')}>${geoTile(g,30)}<span>${geoName(g)}<small>Sealed · ${rig?'Rig gear · '+RIG_SLOT_NAME[P.slot]:gearFor(P)}</small></span><button type="button" class="stD" data-dg="${i}" title="Dump it: the geode is put down beside the Rig, still sealed, where a squad can fetch it back">Dump</button></div>`}).join('')}</div>`:'<i class="stE">None. A vein\'s gear band pays a geode. The Rig unpacks them between stops.</i>')})()
     +(()=>{const BL=(S&&S.patterns||[]).filter(patP);return BL.length?`<b class="stH">Blueprints · ${BL.length}</b><div class="stL">${BL.map(p=>{const rig=patRig(p),P=patP(p);return `<div class="stI"${gearTipAttr(patId(p),patQl(p),rig,patTipNote(p))}>${patTile(p,{z:34})}<span>${rig?P.name:gearName(patId(p),patQl(p))}<small>Blueprint · ${patPrintsTxt(p)}</small></span></div>`}).join('')}</div>`:''})()+matPanel();geoPaint()}
 function storePanel(open){const p=$('storePanel');open=open==null?p.hidden:open;storeAsk=null;p.hidden=!open;$('storeBtn').classList.toggle('open',open);$('storeBtn').setAttribute('aria-expanded',open);if(open){storeSig='';storePanelSync()}}
@@ -24824,7 +24881,7 @@ function showOverlay(t,s,payoutMult){
   const paidOut=Math.round(S.condensed*(payoutMult===undefined?1:payoutMult)*pb), livingPaid=Math.round(S.living*pb);
   meta.condensedBank+=paidOut;
   meta.livingBank+=livingPaid;
-  const home=S.over==='win'?musterHome():S.over==='recall'?musterHome(RUN&&RUN.carry):0;if(home)s+=` ${home} piece${home===1?'':'s'} of gear came home to the ship's storage.`;settleHome(payoutMult===undefined?1:payoutMult);
+  const home=S.over==='win'?musterHome():S.over==='recall'?musterHome(RUN&&RUN.carry):0;if(home)s+=` ${home} piece${home===1?'':'s'} of gear came home to the ship's storage.`;settleHome(payoutMult===undefined?1:payoutMult,S.over==='win'?S:S.over==='recall'?RUN&&RUN.carry:null);
   saveMeta();
   document.getElementById('ovTitle')._tc=t;
   document.getElementById('ovText')._tc=`${s} Banked ${paidOut} Condensed Crystal (total: ${meta.condensedBank})`+
@@ -26827,7 +26884,7 @@ function updateGuide(){const g=document.getElementById('guide');if(g)g._hd=true;
 function hud(){
   const B=S.base;updateGuide();updateCursorCost();updateChallenges();
   $('hDat')._tc=Math.floor(S.dat);$('hLiving')._tc=S.living;$('hCondensed')._tc=S.condensed;
-  $('hBase')._tc=Math.ceil(B.hp)+' / '+B.maxHp;{const N=S.drones.length,n=droneRigN();$('hDrones')._tc=N?`${N}${n?' · '+n+' on Rig':''}`:'0';if(!$('crewPanel').hidden)crewPanelSync()}{const n=storeItems().length,gn=geodesOf().length;$('hStore')._tc=n+' / '+STORE_CAP+(gn?' · ⬡'+gn:'');$('storeBtn').classList.toggle('full',n>=STORE_CAP);if(!$('storePanel').hidden)storePanelSync()}$('hBaseBar')._sw=(100*B.hp/B.maxHp).toFixed(1)+'%';
+  $('hBase')._tc=Math.ceil(B.hp)+' / '+B.maxHp;{const N=S.drones.length,n=droneRigN();$('hDrones')._tc=N?`${N}${n?' · '+n+' on Rig':''}`:'0';if(!$('crewPanel').hidden)crewPanelSync()}{const n=storeItems().length,gn=geodesOf().length;$('hStore')._tc=n+' / '+storeCap()+(gn?' · ⬡'+gn:'');$('storeBtn').classList.toggle('full',n>=storeCap());if(!$('storePanel').hidden)storePanelSync()}$('hBaseBar')._sw=(100*B.hp/B.maxHp).toFixed(1)+'%';
   $('hBaseBar').classList.toggle('low',B.hp/B.maxHp<0.25);
   if(B.locked&&S.activeVein){
     const v=S.activeVein;
