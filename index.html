@@ -8930,11 +8930,11 @@ const YARD_ODDS=[[0.15,0],[0.3,0],[0.4,0.05]],YARD_SPECIAL=['coolant','cell','se
   yardSays=l=>{const [a,b]=YARD_ODDS[l],q=x=>Math.round(x*100)+'%';return `${q(1-a-b)} Plating or Conduit, ${q(a)} something special${b?`, ${q(b)} a Logic core`:''}.`};
 const SETTLE_SITES={
   gate:{name:'Launch gate',x:540,y:165,tag:44,start:0,steps:[{plating:8,conduit:6},{plating:10,conduit:8,coolant:3,nav:1}],gives:{2:'Travel to other planets.'}},
-  mast:{name:'Scanner mast',x:172,y:215,tag:40,start:0,steps:[{plating:4,conduit:4},{conduit:6,cell:2,optics:2}],gives:{2:'The sector map shows what the veins hold at each stop you can pick next.'}},
+  mast:{name:'Scanner mast',x:172,y:215,tag:40,start:0,steps:[{plating:4,conduit:4},{conduit:6,cell:2,optics:4}],gives:{2:'The sector map shows what the veins hold at each stop you can pick next.'}},
   bay:{name:'Robot bay',x:865,y:215,tag:62,start:0,locked:1,steps:[],gives:{2:'One robot squad to take on each run.'}},
   shop:{name:'Workshop',x:195,y:410,tag:62,start:0,steps:[{plating:5,conduit:3},{plating:6,coolant:2,glass:2}],gives:{1:`The Rig's storage holds ${STORE_CAP+STORE_MORE} pieces of gear, not ${STORE_CAP}.`,2:'Prints gear from the blueprints you bring home.'}},
   pad:{name:'Landing pad',x:545,y:400,tag:78,start:2,steps:[],gives:{2:'Runs start and end here.'}},
-  yard:{name:'Salvage yard',x:375,y:285,tag:46,start:0,up:1,steps:[{plating:6,conduit:4,servo:2},{plating:8,conduit:6,cell:2,optics:2}],gives:{0:yardSays(0),1:yardSays(1),2:yardSays(2)}},
+  yard:{name:'Salvage yard',x:375,y:285,tag:46,start:0,up:1,steps:[{plating:6,conduit:4,servo:2},{plating:8,conduit:6,cell:2,optics:4}],gives:{0:yardSays(0),1:yardSays(1),2:yardSays(2)}},
   barracks:{name:'Barracks',x:820,y:405,tag:62,start:1,steps:[{plating:6,servo:2,resin:2}],gives:{2:'One more squad: the Loadout takes 7, with 2 more points to spend, and the squad limit in a run goes up by one.'}},
 };
 const SETTLE_STATE=[['Ruined','#ff8a5c'],['Half repaired','#f2b63c'],['Working','#9ad36a']],SETTLE_UP=['Working','Upgraded','Fully upgraded'];
@@ -16721,9 +16721,21 @@ function drawPlacesTag(){if(!S.places)return;const z=1/cam.z;
     ctx.restore()})}
 // Watcher dome (Optics): its gaze, a wedge DOME_GH either side of where it looks, out to DOME_GZ, sweeps round (clockwise on screen)
 // at DOME_SPIN. Whatever it catches, yours or not, is stunned for DOME_STUN (units also take DOME_DMG), and it holds there DOME_LOCK
-// before sweeping on. A unit standing against the shell, out of the gaze, prises out the eye nearest it (DOME_PRY unit-seconds an eye);
-// each eye taken shortens the gaze, and the last one pays PLACE_PAY Optics and blinds it.
-const DOME_GZ=340,DOME_GH=0.4,DOME_SPIN=0.34,DOME_STUN=2.2,DOME_DMG=8,DOME_LOCK=1.1,DOME_IMM=4.5,DOME_PRY=2.4,DOME_REACH=172,DOME_A=0.2;
+// before sweeping on. A unit standing against the shell, out of the gaze, prises out the eye nearest it (DOME_PRY unit-seconds an eye).
+// Every eye taken is 1 Optic and shortens the gaze. Once one is out it goes frantic: the sweep turns at domeSpin, faster with each eye
+// lost. From DOME_RED_AT out its eyes turn red, and whatever of yours it catches then calls a swarm (DOME_SW_N and more, at most once
+// every DOME_SW_CD seconds) from the nearest nest, or from far off. The last eye blinds it.
+const DOME_GZ=340,DOME_GH=0.4,DOME_SPIN=0.34,DOME_STUN=2.2,DOME_DMG=8,DOME_LOCK=1.1,DOME_IMM=4.5,DOME_PRY=2.4,DOME_REACH=172,DOME_A=0.2,
+  DOME_RED_AT=6,DOME_SW_N=6,DOME_SW_CD=22;
+const domeOut=q=>DOME_EYES.length-domeLeft(q),domeRed=q=>q.left>0&&domeOut(q)>=DOME_RED_AT;
+const domeSpin=q=>{const n=domeOut(q);return n?Math.min(1.15,0.62+0.045*n):DOME_SPIN};
+// a swarm called by the dome: they come for whatever it spotted
+function domeSwarm(q,u){q.swT=S.t+DOME_SW_CD;const n=DOME_SW_N+Math.floor((domeOut(q)-DOME_RED_AT)/2),nests=S.enemies.filter(e=>e.kind==='nest'&&e.hp>0);
+  let from=nests.length?nests.reduce((a,b)=>dist(a,q)<dist(b,q)?a:b):null;if(from&&dist(from,q)>1400)from=null;
+  if(!from){let best=null;for(let i=0;i<24;i++){const a=i/24*Math.PI*2,p={x:Math.max(40,Math.min(W-40,q.x+Math.cos(a)*750)),y:Math.max(40,Math.min(H-40,q.y+Math.sin(a)*750))};if(terrainAt(p.x,p.y)===0&&dist(p,S.base)>500&&(!best||dist(p,S.base)>dist(best,S.base)))best=p}from=best||{x:q.x,y:q.y>H/2?40:H-40}}
+  const r0=(from.r||0)+40;for(let i=0;i<n;i++){const a=Math.atan2(q.y-from.y,q.x-from.x)+rnd(-0.8,0.8),p=nearestPlain(from.x+Math.cos(a)*(r0+rnd(0,50)),from.y+Math.sin(a)*(r0+rnd(0,50)));
+    spawnEnemy(p.x,p.y,'wave',{bigP:0,noSplinter:true,plain:true});const e=S.enemies[S.enemies.length-1];e.aggro=1e9;e.target=u}
+  sfx.wave();bannerAt(q,'The watcher dome has called a swarm onto your units.','danger')}
 // the eyes as modelled (the worker's dome): [u,v,r]; domeGeo gives each in the world: lens centre x,y,z, its normal n and radius r
 const DOME_EYES=(()=>{const L=[];for(const[v,n,r]of[[.2,9,7.5],[.5,7,8.5],[.82,3,7]])for(let i=0;i<n;i++)L.push([(i+.5*(n==7))/n,v,r]);return L})();
 const PLACE_GEO=new Map();
@@ -16740,35 +16752,39 @@ function domeTick(q,dt){
   if(!q.seen&&(dist(S.base,q)<560||S.troops.some(t=>t.hp>0&&dist(t,q)<500))){q.seen=true;
     bannerAt(q,'A watcher dome. Its gaze sweeps round and stuns whatever it catches. Move units in behind the sweep, up against the shell, and they prise out its eyes for Optics.','info')}
   if(q.left<=0)return;const R=domeReach(q);
-  if(q.lock>0)q.lock-=dt;else q.aim=(q.aim+DOME_SPIN*dt)%(Math.PI*2);
+  if(q.lock>0)q.lock-=dt;else q.aim=(q.aim+domeSpin(q)*dt)%(Math.PI*2);
+  let spotted=null;
   let caught=false;
   [S.troops,S.harvesters,S.builders].forEach(L=>L.forEach(u=>{if(u.hp<=0||!inGaze(q,u,R)||(u.gazeImm||0)>S.t)return;caught=true;u.zapT=Math.max(u.zapT||0,S.t+DOME_STUN);u.gazeT=S.t+DOME_STUN;u.gazeImm=S.t+DOME_IMM;
-    u.hp-=allyHit(u,DOME_DMG);u.lastHitBy='enemy';hitFlash(u)}));
+    u.hp-=allyHit(u,DOME_DMG);u.lastHitBy='enemy';hitFlash(u);spotted=spotted||u}));
   S.enemies.forEach(e=>{if(e.hp<=0||e.kind==='nest'||e.fly||!inGaze(q,e,R)||(e.gazeImm||0)>S.t)return;e.stunT=Math.max(e.stunT||0,DOME_STUN);e.gazeT=S.t+DOME_STUN;e.gazeImm=S.t+DOME_IMM});
-  if(caught){q.lock=DOME_LOCK;q.seenT=S.t;sndAt(q.x,q.y,()=>{tone(740,0.25,'sine',0.04,0,520);tone(370,0.35,'triangle',0.03,0.05)});if(!q.warned){q.warned=true;msg('The watcher dome caught your units in its gaze. Come at it from behind the sweep.','warning')}}
+  if(caught&&domeRed(q)&&!(q.swT>S.t))domeSwarm(q,spotted);
+  if(caught){q.lock=domeRed(q)?DOME_LOCK*0.7:DOME_LOCK;q.seenT=S.t;sndAt(q.x,q.y,()=>{tone(740,0.25,'sine',0.04,0,520);tone(370,0.35,'triangle',0.03,0.05)});if(!q.warned){q.warned=true;msg('The watcher dome caught your units in its gaze. Come at it from behind the sweep.','warning')}}
   // prising: each unit against the shell and out of the gaze works on the nearest eye still in
   const G=domeGeo(q);q.work=[];
   S.troops.forEach(t=>{if(t.hp<=0||t.dest||(t.zapT||0)>S.t||dist(t,q)>DOME_REACH||inGaze(q,t,R))return;let bi=-1,bd=1e9;G.forEach((g,i)=>{if(q.eyes[i]>=1)return;const d=Math.hypot(g.x-t.x,g.y-t.y)+g.z*0.6;if(d<bd){bd=d;bi=i}});if(bi<0)return;
     q.eyes[bi]=Math.min(1,q.eyes[bi]+dt/DOME_PRY);q.work.push([t,bi]);
-    if(q.eyes[bi]>=1){const g=G[bi],n=domeLeft(q);burst(g.x,g.y-g.z*PLACE_ZK,'#ffc46a',10,90,0.5);sndAt(g.x,g.y,()=>{noiseCrack(0.12,0.05,1600);tone(520,0.12,'square',0.03,0,260)});
-      floatText(g.x,g.y-g.z*PLACE_ZK-10,n?`Eye out · ${DOME_EYES.length-n}/${DOME_EYES.length}`:'Last eye out','#ffd27a');
-      if(!n){q.left=0;matAdd(PLACE.dome.mat,PLACE_PAY,{x:q.x,y:q.y-60});bannerAt(q,`The watcher dome is blind: ${PLACE_PAY} Optics into the hold.`,'success')}}})}
+    if(q.eyes[bi]>=1){const g=G[bi],n=domeLeft(q),o=DOME_EYES.length-n;burst(g.x,g.y-g.z*PLACE_ZK,'#ffc46a',10,90,0.5);sndAt(g.x,g.y,()=>{noiseCrack(0.12,0.05,1600);tone(520,0.12,'square',0.03,0,260)});
+      matAdd(PLACE.dome.mat,1,{x:g.x,y:g.y-g.z*PLACE_ZK+28},true);q.got=(q.got||0)+1;
+      if(o===1)bannerAt(q,'The watcher dome has gone frantic: its gaze sweeps much faster now, and faster with every eye it loses.','warning');
+      if(o===DOME_RED_AT)bannerAt(q,'The watcher dome is on high alert: its eyes have turned red. If it spots your units now, it calls a swarm onto them.','danger');
+      if(!n){q.left=0;bannerAt(q,`The watcher dome is blind. ${q.got} Optics from its eyes.`,'success')}}})}
 // on the ground: the gaze (a lit wedge with a bright leading edge and chevrons running the way it turns, a fading wake behind),
 // the dashed edge of its reach; then the eyes on the shell: lit amber where they face the gaze, dark slate otherwise, black once out
-function drawDomeGround(q){const t=S.t,live=q.left>0,R=live?domeReach(q):0,A=q.aim,hot=Math.max(0,1-(t-q.seenT)/1.2);ctx.save();
+function drawDomeGround(q){const t=S.t,live=q.left>0,R=live?domeReach(q):0,A=q.aim,hot=Math.max(0,1-(t-q.seenT)/1.2),red=domeRed(q),C=red?['255,70,60','255,90,70','#ff9a8a','255,120,100','255,200,190']:['255,196,100','255,180,80','#ffe2a0','255,200,120','255,240,200'];ctx.save();
   if(!NEWART){ctx.fillStyle='#d8d6cf';ctx.strokeStyle='#8d9aa8';ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,80,0,Math.PI*2);ctx.fill();ctx.stroke()} // (old art: a plain marker for the shell)
   if(live){
-    ctx.setLineDash([6,10]);ctx.strokeStyle='rgba(240,190,110,0.35)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(q.x,q.y,R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+    ctx.setLineDash([6,10]);ctx.strokeStyle=`rgba(${C[3]},0.35)`;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(q.x,q.y,R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
     // the wake behind the sweep: where it has just looked (safe to step into)
-    const wk=ctx.createRadialGradient(q.x,q.y,60,q.x,q.y,R);wk.addColorStop(0,'rgba(255,176,80,0.0)');wk.addColorStop(1,'rgba(255,176,80,0.10)');ctx.fillStyle=wk;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.arc(q.x,q.y,R,A-DOME_GH-0.9,A-DOME_GH);ctx.closePath();ctx.fill();
+    const wk=ctx.createRadialGradient(q.x,q.y,60,q.x,q.y,R);wk.addColorStop(0,'rgba(255,176,80,0.0)');wk.addColorStop(1,`rgba(${C[1]},0.10)`);ctx.fillStyle=wk;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.arc(q.x,q.y,R,A-DOME_GH-0.9,A-DOME_GH);ctx.closePath();ctx.fill();
     // the gaze itself
-    ctx.globalCompositeOperation='lighter';const g=ctx.createRadialGradient(q.x,q.y,50,q.x,q.y,R);g.addColorStop(0,`rgba(255,196,100,${0.34+0.2*hot})`);g.addColorStop(1,`rgba(255,180,80,${0.12+0.12*hot})`);
+    ctx.globalCompositeOperation='lighter';const g=ctx.createRadialGradient(q.x,q.y,50,q.x,q.y,R);g.addColorStop(0,`rgba(${C[0]},${0.34+0.2*hot})`);g.addColorStop(1,`rgba(${C[1]},${0.12+0.12*hot})`);
     ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(q.x+Math.cos(A-DOME_GH)*96,q.y+Math.sin(A-DOME_GH)*96);ctx.arc(q.x,q.y,R,A-DOME_GH,A+DOME_GH);ctx.arc(q.x,q.y,96,A+DOME_GH,A-DOME_GH,true);ctx.closePath();ctx.fill();
     ctx.globalCompositeOperation='source-over';
     const edge=(a,w,c)=>{ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(q.x+Math.cos(a)*96,q.y+Math.sin(a)*96);ctx.lineTo(q.x+Math.cos(a)*R,q.y+Math.sin(a)*R);ctx.stroke()};
-    edge(A+DOME_GH,3.5,'#ffe2a0');edge(A-DOME_GH,1.4,'rgba(255,200,120,0.55)');ctx.strokeStyle='rgba(255,214,140,0.8)';ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,R,A-DOME_GH,A+DOME_GH);ctx.stroke();
+    edge(A+DOME_GH,3.5,C[2]);edge(A-DOME_GH,1.4,`rgba(${C[3]},0.55)`);ctx.strokeStyle=`rgba(${C[3]},0.8)`;ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,R,A-DOME_GH,A+DOME_GH);ctx.stroke();
     // chevrons pointing the way it turns
-    ctx.strokeStyle='rgba(255,240,200,0.95)';ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';const ph=(t*0.9)%1;
+    ctx.strokeStyle=`rgba(${C[4]},0.95)`;ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';const ph=(t*0.9)%1;
     for(const rr of[Math.max(130,R*0.55),R*0.84])for(let i=0;i<3;i++){const a=A-DOME_GH*0.75+(i+ph)/3*DOME_GH*1.5,cx=q.x+Math.cos(a)*rr,cy=q.y+Math.sin(a)*rr,ta=a+Math.PI/2,s=11;
       ctx.beginPath();ctx.moveTo(cx+Math.cos(ta+2.5)*s+Math.cos(a)*s*0.8,cy+Math.sin(ta+2.5)*s+Math.sin(a)*s*0.8);ctx.lineTo(cx+Math.cos(ta)*s*0.6,cy+Math.sin(ta)*s*0.6);ctx.lineTo(cx+Math.cos(ta-2.5)*s-Math.cos(a)*s*0.8,cy+Math.sin(ta-2.5)*s-Math.sin(a)*s*0.8);ctx.stroke()}}
   // the eyes
@@ -16779,21 +16795,21 @@ function drawDomeGround(q){const t=S.t,live=q.left>0,R=live?domeReach(q):0,A=q.a
     const P=[];for(let k=0;k<14;k++){const a=k/14*Math.PI*2,c=Math.cos(a)*r,s=Math.sin(a)*r;P.push([sx+u[0]*c+w[0]*s,sy+(u[1]*c+w[1]*s)-(u[2]*c+w[2]*s)*PLACE_ZK])}
     ctx.beginPath();P.forEach((p,k)=>k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
     if(out){ctx.fillStyle='#050608';ctx.fill();ctx.strokeStyle='rgba(150,120,80,0.6)';ctx.lineWidth=1;ctx.stroke()}
-    else if(lit){const g=ctx.createRadialGradient(sx,sy,0,sx,sy,r);g.addColorStop(0,'#fff6d8');g.addColorStop(0.35,'#ffc24a');g.addColorStop(1,'#d8741e');ctx.fillStyle=g;ctx.fill();ctx.strokeStyle='#ffe7a6';ctx.lineWidth=1.2;ctx.stroke()}
+    else if(lit||(red&&!out)){const g=ctx.createRadialGradient(sx,sy,0,sx,sy,r);if(red){const b=lit?1:0.55;g.addColorStop(0,lit?'#ffe0d8':'#ff8a7a');g.addColorStop(0.4,`rgba(255,50,40,${b})`);g.addColorStop(1,'#7a0e0c')}else{g.addColorStop(0,'#fff6d8');g.addColorStop(0.35,'#ffc24a');g.addColorStop(1,'#d8741e')}ctx.fillStyle=g;ctx.fill();ctx.strokeStyle=red?'#ff9a8a':'#ffe7a6';ctx.lineWidth=1.2;ctx.stroke()}
     else{ctx.fillStyle='#1a1f28';ctx.fill();ctx.strokeStyle='#5d7484';ctx.lineWidth=1.1;ctx.stroke();ctx.fillStyle='rgba(150,180,200,0.45)';ctx.beginPath();ctx.arc(sx-r*0.3,sy-r*0.3,r*0.22,0,Math.PI*2);ctx.fill()}
     const p=q.eyes[i];if(!out&&p>0){ctx.strokeStyle='#7cf0b0';ctx.lineWidth=2;ctx.beginPath();ctx.arc(sx,sy,r+3,-Math.PI/2,-Math.PI/2+Math.PI*2*p);ctx.stroke()}}); // (how far it is prised out)
   ctx.restore()}
 // over everything: the lit eyes' glow, the line from each working unit to its eye, and the dazed rings over whatever the gaze caught
 function drawDomeFx(q){const t=S.t,live=q.left>0,G=domeGeo(q),V=[0,0.636,0.771];ctx.save();ctx.globalCompositeOperation='lighter';
-  if(live)G.forEach((e,i)=>{if(q.eyes[i]>=1||Math.abs(angOff(e.wa,q.aim))>=0.62||e.n[0]*V[0]+e.n[1]*V[1]+e.n[2]*V[2]<0.04)return;const sx=e.x,sy=e.y-e.z*PLACE_ZK,R=e.r*3;const g=ctx.createRadialGradient(sx,sy,0,sx,sy,R);g.addColorStop(0,'rgba(255,196,96,0.45)');g.addColorStop(1,'rgba(255,170,70,0)');ctx.fillStyle=g;ctx.fillRect(sx-R,sy-R,R*2,R*2)});
+  if(live)G.forEach((e,i)=>{if(q.eyes[i]>=1||Math.abs(angOff(e.wa,q.aim))>=0.62||e.n[0]*V[0]+e.n[1]*V[1]+e.n[2]*V[2]<0.04)return;const sx=e.x,sy=e.y-e.z*PLACE_ZK,R=e.r*3,rd=domeRed(q);const g=ctx.createRadialGradient(sx,sy,0,sx,sy,R);g.addColorStop(0,rd?'rgba(255,60,50,0.5)':'rgba(255,196,96,0.45)');g.addColorStop(1,rd?'rgba(255,40,30,0)':'rgba(255,170,70,0)');ctx.fillStyle=g;ctx.fillRect(sx-R,sy-R,R*2,R*2)});
   ctx.globalCompositeOperation='source-over';
   (q.work||[]).forEach(([u,i])=>{const e=G[i];ctx.strokeStyle='rgba(124,240,176,0.6)';ctx.lineWidth=1.3;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(u.x,u.y-18);ctx.lineTo(e.x,e.y-e.z*PLACE_ZK);ctx.stroke();ctx.setLineDash([])});
   ctx.strokeStyle='#ffe9b0';ctx.lineWidth=1.4;
   [S.troops,S.harvesters,S.builders,S.enemies].forEach(L=>L.forEach(u=>{if(!(u.gazeT>t)||u.hp<=0||dist(u,q)>DOME_GZ+60)return;for(let k=0;k<3;k++){ctx.beginPath();ctx.ellipse(u.x,u.y-42-k*4+Math.sin(t*6+k)*1,9-k*2.4,3.2-k*.8,0,0,Math.PI*2);ctx.stroke()}}));
   ctx.restore()}
 function drawDomeTag(q){const z=1/cam.z,n=domeLeft(q),N=DOME_EYES.length;ctx.save();
-  const f=11*z,txt=q.left>0?`WATCHER DOME · ${N-n}/${N} EYES OUT`:'WATCHER DOME · BLIND',y=q.y+108;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';const tw=ctx.measureText(txt).width;
-  ctx.fillStyle='rgba(11,14,18,0.82)';ctx.fillRect(q.x-tw/2-4*z,y-2*z,tw+8*z,f+5*z);ctx.fillStyle=q.left>0?'#e3c48a':'#8d9aa8';ctx.fillText(txt,q.x,y);ctx.restore()}
+  const f=11*z,txt=q.left>0?`WATCHER DOME · ${N-n}/${N} EYES OUT${domeRed(q)?' · HIGH ALERT':N-n?' · FRANTIC':''}`:'WATCHER DOME · BLIND',y=q.y+108;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';const tw=ctx.measureText(txt).width;
+  ctx.fillStyle='rgba(11,14,18,0.82)';ctx.fillRect(q.x-tw/2-4*z,y-2*z,tw+8*z,f+5*z);ctx.fillStyle=q.left>0?(domeRed(q)?'#ff8a7a':'#e3c48a'):'#8d9aa8';ctx.fillText(txt,q.x,y);ctx.restore()}
 function gfabTick(dt){if(!S.gearInit)gearMapInit();const F=S.gfab;if(!F||F.done)return;
   if(F.maxHp==null){F.r=24;F.hp=F.maxHp=GFAB_HP;F.kind='gfab'} // (an older save)
   {const near=S.enemies.some(e=>e.hp>0&&e.kind!=='nest'&&dist(e,F)<GFAB_MEND_R);if(F.hp<=0&&!F.down){F.hp=0;F.down=true;bannerAt(F,'The gear fabricator is knocked out: it stops printing until it mends. Clear the enemies off it.','danger')}
