@@ -5657,7 +5657,7 @@ function openBreach(v,why){
 // guards, often the Rig itself with all its cached model data, which once made every squad save a copy of the whole Rig)
 const sqCarryKey=(k,v)=>k==='gRef'||k[0]==='_'?undefined:v;
 function captureCarry(){
-  return {cards:(S.cards||[]).map(c=>({...c})),dat:S.dat,living:S.living,condensed:S.condensed,rerollCount:S.rerollCount,mods:{...S.mods},runUnlock:{...S.runUnlock},
+  return {cards:(S.cards||[]).map(c=>({...c})),dat:S.dat,living:S.living,condensed:S.condensed,rerollCount:S.rerollCount,mods:{...S.mods,...(S.mods.rig?{rig:{...S.mods.rig}}:{}),...(S.mods.rigStash?{rigStash:S.mods.rigStash.slice()}:{})},runUnlock:{...S.runUnlock},
     fab:JSON.parse(JSON.stringify(S.fab)),stabCharges:S.stabCharges,probeCharges:S.probeCharges,calls:{...S.calls},callUnlock:{...S.callUnlock},capAdd:{...S.capAdd},kits:{...S.kits},stash:(S.stash||[]).map(g=>({...gearN(g)})),patterns:(S.patterns||[]).slice(),geodes:(S.geodes||[]).map(g=>({...g})),cracks:GEODE_CRACKS,salvage:S.salvage||0,
     sqs:S.sqm?JSON.parse(JSON.stringify(S.sqs,sqCarryKey)):null,sqSeq:S.sqSeq||0,sqMax:S.sqMax||0,hp:S.base.hp,maxHp:S.base.maxHp,drones:S.drones.length,squadCap:S.squadCap,troops:S.troops.map(t=>({kind:t.kind||'troop',hp:t.hp,maxHp:t.maxHp,grp:t.grp,fr:!!t.fr,sq:t.sq,captain:t.captain?1:undefined}))};
 }
@@ -5715,11 +5715,22 @@ function snapDecode(d){const objs=d.nodes.map(n=>n.a?[]:n.m?new Map():n.st?new S
   d.nodes.forEach((n,i)=>{const o=objs[i];if(n.a)n.a.forEach(x=>o.push(dec(x)));else if(n.m)n.m.forEach(([k,x])=>o.set(dec(k),dec(x)));else if(n.st)n.st.forEach(x=>o.add(dec(x)));else if(n.o)for(const k in n.o)o[k]=dec(n.o[k])});
   return dec(d.root)}
 let liveSaveAt=0;
-function liveSave(){if(!RUN||tutorialMap||RUN.custom||!S||S.over||S.rewardChoice||(S.landing&&!S.landing.touch)||menuOpen||TPAINT.loading||!S._spawn)return;
-  try{const top={};for(const k of Object.keys(S)){if(k[0]==='_'||SNAP_SKIP.has(k))continue;top[k]=S[k]}
-    let fog=null;try{fog=fogC.toDataURL()}catch(e){}
-    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats0||RUN.mats||null,matK:RUN.matK||null,perk:RUN.perk||null},carry:RUN.stopCarry||null, /* (this puts you back before leaving the stop, so before any printing at a depot since) */
-      live:{mapSeed,spawn:S._spawn,entry:ENTRY_EDGE,exitDir:EXIT_DIR,cam:{x:cam.x,y:cam.y,z:cam.z},fog,terrain:b64enc(terrain),tg:[TGX,TGY],snap:snapEncode(top)}};
+// Between stops (the sector map and the depots) the finished stop no longer changes, but what you carry does: unpacked geodes, fitted gear,
+// things bought, sold or printed. RUN.btw says which of those screens is open ({k:'sector',title} or {k:'depot',dk}), and the save then holds
+// RUN.carry next to the finished stop, so Resume opens the same screen again with everything as you left it (btwResume). btwLive keeps the
+// finished stop as first written. Saved as a screen opens, after each change and as the window closes.
+let btwLive=null,btwT=0;
+function btwSet(b){if(!RUN||tutorial||tutorialMap||RUN.tut||RUN.custom)return;if(!RUN.btw)btwLive=null;RUN.btw=b;btwSave()}
+function btwSave(){if(!RUN||!RUN.btw)return;clearTimeout(btwT);btwT=setTimeout(()=>{if(RUN&&RUN.btw)liveSave()},250)}
+function btwResume(d){const b=d.btw;RUN.carry=b.carry;btwLive=d.live;RUN.btw={k:b.k,dk:b.dk,title:b.title};secCol=RUN.stop+1;
+  document.getElementById('pauseOverlay')._hd=true;S.paused=true;const go=()=>showSector(RUN.stop+1,b.title||`Stop ${RUN.stop+1} cleared`);
+  if(b.k!=='depot')go();else if(b.dk==='shop')openDepot('shop',RUN.sector.cols[RUN.stop+1][RUN.path[RUN.stop+1]],advanceStop);else openDepot('vault',curNode(),go)}
+function liveSave(){if(!RUN||tutorialMap||RUN.custom||!S||S.over||S.rewardChoice||(S.landing&&!S.landing.touch)||menuOpen||(TPAINT.loading&&!(RUN.btw&&btwLive))||!S._spawn)return;
+  try{const btw=RUN.btw&&RUN.carry?{...RUN.btw,carry:RUN.carry}:null,top={};if(!btw||!btwLive)for(const k of Object.keys(S)){if(k[0]==='_'||SNAP_SKIP.has(k))continue;top[k]=S[k]}
+    let fog=null;if(!btw||!btwLive)try{fog=fogC.toDataURL()}catch(e){}
+    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,matK:RUN.matK||null,perk:RUN.perk||null},carry:RUN.stopCarry||null, btw,
+      live:btw&&btwLive||{mapSeed,spawn:S._spawn,entry:ENTRY_EDGE,exitDir:EXIT_DIR,cam:{x:cam.x,y:cam.y,z:cam.z},fog,terrain:b64enc(terrain),tg:[TGX,TGY],snap:snapEncode(top)}};
+    if(btw)btwLive=d.live;
     localStorage.setItem(RUN_SAVE_KEY,JSON.stringify(d));liveSaveAt=performance.now()}catch(e){console.warn('live save failed',e)}}
 function liveSaveTick(){if(performance.now()-liveSaveAt>LIVE_SAVE_T*1000)liveSave()}
 addEventListener('pagehide',liveSave);addEventListener('beforeunload',liveSave);
@@ -5756,11 +5767,11 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   if(L.cam){cam.x=L.cam.x;cam.y=L.cam.y;cam.z=L.cam.z}
   if(L.fog){const im=new Image();im.onload=()=>{fogX.save();fogX.globalCompositeOperation='source-over';fogX.clearRect(0,0,fogC.width,fogC.height);fogX.drawImage(im,0,0,fogC.width,fogC.height);fogX.restore()};im.src=L.fog}
   updateBuildBar();liveSaveAt=performance.now();
-  msg(`Run resumed where you left off — stop ${RUN.stop+1} of ${RUN_STOPS.length}. Paused: press Space when you're ready.`)}
+  if(!d.btw)msg(`Run resumed where you left off — stop ${RUN.stop+1} of ${RUN_STOPS.length}. Paused: press Space when you're ready.`)}
 function loadRunSave(){try{const d=JSON.parse(localStorage.getItem(RUN_SAVE_KEY)||'null');if(!d||(d.v!==1&&d.v!==2)||!d.run||!(d.run.stop>=0&&d.run.stop<RUN_STOPS.length)||!d.run.sqm)return null;return d}catch(e){return null}} // (a run saved before Squads became the only mode can't be resumed)
 function clearRunSave(){try{localStorage.removeItem(RUN_SAVE_KEY)}catch(e){}}
 function resumeRun(){const d=loadRunSave();if(!d)return;
-  if(d.v===2&&d.live){try{resumeLive(d);return}catch(e){console.warn('live resume failed, going back to the start of the stop',e)}}
+  if(d.v===2&&d.live){try{resumeLive(d);if(d.btw&&d.btw.carry&&RUN.sector)btwResume(d);return}catch(e){console.warn('live resume failed, going back to the start of the stop',e)}}
   RUN={stop:d.run.stop,carry:d.carry,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),matK:d.run.matK||null,perk:d.run.perk||null};mineModeFor(RUN.fd);
   menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   buildStop(d.carry);msg(`Run resumed — back at the start of stop ${RUN.stop+1} of ${RUN_STOPS.length}.`)}
@@ -5852,7 +5863,7 @@ function startCustomRun(M,preview){if(!M||!M.rows)return;const si=CUSTOM_STOP[M.
   if(preview){S.tacPause=true;debugNoFog=true;S.sel.base=false;document.body.classList.add('mapPreview');cam.z=0.6;setTimeout(()=>msg(`Previewing your map${M.name?' "'+M.name+'"':''} as the game draws it. Nothing moves: look round with WASD and the mouse wheel. Play-test it from the editor to play it.`),200);return}
   setTimeout(()=>msg(`Play-testing your map${M.name?' "'+M.name+'"':''}: stop ${si+1} of ${RUN_STOPS.length}. Play-test runs aren't saved for Resume.`),200);
 }
-function buildStop(carry){RUN.mats0=null;
+function buildStop(carry){RUN.btw=null;btwLive=null;
   STOP_BAND=RUN_STOPS[RUN.stop].band;STOP_SPLIT=!!RUN_STOPS[RUN.stop].split;
   if(customStop()){EXIT_DIR=customStop().exit||'E';ENTRY_EDGE=EDGE_OPP[EXIT_DIR];RUN.exit=EXIT_DIR}else pickStopDirs();
   mapSeed=newMapSeed();
@@ -7054,7 +7065,7 @@ function showSector(col,title){secCol=col;secGearSel=null;const r=secReach();sec
   document.getElementById('secTitle')._tc=title;
   document.getElementById('secText')._tc=col===0?`Pick where to land first.${SECTOR_FOG?' Stops further off come into view as you get closer.':''}`:`Pick your next stop: ${col+1} of ${RUN_STOPS.length}. Everything you have comes with you.`;
   secTab='map';fitReset('sectorOverlay');
-  document.getElementById('sectorOverlay')._hd=false;renderSector();recallBtn(false)}
+  document.getElementById('sectorOverlay')._hd=false;renderSector();recallBtn(false);if(col>0)btwSet({k:'sector',title})}
 function secIcon(t,c){
   if(t==='drill')return `<path d="M0 -9 L7 0 L0 9 L-7 0Z" fill="none" stroke="${c}" stroke-width="2"/><circle r="2.2" fill="${c}"/>`;
   if(t==='hive')return `<circle r="10" fill="none" stroke="${c}" stroke-width="1.6" stroke-dasharray="3 2.4"/><circle r="6" fill="none" stroke="${c}" stroke-width="1.8"/><circle r="2.6" fill="${c}"/>`;
@@ -7129,7 +7140,7 @@ let secGearSel=null,secRigSel=null,secArmyMsg='',secSlot=null,secSlotRe=null; //
 document.addEventListener('click',e=>{const t=e.target;if(!t||!t.closest)return;
   if(musterSlot!=null&&!t.closest('[data-mh],[data-ms],[data-mr]')){musterSlot=null;renderMuster()}
   if(secSlot&&!t.closest('[data-q],[data-rs],[data-g],[data-rg]')){secSlot=null;if(secSlotRe)secSlotRe()}});
-function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const C=live||(RUN&&RUN.carry),dp=el.id==='dpArmy';if(!el)return;
+function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const C=live||(RUN&&RUN.carry),dp=el.id==='dpArmy';if(!el)return;if(!live)btwSave();
   if(live)rigApply(); // (debug Loadout, mid-stop: every change re-renders, so Rig gear switches on and off here)
 
   if(!C||!C.sqs||(!live&&(!RUN.sqm||(secCol===0&&!dp)||(tutorial&&RUN.tut&&!RUN.tutArmy)))){el.hidden=true;if(el.id==='secArmy')secTabSync(null);return}
@@ -7278,7 +7289,8 @@ function depotStock(kind,C){const R=Math.random,kinds=new Set(C.sqs.map(q=>q.kin
 function openDepot(kind,node,then){const C=RUN.carry;if(!C||!C.sqs){then();return}
   if(!node.dp||node.dp.kind!==kind)node.dp={kind,...depotStock(kind,C)};
   DP={kind,node,then,st:node.dp};
-  if(patFree()){if(!RUN.mats0)RUN.mats0={...RUN.mats};DP.mats={...(node.dp.mats||(node.dp.mats=depotMats()))}} // (mats0: the hold before any printing, see liveSave)
+  if(patFree())DP.mats=node.dp.mats||(node.dp.mats=depotMats());
+  btwSet({k:'depot',dk:kind});
   secGearSel=null;if(S)S.paused=true;C.buy=C.buy||[];
   document.getElementById('dpTitle')._tc=kind==='shop'?'Supply depot':'Abandoned depot';
   document.getElementById('dpLeave')._tc=kind==='shop'?'Leave and land':'Leave';
@@ -8548,7 +8560,7 @@ function squadFireRateMult(){const t=meta.upgrades.squadFireRate||0;return t>0?1
 function pickupRangeMult(){const t=meta.upgrades.pickupRange||0;return t>0?1+META_UPGRADES[4].pct[t-1]/100:1}
 function refreshMenuMeta(){
   {const d=loadRunSave(),rb=document.getElementById('resumeRunBtn'),pb=document.getElementById('startRunBtn');rb._hd=!d;
-   if(d)rb._tc=`Resume run — stop ${d.run.stop+1} of ${RUN_STOPS.length}`+(d.v===2&&d.live?'':' (from its start)');pb._tc=d?'New run':'Start run'}
+   if(d)rb._tc=d.v===2&&d.live&&d.btw?`Resume run — between stops ${d.run.stop+1} and ${d.run.stop+2}`:`Resume run — stop ${d.run.stop+1} of ${RUN_STOPS.length}`+(d.v===2&&d.live?'':' (from its start)');pb._tc=d?'New run':'Start run'}
   document.getElementById('metaLiving')._tc=meta.livingBank;
   document.getElementById('metaCondensed')._tc=meta.condensedBank;
   try{renderRigPick()}catch(e){}
