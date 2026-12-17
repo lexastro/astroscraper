@@ -5673,9 +5673,10 @@ function reset(landing){
    if(S.barrier&&!tutorialMap){S.routeFixes=ensureBastionRoutes();if(S.routeFixes)console.info('map',mapSeed,': carved',S.routeFixes,'missing Rig route(s)')}
    const glass=STOP_BAND&&!tutorialMap?placeGlass():false; // v4: purple glass formations in the rift
    const routes=STOP_BAND&&!tutorialMap?ensureNestRoutes():null;S.nestRoutes=routes; // v4: a second way from every feeding nest to its vein
+   const exits=STOP_BAND&&!tutorialMap?ensureFoeExits():0;if(exits)console.info('map',mapSeed,': opened a way out for',exits,'sealed nest(s)');
    const cityCut=S.city?cityPrune():0; // (a building cut by any of that carving comes down)
    const placed=placePlaces(); // (settlement runs: the stop's places, see PLACE)
-   if(maze||glass||(routes&&routes.carved)||cityCut||placed){const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
+   if(maze||glass||(routes&&routes.carved)||exits||cityCut||placed){const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
   startTerrainPaint(true); // the ground paints in the background; a loading screen covers it until the area round the landing is done
   if(STOP_BAND&&stopInfo().final){S.contractAwake=true;const cv=S.veins.find(v=>v.contract);if(cv)raiseMounds(cv,CONTRACT_MOUNDS,'great')}
   resetTail();
@@ -5871,7 +5872,7 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   // map is dropped, so it can't seal a corridor.
   let tOk=false;if(L.terrain&&L.tg&&L.tg[0]===TGX&&L.tg[1]===TGY){try{const u=b64dec(L.terrain);if(u.length===terrain.length){terrain.set(u);tOk=true}}catch(e){}}
   if(!tOk&&S.glassShards&&S.glassShards!==freshG&&S.glassShards.length){const n0=S.glassShards.length;S.glassShards=S.glassShards.filter(g=>terrainAt(g.x,g.y)===RIFT);if(S.glassShards.length<n0)console.info('resume: dropped',n0-S.glassShards.length,'glass shards off the rift')}
-  const reGlass=tOk||(S.glassShards!==freshG&&!!S.glassShards&&S.glassShards.length>0);if(reGlass){S.glass=null;indexGlass();[S.base,...S.troops,...S.enemies].forEach(u=>{if(u){u._pg=null;u._path=null;u._blocked=false}})}
+  const reGlass=tOk||(S.glassShards!==freshG&&!!S.glassShards&&S.glassShards.length>0);if(reGlass){S.glass=null;indexGlass();if(STOP_BAND&&!tutorialMap){const ex=ensureFoeExits();if(ex)console.info('resume: opened a way out for',ex,'sealed nest(s)')}[S.base,...S.troops,...S.enemies].forEach(u=>{if(u){u._pg=null;u._path=null;u._blocked=false}})}
   // the map came back from its seed with the barrier whole: if it had been breached, cut the gap again
   if(!tOk&&S.barrier&&S.barrier.open&&freshB&&freshB.mask)carveBreach(S.barrier,freshB.mask);
   else if(reGlass){if(terrainWorker)startTerrainPaint();else{const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
@@ -14871,6 +14872,33 @@ function ensureNestRoutes(dry){const N=TGX*TGY,B=S.barrier,mask=B?B.mask:null,co
       if(gx<TGX-1&&gy<TGY-1&&terrain[n]===2&&!(mask&&mask[n])&&(n===id||!citySet(n)))terrain[n]=0}}); // (the widening spares the landmark and the old gun)
     out.carved++}));
   return out}
+// v4: every nest needs a way out for the swarm. The crystal grows after the nests are placed, and the swarm counts a whole clump
+// as solid (S.glassCovE), so a nest's pocket could end up sealed and its waves had nowhere to go (ensureNestRoutes only adds a
+// second way where there is a first). For every nest the swarm can't walk out of, the cheapest way out to ground it can reach
+// (from the landing, or from the far side of the barrier) is opened, two squares wide: the crystal along it cleared and, only if it
+// must, a little rock (ROUTE_MAX_CARVE squares at most; never the barrier, the map's rim, the landmark or the old gun). Runs on a
+// fresh map and on a resumed one. No randomness, so the same seed always gives the same map. Returns how many nests were opened.
+function ensureFoeExits(){if(!S.glassShards||!S.glassShards.length||!S.glassCovE)return 0;const N=TGX*TGY,B=S.barrier,mask=B?B.mask:null;
+  const cc=q=>Math.max(0,Math.min(TGY-1,Math.floor(q.y/TCELL)))*TGX+Math.max(0,Math.min(TGX-1,Math.floor(q.x/TCELL)));
+  const D4=[[1,0],[-1,0],[0,1],[0,-1]],open=id=>!(mask&&mask[id])&&tcost(id%TGX,(id-id%TGX)/TGX,false,true)<Infinity;
+  const reach=()=>{const R=new Uint8Array(N),q=[];[S.base,B&&B.out].filter(Boolean).forEach(p=>{const i=cc(p);if(!R[i]){R[i]=1;q.push(i)}});
+    while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;for(const [dx,dy] of D4){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;const n=ny*TGX+nx;if(!R[n]&&open(n)){R[n]=1;q.push(n)}}}return R};
+  let R=reach(),made=0;
+  for(const nn of S.enemies){if(nn.kind!=='nest'||nn.hp<=0||nn.megaGlass)continue;const a=cc(nn);if(R[a])continue;
+    // the cheapest way from the nest to ground the swarm can reach: open ground 1, crystal 4, rock 12
+    const g=new Float32Array(N).fill(Infinity),came=new Int32Array(N).fill(-1),h=new MinHeap();g[a]=0;h.push(a,0);let end=-1;
+    while(!h.empty()){const id=h.pop();if(R[id]){end=id;break}const x=id%TGX,y=(id-x)/TGX;
+      for(const [dx,dy] of D4){const nx=x+dx,ny=y+dy;if(nx<2||ny<2||nx>=TGX-3||ny>=TGY-3)continue;const n=ny*TGX+nx;if(mask&&mask[n])continue;
+        const c=open(n)?1:terrain[n]===2?(citySet(n)?Infinity:12):4;if(c===Infinity)continue;const ng=g[id]+c;if(ng<g[n]){g[n]=ng;came[n]=id;h.push(n,ng)}}}
+    if(end<0)continue;const P=[];for(let id=end;id>=0;id=came[id])P.push(id);
+    if(P.filter(n=>terrain[n]===2).length>ROUTE_MAX_CARVE)continue;
+    const cut=new Set();P.forEach(id=>{const x=id%TGX,y=(id-x)/TGX;for(let dy=0;dy<=1;dy++)for(let dx=0;dx<=1;dx++){const n=(y+dy)*TGX+x+dx;cut.add(n);if(terrain[n]===2&&!citySet(n))terrain[n]=0}});
+    // every shard that reaches into the way goes
+    S.glassShards=S.glassShards.filter(sh=>{const gx=Math.floor(sh.x/TCELL),gy=Math.floor(sh.y/TCELL);
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const n=(gy+dy)*TGX+gx+dx;if(!cut.has(n))continue;const cx=(gx+dx+0.5)*TCELL,cy=(gy+dy+0.5)*TCELL;
+        if(Math.max(Math.abs(sh.x-cx),Math.abs(sh.y-cy))<TCELL/2+sh.cr+GLASS_PAD)return false}return true});
+    S.glass=null;indexGlass();R=reach();made++}
+  return made}
 function carveLine(x0,y0,x1,y1,w){
   const d=Math.hypot(x1-x0,y1-y0); const steps=Math.max(1,Math.ceil(d/(TCELL*0.5)));
   for(let i=0;i<=steps;i++){
@@ -20352,6 +20380,7 @@ function breachPick(nn,v,w){if(dist(nn,v)<=BREACH_FAR)return null;const a0=Math.
     // (the whole mouth has to be on ground the swarm can walk: its middle and a ring round it clear of rock, crystal and anything else impassable)
     {let bad=breachBad(x,y);for(let j=0;j<8&&!bad;j++)bad=breachBad(x+Math.cos(j*Math.PI/4)*BREACH_CLEAR,y+Math.sin(j*Math.PI/4)*BREACH_CLEAR);if(bad)continue}
     if(S.veins.some(o=>dist(o.mine||o,{x,y})<140)||(S.barrier&&S.barrier.mask&&S.barrier.mask[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]))continue;
+    if(FLOW.dist&&FLOW.dist[Math.floor(y/TCELL)*TGX+Math.floor(x/TCELL)]===Infinity)continue; // (no way to the Rig from there)
     return{x,y}}return null}
 // this wave's breach for a nest, opening it if it isn't already
 function breachFor(nn,v,c){const B=S.breaches||(S.breaches=[]);let b=B.find(o=>o.nest===nn&&o.t0===S.t);if(b)return b; // (c: open it on the line from c, the gear fabricator, instead of the vein; what comes up goes for c)
