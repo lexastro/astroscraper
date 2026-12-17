@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Astroscraper · Dynamic soundtrack test</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0b0f14;--panel:#121922;--line:#223040;--text:#d6e2ee;--dim:#7c8fa3;--acc:#4fd1c5;--warn:#f6ad55;--bad:#fc8181;--good:#68d391}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Segoe UI,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:18px}
+h1{font-size:20px;margin:0 0 2px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 10px}
+.sub{color:var(--dim);margin:0 0 16px}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+button{background:#1a2532;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 11px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}button.on{background:#14403d;border-color:var(--acc)}
+button.big{padding:10px 16px;font-weight:600}
+select{background:#1a2532;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px;font:inherit}
+.clock{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.beats{display:flex;gap:5px}.beats i{width:16px;height:16px;border-radius:50%;background:#1d2a38;display:block}
+.beats i.on{background:var(--acc)}.beats i.down.on{background:#fff}
+.phrase{display:flex;gap:3px}.phrase i{width:9px;height:18px;background:#1d2a38;border-radius:2px;display:block}
+.phrase i.on{background:var(--acc)}.phrase i.cut{margin-left:5px}
+.big-num{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.states{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.state{text-align:left;padding:9px}.state b{display:block}.state small{color:var(--dim);display:block;margin-top:2px}
+.state.pending{border-color:var(--warn);border-style:dashed}
+.pool{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{font-size:12px;padding:4px 8px;border-radius:12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.row label{color:var(--dim)}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--dim);font-weight:500}
+.meter{height:6px;background:#1d2a38;border-radius:3px;overflow:hidden;width:90px}.meter b{display:block;height:100%;background:var(--acc)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.log{font:12px/1.5 ui-monospace,Consolas,monospace;max-height:220px;overflow:auto;color:var(--dim)}
+.log div b{color:var(--text);font-weight:500}
+.now{font-size:16px}.now b{color:var(--acc)}.next{color:var(--warn)}
+.note{color:var(--dim);font-size:12.5px}
+.k-C{background:var(--good)}.k-Gm{background:var(--warn)}.k-G{background:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<h1>Dynamic soundtrack test</h1>
+<p class="sub">All ten tracks are 100 BPM (one bar = 2.4 s) and loop every 32 bars, so they share one bar clock.
+Pick a game state: the change waits for the next bar or phrase, then crossfades into that state's track at the same point in the bar.</p>
+
+<div class="grid">
+<div>
+  <div class="panel">
+    <div class="clock">
+      <button class="big" id="go">▶ Start</button>
+      <div><div class="note">Bar</div><div class="big-num" id="bar">–</div></div>
+      <div><div class="note">Beat</div><div class="beats" id="beats"><i class="down"></i><i></i><i></i><i></i></div></div>
+      <div><div class="note">Loop position (32 bars, 8-bar phrases)</div><div class="phrase" id="phrase"></div></div>
+    </div>
+    <div class="row" style="margin-top:12px"><div class="now" id="now">Nothing playing</div></div>
+    <div class="row"><div class="next" id="next"></div></div>
+  </div>
+
+  <div class="panel" style="margin-top:14px">
+    <h2>Game state</h2>
+    <div class="states" id="states"></div>
+    <div class="note" style="margin-top:8px">Under each state: its tracks. Click one to pin it for that state. The engine stays on the current track when it's also in the new state's list (Circuit Breaker calm → driving, Neon Shadows, Lumina).</div>
+  </div>
+
+  <div class="panel" style="margin-top:14px">
+    <h2>Transition</h2>
+    <div class="row"><label>Wait for</label>
+      <select id="q"><option value="">State's own</option><option value="0">Nothing (now)</option><option value="1">Next bar</option><option value="4">Next 4 bars</option><option value="8">Next phrase (8 bars)</option></select>
+      <label>Crossfade</label>
+      <select id="f"><option value="">State's own</option><option value="0.25">¼ bar</option><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option><option value="8">8 bars</option></select>
+      <label>New track starts</label>
+      <select id="sync"><option value="">State's own</option><option value="keep">at the same loop position</option><option value="top">from its first bar</option></select>
+    </div>
+    <div class="row"><label>Filter sweep on the outgoing track</label>
+      <select id="sweep"><option value="clash">only when the keys clash</option><option value="always">always</option><option value="never">never</option></select>
+      <label><input type="checkbox" id="rotate" checked> Change track every full loop while a state lasts</label>
+    </div>
+    <div class="row">
+      <button id="pause">Tactical pause (muffle)</button>
+      <button id="duck">Vesper talking (duck)</button>
+      <label>Volume</label><input type="range" id="vol" min="0" max="1" step="0.01" value="0.8">
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:14px">
+    <h2>Scripted run</h2>
+    <div class="row"><button id="script">▶ Play a stop</button><span class="note" id="scriptInfo">Loadout → exploring → contact → drill (prep) → siege → all clear → settlement. Each step lasts a few bars.</span></div>
+  </div>
+</div>
+
+<div>
+  <div class="panel">
+    <h2>Tracks</h2>
+    <table><thead><tr><th>Track</th><th>Key</th><th>Your labels</th><th>Level</th></tr></thead><tbody id="tracks"></tbody></table>
+    <p class="note"><span class="dot k-C"></span>C minor family: blend freely ·
+      <span class="dot k-Gm"></span>G minor: a close neighbour of C minor, blends well ·
+      <span class="dot k-G"></span>G major / B minor: clashes with C minor, so the engine filters the outgoing track out</p>
+    <div class="row"><label>Play any track</label><select id="any"></select><button id="anyGo">Switch</button></div>
+  </div>
+  <div class="panel" style="margin-top:14px">
+    <h2>Log</h2>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+</div>
+</main>
+
+<script>
+'use strict';
+const BAR=2.4, LOOP=32, PAD=BAR;           // each file = 1 bar of wrap + 32-bar loop + 1 bar of wrap
+const TRACKS={
+  'circuit-breaker':{title:'Circuit Breaker',key:'C minor',grp:'C',labels:'exploring, light combat',
+    sections:{calm:[0,16,'calm half'],drive:[16,32,'driving half']}},
+  'lumina':{title:'Lumina',key:'C (major/minor)',grp:'C',labels:'exploring, light combat, Core'},
+  'neon-shadows':{title:'Neon Shadows',key:'G minor',grp:'Gm',labels:'exploring, light combat'},
+  'pulse-of-the-machine':{title:'Pulse of the Machine',key:'C minor / E♭',grp:'C',labels:'exploring, settlement'},
+  'augmented-reality':{title:'Augmented Reality',key:'C minor',grp:'C',labels:'combat prep'},
+  'vaporized-visions':{title:'Vaporized Visions',key:'C minor',grp:'C',labels:'combat'},
+  'glitch-in-the-matrix':{title:'Glitch in the Matrix',key:'C minor (chromatic)',grp:'C',labels:'combat, Core'},
+  'haze':{title:'Haze',key:'B minor',grp:'G',labels:'loadouts'},
+  'cyberia':{title:'Cyberia',key:'G major',grp:'G',labels:'—'},
+  'synaptic-surge':{title:'Synaptic Surge',key:'C minor',grp:'C',labels:'—'},
+};
+// state: pool of 'track' or 'track:section', and how to get there
+const STATES=[
+  {id:'loadout',name:'Loadout',desc:'between stops',pool:['haze'],q:4,f:2,sync:'top'},
+  {id:'explore',name:'Exploring',desc:'walking, mining',pool:['circuit-breaker:calm','lumina','neon-shadows','pulse-of-the-machine'],q:4,f:4,sync:'keep'},
+  {id:'light',name:'Light combat',desc:'patrol, ambush',pool:['circuit-breaker:drive','neon-shadows','lumina'],q:1,f:2,sync:'keep'},
+  {id:'prep',name:'Combat prep',desc:'drill started',pool:['augmented-reality'],q:1,f:2,sync:'keep'},
+  {id:'combat',name:'Combat',desc:'siege waves',pool:['vaporized-visions'],q:1,f:1,sync:'keep'},
+  {id:'cexplore',name:'Core: exploring',desc:'Core sectors',pool:['lumina'],q:4,f:4,sync:'keep'},
+  {id:'ccombat',name:'Core: combat',desc:'Core sieges',pool:['glitch-in-the-matrix'],q:1,f:1,sync:'keep'},
+  {id:'settle',name:'Settlement',desc:'hub, repairs',pool:['pulse-of-the-machine'],q:4,f:4,sync:'top'},
+];
+const $=id=>document.getElementById(id);
+let ctx,master,duck,lp,t0=null,voices=[],cur=null,want=null,state=null,pinned={},bufs={},loading={},lastTick=0,script=null;
+
+const secOf=e=>{const[t,s]=e.split(':');const S=s&&TRACKS[t].sections?TRACKS[t].sections[s]:null;return{t,s:s||'',r:S?[S[0],S[1]]:[0,LOOP],label:TRACKS[t].title+(S?' ('+S[2]+')':'')}};
+function log(m){const d=document.createElement('div');d.innerHTML=(t0!==null&&ctx?`<b>bar ${Math.max(1,Math.floor((ctx.currentTime-t0)/BAR)+1)}</b> `:'')+m;$('log').prepend(d)}
+function load(t){
+  if(bufs[t])return Promise.resolve(bufs[t]);
+  if(!loading[t]){log('loading '+TRACKS[t].title+'…');
+    loading[t]=fetch('music/'+t+'.mp3').then(r=>r.arrayBuffer()).then(a=>ctx.decodeAudioData(a)).then(b=>{bufs[t]=b;
+      if(Math.abs(b.duration-(LOOP+2)*BAR)>0.06)log(`⚠ ${TRACKS[t].title} decoded to ${b.duration.toFixed(3)} s, expected ${((LOOP+2)*BAR).toFixed(1)} s`);
+      return b})}
+  return loading[t]}
+
+// gain envelope as points we can evaluate later (so a new fade can start from wherever an old one is)
+function gainAt(v,t){const p=v.pts;if(t<=p[0][0])return p[0][1];for(let i=1;i<p.length;i++)if(t<=p[i][0]){const[a,va]=p[i-1],[b,vb]=p[i];return va+(vb-va)*(t-a)/Math.max(1e-6,b-a)}return p[p.length-1][1]}
+function envelope(v,now,B,F,to){
+  const g=v.gain.gain,from=gainAt(v,B),pts=[[now,gainAt(v,now)],[B,from]];
+  for(let i=1;i<=16;i++){const x=i/16,e=to>from?Math.sin(x*Math.PI/2):1-Math.cos(x*Math.PI/2);pts.push([B+F*x,from+(to-from)*e])}
+  g.cancelScheduledValues(0);g.setValueAtTime(pts[0][1],now);for(const[t,val]of pts.slice(1))g.linearRampToValueAtTime(val,t);
+  v.pts=pts}
+
+function pick(st){
+  if(pinned[st.id])return pinned[st.id];
+  if(cur){const same=st.pool.find(e=>e.split(':')[0]===cur.t&&e!==cur.e)||st.pool.find(e=>e===cur.e);if(same&&!(want&&want.rotate))return same}
+  const opts=st.pool.filter(e=>!cur||e!==cur.e);return (opts.length?opts:st.pool)[Math.floor(Math.random()*(opts.length||st.pool.length))]}
+function opts(st){return{q:$('q').value!==''?+$('q').value:st.q,f:$('f').value!==''?+$('f').value:st.f,sync:$('sync').value||st.sync}}
+
+function request(e,o,why){want={e,o,why};const p=secOf(e);
+  $('next').textContent=`Next: ${p.label}${o.q?` at the next ${o.q===1?'bar':o.q===8?'phrase':o.q+' bars'}`:' now'}, ${o.f} bar crossfade`;
+  load(p.t);renderStates()}
+function setState(id,why){ensureCtx();const st=STATES.find(s=>s.id===id);state=st;request(pick(st),opts(st),why||st.name)}
+
+function boundary(now,q){if(t0===null)return now+0.08;if(!q)return now+0.06;const Q=q*BAR;return t0+Math.ceil((now+0.06-t0)/Q)*Q}
+async function execute(w,B){
+  const p=secOf(w.e),buf=bufs[p.t],now=ctx.currentTime,F=Math.max(0.05,w.o.f*BAR);
+  if(cur&&w.e===cur.e&&w.o.sync!=='top'){log(`${p.label} carries on (${w.why})`);$('next').textContent='';renderStates();return}
+  if(t0===null)t0=B;
+  if(w.o.sync==='top'&&cur)t0=B;              // re-anchor the bar grid: the new track's bar 1 starts here
+  const len=p.r[1]-p.r[0],pos=(((B-t0)/BAR)%len+len)%len;
+  const src=ctx.createBufferSource();src.buffer=buf;src.loop=true;src.loopStart=PAD+p.r[0]*BAR;src.loopEnd=PAD+p.r[1]*BAR;
+  const gain=ctx.createGain(),filt=ctx.createBiquadFilter();filt.type='lowpass';filt.frequency.value=20000;
+  src.connect(filt).connect(gain).connect(master);
+  const v={src,gain,filt,t:p.t,e:w.e,label:p.label,start:B,pts:[[0,0]]};
+  gain.gain.setValueAtTime(0,0);envelope(v,now,B,cur?F:Math.min(F,BAR),1);
+  src.start(B,PAD+(p.r[0]+pos)*BAR);
+  const clash=cur&&(TRACKS[cur.t].grp==='G')!==(TRACKS[p.t].grp==='G'),sw=$('sweep').value;
+  for(const o of voices){envelope(o,now,B,F,0);
+    if(sw==='always'||(sw==='clash'&&clash)){o.filt.frequency.setValueAtTime(o.filt.frequency.value,B);o.filt.frequency.exponentialRampToValueAtTime(250,B+F)}
+    o.src.stop(B+F+0.1);o.dying=B+F+0.1}
+  voices.push(v);cur=v;loopEnd=B+len*BAR;
+  log(`→ <b>${p.label}</b> (${w.why}) ${w.o.q?'on the beat grid':'now'}, ${w.o.f} bar fade${w.o.sync==='top'?', from its bar 1':''}${clash?' · key clash: filtered out':''}`);
+  $('next').textContent='';renderStates()}
+let loopEnd=0;
+
+function tick(){
+  if(!ctx)return;const now=ctx.currentTime;
+  voices=voices.filter(v=>!(v.dying&&now>v.dying));
+  if(want){const B=boundary(now,want.o.q);const p=secOf(want.e);
+    if(bufs[p.t]&&B-now<0.12){const w=want;want=null;execute(w,B)}}
+  // rotate inside a long state: when a full loop of the current track is about to end
+  if(!want&&cur&&state&&$('rotate').checked&&state.pool.length>1&&!pinned[state.id]&&now>loopEnd-BAR*2.5){
+    loopEnd=Infinity;want={rotate:true};const e=pick(state);request(e,{q:8,f:4,sync:'keep'},'a full loop played, next track in '+state.name)}
+  if(script)script.tick(now);
+}
+function draw(){
+  requestAnimationFrame(draw);if(!ctx||t0===null)return;
+  const b=(ctx.currentTime-t0)/BAR;if(b<0)return;const bi=Math.floor(b),beat=Math.floor((b-bi)*4);
+  $('bar').textContent=bi+1;[...$('beats').children].forEach((x,i)=>x.classList.toggle('on',i===beat));
+  [...$('phrase').children].forEach((x,i)=>x.classList.toggle('on',i===bi%LOOP));
+  $('now').innerHTML=cur?`Playing <b>${cur.label}</b> · ${TRACKS[cur.t].key}${state?' · state: '+state.name:''}`:'Nothing playing';
+  for(const t in TRACKS){const m=document.querySelector(`[data-m="${t}"]`);let g=0;for(const v of voices)if(v.t===t)g+=gainAt(v,ctx.currentTime);m.style.width=Math.min(100,g*100)+'%'}
+}
+function renderStates(){
+  $('states').innerHTML='';
+  for(const st of STATES){const d=document.createElement('div');
+    const b=document.createElement('button');b.className='state'+(state===st?' on':'')+(want&&want.e&&state===st?' pending':'');
+    b.innerHTML=`<b>${st.name}</b><small>${st.desc}</small>`;b.onclick=()=>setState(st.id);d.appendChild(b);
+    const pool=document.createElement('div');pool.className='pool';
+    for(const e of st.pool){const c=document.createElement('button');const p=secOf(e);c.className='chip'+(pinned[st.id]===e?' on':'')+(cur&&cur.e===e&&state===st?' on':'');
+      c.innerHTML=`<span class="dot k-${TRACKS[p.t].grp}"></span>${p.label.replace(/ \((.*)\)/,' · $1')}${pinned[st.id]===e?' 📌':''}`;
+      c.title='Pin this track for '+st.name;c.onclick=ev=>{ev.stopPropagation();pinned[st.id]=pinned[st.id]===e?null:e;if(state===st&&pinned[st.id])request(e,opts(st),'pinned');renderStates()};pool.appendChild(c)}
+    d.appendChild(pool);$('states').appendChild(d)}
+}
+function ensureCtx(){
+  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();
+    lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=20000;duck=ctx.createGain();master=ctx.createGain();master.gain.value=+$('vol').value;
+    master.connect(duck).connect(lp).connect(ctx.destination);setInterval(tick,25)}
+  ctx.resume();$('go').textContent='■ Stop';$('go').onclick=stop}
+function start(){ensureCtx();if(!state&&!cur&&!want)setState('explore','start');preload();$('go').textContent='■ Stop';$('go').onclick=stop}
+let preloaded=false;async function preload(){if(preloaded)return;preloaded=true;await new Promise(r=>setTimeout(r,1500));
+  for(const t in TRACKS){try{await load(t)}catch(e){log('⚠ could not load '+TRACKS[t].title)}}log('all tracks loaded')}
+function stop(){for(const v of voices){try{v.src.stop()}catch(e){}}voices=[];cur=null;want=null;t0=null;state=null;script=null;$('script').textContent='▶ Play a stop';
+  $('go').textContent='▶ Start';$('go').onclick=start;$('bar').textContent='–';$('next').textContent='';renderStates();log('stopped')}
+
+// ---- scripted run: game events, in bars ----
+const RUN=[['loadout',8,'between stops'],['explore',16,'walked onto the map'],['light',8,'a patrol spotted the Rig'],['explore',8,'patrol down'],
+  ['prep',8,'drill started'],['combat',16,'first siege wave'],['explore',8,'vein drained, all clear'],['settle',12,'back at the settlement']];
+function runScript(){
+  if(script){script=null;$('script').textContent='▶ Play a stop';log('scripted run stopped');return}
+  start();let i=-1,until=0;$('script').textContent='■ Stop the run';
+  script={tick(now){
+    if(i<0||(now>=until&&!want)){i++;if(i>=RUN.length){script=null;$('script').textContent='▶ Play a stop';$('scriptInfo').textContent='Run finished.';return}
+      const[s,bars,why]=RUN[i];setState(s,why);$('scriptInfo').textContent=`Step ${i+1}/${RUN.length}: ${why} (${bars} bars)`;
+      until=Infinity;script.waitBars=bars}
+    else if(until===Infinity&&!want&&cur){until=cur.start+script.waitBars*BAR}}}}
+
+// ---- UI ----
+for(let i=0;i<LOOP;i++){const x=document.createElement('i');if(i&&i%8===0)x.className='cut';$('phrase').appendChild(x)}
+for(const t in TRACKS){const T=TRACKS[t];const r=document.createElement('tr');
+  r.innerHTML=`<td>${T.title}</td><td><span class="dot k-${T.grp}"></span>${T.key}</td><td class="note">${T.labels}</td><td><div class="meter"><b data-m="${t}" style="width:0"></b></div></td>`;$('tracks').appendChild(r);
+  const add=(e,l)=>{const o=document.createElement('option');o.value=e;o.textContent=l;$('any').appendChild(o)};
+  add(t,T.title+(T.sections?' (whole loop)':''));for(const s in T.sections||{})add(t+':'+s,T.title+' ('+T.sections[s][2]+')')}
+$('anyGo').onclick=()=>{ensureCtx();state=null;request($('any').value,{q:$('q').value!==''?+$('q').value:1,f:$('f').value!==''?+$('f').value:2,sync:$('sync').value||'keep'},'picked by hand')};
+$('go').onclick=start;$('script').onclick=runScript;
+$('vol').oninput=()=>master&&master.gain.setTargetAtTime(+$('vol').value,ctx.currentTime,0.05);
+$('pause').onclick=()=>{if(!ctx)return;const on=$('pause').classList.toggle('on');lp.frequency.setTargetAtTime(on?650:20000,ctx.currentTime,on?0.12:0.25);log(on?'paused: muffled':'unpaused')};
+$('duck').onclick=()=>{if(!ctx)return;const on=$('duck').classList.toggle('on');duck.gain.setTargetAtTime(on?0.35:1,ctx.currentTime,on?0.08:0.4)};
+renderStates();requestAnimationFrame(draw);
+</script>
+</body>
+</html>
