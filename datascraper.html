@@ -5673,10 +5673,11 @@ function reset(landing){
    if(S.barrier&&!tutorialMap){S.routeFixes=ensureBastionRoutes();if(S.routeFixes)console.info('map',mapSeed,': carved',S.routeFixes,'missing Rig route(s)')}
    const glass=STOP_BAND&&!tutorialMap?placeGlass():false; // v4: purple glass formations in the rift
    const routes=STOP_BAND&&!tutorialMap?ensureNestRoutes():null;S.nestRoutes=routes; // v4: a second way from every feeding nest to its vein
+   const depotWay=STOP_BAND&&!tutorialMap?ensureDepotAccess():false;if(depotWay)console.info('map',mapSeed,': opened a way for the Rig to the depot');
    const exits=STOP_BAND&&!tutorialMap?ensureFoeExits():0;if(exits)console.info('map',mapSeed,': opened a way out for',exits,'sealed nest(s)');
    const cityCut=S.city?cityPrune():0; // (a building cut by any of that carving comes down)
    const placed=placePlaces(); // (settlement runs: the stop's places, see PLACE)
-   if(maze||glass||(routes&&routes.carved)||exits||cityCut||placed){const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
+   if(maze||glass||(routes&&routes.carved)||depotWay||exits||cityCut||placed){const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
   startTerrainPaint(true); // the ground paints in the background; a loading screen covers it until the area round the landing is done
   if(STOP_BAND&&stopInfo().final){S.contractAwake=true;const cv=S.veins.find(v=>v.contract);if(cv)raiseMounds(cv,CONTRACT_MOUNDS,'great')}
   resetTail();
@@ -5872,7 +5873,9 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   // map is dropped, so it can't seal a corridor.
   let tOk=false;if(L.terrain&&L.tg&&L.tg[0]===TGX&&L.tg[1]===TGY){try{const u=b64dec(L.terrain);if(u.length===terrain.length){terrain.set(u);tOk=true}}catch(e){}}
   if(!tOk&&S.glassShards&&S.glassShards!==freshG&&S.glassShards.length){const n0=S.glassShards.length;S.glassShards=S.glassShards.filter(g=>terrainAt(g.x,g.y)===RIFT);if(S.glassShards.length<n0)console.info('resume: dropped',n0-S.glassShards.length,'glass shards off the rift')}
-  const reGlass=tOk||(S.glassShards!==freshG&&!!S.glassShards&&S.glassShards.length>0);if(reGlass){S.glass=null;indexGlass();if(STOP_BAND&&!tutorialMap){const ex=ensureFoeExits();if(ex)console.info('resume: opened a way out for',ex,'sealed nest(s)')}[S.base,...S.troops,...S.enemies].forEach(u=>{if(u){u._pg=null;u._path=null;u._blocked=false}})}
+  let reGlass=tOk||(S.glassShards!==freshG&&!!S.glassShards&&S.glassShards.length>0);if(reGlass){S.glass=null;indexGlass();}
+  if(STOP_BAND&&!tutorialMap){if(ensureDepotAccess()){reGlass=true;console.info('resume: opened a way for the Rig to the depot')}if(reGlass){const ex=ensureFoeExits();if(ex)console.info('resume: opened a way out for',ex,'sealed nest(s)')}}
+  if(reGlass){[S.base,...S.troops,...S.enemies].forEach(u=>{if(u){u._pg=null;u._path=null;u._blocked=false}})}
   // the map came back from its seed with the barrier whole: if it had been breached, cut the gap again
   if(!tOk&&S.barrier&&S.barrier.open&&freshB&&freshB.mask)carveBreach(S.barrier,freshB.mask);
   else if(reGlass){if(terrainWorker)startTerrainPaint();else{const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
@@ -14899,6 +14902,29 @@ function ensureFoeExits(){if(!S.glassShards||!S.glassShards.length||!S.glassCovE
         if(Math.max(Math.abs(sh.x-cx),Math.abs(sh.y-cy))<TCELL/2+sh.cr+GLASS_PAD)return false}return true});
     S.glass=null;indexGlass();R=reach();made++}
   return made}
+// The Rig has to be able to park at the abandoned depot (within SUB_BOOT_R of it), or the stop can't be finished. The depot's
+// spot is picked on open ground, but nothing made sure the Rig could get there: rift (which the Rig can't cross) and crystal could
+// ring it. If no ground round the depot can be reached from the landing, the cheapest way in is laid as solid ground three squares
+// wide (rift 3, crystal 4, rock 12; never the barrier, the map's rim, the landmark or the old gun) and the crystal along it cleared.
+// Runs on a fresh map and on a resumed one; no randomness. Returns true if it opened a way.
+function ensureDepotAccess(){const D=S.subDome;if(!D||!S.subs||!S.subs.length)return false;const N=TGX*TGY,B=S.barrier,mask=B?B.mask:null;
+  const D4=[[1,0],[-1,0],[0,1],[0,-1]],open=id=>!(mask&&mask[id])&&tcost(id%TGX,(id-id%TGX)/TGX,true,false)<Infinity;
+  const R=new Uint8Array(N),q=[],s0=Math.floor(S.base.y/TCELL)*TGX+Math.floor(S.base.x/TCELL);R[s0]=1;q.push(s0);
+  while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;for(const [dx,dy] of D4){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;const n=ny*TGX+nx;if(!R[n]&&open(n)){R[n]=1;q.push(n)}}}
+  // the squares the Rig could park on: round the dome, outside it, well inside SUB_BOOT_R
+  const park=[];for(let id=0;id<N;id++){const x=(id%TGX+0.5)*TCELL,y=(Math.floor(id/TGX)+0.5)*TCELL,d=Math.hypot(x-D.x,y-D.y);if(d>SUB_DOME_R+40&&d<SUB_BOOT_R-50&&!(mask&&mask[id]))park.push(id)}
+  if(park.some(id=>R[id]))return false;
+  const g=new Float32Array(N).fill(Infinity),came=new Int32Array(N).fill(-1),h=new MinHeap();park.forEach(id=>{g[id]=0;h.push(id,0)});let end=-1;
+  while(!h.empty()){const id=h.pop();if(R[id]){end=id;break}const x=id%TGX,y=(id-x)/TGX;
+    for(const [dx,dy] of D4){const nx=x+dx,ny=y+dy;if(nx<2||ny<2||nx>=TGX-3||ny>=TGY-3)continue;const n=ny*TGX+nx;if(mask&&mask[n]||(D.cells instanceof Set&&D.cells.has(n)))continue;
+      const c=open(n)?1:terrain[n]===2?(citySet(n)?Infinity:12):S.glassCov&&S.glassCov[n]>0?4:3;if(c===Infinity)continue;const ng=g[id]+c;if(ng<g[n]){g[n]=ng;came[n]=id;h.push(n,ng)}}}
+  if(end<0)return false;const P=[];for(let id=end;id>=0;id=came[id])P.push(id);
+  const cut=new Set();P.forEach(id=>{const x=id%TGX,y=(id-x)/TGX;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<1||ny<1||nx>=TGX-1||ny>=TGY-1)continue;const n=ny*TGX+nx;
+    if(mask&&mask[n]||citySet(n)||(D.cells instanceof Set&&D.cells.has(n)))continue;cut.add(n);terrain[n]=0}});
+  if(S.glassShards&&S.glassShards.length){S.glassShards=S.glassShards.filter(sh=>{const gx=Math.floor(sh.x/TCELL),gy=Math.floor(sh.y/TCELL);
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const n=(gy+dy)*TGX+gx+dx;if(!cut.has(n))continue;const cx=(gx+dx+0.5)*TCELL,cy=(gy+dy+0.5)*TCELL;
+        if(Math.max(Math.abs(sh.x-cx),Math.abs(sh.y-cy))<TCELL/2+sh.cr+GLASS_PAD)return false}return true});S.glass=null;indexGlass()}
+  return true}
 function carveLine(x0,y0,x1,y1,w){
   const d=Math.hypot(x1-x0,y1-y0); const steps=Math.max(1,Math.ceil(d/(TCELL*0.5)));
   for(let i=0;i<=steps;i++){
