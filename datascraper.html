@@ -17798,6 +17798,23 @@ function wallLineAt(w){
 // how many units a wall holds: one rank, MAN_GAP apart, clear of MAN_END_PAD at each end
 function manCap(L){const len=Math.hypot(L.x1-L.x0,L.y1-L.y0)-2*MAN_END_PAD;return len<0?1:Math.floor(len/MAN_GAP)+1}
 function manners(L){return S.troops.filter(t=>t.manning===L)}
+// a unit manning a wall whose slats in front of it are all down, with enemies at the gap, leaves its place after MAN_BREAK_T (not at
+// once: it holds a moment before giving way): Paladins and Mechs go for the nearest one through and come back to their place once it's
+// dead (wallHome); gunners fall back MAN_BREAK_BACK from the gap and shoot from there, rather than standing in the middle of the crowd
+const MAN_BREAK_T=0.75,MAN_BREAK_R=120,MAN_BREAK_BACK=80;
+function manGap(t){const L=t.manning;if(!L||!L.slats||!L.slats.length)return false;const dx=L.x1-L.x0,dy=L.y1-L.y0,l=Math.hypot(dx,dy)||1,ux=dx/l,uy=dy/l,st=(t.x-L.x0)*ux+(t.y-L.y0)*uy;
+  let any=false,best=null,bd=1e9;
+  for(const sl of L.slats){const d=Math.abs(st-((sl.x-L.x0)*ux+(sl.y-L.y0)*uy));if(d<=(sl.half||10)+8){any=true;if(!(sl.dead||sl.hp<=0))return false}if(d<bd){bd=d;best=sl}}
+  return any||!!(best&&(best.dead||best.hp<=0))}
+function manBreak(t,dt){if(!manGap(t)){t.brkT=0;return false}
+  let near=null,nd=MAN_BREAK_R;enemiesNear(t.x,t.y,MAN_BREAK_R,e=>{if(e.hp<=0||e.fly)return;const d=dist(e,t);if(d<nd){nd=d;near=e}});
+  if(!near){t.brkT=0;return false}
+  t.brkT=(t.brkT||0)+dt;if(t.brkT<MAN_BREAK_T)return false;t.brkT=0;
+  const L=t.manning,home=t.post||{x:t.x,y:t.y},a=t.wallAng!=null?t.wallAng:Math.atan2(near.y-t.y,near.x-t.x);t.manning=null;t.hold=false;
+  if(t.kind==='brawler'||t.kind==='mech'){t.wallHome={x:home.x,y:home.y,ang:t.wallAng,form:t.formAng,man:L};t.target=near;t.state='attack';t.post=null}
+  else{let q={x:t.x-Math.cos(a)*MAN_BREAK_BACK,y:t.y-Math.sin(a)*MAN_BREAK_BACK};if(terrainAt(q.x,q.y)===2||wallAt(q.x,q.y))q=nearestPlain(q.x,q.y);
+    t.state='move';t.dest={x:Math.max(10,Math.min(W-10,q.x)),y:Math.max(10,Math.min(H-10,q.y)),_sq:true};t.post=null}
+  return true}
 // The selected units join the wall's single rank on the Rig's side, facing out over it. Those
 // already on it keep their place in the line; if it's full, the rest stay where they are.
 // Manning a Walled Relay's ring: the units take cover inside it, spread evenly round the relay at
@@ -24436,6 +24453,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   S.troops.forEach(t=>{
     t.cd-=dt*BALV.rateUnit;
     const gren=t.kind==='grenadier', arty=t.kind==='artillery', mech=t.kind==='mech', rock=t.kind==='rocket', brawl=t.kind==='brawler', mark=t.kind==='marksman';
+    if(t.manning&&!t.dest&&!t.following)manBreak(t,dt); // (the wall in front of it is down and they're coming through: see MAN_BREAK_T)
     const onWall=!brawl&&t.manning&&!t.dest&&S.wallLines&&S.wallLines.includes(t.manning);
     const kit=kitOf(t),brk=mech&&kit==='breaker',frl=mech&&kit==='fieldrelay';
     // Outrigger Legs: a gun Mech that has stood still OUT_PLANT seconds plants (t.planted, facing t.plantAng); moving un-plants it
