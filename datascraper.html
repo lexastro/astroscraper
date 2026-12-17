@@ -19092,7 +19092,57 @@ function drawWallAlerts(x0,y0,x1,y1){const lines=S.wallLines||[];
 function damageWall(w,dmg){dmg*=BALV.dmgFoe;w.hitT=S.t;const L=w.line;if(L&&L.trench)return;
   dmg/=wallBrace(L); // Reinforced Slats: only while manned, and in step with how full the wall is
   if(L&&L.type==='shield'){if(w.downT>0)return;w.hp-=dmg;hitFlash(w);if(w.hp<=0){w.hp=0;w.downT=SHIELD_DOWN_T;burst(w.x,w.y,C.ally,6,80,0.3);if(sfxReady('paneDown',0.2))tone(320,0.25,'sawtooth',0.035,0,90)}return}
-  w.hp-=dmg;hitFlash(w);if(w.hp<=0&&!w.dead){w.dead=true;S.wallDirty=true;burst(w.x,w.y,L&&L.type==='glass'?'#a86af0':'#8d9aa8',6,90,0.35);wallDown(w)}}
+  w.hp-=dmg;hitFlash(w);if(w.hp<=0&&!w.dead){w.dead=true;S.wallDirty=true;slatBreakFx(w,L);wallDown(w)}}
+// A slat breaking: a flash and the slat bursts into pieces of its own colours that fly out, bounce and lie for a few
+// seconds, with dust and sparks; a short column of smoke rises over the gap (seen from further off), and the broken
+// ends either side glow red-hot and drip embers for as long as the gap is open (it goes out when the slat is back).
+const SLAT_FX_PAL={
+  std:  {p:['#d6d9dc','#7c8084','#50545a','#9a9ea3'],d:[160,152,140],s:'#ffd28a'},
+  heavy:{p:['#ecece8','#8a8e94','#5b5f65','#f2b63c'],d:[165,158,146],s:'#ffd28a'},
+  razor:{p:['#c8ccd1','#6d7176','#e6eaee','#9aa0a6'],d:[160,152,140],s:'#ffffff'},
+  glass:{p:['#ead6ff','#a86af0','#6d3fb8','#cfa8ff'],d:[190,150,255],s:'#efe2ff',m:[120,96,150],h:'#c08cff'},
+  elec: {p:['#4a5058','#2a2e34','#8fe3ff','#6a7078'],d:[140,150,160],s:'#bff4ff',h:'#8fe3ff'}};
+const SLAT_FX_MAX=700, SLAT_SMOKE_T=3, SLAT_END_H=13;
+const slatPk=a=>a[Math.floor(Math.random()*a.length)], slatPuffs={};
+function slatPuff(c){const k=c.join(',');if(slatPuffs[k])return slatPuffs[k];const cv=document.createElement('canvas');cv.width=cv.height=64;const g=cv.getContext('2d'),gr=g.createRadialGradient(32,32,0,32,32,32);
+  gr.addColorStop(0,`rgba(${k},1)`);gr.addColorStop(0.5,`rgba(${k},.65)`);gr.addColorStop(1,`rgba(${k},0)`);g.fillStyle=gr;g.fillRect(0,0,64,64);return slatPuffs[k]=cv}
+function slatBreakFx(w,L){const T=(L&&L.type)||'std',P=SLAT_FX_PAL[T]||SLAT_FX_PAL.std,F=S.slatFx||(S.slatFx=[]),x=w.x,y=w.y,TAU=Math.PI*2;
+  F.push({k:'f',x,y:y-8,age:0,life:0.25,r:52});
+  for(let i=0;i<17;i++){const a=rnd(0,TAU),sp=rnd(45,160);F.push({k:'p',x:x+rnd(-7,7),y:y+rnd(-3,3),z:rnd(6,22),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,vz:rnd(140,290),rot:rnd(0,TAU),vr:rnd(-14,14),w:rnd(3,7.5),h:rnd(2,4.5),col:slatPk(P.p),age:0,life:rnd(3.5,5.5)})}
+  for(let i=0;i<9;i++){const a=rnd(0,TAU),sp=rnd(4,26);F.push({k:'d',x:x+rnd(-8,8),y:y+rnd(-3,3),z:rnd(2,14),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,vz:rnd(3,10),r0:rnd(7,12),grow:rnd(10,20),a0:0.62,c:P.d,age:0,life:rnd(0.9,1.6)})}
+  for(let i=0;i<16;i++){const a=rnd(0,TAU),sp=rnd(50,170);F.push({k:'s',x,y:y-6,z:rnd(6,24),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp*0.7,vz:rnd(40,200),col:P.s,age:0,life:rnd(0.25,0.6)})}
+  F.push({k:'e',x,y,c:P.m||[96,92,88],age:0,life:SLAT_SMOKE_T});
+  if(L)(S.slatHot||(S.slatHot=[])).push({sl:w,L,h:P.h||'#ff7a3d'});
+  if(F.length>SLAT_FX_MAX)F.splice(0,F.length-SLAT_FX_MAX);
+  if(inView(x,y,0))shakeScreen(3,0.25)}
+// the broken ends of a gap: the ends of the slats either side that are still standing
+function slatGapEnds(h){const L=h.L,i=L.slats.indexOf(h.sl),c=Math.cos(L.ang),s=Math.sin(L.ang),hf=h.sl.half||9,out=[];
+  [-1,1].forEach(sd=>{const n=L.slats[i+sd];if(n&&!n.dead&&!(n.up<1))out.push([h.sl.x+sd*c*hf,h.sl.y+sd*s*hf])});return out}
+function slatFxStep(dt){const F=S.slatFx;
+  if(F&&F.length){const n=F.length;for(let j=0;j<n;j++){const p=F[j];p.age+=dt;
+      if(p.k==='p'){p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;p.vz-=560*dt;p.rot+=p.vr*dt;if(p.z<0){p.z=0;if(p.vz<-40){p.vz=-p.vz*0.3;p.vx*=0.5;p.vy*=0.5;p.vr*=0.5}else{p.vz=0;p.vx*=0.8;p.vy*=0.8;p.vr*=0.7}}}
+      else if(p.k==='d'){p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;const k=Math.pow(0.4,dt);p.vx*=k;p.vy*=k}
+      else if(p.k==='s'){p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;p.vz-=500*dt;if(p.z<0)p.age=p.life}
+      else if(p.k==='m'){p.x+=p.vx*dt+Math.sin(p.age*6+p.ph)*5*dt;p.y+=p.vy*dt;p.z+=p.vz*dt}
+      else if(p.k==='e'&&Math.random()<dt*12*(1-p.age/p.life*0.6))F.push({k:'d',x:p.x+rnd(-4,4),y:p.y+rnd(-2,2),z:rnd(8,18),vx:rnd(-4,4)+5,vy:rnd(-2,2),vz:rnd(26,44),r0:rnd(6,10),grow:rnd(20,30),a0:0.6,c:p.c,age:0,life:rnd(3,4.2)})}
+    S.slatFx=F.filter(p=>p.age<p.life)}
+  const H=S.slatHot;
+  if(H&&H.length){S.slatHot=H.filter(h=>h.sl.dead&&(S.wallLines||[]).includes(h.L));
+    S.slatHot.forEach(h=>{if(Math.random()<dt*10){const E=slatGapEnds(h);if(E.length){const q=slatPk(E);(S.slatFx||(S.slatFx=[])).push({k:'m',x:q[0],y:q[1]+rnd(-2,2),z:rnd(4,20),vx:rnd(-4,4),vy:rnd(-2,2),vz:rnd(8,22),ph:rnd(0,7),col:h.h,age:0,life:rnd(0.7,1.4)})}}})}}
+function drawSlatFx(){const H=S.slatHot,F=S.slatFx;if(!(H&&H.length)&&!(F&&F.length))return;ctx.save();
+  (H||[]).forEach(h=>{const x=h.sl.x,y=h.sl.y;if(!inView(x,y,40))return;const pul=0.75+0.25*Math.sin(S.t*5),gr=ctx.createRadialGradient(x,y,0,x,y,24);gr.addColorStop(0,`rgba(255,90,50,${0.7*pul})`);gr.addColorStop(1,'rgba(255,80,50,0)');
+    ctx.fillStyle=gr;ctx.beginPath();ctx.ellipse(x,y,24,11,0,0,Math.PI*2);ctx.fill();
+    ctx.globalCompositeOperation='lighter';slatGapEnds(h).forEach(q=>{[[5,0.35,h.h],[1.6,0.9,'#ffe0b0']].forEach(([lw,al,col])=>{ctx.strokeStyle=col;ctx.globalAlpha=al*pul;ctx.lineWidth=lw;ctx.beginPath();ctx.moveTo(q[0],q[1]+2);ctx.lineTo(q[0],q[1]-SLAT_END_H);ctx.stroke()})});
+    ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over'});
+  (F||[]).forEach(p=>{if(!inView(p.x,p.y,60))return;const u=p.age/p.life;
+    if(p.k==='p'){const a=Math.min(1,p.life-p.age);if(p.z>1){ctx.globalAlpha=0.3*a;ctx.fillStyle='#000';ctx.fillRect(p.x-p.w/2,p.y-p.h*0.3,p.w,p.h*0.6)}
+      ctx.globalAlpha=a;ctx.save();ctx.translate(p.x,p.y-p.z);ctx.rotate(p.rot);ctx.fillStyle=p.col;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(-p.w/2,p.h*0.15,p.w,p.h*0.35);ctx.restore()}
+    else if(p.k==='d'){const r=p.r0+p.grow*Math.sqrt(p.age);ctx.globalAlpha=Math.min(1,p.age/0.06)*p.a0*Math.pow(1-u,1.3);ctx.drawImage(slatPuff(p.c),p.x-r,p.y-p.z-r,r*2,r*2)}
+    else if(p.k==='s'){ctx.globalCompositeOperation='lighter';ctx.strokeStyle=p.col;ctx.globalAlpha=1-u;ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(p.x,p.y-p.z);ctx.lineTo(p.x-p.vx*0.03,p.y-p.z-(p.vy-p.vz)*0.03);ctx.stroke();ctx.globalCompositeOperation='source-over'}
+    else if(p.k==='m'){ctx.globalCompositeOperation='lighter';ctx.fillStyle=p.col;ctx.globalAlpha=(1-u)*(0.6+0.4*Math.sin(p.age*16+p.ph));ctx.fillRect(p.x-0.8,p.y-p.z-0.8,1.6,1.6);ctx.globalCompositeOperation='source-over'}
+    else if(p.k==='f'){const r=p.r*(0.7+0.6*u),gr=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);gr.addColorStop(0,`rgba(255,255,255,${(1-u)*(1-u)})`);gr.addColorStop(0.45,`rgba(255,240,220,${0.5*(1-u)*(1-u)})`);gr.addColorStop(1,'rgba(255,255,255,0)');
+      ctx.globalAlpha=1;ctx.globalCompositeOperation='lighter';ctx.fillStyle=gr;ctx.fillRect(p.x-r,p.y-r,r*2,r*2);ctx.globalCompositeOperation='source-over'}});
+  ctx.globalAlpha=1;ctx.restore()}
 // Two walls touching only at a shared corner (with the other two cells at that corner empty) should
 // seal that corner like a solid wall — otherwise enemies squeeze through the diagonal gap between them.
 function cornerSealed(x,y){
@@ -24907,6 +24957,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
   // juice: particles drift and fade, floating text rises and fades, screen shake decays, hit
   // flashes fade out on everything that can take damage.
   S.particles=S.particles.filter(p=>{p.t+=dt;if(p.t>=p.life)return false;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=0.9;p.vy*=0.9;return true});
+  slatFxStep(dt);
   S.floaters=S.floaters.filter(f=>{f.t+=dt;if(f.t>=f.life)return false;f.y+=f.vy*dt;return true});
   if(S.shake.t>0)S.shake.t=Math.max(0,S.shake.t-dt);
   [B,...S.enemies,...S.troops,...S.harvesters,...S.builders,...S.turrets,...S.relays,...S.stabs].forEach(o=>{if(o.flashT>0)o.flashT=Math.max(0,o.flashT-dt)});
@@ -26601,6 +26652,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
   drawRiftSmoke(x0,y0,x1,y1);drawRiftGlitch(x0,y0,x1,y1);
   // particles (impact sparks, kill/vein/destruction bursts)
   S.particles.forEach(p=>{ctx.globalAlpha=Math.max(0,1-p.t/p.life);ctx.fillStyle=p.col;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill()});ctx.globalAlpha=1;
+  drawSlatFx();
   // fog
   if(!debugNoFog){blurFogged(vw,vh,shkx,shky);ctx.imageSmoothingEnabled=true;ctx.drawImage(dimSoftC,0,0,W,H)}
   drawExit();drawCallerBeams();
