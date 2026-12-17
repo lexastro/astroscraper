@@ -3501,6 +3501,9 @@ function unitLift(t){if(t.ride!=null)return CARRY_LIFT;if(t.jump){const j=t.jump
 // the landmark and the old gun are never carved through by the later route-makers: their ways go round
 function cityWreck(id){if(!S.city)return false;const c=S.city.cell[id];return !!c&&S.city.b[c-1].k==='wreck'} // (a wreck: the nests' routes may push straight through it, and it is cleared away)
 function citySet(id){if(!S.city)return false;const c=S.city.cell[id];if(!c)return false;const k=S.city.b[c-1].k;return k==='pyr'||k==='gun'}
+// a wrecked vehicle's cell under x,y (walls may be built across one: it is blown away to dust), and rock that isn't one
+const wreckAt=(x,y)=>{const cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL);return cx>=0&&cy>=0&&cx<TGX&&cy<TGY&&cityWreck(cy*TGX+cx)};
+const rockNoWreck=(x,y)=>terrainAt(x,y)===2&&!wreckAt(x,y);
 const cityAt=(x,y)=>{const Q=S&&S.city;if(!Q)return false;const cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL);return cx>=0&&cy>=0&&cx<TGX&&cy<TGY&&Q.cell[cy*TGX+cx]>0};
 function perchSpots(w,n){const rk=terrainAt(w.x,w.y)===2;if(rk&&NEWART&&TPAINT.depth){const P=perchSpots0(w,n,true);if(P.length>=n)return P} // (New art: on the rock as drawn, where there is room)
   return perchSpots0(w,n,false)}
@@ -18373,7 +18376,7 @@ function drawNoBuild(){const c=nbCv||(nbCv=document.createElement('canvas'));if(
   const x0=Math.min(...P.map(q=>q.x)),x1=Math.max(...P.map(q=>q.x)),y0=Math.min(...P.map(q=>q.y)),y1=Math.max(...P.map(q=>q.y));
   x.setTransform(1,0,0,1,0,0);x.globalCompositeOperation='source-over';x.clearRect(0,0,c.width,c.height);x.fillStyle='#ff3b30';x.setTransform(T);
   for(let gy=Math.max(0,Math.floor(y0/TCELL));gy<=Math.min(TGY-1,Math.floor(y1/TCELL));gy++)for(let gx=Math.max(0,Math.floor(x0/TCELL));gx<=Math.min(TGX-1,Math.floor(x1/TCELL));gx++){
-    const wx=gx*TCELL+TCELL/2,wy=gy*TCELL+TCELL/2;if(terrainAt(wx,wy)===2)x.fillRect(gx*TCELL,gy*TCELL,TCELL,TCELL);
+    const wx=gx*TCELL+TCELL/2,wy=gy*TCELL+TCELL/2;if(terrainAt(wx,wy)===2&&!(buildMode==='wall'&&wreckAt(wx,wy)))x.fillRect(gx*TCELL,gy*TCELL,TCELL,TCELL);
     const L=S.glassB&&S.glassB[gy*TGX+gx];if(L)L.forEach(sh=>{x.beginPath();x.arc(sh.x,sh.y,sh.cr+8,0,Math.PI*2);x.fill()})}
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=0.2;ctx.drawImage(c,0,0);ctx.restore()}
 function inBuildRange(w){
@@ -18508,7 +18511,7 @@ function wallPlan(d){
   const a={x:d.x0,y:d.y0},b={x:x1,y:y1};let why='';
   if(L<WALL_MIN_LEN)why='Too short';
   else if(!inBuildRange(a)||!inBuildRange(b))why='Both ends inside the ring';
-  else if(terrainAt(a.x,a.y)===2||terrainAt(b.x,b.y)===2)why='A post would land on rock';
+  else if(rockNoWreck(a.x,a.y)||rockNoWreck(b.x,b.y))why='A post would land on rock';
   else if(wallFoes().some(e=>pointSegDist(e,a,b)<WALL_CLEAR_R+(e.r||8)))why='Enemies are in the way: clear them first';
   else if(S.dat<cost)why=`Need ◆${cost}`;
   return {x0:d.x0,y0:d.y0,x1,y1,L,n,cost,ok:!why,why};
@@ -18529,7 +18532,7 @@ function finishWallDraw(){
   for(let i=0;i<P.n;i++){const c=(i+0.5)*seg,x=P.x0+ux*c,y=P.y0+uy*c;
     if(slatInRock(x,y,ux,uy,seg/2))continue; // rock already blocks there (all of it: one half out of the rock stays, or a swarmer slips through the corner)
     line.slats.push({x,y,half:seg/2,hp:wallSlatHp(type),maxHp:wallSlatHp(type),up:0,vi:i,order:Math.min(i,P.n-1-i),line,kind:'wallslat'})}
-  (S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true;
+  (S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true;wallClearWrecks(line);
   [[P.x0,P.y0],[P.x1,P.y1]].forEach(([tx,ty],i)=>{if(anch[i])return;const dd=Math.hypot(tx-S.base.x,ty-S.base.y);S.fabShots.push({k:'wallpost',line,end:i,x0:S.base.x,y0:S.base.y,tx,ty,t:0,dur:Math.max(0.4,dd/FAB_FLIGHT_SPEED)})});
   tone(200,0.12,'square',0.06,0,420);
 }
@@ -18542,7 +18545,7 @@ function addWallLine(a,b,auto){
   for(let i=0;i<n;i++){const c=(i+0.5)*seg,x=a.x+ux*c,y=a.y+uy*c;if(slatInRock(x,y,ux,uy,seg/2))continue;
     line.slats.push({x,y,half:seg/2,hp:wallSlatHp(),maxHp:wallSlatHp(),up:0,vi:i,order:Math.min(i,n-1-i),line,kind:'wallslat'})}
   if(!line.slats.length)return null;
-  (S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true;
+  (S.wallLines||(S.wallLines=[])).push(line);S.wallDirty=true;wallClearWrecks(line);
   [[a.x,a.y],[b.x,b.y]].forEach(([tx,ty],i)=>{const dd=Math.hypot(tx-S.base.x,ty-S.base.y);S.fabShots.push({k:'wallpost',line,end:i,x0:S.base.x,y0:S.base.y,tx,ty,t:0,dur:Math.max(0.4,dd/FAB_FLIGHT_SPEED)})});
   return line}
 // Siege Ring (reward card): when the Rig locks on to drill, SIEGE_RING_N wall sections go up along
@@ -19101,7 +19104,25 @@ const sfx={
 // v4: foe=true is the enemies' view: a wall line cut off from the network (out of reach of the Rig
 // and every live Relay, like the ring left at an old vein) is derelict to them — they walk past it.
 // a wall slat wholly in rock (its middle and both ends): not built, the rock blocks there already
-function slatInRock(x,y,ux,uy,h){return terrainAt(x,y)===2&&terrainAt(x-ux*h,y-uy*h)===2&&terrainAt(x+ux*h,y+uy*h)===2}
+function slatInRock(x,y,ux,uy,h){return rockNoWreck(x,y)&&rockNoWreck(x-ux*h,y-uy*h)&&rockNoWreck(x+ux*h,y+uy*h)}
+// A new wall across wrecked vehicles blows them away: each bursts into dust and scrap and its cells become open ground
+// (the ground picture is repainted a moment later, once for however many went at once)
+function wallClearWrecks(line){const Q=S.city;if(!Q||!line||!line.slats.length)return 0;const hit=new Set();
+  line.slats.forEach(sl=>{[-1,-0.5,0,0.5,1].forEach(k=>{const x=sl.x+line.ux*sl.half*k,y=sl.y+line.uy*sl.half*k,cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL);
+    if(cx<0||cy<0||cx>=TGX||cy>=TGY)return;const c=Q.cell[cy*TGX+cx];if(c&&Q.b[c-1].k==='wreck')hit.add(Q.b[c-1])})});
+  [[line.x0,line.y0],[line.x1,line.y1]].forEach(([x,y])=>{const cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL);if(cx<0||cy<0||cx>=TGX||cy>=TGY)return;const c=Q.cell[cy*TGX+cx];if(c&&Q.b[c-1].k==='wreck')hit.add(Q.b[c-1])});
+  if(!hit.size)return 0;
+  hit.forEach(w=>{w.c.forEach(id=>terrain[id]=0);wreckDustFx(w)});
+  Q.b=Q.b.filter(q=>!hit.has(q));Q.cell.fill(0);Q.b.forEach((q,i)=>q.c.forEach(id=>Q.cell[id]=i+1));
+  [S.base,...S.troops,...S.enemies].forEach(u=>{u._pg=null;u._path=null;u._blocked=false});
+  S.wreckRepaintT=S.t+0.35;return hit.size}
+function wreckDustFx(w){const F=S.slatFx||(S.slatFx=[]),TAU=Math.PI*2,big=w.w>80,col=['#80543a','#6a4a36','#7c8084','#4a4440','#9a7a5c'];
+  F.push({k:'f',x:w.x,y:w.y-6,age:0,life:0.22,r:big?60:44});
+  for(let i=0;i<(big?22:14);i++){const a=rnd(0,TAU),sp=rnd(30,130);F.push({k:'p',x:w.x+rnd(-w.w/2,w.w/2)*0.6,y:w.y+rnd(-6,6),z:rnd(4,16),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,vz:rnd(110,240),rot:rnd(0,TAU),vr:rnd(-12,12),w:rnd(3,7),h:rnd(2,4),col:slatPk(col),age:0,life:rnd(2.5,4)})}
+  for(let i=0;i<(big?20:13);i++){const a=rnd(0,TAU),sp=rnd(8,40);F.push({k:'d',x:w.x+rnd(-w.w/2,w.w/2)*0.8,y:w.y+rnd(-8,8),z:rnd(2,14),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,vz:rnd(4,14),r0:rnd(9,15),grow:rnd(18,30),a0:0.7,c:[150,128,104],age:0,life:rnd(1.6,2.6)})}
+  for(let i=0;i<8;i++){const a=rnd(0,TAU),sp=rnd(50,160);F.push({k:'s',x:w.x,y:w.y-6,z:rnd(6,18),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp*0.7,vz:rnd(40,180),col:'#ffd28a',age:0,life:rnd(0.25,0.5)})}
+  if(F.length>SLAT_FX_MAX)F.splice(0,F.length-SLAT_FX_MAX);
+  if(inView(w.x,w.y,0))shakeScreen(3,0.3)}
 const WALL_FOE_END=10; // (to an enemy a wall's two outer ends reach this much further: no squeezing past the end where it meets rock)
 function wallAt(x,y,foe){
   if(!S.wallLines||!S.wallLines.length)return undefined;
@@ -19192,7 +19213,7 @@ function slatBreakFx(w,L){const T=(L&&L.type)||'std',P=SLAT_FX_PAL[T]||SLAT_FX_P
 // the broken ends of a gap: the ends of the slats either side that are still standing
 function slatGapEnds(h){const L=h.L,i=L.slats.indexOf(h.sl),c=Math.cos(L.ang),s=Math.sin(L.ang),hf=h.sl.half||9,out=[];
   [-1,1].forEach(sd=>{const n=L.slats[i+sd];if(n&&!n.dead&&!(n.up<1))out.push([h.sl.x+sd*c*hf,h.sl.y+sd*s*hf])});return out}
-function slatFxStep(dt){const F=S.slatFx;
+function slatFxStep(dt){if(S.wreckRepaintT!=null&&S.t>=S.wreckRepaintT){S.wreckRepaintT=null;if(terrainWorker)startTerrainPaint()}const F=S.slatFx;
   if(F&&F.length){const n=F.length;for(let j=0;j<n;j++){const p=F[j];p.age+=dt;
       if(p.k==='p'){p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;p.vz-=560*dt;p.rot+=p.vr*dt;if(p.z<0){p.z=0;if(p.vz<-40){p.vz=-p.vz*0.3;p.vx*=0.5;p.vy*=0.5;p.vr*=0.5}else{p.vz=0;p.vx*=0.8;p.vy*=0.8;p.vr*=0.7}}}
       else if(p.k==='d'){p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;const k=Math.pow(0.4,dt);p.vx*=k;p.vy*=k}
