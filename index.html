@@ -1905,8 +1905,8 @@ async function run(d){
   <h1 id="stopTitle"></h1><p id="stopText"></p><button id="stopBtn">Continue</button>
 </div>
 <div class="overlay" id="sectorOverlay" hidden>
-  <!-- two tabs, so neither the map nor the army needs scrolling (secTabSync); the army tab is there only between stops -->
-  <div class="ldBar"><span class="ldBarL secTabs" id="secTabs" role="tablist" hidden><button type="button" role="tab" data-tb2="map">Map</button><button type="button" role="tab" data-tb2="army">Army</button></span><h1 id="secTitle">Sector map</h1><span class="ldBarR"><button id="secRecallBtn" type="button" class="secondary" hidden></button></span></div>
+  <!-- between stops: the army first, Next (top right) to the map, Back (top left) to the army again (secTabSync); before the first stop, only the map -->
+  <div class="ldBar"><span class="ldBarL secTabs" id="secTabs" hidden><button type="button" id="secBackBtn" class="secondary">‹ Back</button></span><h1 id="secTitle">Sector map</h1><span class="ldBarR"><button id="secRecallBtn" type="button" class="secondary" hidden></button><button id="secNextBtn" type="button" hidden>Next ›</button></span></div>
   <p id="secText"></p>
   <div class="secMain" id="secMain"><div class="secMapW"><svg id="secMap" viewBox="0 0 760 360" role="img" aria-label="Sector map"></svg><div class="secPin" id="secPin" hidden></div></div><div class="secBrief" id="secBrief" aria-live="polite"></div></div>
   <div class="secArmy" id="secArmy" hidden></div>
@@ -7088,7 +7088,7 @@ function showSector(col,title){secCol=col;secGearSel=null;const r=secReach();sec
   if(S)S.paused=true;
   document.getElementById('secTitle')._tc=title;
   document.getElementById('secText')._tc=col===0?`Pick where to land first.${SECTOR_FOG?' Stops further off come into view as you get closer.':''}`:`Pick your next stop: ${col+1} of ${RUN_STOPS.length}. Everything you have comes with you.`;
-  secTab='map';fitReset('sectorOverlay');
+  secTab=col>0?'army':'map';fitReset('sectorOverlay'); // (between stops the army comes up first; with no army page it falls back to the map)
   document.getElementById('sectorOverlay')._hd=false;renderSector();recallBtn(false);if(col>0)btwSet({k:'sector',title})}
 function secIcon(t,c){
   if(t==='drill')return `<path d="M0 -9 L7 0 L0 9 L-7 0Z" fill="none" stroke="${c}" stroke-width="2"/><circle r="2.2" fill="${c}"/>`;
@@ -7141,16 +7141,17 @@ function secRefill(C,q){const miss=q.size-carryN(C,q),cost=carryRefillCost(C,q);
 function secRecruit(C,k){const n=sqSizeOf(k),cost=unitPrice(k)*n;if(C.sqs.length>=(C.sqMax||SQ_MAX))return 'Your army is full.';if(C.dat<cost)return `A squad of ${sqKindName(k)} costs \u25c6${cost}.`;
   C.dat-=cost;const used=new Set(C.sqs.map(q=>q.name)),free=SQ_NAMES.filter(x=>!used.has(x));C.sqSeq=(C.sqSeq||0)+1;
   const q={id:C.sqSeq,name:free.length?free[Math.floor(Math.random()*free.length)]:'Squad '+C.sqSeq,kind:k,xp:0,rank:0,size:n,last:n};C.sqs.push(q);carryAdd(C,q,n);return ''}
-// The sector map screen has two tabs, Map and Army (secTab). The Army tab says what is waiting there: geodes to unpack, or gear that fits an open slot
+// Between stops the sector map screen has two pages (secTab): the Army first, then Next for the Map, with Back to the Army again.
+// The Back button says what is waiting on the Army page: geodes to unpack, or gear that fits an open slot
 let secTab='map';
 function secTabNote(C){const n=Math.min(C.cracks==null?GEODE_CRACKS:C.cracks,(C.geodes||[]).filter(geoP).length);if(n>0&&!storeFull(C))return n+' to unpack';
   const RG=rigOf(C.mods||{}),open=q=>Math.max(sqSlots(q),sqWorn(q))-sqWorn(q)>0;
   return (C.stash||[]).some(g=>KITS[g.id]&&C.sqs.some(q=>open(q)&&gearFits(g.id,q)))||rigStashOf(C.mods||(C.mods={})).some(id=>RIG_GEAR[id]&&RIG_SLOTS.some(([k,,sl])=>sl===RIG_GEAR[id].slot&&!RG[k]))?'gear to fit':''}
-function secTabSync(C){const bar=document.getElementById('secTabs');if(!C)secTab='map';bar._hd=!C;
+function secTabSync(C){const bar=document.getElementById('secTabs'),nx=document.getElementById('secNextBtn');if(!C)secTab='map';bar._hd=!C||secTab!=='map';nx._hd=!C||secTab!=='army';
   document.getElementById('secMain')._hd=secTab!=='map';document.getElementById('secText')._hd=secTab!=='map';document.getElementById('secArmy')._hd=secTab!=='army';
-  if(C)bar.querySelectorAll('button').forEach(b=>{const on=b.dataset.tb2===secTab,nt=b.dataset.tb2==='army'?secTabNote(C):'';b.classList.toggle('on',on);b.setAttribute('aria-selected',on);b.innerHTML=(b.dataset.tb2==='army'?'Army':'Map')+(nt?`<small>${nt}</small>`:'')})}
+  if(C){const nt=secTabNote(C),b=document.getElementById('secBackBtn');b.innerHTML='‹ Back'+(nt?`<small>${nt}</small>`:'');b.title='Back to your army';nx.title='On to the map, to pick your next stop'}}
 function secTabSet(t){if(t===secTab)return;secTab=t;secGearSel=null;secRigSel=null;secSlot=null;sfx.click();fitReset('sectorOverlay');renderSecArmy()}
-document.querySelectorAll('#secTabs button').forEach(b=>b.onclick=()=>secTabSet(b.dataset.tb2));
+document.getElementById('secBackBtn').onclick=()=>secTabSet('army');document.getElementById('secNextBtn').onclick=()=>secTabSet('map');
 // A screen that is taller than the window is shrunk until it fits (--fit, down to FIT_MIN). Under that, or on a phone, it stays full size and scrolls.
 // It only gets smaller while it is open, so a click never makes it jump back and forth; opening it or resizing the window starts over (fitReset).
 const FIT_MIN=0.68,FIT_IDS=['sectorOverlay','musterOverlay','depotOverlay'],fitV={};
