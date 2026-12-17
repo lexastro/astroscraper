@@ -3204,10 +3204,12 @@ const PERCH_T=3, PERCH_RANGE=1.3, CLIMB_REACH=150, JUMP_CD=12, JUMP_REACH=420, J
 function rockLiftAt(x,y){const D=TPAINT.depth;if(!D||!NEWART)return 0;const xu=Math.round(x),yu=Math.round(y);if(xu<0||xu>=W||yu<2||yu>=H)return 0;let n=0;while(n<220&&yu-n>0&&D[(yu-n)*W+xu]>n+2)n++;return n}
 function unitLift(t){if(t.ride!=null)return CARRY_LIFT;if(t.jump){const j=t.jump,k=Math.min(1,j.t/JUMP_T);if(j.l0==null||j.D!==TPAINT.depth){j.D=TPAINT.depth;j.l0=j.up0?rockLiftAt(j.x0,j.y0):0;j.l1=terrainAt(j.x1,j.y1)===2?rockLiftAt(j.x1,j.y1):0}return j.l0*(1-k)+j.l1*k+(t.jz||0)}
   if(!t.perch)return 0;const c=t._lc;if(c&&c.x===t.x&&c.y===t.y&&c.D===TPAINT.depth&&c.n===NEWART)return c.l;const l=rockLiftAt(t.x,t.y);t._lc={x:t.x,y:t.y,D:TPAINT.depth,n:NEWART,l};return l}
+// (a ruined city's buildings are solid like rock, but nothing perches on them yet: see placeCity)
+const cityAt=(x,y)=>{const Q=S&&S.city;if(!Q)return false;const cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL);return cx>=0&&cy>=0&&cx<TGX&&cy<TGY&&Q.cell[cy*TGX+cx]>0};
 function perchSpots(w,n){const rk=terrainAt(w.x,w.y)===2;if(rk&&NEWART&&TPAINT.depth){const P=perchSpots0(w,n,true);if(P.length>=n)return P} // (New art: on the rock as drawn, where there is room)
   return perchSpots0(w,n,false)}
 function perchSpots0(w,n,drawn){const rk=terrainAt(w.x,w.y)===2,out=[];for(let r=0;r<=5&&out.length<n;r++){const k=r?6*r:1;for(let i=0;i<k&&out.length<n;i++){const a=i/k*Math.PI*2+r*0.7,x=w.x+Math.cos(a)*r*13,y=w.y+Math.sin(a)*r*13;
-    if(x<10||y<10||x>W-10||y>H-10)continue;if(rk?terrainAt(x,y)===2&&(!drawn||rockLiftAt(x,y)>8):(!plainBlocked(x,y)&&!wallAt(x,y)))out.push({x,y})}}return out}
+    if(x<10||y<10||x>W-10||y>H-10)continue;if(rk?terrainAt(x,y)===2&&!cityAt(x,y)&&(!drawn||rockLiftAt(x,y)>8):(!plainBlocked(x,y)&&!wallAt(x,y)))out.push({x,y})}}return out}
 function perchFree(t){t.dest=null;t.queue=null;t.state='idle';t.following=false;t.guard=null;t.manning=null;t.target=null;t._pg=null;t._path=null;t._fp=null}
 function perchSet(t,x,y){t.x=x;t.y=y;t.px=x;t.py=y;t.perch=terrainAt(x,y)===2;t.downT=0;perchFree(t)}
 function perchPass(dt){S.troops.forEach(t=>{if(t.hp<=0)return;
@@ -5234,6 +5236,7 @@ function reset(landing){
   if(S.breachSite){paintBarrier(S.breachSite);const bx=S.barrier.centre;
     const pts=[...S.sites,...S.hiveSites,S.contractSite,...S.subSites].map(v=>({x:v.x,y:v.y}));
     knitBarrierSides(S.breachSite,pts.filter(q=>frameAB(q.x,q.y).a<bx-BARRIER_HALF),pts.filter(q=>frameAB(q.x,q.y).a>bx+BARRIER_HALF))}
+  placeCity(allSites); // (a ruined city, when the run has one here: after the carving above, before the wrecks, nests and glass, so they keep off it)
   // the ground texture rolls from its own fixed stream so it doesn't change with the landing spot
   {const landingRand=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=landingRand}
   buildTerrainBlur();
@@ -5275,7 +5278,8 @@ function reset(landing){
    if(S.barrier&&!tutorialMap){S.routeFixes=ensureBastionRoutes();if(S.routeFixes)console.info('map',mapSeed,': carved',S.routeFixes,'missing Rig route(s)')}
    const glass=STOP_BAND&&!tutorialMap?placeGlass():false; // v4: purple glass formations in the rift
    const routes=STOP_BAND&&!tutorialMap?ensureNestRoutes():null;S.nestRoutes=routes; // v4: a second way from every feeding nest to its vein
-   if(maze||glass||(routes&&routes.carved)){const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
+   const cityCut=S.city?cityPrune():0; // (a building cut by any of that carving comes down)
+   if(maze||glass||(routes&&routes.carved)||cityCut){const keep=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=keep;buildTerrainBlur()}}
   startTerrainPaint(true); // the ground paints in the background; a loading screen covers it until the area round the landing is done
   if(STOP_BAND&&stopInfo().final){S.contractAwake=true;const cv=S.veins.find(v=>v.contract);if(cv)raiseMounds(cv,CONTRACT_MOUNDS,'great')}
   resetTail();
@@ -5399,7 +5403,7 @@ function pressureNote(){return RUN&&RUN.pressure&&RUN.pressure.ids.length?` Pres
 // Pressure and Loadout, and everything carried into the stop (cards, Dat, units, call-downs, kits).
 // Resume (main menu) rebuilds that stop from there. It's cleared when the run ends.
 const RUN_SAVE_KEY='astroscraper_v4_run';
-function saveRun(carry){if(!RUN||tutorialMap||RUN.custom)return;try{localStorage.setItem(RUN_SAVE_KEY,JSON.stringify({v:1,t:Date.now(),run:{rimVar:RUN.rimVar,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null},carry:carry||null}))}catch(e){}}
+function saveRun(carry){if(!RUN||tutorialMap||RUN.custom)return;try{localStorage.setItem(RUN_SAVE_KEY,JSON.stringify({v:1,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null},carry:carry||null}))}catch(e){}}
 // v4: the live save — the whole stop as it stands, so Resume puts you back mid-fight. The map itself is
 // built again from its seed (same spawn, same stop directions), then everything that changes in play is
 // laid back over it: units, enemies, veins and the drill, walls, Relays, Turrets, Stabilizers, nests,
@@ -5436,7 +5440,7 @@ let liveSaveAt=0;
 function liveSave(){if(!RUN||tutorialMap||RUN.custom||!S||S.over||S.rewardChoice||(S.landing&&!S.landing.touch)||menuOpen||TPAINT.loading||!S._spawn)return;
   try{const top={};for(const k of Object.keys(S)){if(k[0]==='_'||SNAP_SKIP.has(k))continue;top[k]=S[k]}
     let fog=null;try{fog=fogC.toDataURL()}catch(e){}
-    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null},carry:RUN.stopCarry||null,
+    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null},carry:RUN.stopCarry||null,
       live:{mapSeed,spawn:S._spawn,entry:ENTRY_EDGE,exitDir:EXIT_DIR,cam:{x:cam.x,y:cam.y,z:cam.z},fog,terrain:b64enc(terrain),tg:[TGX,TGY],snap:snapEncode(top)}};
     localStorage.setItem(RUN_SAVE_KEY,JSON.stringify(d));liveSaveAt=performance.now()}catch(e){console.warn('live save failed',e)}}
 function liveSaveTick(){if(performance.now()-liveSaveAt>LIVE_SAVE_T*1000)liveSave()}
@@ -5448,7 +5452,7 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   // didn't store them, and for those the saved state itself says which were on)
   if(d.run.sqm==null)d.run.sqm=!!top.sqm;if(d.run.exped==null)d.run.exped=!!top.exped;
   if(d.run.fd==null)d.run.fd=true; // (a mid-stop save didn't store Field Drain until now, so a resumed stop fell back to the old mining and its fields weren't drawn: those saves are all Field Drain runs)
-  RUN={stop:d.run.stop,carry:null,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stopCarry:d.carry||null,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,muster:d.run.muster||null};mineModeFor(RUN.fd);
+  RUN={stop:d.run.stop,carry:null,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stopCarry:d.carry||null,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null};mineModeFor(RUN.fd);
   if(RUN.stopCarry&&RUN.stopCarry.sqs)RUN.stopCarry.sqs=JSON.parse(JSON.stringify(RUN.stopCarry.sqs,sqCarryKey)); // (older saves carried a copy of the Rig in every squad)
   menuOpen=false;['mainMenuOverlay','prepOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   STOP_BAND=RUN_STOPS[RUN.stop].band;STOP_SPLIT=!!RUN_STOPS[RUN.stop].split;ENTRY_EDGE=L.entry;EXIT_DIR=L.exitDir;
@@ -5479,7 +5483,7 @@ function loadRunSave(){try{const d=JSON.parse(localStorage.getItem(RUN_SAVE_KEY)
 function clearRunSave(){try{localStorage.removeItem(RUN_SAVE_KEY)}catch(e){}}
 function resumeRun(){const d=loadRunSave();if(!d)return;
   if(d.v===2&&d.live){try{resumeLive(d);return}catch(e){console.warn('live resume failed, going back to the start of the stop',e)}}
-  RUN={stop:d.run.stop,carry:d.carry,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,muster:d.run.muster||null};mineModeFor(RUN.fd);
+  RUN={stop:d.run.stop,carry:d.carry,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null};mineModeFor(RUN.fd);
   menuOpen=false;['mainMenuOverlay','prepOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   buildStop(d.carry);msg(`Run resumed — back at the start of stop ${RUN.stop+1} of ${RUN_STOPS.length}.`)}
 // Restart (pause menu): a fresh run with the same Pressure (already paid for, so not charged again)
@@ -7311,6 +7315,8 @@ const NART_KEY='datascraper_newart';let NEWART=true;try{NEWART=localStorage.getI
 function setNewArt(on){NEWART=on;try{localStorage.setItem(NART_KEY,on?'1':'0')}catch(e){}dbgArtBtn.textContent='New art: '+(on?'on':'off');msg(on?'New art on: units, enemies and the rocks stand up':'New art off');
   try{if(S&&S.crackNet&&terrainWorker)startTerrainPaint()}catch(e){}} // (the ground is repainted: stood up with New art on, flat with it off)
 const dbgArtBtn=dbgButton('New art: '+(NEWART?'on':'off'),()=>setNewArt(!NEWART));
+let CITY_ON=false;try{CITY_ON=localStorage.getItem('dbgCity')==='1'}catch(e){} // (see placeCity)
+const dbgCityBtn=dbgButton('City ruins: '+(CITY_ON?'on':'off'),b=>{CITY_ON=!CITY_ON;try{localStorage.setItem('dbgCity',CITY_ON?'1':'0')}catch(e){}b.textContent='City ruins: '+(CITY_ON?'on':'off');b.style.background=CITY_ON?'#5a2a12':'';msg(CITY_ON?'Debug: city ruins on. A new run rolls whether it has a ruined city (one, two, only traces, or none); the buildings are solid like rock, and drawn as rock for now. Needs New art.':'Debug: city ruins off. Stops built from now on have no city.')});if(CITY_ON)dbgCityBtn.style.background='#5a2a12';
 
 const dbgGodBtn=dbgButton('God mode: off',()=>setGod(!dbgGod)),dbgInvBtn=dbgButton('Invincible units: off',()=>setInvuln(!dbgInvuln));
 // v4: Give card — a searchable list of every reward card in every tier; click one to apply it right
@@ -13970,6 +13976,130 @@ function closeHoles(sx,sy){
 const GLASS_DENSITY=0.22, GLASS_CLEAR=150, GLASS_PAD=14, GLASS_BLOCK=0.8, GF=8, GF_CLEAR=7, GF_WIN=260;
 const GF_FILL=3; // enemies see a clump of crystal as one solid mass: gaps between its shards up to twice this many fine squares across are filled for them
 const GLASS_HIT_NEW=1.35; // New art draws each chunk GLASS_BIG times the size, so the solid part of a shard grows with it (not the full 1.6: a chunk is ragged, and stands up off its foot)
+// ---- Ruined cities (a test for now, behind [Debug] City ruins) ----
+// A run can carry one or two old cities. Each has a heart somewhere along the run (RUN.city.c: s, the stop it sits at, which can
+// fall between two; v, how far across the map; k, its strength, above 1 a packed heart; r, its reach in px) and thins out with
+// distance, over the stops either side too; a few faint patches (RUN.city.tr) leave only Traces. Rolled once a run and saved with
+// it; a save from before cities has none. On each stop the streets go down first, then the buildings along them (S.city). Every
+// building is solid exactly like rock (terrain 2), so pathing, shots and spawns need no change; S.city.cell says which cells are
+// building (its index + 1). It draws from a seeded stream of its own, so a stop with no city is exactly the map it was before.
+// (CITY_ON: [Debug] City ruins, declared with its button)
+const CITY_ODDS={one:0.45,two:0.2,traces:0.2}; // (a first guess, per run: one city, two, or only Traces; the rest have none)
+const CITY_LEVELS=[[0.9,'Packed'],[0.6,'Standing'],[0.35,'Half gone'],[0.15,'Scattered'],[0.03,'Traces']];
+const CITY_SQ=0.825; // (how tall a building stands on screen, per px of its height)
+const CITY_BIG=['tower','tower','twin','blade','gate','wedge','tower'], CITY_LOW=['stack','pods','ribs','stack','pods','stub','blade'];
+function cityRoll(){const r=Math.random,f=x=>+x.toFixed(3),c=[],tr=[],u=r(),n=u<CITY_ODDS.one?1:u<CITY_ODDS.one+CITY_ODDS.two?2:0,L=RUN_STOPS.length;
+  for(let i=0;i<n;i++)c.push({s:f(r()*(L-0.4)),v:f(0.2+0.6*r()),k:f(0.8+0.55*r()),r:Math.round(1900+1500*r())});
+  if(n?r()<0.5:u<CITY_ODDS.one+CITY_ODDS.two+CITY_ODDS.traces)for(let i=0,m=2+Math.floor(r()*4);i<m;i++)tr.push({s:f(r()*(L-0.2)),v:f(0.15+0.7*r()),k:f(0.1+0.12*r()),r:Math.round(300+320*r())});
+  return {c,tr}}
+function cityRun(){if(!RUN||RUN.custom||RUN.tut)return null;if(RUN.city===undefined){if(!CITY_ON)return null;RUN.city=cityRoll()}return RUN.city}
+// how built-up a point of this stop is, 0 to about 1.35: the strongest heart or patch, by distance measured along the run in the
+// stop's own frame (so a city carries on across the exit into the next stop, whichever way the exit faces)
+function cityDensAB(C,a,b){const st=RUN.stop+a/W;let d=0;
+  for(const c of C.c){const q=Math.hypot((st-c.s)*W,(b/H-c.v)*H)/c.r;if(q<1)d=Math.max(d,c.k*Math.pow(1-q,1.6))}
+  for(const c of C.tr){const q=Math.hypot((st-c.s)*W,(b/H-c.v)*H)/c.r;if(q<1)d=Math.max(d,c.k*(1-q))}
+  return d}
+const cityDens=(C,x,y)=>{const p=frameAB(x,y);return cityDensAB(C,p.a,p.b)};
+const cityLevel=d=>{for(const [t,n] of CITY_LEVELS)if(d>=t)return n;return 'none'};
+// a tall building hides the ground north of it (CITY_SQ px a px of height): no taller than leaves pts clear (each {x,y,r})
+function cityCapH(b,pts){const y0=b.y-b.d/2;let h=b.h;
+  for(const p of pts){if(Math.abs(p.x-b.x)>b.w/2+p.r||p.y>b.y+b.d/2+p.r)continue;h=Math.min(h,Math.max(0,(y0-(p.y+p.r))/CITY_SQ))}
+  return h}
+function cityFixKind(b){if(b.h<56){b.k='stub';b.h=Math.max(b.h,40)}else if(b.h<130&&CITY_BIG.includes(b.k))b.k=b.h<90?'stack':'pods'}
+// Lay this stop's city out (called once the sites, the landing, the barrier and the connecting corridors are in, before the
+// wrecks, nests and glass, which then keep off it). Returns true if there is one.
+function placeCity(allSites){S.city=null;
+  if(!CITY_ON||!NEWART||!STOP_BAND||tutorialMap||customStop()||megaStop())return false;
+  const C=cityRun();if(!C||(!C.c.length&&!C.tr.length))return false;
+  let peak=0;for(let a=0;a<=W;a+=W/16)for(let b=0;b<=H;b+=H/16)peak=Math.max(peak,cityDensAB(C,a,b));
+  if(peak<0.03)return false;
+  const rng=seededRng(mapSeed*977+4243+RUN.stop*31),R=(a,b)=>a+(b-a)*rng(),N=TGX*TGY,B=S.barrier,bx=B?B.centre:-1e9,mask=B?B.mask:null;
+  const cell=new Uint16Array(N),road=new Uint8Array(N),cid=(x,y)=>Math.max(0,Math.min(TGY-1,Math.floor(y/TCELL)))*TGX+Math.max(0,Math.min(TGX-1,Math.floor(x/TCELL)));
+  const tPass=id=>terrain[id]!==2&&!(mask&&mask[id]),tFlood=s0=>{const r=new Uint8Array(N);s0.forEach(s=>{if(!tPass(s)||r[s])return;const q=[s];r[s]=1;while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;const n=ny*TGX+nx;if(!r[n]&&tPass(n)){r[n]=1;q.push(n)}}}});return r};
+  const opened=new Uint8Array(N),open0=()=>tFlood([cid(S.base.x,S.base.y),...(B&&B.out?[cid(B.out.x,B.out.y)]:[])]),T0=open0();
+  const keep=[{x:S.base.x,y:S.base.y,r:300},...allSites.map(s=>({x:s.x,y:s.y,r:ZONE_R+30})),...[B&&B.out,B&&B.exitPt,S.breachSite].filter(Boolean).map(p=>({x:p.x,y:p.y,r:220}))];
+  // the streets: a loose grid in the stop's frame, each line wavering, kept where the city is; side streets only where it is thicker
+  const roads=[],SP=R(480,600);
+  for(const fam of [0,1])for(let o=R(-SP*0.5,SP*0.5);o<W+SP;o+=SP*R(0.85,1.15))for(const side of [0,1]){
+    const oo=o+side*SP*0.5,w=side?40:88,th=side?0.32:0.06,amp=R(30,side?60:120),L=R(420,900),ph=R(0,6.28);let run=[];
+    const flush=()=>{if(run.length>=4)roads.push({p:run,w});run=[]};
+    for(let t=-60;t<=W+60;t+=60){const off=oo+amp*Math.sin(t/L+ph),a=fam?off:t,b=fam?t:off;
+      if(a<-40||b<-40||a>W+40||b>H+40||cityDensAB(C,a,b)<th){flush();continue}
+      const p=frameXY(a,b);run.push([Math.round(p.x),Math.round(p.y)])}
+    flush()}
+  // cells under a street can't take a building; where the city is thick, the street clears the rock it crosses
+  const segD=(px,py,ax,ay,ex,ey)=>{const dx=ex-ax,dy=ey-ay,l=dx*dx+dy*dy||1,t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/l));return Math.hypot(px-ax-dx*t,py-ay-dy*t)};
+  roads.forEach(rd=>{const P=rd.p,w=rd.w;for(let i=0;i<P.length-1;i++){const [ax,ay]=P[i],[ex,ey]=P[i+1],m=w+12;
+    for(let gy=Math.max(0,Math.floor((Math.min(ay,ey)-m)/TCELL));gy<=Math.min(TGY-1,Math.floor((Math.max(ay,ey)+m)/TCELL));gy++)
+      for(let gx=Math.max(0,Math.floor((Math.min(ax,ex)-m)/TCELL));gx<=Math.min(TGX-1,Math.floor((Math.max(ax,ex)+m)/TCELL));gx++){
+        const id=gy*TGX+gx,x=gx*TCELL+TCELL/2,y=gy*TCELL+TCELL/2,d=segD(x,y,ax,ay,ex,ey);
+        if(d<w-6)road[id]=1;if(d<w+8&&terrain[id]===2&&!(mask&&mask[id])&&cityDens(C,x,y)>0.35){terrain[id]=0;opened[id]=1}}}});
+  // what the Rig can reach now (from the landing, and from the far side of the barrier): the buildings mustn't take any of it away
+  const rigPass=id=>!(mask&&mask[id])&&(terrain[id]===0||terrain[id]===1)&&!rigEdge(id%TGX,Math.floor(id/TGX));
+  const flood=s=>{const r=new Uint8Array(N),q=[s];if(!rigPass(s))return r;r[s]=1;while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;const n=ny*TGX+nx;if(!r[n]&&rigPass(n)){r[n]=1;q.push(n)}}}return r};
+  const starts=[S.base,...(B&&B.out?[B.out]:[])].map(p=>cid(p.x,p.y)),tg=[...allSites,...(B&&B.exitPt?[B.exitPt]:[])].map(p=>cid(p.x,p.y));
+  const solid=()=>{let n=0,m=0;for(let id=0;id<N;id++){const x=(id%TGX)*TCELL+30,y=Math.floor(id/TGX)*TCELL+30;if(cityDens(C,x,y)<0.3)continue;m++;if(terrain[id]===2)n++}return m?n/m:0};
+  const share0=solid();let F=starts.map(flood);const was=tg.map(t=>F.findIndex(r=>r[t]));
+  // the buildings, along the streets, biggest first; each one whole cells (its drawn foot then matches what blocks), turned only a little
+  const L=[],fold=an=>{const q=Math.PI/2;let a=((an%q)+q)%q;if(a>q/2)a-=q;return Math.max(-0.3,Math.min(0.3,a))};
+  const snap=(v,n)=>n%2?Math.floor(v/TCELL)*TCELL+TCELL/2:Math.round(v/TCELL)*TCELL;
+  const tryB=(x0,y0,an,wc,dc,tall)=>{const a=fold(an),w=wc*TCELL-6,d=dc*TCELL-6,ca=Math.cos(a),sa=Math.sin(a),x=snap(x0,wc),y=snap(y0,dc),D=cityDens(C,x,y);if(D<0.03)return;
+    const hw=w/2+4,hd=d/2+4,ex=Math.abs(ca)*hw+Math.abs(sa)*hd,ey=Math.abs(sa)*hw+Math.abs(ca)*hd,ids=[];
+    for(let gy=Math.floor((y-ey)/TCELL);gy<=Math.floor((y+ey)/TCELL);gy++)for(let gx=Math.floor((x-ex)/TCELL);gx<=Math.floor((x+ex)/TCELL);gx++){
+      const cx=gx*TCELL+TCELL/2,cy=gy*TCELL+TCELL/2,px=cx-x,py=cy-y;if(Math.abs(px*ca+py*sa)>hw||Math.abs(-px*sa+py*ca)>hd)continue;
+      if(gx<2||gy<2||gx>=TGX-2||gy>=TGY-2)return;const id=gy*TGX+gx;
+      if(cell[id]||road[id]||terrain[id]===RIFT||(mask&&mask[id]))return;
+      const f=frameAB(cx,cy);if(f.a>EXIT_X-100||Math.abs(f.a-bx)<BARRIER_HALF+60)return;
+      for(const k of keep)if(Math.abs(cx-k.x)<k.r&&Math.abs(cy-k.y)<k.r&&Math.hypot(cx-k.x,cy-k.y)<k.r)return;
+      ids.push(id)}
+    if(!ids.length)return;
+    const r=rng();let k=null,h;if(r>D){if(r<D+Math.min((1-D)*0.22,D*0.9)){k='stub';h=60}else return}
+    if(!k){if(tall&&D>0.4){h=170+rng()*230*Math.min(1,D)+(D>1?rng()*200*(D-1)/0.35:0);k=CITY_BIG[Math.floor(rng()*CITY_BIG.length)]}
+      else{h=44+rng()*90;k=CITY_LOW[Math.floor(rng()*CITY_LOW.length)];if(k==='blade'&&h<90)k='stack'}}
+    const dm=Math.min(0.95,0.22+rng()*0.5+(1-Math.min(1,D))*0.35);if(dm>0.86&&k!=='stub'&&rng()<0.5){k='stub';h=Math.min(h,70)}
+    const b={k,x,y,w,d,h,a:+a.toFixed(3),sd:Math.floor(rng()*1e6),dm:+dm.toFixed(2),c:ids};b.h=Math.round(cityCapH(b,keep));cityFixKind(b);
+    L.push(b);ids.forEach(id=>cell[id]=L.length)};
+  for(let pass=0;pass<3;pass++)roads.forEach(rd=>{const P=rd.p,step=[150,110,70][pass];let s=0,nx=40;
+    for(let i=0;i<P.length-1;i++){const [ax,ay]=P[i],[ex,ey]=P[i+1],l=Math.hypot(ex-ax,ey-ay)||1,an=Math.atan2(ey-ay,ex-ax),along=Math.abs(Math.cos(an))>=Math.abs(Math.sin(an));
+      while(nx<s+l){const t=(nx-s)/l;for(const sg of [-1,1]){const wc=Math.max(1,[3,2,1][pass]-(pass<2&&rng()<0.35?1:0)),dc=[2,2,1][pass]+(pass===0&&rng()<0.4?1:0),
+          off=rd.w+20+dc*TCELL/2,x=ax+(ex-ax)*t-Math.sin(an)*off*sg,y=ay+(ey-ay)*t+Math.cos(an)*off*sg; // (wc cells along the street, dc deep)
+          tryB(x,y,an,along?wc:dc,along?dc:wc,pass<2&&rng()<(rd.w>60?0.8:0.5))}nx+=step}
+      s+=l}});
+  if(peak>0.6)for(let i=0;i<N;i++){const x=R(120,W-120),y=R(120,H-120);if(cityDens(C,x,y)<0.6)continue;const k=Math.floor(rng()*3);tryB(x,y,R(-0.3,0.3),[2,1,1][k],[2,2,1][k],rng()<0.5)} // (where it is thick, the blocks between the streets fill in too)
+  L.forEach(b=>b.c.forEach(id=>terrain[id]=2));
+  // the solid ground mustn't balloon: in the thick of the city the buildings stand in for rock, so rock there is cleared back
+  // (thickest first) until no more of the ground is solid than before
+  {let s1=solid();if(s1>share0){const cand=[];for(let id=0;id<N;id++){if(terrain[id]!==2||cell[id]||(mask&&mask[id]))continue;const x=(id%TGX)*TCELL+30,y=Math.floor(id/TGX)*TCELL+30,d=cityDens(C,x,y);if(d>0.5)cand.push([d,id])}
+    cand.sort((p,q)=>q[0]-p[0]);let m=0;for(let id=0;id<N;id++){const x=(id%TGX)*TCELL+30,y=Math.floor(id/TGX)*TCELL+30;if(cityDens(C,x,y)>=0.3)m++}
+    let over=Math.round((s1-share0)*m);for(const [,id] of cand){if(over<=0)break;terrain[id]=0;opened[id]=1;over--}}}
+  // and nothing the Rig could reach before may be cut off now: for each, the cheapest way back through the buildings, which come down
+  const drop=i=>{const b=L[i];if(!b||b.gone)return;b.gone=1;b.c.forEach(id=>{terrain[id]=0;cell[id]=0})};
+  F=starts.map(flood);tg.forEach((t,ti)=>{const j=was[ti];if(j<0||F[j][t])return;
+    const g=new Float32Array(N).fill(Infinity),came=new Int32Array(N).fill(-1),hp=new MinHeap();g[t]=0;hp.push(t,0);let hit=-1;
+    while(!hp.empty()){const id=hp.pop();if(F[j][id]){hit=id;break}const x=id%TGX,y=(id-x)/TGX;
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<1||ny<1||nx>=TGX-1||ny>=TGY-1)continue;const n=ny*TGX+nx;
+        const c=rigPass(n)?1:cell[n]?25:Infinity,ng=g[id]+c;if(ng<g[n]){g[n]=ng;came[n]=id;hp.push(n,ng)}}}
+    for(let id=hit;id>=0;id=came[id]){const x=id%TGX,y=(id-x)/TGX;for(let dy=0;dy<=1;dy++)for(let dx=0;dx<=1;dx++){const q=(y+dy)*TGX+x+dx;if(cell[q])drop(cell[q]-1)}}
+    F=starts.map(flood)});
+  // ground walled in by buildings (or opened into a sealed pocket) is filled, so nothing can be spawned or stranded in there
+  // (only small pockets: a big stretch cut off means something else is wrong, and is left open)
+  {const T1=open0(),seen=new Uint8Array(N);for(let s=0;s<N;s++){if(seen[s]||!tPass(s)||T1[s]||!(T0[s]||opened[s]))continue;
+    const comp=[s],q=[s];seen[s]=1;while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;const n=ny*TGX+nx;if(!seen[n]&&tPass(n)&&!T1[n]){seen[n]=1;q.push(n);comp.push(n)}}}
+    if(comp.length<=40)comp.forEach(id=>{if(T0[id]||opened[id])terrain[id]=2})}}
+  const keepL=L.filter(b=>!b.gone);cell.fill(0);keepL.forEach((b,i)=>b.c.forEach(id=>cell[id]=i+1));
+  S.city={b:keepL,roads,cell,peak:+peak.toFixed(2)};
+  console.info('city: stop',RUN.stop+1,'peak',peak.toFixed(2),cityLevel(peak),'Â·',keepL.length,'buildings Â·',roads.length,'streets Â· solid share',share0.toFixed(3),'â†’',solid().toFixed(3));
+  return true}
+// After the later carving (the Rig's and the nests' routes, the Dense maze): a building any of whose cells was carved comes down
+// whole, freeing all its cells (taking one down only ever opens ground). Then no tall building may hide a nest or a vein.
+function cityPrune(){const Q=S.city;if(!Q)return 0;let n=0;
+  Q.b.forEach(b=>{if(b.c.some(id=>terrain[id]!==2)){b.gone=1;n++;b.c.forEach(id=>{if(terrain[id]===2)terrain[id]=0})}});
+  if(n){Q.b=Q.b.filter(b=>!b.gone);Q.cell.fill(0);Q.b.forEach((b,i)=>b.c.forEach(id=>Q.cell[id]=i+1))}
+  const pts=[...liveNests().map(e=>({x:e.x,y:e.y,r:70})),...S.veins.map(v=>({x:v.x,y:v.y,r:ZONE_R})),...(S.barrier&&S.barrier.exitPt?[{x:S.barrier.exitPt.x,y:S.barrier.exitPt.y,r:200}]:[])];
+  Q.b.forEach(b=>{const h=Math.round(cityCapH(b,pts));if(h<b.h){b.h=h;cityFixKind(b)}});
+  return n}
 function placeGlass(){
   S.glass=null;S.glassShards=[];S.glassB=null;S.glassCov=null;S.glassCovE=null;S.glassFine=null;
   if(!S.barrier&&!STOP_BAND)return false;
