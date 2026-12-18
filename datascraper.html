@@ -4017,7 +4017,7 @@ const UPGRADES={
     {id:'recruit1',name:'Fresh Recruits',up:1,get desc(){return `+${upN('recruit1',3,1)} free Troopers, right now.`},apply:()=>{spawnFreeTroops(upN('recruit1',3,1),'troop')}},
     {id:'energySurge1',name:'Sonic Deterrent I',get desc(){return 'Horn speakers on every Relay: every 10s, when enemies come near, they all thump together — enemies reached are shoved back and dazed for 1s.'+relaySlotNote('off','sonic')},has:()=>S.mods.relayOff==='sonic'&&S.mods.energySurgeLevel>=1,apply:()=>{setRelaySlot('off','sonic');S.mods.energySurgeLevel=Math.max(S.mods.energySurgeLevel,1)}},
     {id:'relayArmored',name:'Fortified Relay',get desc(){return 'Every Relay gets an armoured plinth and a turret head: 3× HP, and while tethered it fires like a full Turret.'+relaySlotNote('off','armored')},has:()=>S.mods.relayOff==='armored',apply:()=>{setRelaySlot('off','armored')}},
-    {id:'anchorPod',name:'Anchor Pod',desc:'E fires a pod at any vein you have found, anywhere on the map. It lands beside it and fires the Stabilizers itself, each when its hotspot swings out wide and well spread, for a wide steering triangle. Each still uses a charge (or Dat).',has:()=>!!S.mods.anchorPod,apply:()=>{S.mods.anchorPod=true}},
+    {id:'anchorPod',name:'Anchor Pod',desc:'E fires a pod at any vein you have found, anywhere on the map. It lands beside it and fires the Stabilizers itself, each when its hotspot swings to the best place for the steering triangle: out wide, or on mining fields, where the triangle takes in the most reward spots. Each still uses a charge (or Dat).',has:()=>!!S.mods.anchorPod,apply:()=>{S.mods.anchorPod=true}},
     {id:'heavyArmour',name:'Heavy Armour',desc:'Thick armour on the Rig and every Stabilizer: 30% less damage from everything, 75% less from melee, and melee attackers are knocked back off it.',has:()=>S.mods.heavyArmour,apply:()=>{S.mods.heavyArmour=true}},
     {id:'pointDefence',name:'Point Defence',desc:'Small turrets on the Rig (two) and every Stabilizer (one) that shoot down incoming Gunner shots and Lance volleys before they land, and Darts out of the air. They never fire at anything else.',has:()=>S.mods.pointDefence,apply:()=>{S.mods.pointDefence=true}},
     {id:'relayRadar',name:'Radar Mast',get desc(){return 'A turning radar dish on every Relay: a tethered Relay sees far into the fog around it.'+relaySlotNote('def','radar')},has:()=>S.mods.relayDef==='radar',apply:()=>{setRelaySlot('def','radar')}},
@@ -19880,7 +19880,36 @@ function hotAt(v,h,t){const rr=v.r*(HOT_R[0]+(HOT_R[1]-HOT_R[0])*(0.5+0.5*Math.s
 // The hotspot worth a shot right now, if any: score it where it'll be when the Stabilizer lands — how far
 // out on its swing and how far round from the pinned / incoming ones (full marks at a third of a turn),
 // weighted toward the weaker of the two, since a triangle needs both — against how picky the pod still is.
+// Field modes (reward spots on the ground): the pod doesn't chase a wide triangle, it places its Stabilizers so the
+// finished triangle reaches as many reward spots as it can. Each free hotspot is scored where it'll land, with the
+// triangle finished by the best places the other free hotspots swing through over the next few seconds, against the
+// best that same hotspot could do later in its swing; it fires once now is within (1-want)×POD_FIT_SLACK spots of that
+// (the same easing pickiness as the spread pick: at first only the best will do, later up to 1.5 spots short). Re-scored every POD_FIT_DT s.
+const POD_FIT_DT=0.2, POD_FIT_N=12, POD_FIT_STEP=1, POD_FIT_SLACK=2.5;
+function podSpots(v){const D=v._zdPre?v._zdPre.zd:v.meter&&v.meter.zd;return D&&D.zs?D.zs.filter(z=>!z.q.red&&!z.gone):null}
+function podCover(P,Z,R){const cs=P.slice(),cx=(cs[0].x+cs[1].x+cs[2].x)/3,cy=(cs[0].y+cs[1].y+cs[2].y)/3;cs.sort((a,b)=>Math.atan2(a.y-cy,a.x-cx)-Math.atan2(b.y-cy,b.x-cx));
+  let n=0;Z.forEach(z=>{const x=z.x*R,y=z.y*R,c=clampToShape(cs,x,y),d=Math.hypot(c.x-x,c.y-y);if(d<=z.r*R)n+=1+0.3*(1-d/(z.r*R||1))}); // (a spot counts once the puck can reach it, a little more the deeper it lies inside)
+  const A=Math.abs((cs[1].x-cs[0].x)*(cs[2].y-cs[0].y)-(cs[2].x-cs[0].x)*(cs[1].y-cs[0].y))/2;return n+0.02*A/(R*R)} // (ties go to the roomier triangle)
+function podPickFit(pod,want){const v=pod.v,Z=podSpots(v);if(!Z||!Z.length)return undefined;
+  const fixed=veinStabs(v).map(st=>{const k=0.3+0.7*st.hp/st.maxHp;return {x:(st.x-v.x)*k,y:(st.y-v.y)*k}}).concat(pod.claims.map(c=>({x:c.q.x-v.x,y:c.q.y-v.y})));
+  if(fixed.length>=3)return undefined;
+  if(pod.fitT!=null&&S.t-pod.fitT<POD_FIT_DT)return null;pod.fitT=S.t;
+  const free=v.hot.filter(h=>!h.stab&&!pod.claims.some(c=>c.h===h)),R=v.r,need=2-fixed.length;
+  const samp=h=>{const a=[];for(let k=0;k<POD_FIT_N;k++){const q=hotAt(v,h,S.t+0.5+k*POD_FIT_STEP);a.push({x:q.x-v.x,y:q.y-v.y})}return a};
+  const SM=new Map(free.map(h=>[h,samp(h)]));
+  const fill=(h,pt)=>{const o=free.filter(x=>x!==h);let b=0;
+    if(need===0)return podCover(fixed.concat([pt]),Z,R);
+    if(need===1)o.forEach(h2=>SM.get(h2).forEach(s2=>{b=Math.max(b,podCover(fixed.concat([pt,s2]),Z,R))}));
+    else for(let i=0;i<o.length;i++)for(let j=i+1;j<o.length;j++){const A=SM.get(o[i]),B2=SM.get(o[j]);A.forEach(s2=>B2.forEach(s3=>{b=Math.max(b,podCover([pt,s2,s3],Z,R))}))}
+    return b};
+  if(free.length<need+1)return undefined;
+  let best=null,any=0;
+  free.forEach(h=>{let q=h,dur=0.45;for(let k=0;k<2;k++){dur=Math.max(0.45,dist(pod,q)/STAB_FLIGHT_SPEED);q=hotAt(v,h,S.t+dur)}
+    const now=fill(h,{x:q.x-v.x,y:q.y-v.y});let fut=now;SM.get(h).forEach(s2=>{fut=Math.max(fut,fill(h,s2))});any=Math.max(any,fut);
+    if(now>0&&now>=fut-(1-want)*POD_FIT_SLACK&&(!best||now>best.score))best={h,q,dur,ang:Math.atan2(q.y-v.y,q.x-v.x),score:now}});
+  return any<1?undefined:best} // (no triangle reaches a single spot: fall back to the wide spread)
 function podPick(pod){const v=pod.v,want=POD_SETTLE+(POD_PICKY-POD_SETTLE)*Math.max(0,1-pod.downT/POD_EASE_T),TAU=Math.PI*2;
+  {const f=podPickFit(pod,want);if(f!==undefined)return f}
   const taken=v.hot.filter(h=>h.stab).map(h=>Math.atan2(h.y-v.y,h.x-v.x)).concat(pod.claims.map(c=>c.ang));
   let best=null;
   v.hot.forEach(h=>{if(h.stab||pod.claims.some(c=>c.h===h))return;
@@ -19904,7 +19933,7 @@ function updatePods(dt){
     if(tutFree());else if(S.stabCharges>0)S.stabCharges--;else payDat(STAB_DAT,'Stabilizer');
     p.wait='';p.cd=0.35;
     const sh={x0:p.x,y0:p.y,tx:pick.q.x,ty:pick.q.y,t:0,dur:pick.dur,spin:rnd(2,4)*(rnd(0,1)<0.5?-1:1),pod:true};
-    S.stabShots.push(sh);p.claims.push({h:pick.h,ang:pick.ang,shot:sh});
+    S.stabShots.push(sh);p.claims.push({h:pick.h,ang:pick.ang,q:pick.q,shot:sh});
     sndAt(p.x,p.y,()=>tone(240,0.12,'square',0.05,0,520));updateBuildBar();
     return true});
 }
