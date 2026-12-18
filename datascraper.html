@@ -7145,7 +7145,7 @@ const SECTOR_TYPE={
 const SECTOR_CALLS=['orbital','stasis','emp','droppod','bulwark','carpet','minefield','gravity','decoy'].filter(id=>TROOP_DROPS_ON||id!=='droppod');
 const SECTOR_BAND={rim:{name:'Rim',col:'#5ec8ff'},split:{name:'Rim / Dense edge',col:'#8fa8ff'},dense:{name:'Dense Field',col:'#b48bff'},core:{name:'Core',col:'#ff5c4d'}};
 const sectorBandKey=st=>st.split?'split':st.band, sectorDat=ci=>50+40*ci;
-function genSector(){const R=Math.random,cols=[],ZR=secStripRoll(),zb=ZR&&ZR.zb; // (zb: with strips, each stop's band, see secStripRoll)
+function genSector(){const R=Math.random,cols=[],FM=secFullOn()?secMapSc(secMapDeal()):null,ZR=FM?{h:FM.h,zs:FM.zs,zb:secMapZb(FM)}:secStripRoll(),zb=ZR&&ZR.zb; // (zb: with strips, each stop's band, see secStripRoll; FM: one of the ten fixed maps, see SEC_MAPS)
   RUN_STOPS.forEach((st,ci)=>{const n=st.final?1:ci===0?2:3,col=[];let hive=false,nest=false,sub=false;
     for(let i=0;i<n;i++){const NB=zb?SEC_ZB_BAND[zb[ci][i]]:st.band,NS=zb?zb[ci][i]===1:!!st.split;
       if(st.final){col.push({type:'contract',ground:[],bonus:null,next:[]});continue}
@@ -7167,10 +7167,11 @@ function genSector(){const R=Math.random,cols=[],ZR=secStripRoll(),zb=ZR&&ZR.zb;
     for(let k=1;k<A.length;k++){const mx=Math.max(...A[k-1].next);A[k].next=A[k].next.filter(j=>j>=mx);if(!A[k].next.length)A[k].next=[mx]}
     B.forEach((b,j)=>{if(A.some(a=>a.next.includes(j)))return;let bi=0,bd=9;A.forEach((a,i)=>{const d=Math.abs(at(A,i)-at(B,j));if(d<bd){bd=d;bi=i}});A[bi].next.push(j)});
     A.forEach(a=>a.next.sort((x,y)=>x-y))}
+  if(FM){cols.forEach((c,ci)=>c.forEach((nd,i)=>nd.next=FM.cols[ci][i].next.slice()));RUN.rimVar=SEC_MAPS[FM.m].rv} // (a fixed map's own links, drawn into its ground, and its Rim look)
   // squads mode: a supply depot stands on the way to one stop of the second column, and sometimes one of the third
   if(RUN.sqm)cols.forEach((col,ci)=>{if(ci<1||RUN_STOPS[ci].final||(ci>1&&R()<0.5))return;const ok=col.filter(n=>n.type!=='sub');if(ok.length)ok[Math.floor(R()*ok.length)].shop=true});
   if(RUN.mats)matDeal({cols});
-  return ZR?{cols,h:ZR.h,zs:ZR.zs}:{cols}}
+  return FM?{cols,h:FM.h,zs:FM.zs,m:FM.m}:ZR?{cols,h:ZR.h,zs:ZR.zs}:{cols}}
 function curNode(){const sc=RUN&&RUN.sector,p=RUN&&RUN.path;return sc&&p&&p[RUN.stop]!=null&&sc.cols[RUN.stop]?sc.cols[RUN.stop][p[RUN.stop]]||null:null}
 function stopGround(k){const n=curNode();return !!(n&&n.ground&&n.ground.includes(k))}
 function sectorNestMult(){return (stopGround('brood')?1.35:1)*(stopGround('calm')?0.7:1)}
@@ -7797,6 +7798,7 @@ function secStripRoll(){if(!secFullOn())return null;const R=Math.random;
     if(zb[0].every(b=>b===0)&&zb[zb.length-1][0]===4&&Z.at(...secStage({x:20,y:212}))===0)return {h,zs,zb}}
   return null}
 const SEC_ZB_BAND=['rim','dense','dense','dense','core'];
+const secMapZb=sc=>{const Z=secZones(sc);return sc.cols.map((c,ci)=>c.map((_,i)=>{const p=secStage(secSpot(sc,ci,i));return Z.band(p[0],p[1])}))}; // (each stop's band 0-4 on a map with strips)
 // a stop's zone, for its map and everything that goes by it: the node's own when the run has strips, else the column's
 function stopSt(ci,i){const n=RUN&&RUN.sector&&RUN.sector.cols[ci]&&i!=null?RUN.sector.cols[ci][i]:null;return n&&n.band?{band:n.band,split:!!n.split,final:!!RUN_STOPS[ci].final}:RUN_STOPS[ci]}
 // the zone names along the top of the full-screen map, one over each strip where it meets the top of the stops' area
@@ -7813,32 +7815,52 @@ function secZones(sc){if(sc.zs){const R=seededRng(sc.zs),G=Float32Array.from({le
   const v=(x,y)=>{const i=Math.floor(x),j=Math.floor(y);let f=x-i,e=y-j;f*=f*(3-2*f);e*=e*(3-2*e);const q=(a,b)=>G[(a&63)+(b&63)*64];return (q(i,j)*(1-f)+q(i+1,j)*f)*(1-e)+(q(i,j+1)*(1-f)+q(i+1,j+1)*f)*e};
   const fb=(x,y)=>v(x,y)*.62+v(x*2.3+9,y*2.3)*.28+v(x*5.1+3,y*5.1+7)*.1,u=(x,y)=>x+(fb(x/300+f1,y/300+f2)-0.5)*2*A;
   return {u,at:(x,y)=>{const q=u(x,y);return q<b1?0:q<b2?1:2},b1,b2,C0:b2+500}}
-// the painter's job: the ground's kinds cell by cell (kept clear along the routes and round the stops), the veins round each
-// stop, glass over the rift, and the crack network, all as the painter takes them for a stop
-// ---- The sector map's ground is baked, not painted every run. Each zone's ground (the Rim in each of its three looks, the Dense
-// Field, the Core) is painted once over the whole map, and so is a small set of stop pads per zone: a clearing with its broken vein
-// ground and cracks. They are kept in the browser (IndexedDB), so after the first run a map is ready at once. Each run blends the
-// zone grounds along its own strips and sets a pad under every stop. Bump SEC_BAKE_V when the painting changes.
-const SEC_BAKE_V=1,SEC_PAD=340,SEC_PADV=4,SEC_S=SEC_IW/(2580*SEC_K); // (SEC_PAD: a pad's size in stage units; SEC_PADV: pads per zone; SEC_S: baked pixels per painted pixel)
-// one painter job: the ground of zone z over a stage area from (-ox,-oy), W x H painted pixels, with a pad's stop at the stage origin when pad
-function secGroundJob(o){const K=SEC_K,TC=SEC_TC,W=o.W,H=o.H,OX=o.ox,OY=o.oy,IX=OX*K/TC,IY=OY*K/TC,GX=Math.ceil(W/TC),GY=Math.ceil(H/TC),seed=o.seed,R=seededRng(seed*31+7),rnd=(a,b)=>a+R()*(b-a),G=Float32Array.from({length:4096},R),z=o.z;
+// ---- The sector map's ground (v4): ten fixed maps. Each has its own stop places (sc.h), zone strips (sc.zs), links between the stops
+// and Rim look, and its ground is painted whole, for those stops, lanes and strips, once, then shipped with the game as one picture
+// (sectormaps/, SEC_MAP_V in every name). A run deals one of the ten (a shuffled round, so runs go through all of them) and keeps its
+// number (sc.m) in its save; what a stop is (its kind, ground, reward, a depot) is still rolled each run. A missing file is painted here
+// as before and kept in the browser. When the painting changes, bump SEC_MAP_V and repaint the set with the debug button.
+const SEC_MAP_V=1,SEC_MAPS=[
+  {h:257415999,zs:472633165,rv:0,L:[[[0,1],[2]],[[0,1],[1],[2]],[[0],[0],[0]],[[]]]},
+  {h:832437099,zs:339542528,rv:1,L:[[[0,1],[2]],[[0],[0,1],[2]],[[0],[0],[0]],[[]]]},
+  {h:784949871,zs:1397040892,rv:2,L:[[[0,1],[2]],[[0],[1,2],[2]],[[0],[0],[0]],[[]]]},
+  {h:882788283,zs:789373121,rv:0,L:[[[0,1],[2]],[[0,1],[1],[2]],[[0],[0],[0]],[[]]]},
+  {h:1592127059,zs:1005582759,rv:1,L:[[[0,1],[2]],[[0],[0,1],[2]],[[0],[0],[0]],[[]]]},
+  {h:913786518,zs:1672579862,rv:2,L:[[[0,1],[2]],[[0,1],[1],[2]],[[0],[0],[0]],[[]]]},
+  {h:967443925,zs:1856555807,rv:0,L:[[[0,1],[2]],[[0,1],[1],[2]],[[0],[0],[0]],[[]]]},
+  {h:1039280354,zs:207349230,rv:1,L:[[[0,1],[1,2]],[[0],[1,2],[2]],[[0],[0],[0]],[[]]]},
+  {h:1314176944,zs:1394237450,rv:2,L:[[[0,1],[2]],[[0],[0,1],[2]],[[0],[0],[0]],[[]]]},
+  {h:1033883645,zs:1349804519,rv:0,L:[[[0,1],[2]],[[0],[1,2],[2]],[[0],[0],[0]],[[]]]}];
+// the painter's job for a whole map: the ground's kinds cell by cell (kept clear along the lanes and round the stops), the veins round
+// each stop, glass over the rift, the crack network, and the zones from the map's strips
+function secMapJob(sc,rv){const K=SEC_K,OX=SEC_OX,OY=SEC_OY,TC=SEC_TC,W=2580*K,H=960*K+180,IX=OX*K/TC,IY=OY*K/TC,GX=Math.ceil(W/TC),GY=Math.ceil(H/TC),seed=secHash(sc)%100000,R=seededRng(seed*31+7),rnd=(a,b)=>a+R()*(b-a),G=Float32Array.from({length:4096},R),Z=secZones(sc);
   const v=(x,y)=>{const i=Math.floor(x),j=Math.floor(y);let f=x-i,e=y-j;f*=f*(3-2*f);e*=e*(3-2*e);const q=(a,b)=>G[(a&63)+(b&63)*64];return (q(i,j)*(1-f)+q(i+1,j)*f)*(1-e)+(q(i,j+1)*(1-f)+q(i+1,j+1)*f)*e},fb=(x,y)=>v(x,y)*.6+v(x*2.1+9,y*2.1)*.4;
-  const kind=new Uint8Array(GX*GY),shards=[],stop=(x,y)=>o.pad?Math.hypot(x,y):1e9;
-  for(let j=0;j<GY;j++)for(let i=0;i<GX;i++){const x=(i+.5)*TC/K-OX,y=(j+.5)*TC/K-OY,c=(i-IX)*.21,e=(j-IY)*.21,n=fb(c,e),m=fb(c+31,e+17),rd=Math.abs(fb(c*.55+50,e*.55)-.5),k=j*GX+i;
-    if((!o.pad&&j>GY-4)||stop(x,y)-n*8<38)continue;
-    if(z===0)kind[k]=rd<.011&&m>.42||n>.735?2:m>.74?1:0;
-    else if(z===1)kind[k]=rd<.008&&n>.5||n>.765?2:m>.4?3:0;
-    else kind[k]=rd<.012&&m>.45||n>.74?2:m>.78?1:0}
+  const ST=sc.cols.map((c,ci)=>c.map((_,i)=>secStage(secSpot(sc,ci,i)))),LAND=secStage({x:20,y:212}),
+    curve=(a,b)=>{const m=[(a[0]+b[0])/2,(a[1]+b[1])/2-20],o=[];for(let i=0;i<=24;i++){const t=i/24,w=1-t;o.push([w*w*a[0]+2*w*t*m[0]+t*t*b[0],w*w*a[1]+2*w*t*m[1]+t*t*b[1]])}return o},
+    LANES=[...ST[0].map(s=>curve(LAND,s)),...sc.cols.flatMap((c,ci)=>c.flatMap((n,i)=>(n.next||[]).map(j=>curve(ST[ci][i],ST[ci+1][j]))))];
+  const kind=new Uint8Array(GX*GY),shards=[],near=(x,y)=>{let d=1e9;for(const L of LANES)for(const p of L){const q=Math.abs(p[0]-x)+Math.abs(p[1]-y);if(q<d*1.5)d=Math.min(d,Math.hypot(p[0]-x,p[1]-y))}return d},all=ST.flat(),stop=(x,y)=>Math.min(...all.map(p=>Math.hypot(p[0]-x,p[1]-y)));
+  for(let j=0;j<GY;j++)for(let i=0;i<GX;i++){const x=(i+.5)*TC/K-OX,y=(j+.5)*TC/K-OY,c=(i-IX)*.21,e=(j-IY)*.21,z=Z.at(x,y),n=fb(c,e),m=fb(c+31,e+17),rd=Math.abs(fb(c*.55+50,e*.55)-.5),o=j*GX+i;
+    if(j>GY-4||stop(x,y)<38||near(x,y)-n*8<14)continue;
+    if(z===0)kind[o]=rd<.011&&m>.42||n>.735?2:m>.74?1:0;
+    else if(z===1)kind[o]=rd<.008&&n>.5||n>.765?2:m>.4?3:0;
+    else kind[o]=rd<.012&&m>.45||n>.74?2:m>.78?1:0}
   const sites=[];
-  if(o.pad)for(let q=0,t=0,w=o.fin?5:3;q<w&&t<200;t++){const a=rnd(0,6.283),d=rnd(46,92),x=Math.cos(a)*d,y=Math.sin(a)*d*.85;
-    if(sites.some(s=>Math.hypot(s.x/K-OX-x,s.y/K-OY-y)<34)||stop(x,y)<44||(Math.abs(x)<60&&y>10&&y<78))continue;
-    sites.push({x:(x+OX)*K,y:(y+OY)*K,c:o.fin?3:[0,2,3][z],ang:[]});q++;const gx=Math.floor((x+OX)*K/TC),gy=Math.floor((y+OY)*K/TC);for(let b=-1;b<=1;b++)for(let e=-1;e<=1;e++){const k=(gy+b)*GX+gx+e;if(kind[k]!==undefined)kind[k]=0}}
-  for(let j=1;j<GY-1;j++)for(let i=1;i<GX-1;i++){const k=j*GX+i;if(kind[k]!==3||kind[k-1]!==3||kind[k+1]!==3||kind[k-GX]!==3||kind[k+GX]!==3||fb((i-IX)*.4+77,(j-IY)*.4)<.69)continue;kind[k]=5;const n=2+(R()*3|0);for(let q=0;q<n;q++)shards.push({x:i*TC+R()*TC,y:j*TC+R()*TC,r:12+R()*14})}
+  ST.forEach((col,c)=>col.forEach(s=>{const w=c===ST.length-1?5:3;for(let q=0,t=0;q<w&&t<200;t++){const a=rnd(0,6.283),d=rnd(46,92),x=s[0]+Math.cos(a)*d,y=s[1]+Math.sin(a)*d*.85;
+    if(y<90||y>650||sites.some(o=>Math.hypot(o.x/K-OX-x,o.y/K-OY-y)<34)||stop(x,y)<44)continue;if(Math.abs(x-s[0])<60&&y>s[1]+10&&y<s[1]+78)continue;
+    sites.push({x:(x+OX)*K,y:(y+OY)*K,c:Math.min(c,3),ang:[]});q++;const gx=Math.floor((x+OX)*K/TC),gy=Math.floor((y+OY)*K/TC);for(let b=-1;b<=1;b++)for(let e=-1;e<=1;e++){const k=(gy+b)*GX+gx+e;if(kind[k]!==undefined)kind[k]=0}}}));
+  for(let j=1;j<GY-1;j++)for(let i=1;i<GX-1;i++){const o=j*GX+i;if(kind[o]!==3||kind[o-1]!==3||kind[o+1]!==3||kind[o-GX]!==3||kind[o+GX]!==3||fb((i-IX)*.4+77,(j-IY)*.4)<.69)continue;kind[o]=5;const k=2+(R()*3|0);for(let q=0;q<k;q++)shards.push({x:i*TC+R()*TC,y:j*TC+R()*TC,r:12+R()*14})}
   const segs=[],dep=[],ids=[];let N=0;const grow=(x,y,a,len,d0,base,tp,bp)=>{let d=0;const me=N++;while(d<len){const s=rnd(8,22);a+=R()<tp?(R()<.5?1:-1)*rnd(.35,1):rnd(-.05,.05);const nx=x+Math.cos(a)*s,ny=y+Math.sin(a)*s;if(nx<40||ny<40||nx>W-40||ny>H-40)return;segs.push(x,y,nx,ny);dep.push(base*(1-.35*d/len));ids.push(me);x=nx;y=ny;d+=s;if(d0<2&&R()<bp)grow(x,y,a+(R()<.5?1:-1)*rnd(.5,1.3),len*rnd(.25,.5),d0+1,base*.6,tp,bp)}};
   for(let i=0;i<W*H/1e6*42;i++)grow(rnd(80,W-80),rnd(80,H-80),rnd(0,6.283),rnd(200,600),0,rnd(.12,.45),.38,.16);
   sites.forEach(s=>{for(let k=0;k<9;k++){const a=k/9*6.283+rnd(-.5,.5);s.ang.push((a+6.283)%6.283);grow(s.x+rnd(-6,6),s.y+rnd(-6,6),a,260*rnd(.4,1.2),0,rnd(.85,1),.3,.18)}});
   const net=new Float32Array(segs),depth=new Float32Array(dep);for(let k=0;k<depth.length;k++){const x=(net[k*4]+net[k*4+2])/2,y=(net[k*4+1]+net[k*4+3])/2;let md=1e9;for(const s of sites)md=Math.min(md,Math.hypot(x-s.x,y-s.y));depth[k]=Math.min(1,depth[k]+.55*Math.exp(-((md/200)**2))*(1-depth[k]))}
-  return {type:'job',id:1,iso:true,rimVar:o.rv,W,H,TC,GX,GY,kind,seed,band:z,epi:{x:0,y:0},coreR:0,denseR:0,net,dep:depth,cid:new Uint32Array(ids),sites,shards,field:0,knot:false,city:null}}
+  const ZS=40,ZW=Math.ceil(W/ZS)+2,ZH=Math.ceil(H/ZS)+2,zg=new Float32Array(ZW*ZH);for(let j=0;j<ZH;j++)for(let i=0;i<ZW;i++)zg[j*ZW+i]=(Z.C0-Z.u(i*ZS/K-OX,j*ZS/K-OY))*K;
+  return {type:'job',id:1,iso:true,rimVar:rv|0,W,H,TC,GX,GY,kind,seed,band:null,epi:{x:0,y:0},coreR:(Z.C0-Z.b2)*K,denseR:(Z.C0-Z.b1)*K,zg,zs:ZS,zw:ZW,
+    net,dep:depth,cid:new Uint32Array(ids),sites,shards,field:0,knot:false,city:null}}
+// a fixed map as a sector: its stop places, strips and links (the stops' kinds are added by genSector)
+function secMapSc(m){const M=SEC_MAPS[m];return {cols:M.L.map(c=>c.map(nx=>({next:nx.slice()}))),h:M.h,zs:M.zs,m}}
+// which of the ten a new run gets: the next of a shuffled round kept in the browser, so runs go through all ten before any comes again
+function secMapDeal(){let bag=[];try{bag=JSON.parse(localStorage.getItem('astroSecMapBag')||'[]').filter(i=>i>=0&&i<SEC_MAPS.length)}catch(e){}
+  if(!bag.length)bag=shuffled(SEC_MAPS.map((_,i)=>i));const m=bag.shift();try{localStorage.setItem('astroSecMapBag',JSON.stringify(bag))}catch(e){}return m}
 const SECP={key:'',done:false,busy:false,tok:0,ws:new Set()},SECB={db:null,mem:new Map()};
 function secPaintStop(){if(SECP.done)return;SECP.tok++;SECP.ws.forEach(w=>w.terminate());SECP.ws.clear();SECP.busy=false;SECP.key=''}
 // run one painter job in its own worker; resolves with its picture, shrunk by S
@@ -7855,66 +7877,38 @@ function secRunJob(J,S){return new Promise((ok,no)=>{const out=document.createEl
     tg.translate(-d.x,-d.y);put(tg,d,true);og.drawImage(tc,d.x*S,d.y*S,d.w*S,d.h*S);
     if(++got<NT)return;end();ok(out)};
   w.postMessage({type:'focus',x:J.W/2,y:J.H/2});w.postMessage(J)})}
-// the baked pictures, kept in IndexedDB (and in memory where that is not there)
+// a map painted here is kept in IndexedDB (in memory where that is not there)
 function secDb(){return SECB.db||(SECB.db=new Promise((ok,no)=>{const r=indexedDB.open('astroSectorGround',1);r.onupgradeneeded=()=>r.result.createObjectStore('img');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}).catch(()=>null))}
-async function secBakeGet(k){if(SECB.mem.has(k))return SECB.mem.get(k);
-  try{const r=await fetch(secFile(k));if(r.ok)return await createImageBitmap(await r.blob())}catch(e){} // (the copy shipped with the game first)
+const secMapFile=m=>`sectormaps/sm${SEC_MAP_V}-${m}.webp`,secMapKey=sc=>sc.m!=null?`sm${SEC_MAP_V}-${sc.m}`:`sp${SEC_MAP_V}-${secHash(sc)}-${sc.rv|0}`;
+async function secMapGet(sc){const k=secMapKey(sc);if(SECB.mem.has(k))return SECB.mem.get(k);
+  if(sc.m!=null)try{const r=await fetch(secMapFile(sc.m));if(r.ok)return await createImageBitmap(await r.blob())}catch(e){} // (the picture shipped with the game first)
   const db=await secDb();if(!db)return null;
   const b=await new Promise(ok=>{try{const t=db.transaction('img').objectStore('img').get(k);t.onsuccess=()=>ok(t.result||null);t.onerror=()=>ok(null)}catch(e){ok(null)}});
   if(!b)return null;try{return await createImageBitmap(b)}catch(e){return null}}
-async function secBakePut(k,cv){const db=await secDb(),b=db&&await new Promise(ok=>cv.toBlob(ok,'image/webp',0.92));let kept=false;
+async function secMapPut(sc,cv){const k=secMapKey(sc),db=await secDb(),b=db&&await new Promise(ok=>cv.toBlob(ok,'image/webp',SEC_MAP_Q));let kept=false;
   if(b)kept=await new Promise(ok=>{try{const t=db.transaction('img','readwrite');t.objectStore('img').put(b,k);t.oncomplete=()=>ok(true);t.onerror=()=>ok(false)}catch(e){ok(false)}});
-  if(!kept)SECB.mem.set(k,cv);return cv}
-// what one baked picture is and how to paint it: a zone's ground (z 0 Rim, 1 Dense Field, 2 Core), or pad v of a zone (fin: the contract's)
-function secBakeDef(kind,z,rv,v,fin){const r=z===0?rv:0;
-  if(kind==='base')return {key:`sg${SEC_BAKE_V}:base:${z}:${r}`,job:()=>secGroundJob({W:2580*SEC_K,H:960*SEC_K+180,ox:SEC_OX,oy:SEC_OY,seed:1009+z*101+r*7,z,rv:r})};
-  return {key:`sg${SEC_BAKE_V}:pad:${z}:${r}:${v}:${fin?1:0}`,pad:true,job:()=>secGroundJob({W:SEC_PAD*SEC_K,H:SEC_PAD*SEC_K,ox:SEC_PAD/2,oy:SEC_PAD/2,seed:5003+z*211+v*37+(fin?997:0)+r*13,z,rv:r,pad:true,fin})}}
-// a pad fades out toward its edge, into the zone's ground around it
-function secFeather(cv){const g=cv.getContext('2d'),h=cv.width/2,gr=g.createRadialGradient(h,h,h*.5,h,h,h*.98);gr.addColorStop(0,'#000');gr.addColorStop(1,'rgba(0,0,0,0)');g.globalCompositeOperation='destination-in';g.fillStyle=gr;g.fillRect(0,0,cv.width,cv.height);g.globalCompositeOperation='source-over';return cv}
-function secStopZone(sc,ci,i){const n=sc.cols[ci][i];if(RUN_STOPS[ci].final)return {z:2,fin:true};if(n.zb!=null)return {z:[0,0,1,1,2][n.zb]};const b=RUN_STOPS[ci].band;return {z:b==='core'?2:b==='dense'&&!RUN_STOPS[ci].split?1:0}}
-function secPadPick(sc,ci,i){return (secHash(sc)+ci*7919+i*104729)%(RUN_STOPS[ci].final?2:SEC_PADV)}
-function secPaintStart(sc){const key=String(secHash(sc));if(SECP.key===key&&(SECP.done||SECP.busy))return;
+  if(!kept)SECB.mem.set(k,cv)}
+const SEC_MAP_Q=0.92; // (the WebP quality of a shipped or kept map)
+// paint one map whole, at full detail, and shrink it to the size it is shown at
+async function secMapPaint(sc){const rv=sc.m!=null?SEC_MAPS[sc.m].rv:(RUN&&RUN.rimVar)||0,J=secMapJob(sc,rv),cv=await secRunJob(J,SEC_IW/J.W),out=document.createElement('canvas');
+  out.width=SEC_IW;out.height=SEC_IH;out.getContext('2d').drawImage(cv,0,0);return out} // (cut to the part the map shows: the painter's margin at the bottom is left off)
+function secPaintStart(sc){const key=secMapKey(sc);if(SECP.key===key&&(SECP.done||SECP.busy))return;
   SECP.ws.forEach(w=>w.terminate());SECP.ws.clear();const tok=++SECP.tok;SECP.key=key;SECP.done=false;SECP.busy=true;
   const out=document.getElementById('secPaint');out.classList.remove('on');
-  const rv=RUN&&RUN.rimVar||0,defs=new Map(),add=d=>{defs.set(d.key,d);return d.key},
-    bases=[0,1,2].map(z=>add(secBakeDef('base',z,rv))),pads=sc.cols.map((c,ci)=>c.map((_,i)=>{const s=secStopZone(sc,ci,i);return add(secBakeDef('pad',s.z,rv,secPadPick(sc,ci,i),s.fin))}));
-  (async()=>{const got=new Map(),todo=[];
-    for(const [k,d] of defs){const im=await secBakeGet(k);if(tok!==SECP.tok)return;if(im)got.set(k,im);else todo.push(d)}
-    const par=Math.max(1,Math.min(3,(navigator.hardwareConcurrency||4)-1));let at=0;
-    await Promise.all(Array.from({length:par},async()=>{while(at<todo.length){const d=todo[at++];let cv=await secRunJob(d.job(),SEC_S);if(tok!==SECP.tok)return;if(d.pad)cv=secFeather(cv);got.set(d.key,await secBakePut(d.key,cv))}}));
-    if(tok!==SECP.tok)return;
-    secCompose(sc,out,bases.map(k=>got.get(k)),pads.map(c=>c.map(k=>got.get(k))));
-    got.forEach(im=>im.close&&im.close());
+  (async()=>{let im=await secMapGet(sc);if(tok!==SECP.tok)return;
+    if(!im){im=await secMapPaint(sc);if(tok!==SECP.tok)return;secMapPut(sc,im)}
+    out.width=SEC_IW;out.height=SEC_IH;const g=out.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(im,0,0,SEC_IW,SEC_IH);if(im.close)im.close();
     SECP.done=true;SECP.busy=false;out.classList.add('on');secFullSync()})().catch(e=>{console.warn('sector map ground:',e);if(tok===SECP.tok){SECP.busy=false;SECP.key=''}})}
-// The baked grounds ship with the game as files in sectorground/ (named from their keys, so SEC_BAKE_V is in every name and a new
-// version is never mixed up with an old one). A run loads only the ones it needs; a file that is missing falls back to this browser's
-// own copy, then to painting it. secBakeAll paints the whole set again (every zone base, the Rim in each look, every pad) and hands
-// each picture to sink(name,blob); with no sink it downloads them as one .tar to unpack into sectorground/.
-const secFile=k=>'sectorground/'+k.replace(/:/g,'-')+'.webp';
-function secBakeDefs(){const D=[],rims=[0,1,2];rims.forEach(rv=>D.push(secBakeDef('base',0,rv)));D.push(secBakeDef('base',1,0),secBakeDef('base',2,0));
-  [[0,0],[0,1],[0,2],[1,0],[2,0]].forEach(([z,rv])=>{for(let v=0;v<SEC_PADV;v++)D.push(secBakeDef('pad',z,rv,v,false))});for(let v=0;v<2;v++)D.push(secBakeDef('pad',2,0,v,true));return D}
-async function secBakeAll(sink,par){const D=secBakeDefs(),out=[];let at=0,done=0;par=par||Math.max(1,Math.min(3,(navigator.hardwareConcurrency||4)-1));
-  await Promise.all(Array.from({length:par},async()=>{while(at<D.length){const d=D[at++];let cv=await secRunJob(d.job(),SEC_S);if(d.pad)cv=secFeather(cv);
-    const b=await new Promise(ok=>cv.toBlob(ok,'image/webp',0.9)),name=secFile(d.key).split('/')[1];if(sink)await sink(name,b);else out.push([name,b]);msg(`Debug: baked ${++done} of ${D.length} sector map grounds`)}}));
-  if(sink)return D.length;
-  const enc=new TextEncoder(),parts=[];for(const [name,b] of out){const h=new Uint8Array(512),w=(s,o)=>h.set(enc.encode(s),o),oct=(n,l)=>n.toString(8).padStart(l-1,'0')+'\0';
+// repaint the ten maps and hand each picture to sink(name,blob); with no sink they download as one .tar to unpack into sectormaps/
+async function secMapsAll(sink,par){const out=[];let at=0,done=0,n=SEC_MAPS.length;par=par||Math.max(1,Math.min(2,(navigator.hardwareConcurrency||4)-1));
+  await Promise.all(Array.from({length:par},async()=>{while(at<n){const m=at++,cv=await secMapPaint(secMapSc(m)),b=await new Promise(ok=>cv.toBlob(ok,'image/webp',SEC_MAP_Q)),name=secMapFile(m).split('/')[1];
+    if(sink)await sink(name,b);else out.push([name,b]);msg(`Debug: painted ${++done} of ${n} sector maps`)}}));
+  if(sink)return n;
+  const enc=new TextEncoder(),parts=[];for(const [name,b] of out){const h=new Uint8Array(512),w=(s,o)=>h.set(enc.encode(s),o),oct=(v,l)=>v.toString(8).padStart(l-1,'0')+'\0';
     w(name,0);w('0000644\0',100);w('0000000\0',108);w('0000000\0',116);w(oct(b.size,12),124);w(oct(Math.floor(Date.now()/1000),12),136);w('        ',148);w('0',156);w('ustar\0',257);w('00',263);
     let sum=0;for(let i=0;i<512;i++)sum+=h[i];w(sum.toString(8).padStart(6,'0')+'\0 ',148);parts.push(h,b,new Uint8Array((512-b.size%512)%512))}
-  parts.push(new Uint8Array(1024));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/x-tar'}));a.download=`sectorground-sg${SEC_BAKE_V}.tar`;a.click();return D.length}
-dbgButton('Bake sector map grounds',()=>{msg('Debug: baking every sector map ground; this takes a few minutes. A .tar downloads at the end: unpack it into sectorground/.');secBakeAll().catch(e=>msg('Debug: baking failed: '+e))});
-// one run's map from the baked pictures: the Rim's ground, the Dense Field's and the Core's over it inside the run's strips (fading
-// across the line as the painter does), a soft dark trail under each lane, and a pad under every stop
-function secCompose(sc,out,B,P){out.width=SEC_IW;out.height=SEC_IH;const g=out.getContext('2d'),Z=secZones(sc),K=SEC_K*SEC_S,ss=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)},st=p=>[(p[0]+SEC_OX)*K,(p[1]+SEC_OY)*K];
-  g.drawImage(B[0],0,0);
-  const MW=Math.ceil(SEC_IW/4),MH=Math.ceil(SEC_IH/4),tmp=document.createElement('canvas'),mc=document.createElement('canvas');tmp.width=SEC_IW;tmp.height=SEC_IH;mc.width=MW;mc.height=MH;const tg=tmp.getContext('2d'),mg=mc.getContext('2d');
-  [[Z.b1,B[1]],[Z.b2,B[2]]].forEach(([b,im])=>{const m=mg.createImageData(MW,MH);
-    for(let j=0;j<MH;j++)for(let i=0;i<MW;i++){const x=(i*4+2)/K-SEC_OX,y=(j*4+2)/K-SEC_OY;m.data[(j*MW+i)*4+3]=255*ss(-37.5,37.5,Z.u(x,y)-b)}
-    mg.putImageData(m,0,0);tg.globalCompositeOperation='copy';tg.drawImage(mc,0,0,SEC_IW,SEC_IH);tg.globalCompositeOperation='source-in';tg.drawImage(im,0,0);g.drawImage(tmp,0,0)});
-  const ST=sc.cols.map((c,ci)=>c.map((_,i)=>secStage(secSpot(sc,ci,i)))),LAND=secStage({x:20,y:212}),
-    curve=(a,b)=>{const m=[(a[0]+b[0])/2,(a[1]+b[1])/2-20],o=[];for(let i=0;i<=24;i++){const t=i/24,w=1-t;o.push(st([w*w*a[0]+2*w*t*m[0]+t*t*b[0],w*w*a[1]+2*w*t*m[1]+t*t*b[1]]))}return o};
-  g.save();g.filter='blur(7px)';g.strokeStyle='rgba(6,8,12,.42)';g.lineWidth=22;g.lineCap='round';g.beginPath();
-  [...ST[0].map(s=>curve(LAND,s)),...sc.cols.flatMap((c,ci)=>c.flatMap((n,i)=>(n.next||[]).map(j=>curve(ST[ci][i],ST[ci+1][j]))))].forEach(L=>L.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])));g.stroke();g.restore();
-  ST.forEach((c,ci)=>c.forEach((s,i)=>{const im=P[ci][i],p=st(s);if(im)g.drawImage(im,p[0]-im.width/2,p[1]-im.height/2)}))}
+  parts.push(new Uint8Array(1024));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts,{type:'application/x-tar'}));a.download=`sectormaps-sm${SEC_MAP_V}.tar`;a.click();return n}
+dbgButton('Paint the sector maps',()=>{msg('Debug: painting the ten sector maps; this takes a few minutes. A .tar downloads at the end: unpack it into sectormaps/.');secMapsAll().catch(e=>msg('Debug: painting failed: '+e))});
 // full screen or not: on the map page of a run with the switch on. The stop panel (and the pinned repair) move into a column on
 // the right; the stage is scaled to fill the screen.
 function secFullSync(){const o=document.getElementById('sectorOverlay'),full=secFullOn()&&secTab==='map',main=document.getElementById('secMain'),brief=document.getElementById('secBrief'),pin=document.getElementById('secPin');
