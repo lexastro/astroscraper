@@ -9369,6 +9369,9 @@ const PRINTER_SAYS=['Recovers the Rig’s gear when it is lost on the Rim or the
   PRINTER_NAME=['Recovery printer','Recovery printer, second version','Recovery printer, third version'];
 // Mending: broken gear waits in the Stash until the Workshop mends it. MEND_LV: the Workshop level a grade needs (2 working, then levels);
 // MEND_COST: what mending a piece costs, about a third of printing it.
+// Rework (the Workshop's level 1, REWORK_LV): raise a piece of squad gear in the Stash one grade (Standard, Fine, Pristine: GEAR_QL), for
+// materials and no blueprint. REWORK_COST: what it costs, by the grade the piece has now. Rig gear has no grade, so it can't be reworked.
+const REWORK_LV=3,REWORK_COST=[{plating:3,conduit:2,glass:1},{plating:5,conduit:3,glass:2,core:1}];
 const MEND_LV={Common:2,Rare:2,Epic:3,Legendary:4},MEND_COST={Common:{plating:1},Rare:{plating:2,conduit:1},Epic:{plating:2,conduit:1,glass:1},Legendary:{plating:2,conduit:2,glass:1}},
   SHOP_STEPS=[{plating:5,conduit:3},{plating:6,coolant:2,glass:2},{plating:6,conduit:6,servo:3},{plating:8,conduit:6,optics:2,core:1},{far:1}];
 const PAD_STEPS=[{plating:6,conduit:4,servo:2},{plating:8,conduit:6,cell:2,optics:2},{plating:10,conduit:8,coolant:3,core:1},{far:1}];
@@ -9376,7 +9379,7 @@ const SETTLE_SITES={
   gate:{name:'Launch gate',x:540,y:165,tag:44,start:0,steps:[{plating:8,conduit:6},{plating:10,conduit:8,coolant:3,nav:1}],gives:{2:'Travel to other planets.'}},
   mast:{name:'Scanner mast',x:172,y:215,tag:40,start:0,steps:[{plating:4,conduit:4},{conduit:6,cell:2,optics:4}],gives:{2:'The sector map shows what the veins hold at each stop you can pick next.'}},
   bay:{name:'Robot bay',x:865,y:215,tag:62,start:0,locked:1,steps:[],gives:{2:'One robot squad to take on each run.'}},
-  shop:{name:'Workshop',x:195,y:410,tag:62,start:0,steps:SHOP_STEPS,gives:{2:'Prints gear from the blueprints you bring home, and mends broken Common and Rare gear.',3:'Mends broken Epic gear.',4:'Mends broken Legendary gear.',5:'Mends unique pieces.'}},
+  shop:{name:'Workshop',x:195,y:410,tag:62,start:0,steps:SHOP_STEPS,gives:{2:'Prints gear from the blueprints you bring home, and mends broken Common and Rare gear.',3:'Rework: raise a piece of squad gear one grade (Standard, Fine, Pristine) for materials, with no blueprint. Mends broken Epic gear.',4:'Mends broken Legendary gear.',5:'Mends unique pieces.'}},
   store:{name:'Storage',x:900,y:330,tag:62,start:0,steps:[{plating:5,conduit:4},{plating:8,conduit:5,servo:2}],gives:{0:`The Stash holds ${STASH_CAP} pieces of gear.`,1:`The Stash holds ${STASH_CAP+STASH_MORE} pieces of gear, not ${STASH_CAP}.`,2:`The Stash holds ${STASH_CAP+2*STASH_MORE} pieces of gear.`}},
   pad:{name:'Landing pad',x:545,y:400,tag:78,start:2,steps:PAD_STEPS,gives:{2:`Runs start and end here, and the Rig is upgraded here. It starts with ${PAD_TUR[0]} turret slot, ${PAD_WALL[0]} wall slot, storage for ${PAD_STORE[0]} pieces of gear and ${PAD_HOLD[0]} hold slots.`,
     3:'A second wall slot on the Rig.',4:'A second turret slot on the Rig.',5:`The Rig's storage holds ${PAD_STORE[3]} pieces of gear and its hold has ${PAD_HOLD[3]} slots.`,
@@ -9536,7 +9539,16 @@ function settleTrain(k){if(!trainCan(k))return;const c=trainStep(k,settle.yards[
 function settleYardsHtml(){if(settle.sites.barracks<TRAIN_LV)return '';
   return `<b>Training yards</b><div class="stBps">${musterKinds().filter(k=>TRAIN_MAT[k]).map(k=>{const l=settle.yards[k]|0,c=trainStep(k,l);
     return `<div><span class="stYd" style="--kc:${SQ_COL[k]||'#cfe9ff'}">${gtSvg(SQ_BAN_SVG[k]||SQ_BAN_SVG.troop)}</span><span>${sqKindName(k)}<small>${l?`${SQ_RANK[1]}${l>1?' and '+SQ_RANK[2]:''} free`:'No free ranks yet'}</small>${c?costHtml(c,settleHas):''}</span>${c?`<button type="button" data-yd="${k}"${trainCan(k)?'':' disabled'}>Train</button>`:'<small>Done</small>'}</div>`}).join('')}</div>`}
-function settleShopHtml(){return settleMendHtml()+settleShopPrint()}
+function settleShopHtml(){return settleMendHtml()+settleReworkHtml()+settleShopPrint()}
+// ---- The Workshop: Rework (REWORK_LV, REWORK_COST) ----
+const reworkOk=h=>!!h&&h.t==='gear'&&KITS[h.id]&&!h.br&&h.at==null&&(h.ql|0)<GEAR_QL.length-1,reworkCost=h=>REWORK_COST[h.ql|0],
+  reworkCan=h=>reworkOk(h)&&settle.sites.shop>=REWORK_LV&&Object.keys(reworkCost(h)).every(r=>settleHas(r)>=reworkCost(h)[r]);
+function settleRework(i){const h=Array.isArray(meta.hold)&&meta.hold[i];if(!reworkCan(h))return;const c=reworkCost(h);for(const r in c)settleAdd(r,-c[r]);h.ql=(h.ql|0)+1;
+  settleMsg=`Reworked: ${gearName(h.id,h.ql)}.`;saveMeta();settleSave();sfx.click();renderSettle()}
+function settleReworkHtml(){if(settle.sites.shop<REWORK_LV)return '';const L=(Array.isArray(meta.hold)?meta.hold:[]).map((h,i)=>[h,i]).filter(([h])=>reworkOk(h));
+  return `<b>Rework</b><p>Raise a piece in the Stash one grade. Each grade is +${Math.round(GEAR_Q_DMG*100)}% damage for the squad wearing it.</p>`+(L.length?`<div class="stBps">${L.map(([h,i])=>
+    `<div><span${gearTipAttr(h.id,h.ql|0,false)}>${gearTile(h.id,{z:40,ql:h.ql|0})}</span><span>${gearName(h.id,h.ql|0)}<small>To ${GEAR_QL[(h.ql|0)+1]}</small>${costHtml(reworkCost(h),settleHas)}</span><button type="button" data-rw="${i}"${reworkCan(h)?'':' disabled'}>Rework</button></div>`).join('')}</div>`
+    :'<p>No squad gear in the Stash can go a grade higher.</p>')}
 function settleShopPrint(){const B=settleBps(),on=settleWorks('shop');
   if(!on)return B.length?`<p>${B.length} blueprint${B.length===1?' waits':'s wait'} here until the Workshop can print.</p>`:'';
   return (settleMsg?`<p class="stNote">${settleMsg}</p>`:'')+`<b>Blueprints</b>`+(B.length?`<div class="stBps">${B.map(p=>{const c=printCost(p);return `<div><span${gearTipAttr(patId(p),patQl(p),patRig(p))}>${patTile(p,{z:40,free:1})}</span><span>${patName(p,patQl(p))}${costHtml(c,settleHas)}</span><button type="button" data-bp="${p}"${printCan(p)?'':' disabled'}>Print</button></div>`}).join('')}</div>`:'<p>None yet. Mine one in a run, then win or recall to bring it home.</p>')}
@@ -9571,6 +9583,7 @@ function renderSettle(){const $=id=>document.getElementById(id);if($('settleOver
   $('stCard').querySelectorAll('[data-yd]').forEach(b=>b.onclick=()=>settleTrain(b.dataset.yd));
   $('stCard').querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>settleBuy(b.dataset.pv));
   $('stCard').querySelectorAll('[data-mend]').forEach(b=>b.onclick=()=>settleMend(+b.dataset.mend));
+  $('stCard').querySelectorAll('[data-rw]').forEach(b=>b.onclick=()=>settleRework(+b.dataset.rw));
   for(const [id,n] of [['stOpen1',1],['stOpenAll',SETTLE_MAX]]){const b=$(id);if(b)b.onclick=()=>{yardOpen(n);const q=$(id);if(q)q.focus()}}
   const rb=$('stRepairBtn'),pb=$('stPadBtn');if(rb){rb.onclick=()=>settleRepair(k);$('stPinBtn').onclick=()=>{settlePin(k);$('stPinBtn').focus()}}if(pb)pb.onclick=()=>closeSettle('prepOverlay');
   $('stFixBtn')._ds=!c;const z=$('stResetBtn');z.dataset.armed='';z._tc='Reset settlement';settleDraw()}
