@@ -14874,7 +14874,8 @@ function denseMaze(){
 function ensureBastionRoutes(dry){const B=S.barrier;if(!B||!S.breachSite)return 0;const N=TGX*TGY,bx=B.centre,can=q=>frameAB(q.x,q.y).a;
   const cc=(x,y)=>Math.max(0,Math.min(TGY-1,Math.floor(y/TCELL)))*TGX+Math.max(0,Math.min(TGX-1,Math.floor(x/TCELL)));
   const edge=id=>{const x=id%TGX,y=(id-x)/TGX;return rigEdge(x,y)||rigEdge(x+1,y)||rigEdge(x,y+1)||rigEdge(x+1,y+1)};
-  const pass=id=>!B.mask[id]&&(terrain[id]===0||terrain[id]===1)&&!rigEdge(id%TGX,Math.floor(id/TGX)); // (the edge squares the Rig can't get into are no road: Dense maps were left with their only way along them)
+  let noEx=false; // (for veins: the exit strip is no road, as the Rig keeps out of it, see exitCell)
+  const pass=id=>!B.mask[id]&&(terrain[id]===0||terrain[id]===1)&&!rigEdge(id%TGX,Math.floor(id/TGX))&&!(noEx&&exitCell(id%TGX,Math.floor(id/TGX))); // (the edge squares the Rig can't get into are no road: Dense maps were left with their only way along them)
   const flood=s=>{const r=new Uint8Array(N),q=[s];if(!pass(s))return r;r[s]=1;while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;
     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;const n=ny*TGX+nx;if(!r[n]&&pass(n)){r[n]=1;q.push(n)}}}return r};
   let fixed=0;
@@ -14882,12 +14883,12 @@ function ensureBastionRoutes(dry){const B=S.barrier;if(!B||!S.breachSite)return 
     // cheapest way from the target to ground the Rig can already reach
     const gC=new Float32Array(N).fill(Infinity),came=new Int32Array(N).fill(-1),h=new MinHeap();gC[tid]=0;h.push(tid,0);let hit=-1;
     while(!h.empty()){const id=h.pop();if(reach[id]){hit=id;break}const x=id%TGX,y=(id-x)/TGX;
-      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<1||ny<1||nx>=TGX-1||ny>=TGY-1)continue;const n=ny*TGX+nx;if(B.mask[n]||(!reach[n]&&edge(n)))continue;
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<1||ny<1||nx>=TGX-1||ny>=TGY-1)continue;const n=ny*TGX+nx;if(B.mask[n]||(!reach[n]&&edge(n))||(noEx&&exitCell(nx,ny)))continue;
         const c=pass(n)?1:terrain[n]===RIFT?6:30,ng=gC[id]+c;if(ng<gC[n]){gC[n]=ng;came[n]=id;h.push(n,ng)}}}
     if(hit<0)return;
     for(let id=hit;id>=0;id=came[id]){const x=id%TGX,y=(id-x)/TGX;for(let dy=0;dy<=1;dy++)for(let dx=0;dx<=1;dx++){const gx=x+dx,gy=y+dy;if(gx<TGX&&gy<TGY&&!B.mask[gy*TGX+gx])terrain[gy*TGX+gx]=0}}})};
   fix(S.base,[S.breachSite,...S.sites.filter(t=>can(t)<bx-BARRIER_HALF)]);
-  if(B.out)fix(B.out,[...(B.exitPt?[B.exitPt]:[]),...S.sites.filter(t=>can(t)>bx+BARRIER_HALF)]);
+  if(B.out){fix(B.out,B.exitPt?[B.exitPt]:[]);noEx=true;fix(B.out,S.sites.filter(t=>can(t)>bx+BARRIER_HALF));noEx=false}
   return fixed}
 // v4: every nest that feeds a vein gets at least two ways to it, so a wave can come at the drill from
 // more than one side instead of filing down a single corridor. For each vein site and each nest within
@@ -15540,8 +15541,14 @@ function enemyPace(e){return marchMult(e)*enemyRoughFactor(e.x,e.y)*(e._pm||1)*(
 // forEnemy: rift doesn't slow enemies (see enemyRoughFactor), so their pathing treats it as
 // ordinary ground — otherwise every enemy funnels into the same narrow plain corridors through the
 // rift-choked Dense Field and arrives in single file.
+// the exit strip (and a little short of it): the Rig steps in there only when you send it to leave, so a route
+// to a vein near the way out never takes it across the line and ends the stop (rigNoExit is set while it plans)
+let rigNoExit=false;
+const exitCell=(cx,cy)=>frameAB(cx*TCELL+TCELL/2,cy*TCELL+TCELL/2).a>W-EXIT_TRIG-TCELL*0.6;
+const exitOpen=()=>!!(RUN&&(S.barrier&&S.barrier.open||S.megaDone));
 function tcost(cx,cy,forBastion,forEnemy){
   if(cx<0||cy<0||cx>=TGX||cy>=TGY)return Infinity;
+  if(forBastion&&rigNoExit&&exitCell(cx,cy))return Infinity;
   if(NEWART&&S.subDome&&S.subDome.cells&&S.subDome.cells.has(cy*TGX+cx))return Infinity; // (the abandoned depot's dome)
   const v=terrain[cy*TGX+cx];
   if(v===2||(forBastion&&((v===RIFT&&!riftOpen())||rigEdge(cx,cy))))return Infinity;
@@ -15717,11 +15724,12 @@ function waypointFor(u,tx,ty){
 function coarseWaypoint(u,tx,ty){
   const forBastion=u===S.base;
   const goal={x:tx,y:ty};
-  if(!u._pg||Math.hypot(u._pg.x-goal.x,u._pg.y-goal.y)>40){
-    u._pg=goal;
+  const noEx=forBastion&&exitOpen()&&frameAB(tx,ty).a<=W-EXIT_TRIG; // (a Rig not sent off the map plans round the exit strip)
+  if(!u._pg||Math.hypot(u._pg.x-goal.x,u._pg.y-goal.y)>40||u._pgNoEx!==noEx){
+    u._pg=goal;u._pgNoEx=noEx;rigNoExit=noEx;
     if(lineClear(u.x,u.y,tx,ty,forBastion)){u._path=null;u._blocked=false}
     else{u._path=astar(u.x,u.y,tx,ty,forBastion,!!u._enemy);u._blocked=!u._path}
-    u._pi=0;
+    rigNoExit=false;u._pi=0;
   }
   if(u._path&&u._path.length){
     if(u._pi>=u._path.length){u._path=null;return goal}
@@ -25291,6 +25299,9 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
     if(dist(B,B.dest)<3){B.dest=B.queue&&B.queue.length?B.queue.shift():null;if(!B.dest)B.queue=null}
   }
   B.x=Math.max(40,Math.min(W-40,B.x));B.y=Math.max(40,Math.min(H-40,B.y));
+  // (sent anywhere but the way out, the Rig stops short of the exit line rather than leaving by accident)
+  if(RUN&&exitOpen()&&!B.lance&&(!B.dest||frameAB(B.dest.x,B.dest.y).a<=W-EXIT_TRIG)){const f=frameAB(B.x,B.y),lim=W-EXIT_TRIG-2;if(f.a>lim&&!(B._exA>lim)){const p=frameXY(lim,f.b);B.x=p.x;B.y=p.y}}
+  B._exA=frameAB(B.x,B.y).a;
   updateRiftShield(dt);
   // v4: walking off the east edge once the barrier is open moves on to the next stop
   if(S.breachVein&&!S.breachVein.introduced&&S.breachVein.seen){S.breachVein.introduced=true;
