@@ -3481,6 +3481,33 @@ function furnaceBurst(t,best){const a=Math.atan2(best.y-t.y,best.x-t.x);S.enemie
 // Up by Jump Packs only (JUMP_T in the air, JUMP_STUN on landing); PERCH_T is the climb down.
 // Commando Kit: pistol damage by distance (full inside CMDO_NEAR of the range, down to CMDO_MIN by twice that)
 const CMDO_SPEED=1.25, CMDO_HP=0.7, CMDO_NEAR=1/3, CMDO_MIN=0.2, CMDO_CD=15, CMDO_REACH=230, CMDO_GREN=2, CMDO_GREN_DMG=30, CMDO_GREN_R=60;
+// Commando pistols aim one arm each (concepts: commando-pistol-aim, version D). Standing still: the body turns to face between two
+// targets and each pistol takes the one on its side (reach CMDO_OUT_S out from the body, CMDO_ACROSS_S across it). On the move: the
+// body faces where it walks and each pistol covers its own half (CMDO_OUT_M out, CMDO_ACROSS_M across). Each pistol fires at half
+// a Trooper's rate, so two pistols on one target do what one rifle does. t.cmA: each arm's angle from the body (+1 the right
+// hand, on the clockwise side), t.cmS: when each last fired, t.cmN: when each may fire again.
+const CMDO_OUT_S=85*Math.PI/180,CMDO_ACROSS_S=25*Math.PI/180,CMDO_OUT_M=120*Math.PI/180,CMDO_ACROSS_M=30*Math.PI/180,CMDO_PAIR=110*Math.PI/180,CMDO_ARM_STEP=15*Math.PI/180;
+function cmdoFire(t,best,range,moved,px0,py0){const W=a=>Math.atan2(Math.sin(a),Math.cos(a)),A=e=>Math.atan2(e.y-t.y,e.x-t.x),F=[];
+  enemiesNear(t.x,t.y,range,e=>{if(e===best||e.hp<=0||!visible(e))return;if(e.fly||shotLos(t,e,e.r)||phaseOk(t,e))F.push(e)});F.sort((a,b)=>dist(a,t)-dist(b,t));
+  const T={},rel={};let face,out,acr;
+  if(!moved){out=CMDO_OUT_S;acr=CMDO_ACROSS_S;const a1=A(best),t2=F.find(e=>Math.abs(W(A(e)-a1))<CMDO_PAIR);
+    if(t2){face=a1+W(A(t2)-a1)/2;const k=W(a1-face)>0?1:-1;T[k]=best;T[-k]=t2}else{face=a1;T[1]=T[-1]=best}}
+  else{out=CMDO_OUT_M;acr=CMDO_ACROSS_M;face=Math.atan2(t.y-py0,t.x-px0);const ok=(e,k)=>{const r=W(A(e)-face)*k;return r>-acr&&r<out};
+    T[1]=ok(best,1)?best:F.find(e=>ok(e,1))||null;T[-1]=ok(best,-1)&&T[1]!==best?best:F.find(e=>ok(e,-1)&&e!==T[1])||(ok(best,-1)?best:T[1]&&ok(T[1],-1)?T[1]:null)}
+  t.ang=face;t.cmA=t.cmA||{1:0,[-1]:0};t.cmS=t.cmS||{1:-9,[-1]:-9};t.cmN=t.cmN||{1:0,[-1]:0};t.cmAT=S.t;
+  const per=2*TROOP_CD/squadFireRateMult()/(S.sqm&&t.sq!=null?SQ_TROOP_RATE:1)/(isHeld(t)?1+Math.min(HOLD_LINK_MAX,HOLD_LINK_BONUS*(t.holdLinks||0)):1);
+  for(const k of[1,-1]){const e=T[k];if(!e)continue;t.cmA[k]=Math.max(k>0?-acr:-out,Math.min(k>0?out:acr,W(A(e)-face)));if(S.t<t.cmN[k])continue;
+    if(T[-k]===e&&S.t-t.cmS[-k]<per*0.4)continue; // (both on one target: they take turns)
+    const m=cmdoMuzzle(t,k),hit=Math.random()<sqAcc(t),dm=TROOP_DMG*S.mods.troopDmgMult;
+    if(dbgBullets)fireBullet(m,e,{src:t,range:range*1.15,spread:hit?0:0.22,dmg:dm*cmdoK(t,e,range),pierce:1+TROOP_PIERCE,col:C.accent});
+    else if(!hit){const a=t.ang+t.cmA[k]+(Math.random()<0.5?-1:1)*rnd(0.07,0.22);tracer(m,{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},C.accent)}
+    else tracer(m,troopPierce(t,e,range,dm),C.accent);
+    t.cmS[k]=S.t;t.cmN[k]=S.t+per;t.shotT=S.t;sndAt(t.x,t.y,()=>sfx.rifle())}
+  t.cd=Math.max(0.03,Math.min(0.15,t.cmN[1]-S.t,t.cmN[-1]-S.t))} // (looks again often: the arms follow their targets between shots)
+// where pistol k's muzzle is: its arm turned t.cmA[k] from the body, held up at chest height in New art
+function cmdoMuzzle(t,k){const b=t.ang||0,a=b+((t.cmA&&t.cmA[k])||0),sx=-Math.sin(b)*k*3,sy=Math.cos(b)*k*3,up=NEWART?12:0;return {x:t.x+Math.cos(a)*9+sx,y:t.y+Math.sin(a)*9+sy-up}}
+// each pistol's flash, as it fires
+function cmdoFlash(t){if(!t.cmS)return false;for(const k of[1,-1])if(S.t-t.cmS[k]<0.06){const m=cmdoMuzzle(t,k);ctx.save();ctx.translate(m.x,m.y);ctx.rotate((t.ang||0)+t.cmA[k]+Math.PI/2);rifleFlash(0,0,0.9);ctx.restore()}return true}
 function cmdoK(t,e,range){if(!hasKit(t,'commando'))return 1;const n=range*CMDO_NEAR,d=Math.hypot(e.x-t.x,e.y-t.y)-(e.r||0);return d<=n?1:Math.max(CMDO_MIN,1-(d-n)/n*(1-CMDO_MIN))}
 // Mirror Lattice: a copy (t.holo, t.holoOf) for each real member that is linked. Quiet Suits: q.hid / t.hidQ. Carry Frame: t.ride (the Mech's id).
 const HOLO_BACK=4, HOLO_DEAD=20, HOLO_SANITY=2, QUIET_T=6, QUIET_BUMP=34, QUIET_AMB=0.6, CARRY_REACH=150, CARRY_MAX=4, CARRY_SPEED=0.8, CARRY_CRASH=0.6, CARRY_LIFT=15;
@@ -21639,7 +21666,7 @@ function unitModel(o){const KT=o.kit&&KX[o.kit],kd=KT?KT.kind:o.kind||'troop';if
  if(!K.cloth)part(mv(ch,6.7*X,-4.2*k1,z(17.2)),[[-.9,1.5,.5,.4],[.9,1.5,.5,.4]],gw(acc),{p:.6});
  part(mv(ch,0,0,z(22)),[[0,5,4.4,4.4],[3.8,4.1,3.6,3.9]],dk,{p:1,n:16});if(B.heavy)part(mv(ch,0,0,z(21.8)),[[0,7.6,6.3,6],[3.4,7,6,5.8],[5.2,6.2,5.3,5.2]],WG(),{p:.9,n:20,th:1,arc:[-.34,.34]});
  // ---- the blaster: g along the barrel from the grip c
- const sz=z(19.4),CX={p,B,K,r,m,dr:o.dr,sp:o.sp,aim,walk,sn,cs,ch,pel,z,k1,X,WH,WG,pt,flat,gw,dk,suit,wn,W1,lt,acc,kneel,KT,kd,out:{},tally:o.gear=='tally'?o.tally??8:0,sd:sd+60,sway:Math.abs(sn),off:o.off};let HN;if(!tr)HN=K.w(CX);else{const lowr=pose=='carry',gd=lowr?norm([.93,-.3,-.2-(sn*.03)]):norm([1,-.02,0]),gc=lowr?at(ch,9.2*X,4.6,z(8.2)):at(ch,10.5,2.6,z(20.6)),GF=(()=>{const zz=norm(sub([0,0,1],mul(gd,gd[2])));const k=B.gs;return FR(gc,mul(zz,k),mul(norm(cross(gd,zz)),k),mul(gd,k))})(),G=q=>at(GF,0,0,q);MZ=G(29.7);
+ const sz=z(19.4),CX={p,B,K,r,m,dr:o.dr,sp:o.sp,aim,arms:o.arms,walk,sn,cs,ch,pel,z,k1,X,WH,WG,pt,flat,gw,dk,suit,wn,W1,lt,acc,kneel,KT,kd,out:{},tally:o.gear=='tally'?o.tally??8:0,sd:sd+60,sway:Math.abs(sn),off:o.off};let HN;if(!tr)HN=K.w(CX);else{const lowr=pose=='carry',gd=lowr?norm([.93,-.3,-.2-(sn*.03)]):norm([1,-.02,0]),gc=lowr?at(ch,9.2*X,4.6,z(8.2)):at(ch,10.5,2.6,z(20.6)),GF=(()=>{const zz=norm(sub([0,0,1],mul(gd,gd[2])));const k=B.gs;return FR(gc,mul(zz,k),mul(norm(cross(gd,zz)),k),mul(gd,k))})(),G=q=>at(GF,0,0,q);MZ=G(29.7);
  // grip frame: x up, y side, z forward
  const gm=pt(TCOL.GUN,{seam:[['v',.35]]}),g2=flat(TCOL.GUN2);part(GF,[[-5,1.4,2.2,1.6],[-3.6,1.8,2.9,2],[8,1.8,2.8,2],[9.6,1.5,2.2,1.6]],gm,{p:.55,n:14});part(GF,[[-13,1.5,2.6,3.6],[-11.6,1.6,2.8,3.6],[-5,1.2,1.8,1]],flat(TCOL.SUIT2),{p:.6,n:12});
  part(GF,[[9.4,1.5,2,1.6],[18,1.4,1.8,1.5]],g2,{p:.65,n:12});tube(G(17.6),G(27),.95*B.gs,gm,.9*B.gs);part(GF,[[25.6,1.4,1.5,1.5],[29.4,1.4,1.5,1.5]],flat(TCOL.GUN2),{p:1,n:12});part(GF,[[29.3,.8,.8,.8],[29.7,.7,.7,.7]],gw(acc),{p:1});
@@ -21819,7 +21846,8 @@ function kAmmo(c){const{ch,z,r}=c,P=mv(ch,-12.4,0,0);box(P,z(3),z(24),9.4,4.6,c.
 const browGuard=(c,col)=>{const{hd,S}=c;part(hd,S([[9.2,6.2,7.8,5],[10.4,6.5,8.2,5],[13,5.6,6.4,5]]),c.WH(),{p:.6,arc:[-.2,.2],th:1.2,n:14});if(col)part(hd,S([[10.2,6.6,8.4,5],[11.2,6.4,8,5]]),flatM(col),{p:.6,arc:[-.17,.17],th:.8,n:12})};
 // ---- Commando: a pistol in each hand, grenades, a short scarf
 const pistol=(c,h,d,col)=>{const F=aimF(h,d,13),g=flatM('#5a636d');box(mv(F,-1,0,0),-1.3,1.5,1.2,2.6,flatM(C2.G1),.6);box(mv(F,2.4,0,0),-2.4,12,1.5,1.7,g,.5);box(mv(F,4.4,0,0),0,10,.8,.7,flatM('#8a939d'));cyl(mv(F,2.4,0,0),12,12.7,1.15,glowM(col,.95))};
-function wDual(c){const{ch,z,aim,B,sn}=c,H={};for(const k of[-1,1]){H[k]=aim?at(ch,22-(k<0?3:0),k*5.6,z(19.5)):at(ch,9+sn*k,k*(B.sh+5.4),z(17.6));pistol(c,H[k],aim?[1,-k*.03,0]:[.16,0,1],C2.CMD)}return Object.assign(H,{p1:aim?[0,1,-.8]:[-.6,.5,-1],p2:aim?[0,-1,-.8]:[-.6,-.5,-1]})}
+function wDual(c){const{ch,z,aim,B,sn}=c,H={};if(aim&&c.arms){for(const k of[-1,1]){const t=c.arms[k>0?0:1]*Math.PI/12,ca=Math.cos(t),sa=Math.sin(t);H[k]=at(ch,1.5+21*ca,k*B.sh*.5+21*sa,z(19.5));pistol(c,H[k],[ca,sa,0],C2.CMD)}return Object.assign(H,{p1:[-.25,.45,-1],p2:[-.25,-.45,-1]})} // (each arm turned on its own: c.arms, 15° steps)
+ for(const k of[-1,1]){H[k]=aim?at(ch,22-(k<0?3:0),k*5.6,z(19.5)):at(ch,9+sn*k,k*(B.sh+5.4),z(17.6));pistol(c,H[k],aim?[1,-k*.03,0]:[.16,0,1],C2.CMD)}return Object.assign(H,{p1:aim?[0,1,-.8]:[-.6,.5,-1],p2:aim?[0,-1,-.8]:[-.6,-.5,-1]})}
 const nadeO=q=>{ball(q,2,flatM('#5a6a46'));ball(add(q,[0,0,2]),.95,glowM(C2.CMD,.8),{n:8})};
 function kCmd(c){const{ch,z,pel,X,k1,sway,sn}=c,b=flatM('#3a342e');cable([[5.6,7.6*k1,z(21)],[8.8*X,3,z(17)],[8.8*X,-3,z(12)],[6,-7.6*k1,z(7)]].map(q=>at(ch,...q)),1.2,b);cable([[-5.6,7.6*k1,z(21)],[-7.4,3,z(17)],[-7.4,-3,z(12)],[-6,-7.6*k1,z(7)]].map(q=>at(ch,...q)),1.2,b);
  for(const t of[.12,.5,.88])nadeO(at(ch,(10.4-Math.abs(t-.5)*3)*X,5.6-11.2*t,z(19-t*10)));for(const k of[-1,1])nadeO(at(pel,1,k*8.6*k1,1));
@@ -22490,6 +22518,7 @@ function drawUnitNew(t){if(squad3D(t)&&drawUnit3D(t))return;const sc=Math.min(4,
   const G=gearLookG(t,kind),kl=kitLook(t),rl=kl?null:rankLook(t),sw=kl&&kl.kneel&&kl.k!=='mortar'?unitTwist(t):(t._tw=null),ua=sw?sw.base:t.ang||0,utw=sw?sw.tw:null,
     b=kl&&kl.unit?NART_KIT.bakeUnitKit(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw,G):kl?NART_KIT.bake(kl.k,kl.r,kl.m,kl.kneel,ua,f,sc,NART_UNIT,utw,G):rl?NART_KIT.bakeRank(rl.kind,rl.r,rl.m,t.ang||0,f,sc,NART_UNIT,G):NART.bake(kind,t.ang||0,f,sc,NART_UNIT,G&&G.mech);if(t.holo)holoBlit(b,t);else ctx.drawImage(b.c,t.x+b.ox,t.y+b.oy,b.w,b.h);
   if(t.flashT>0){ctx.globalAlpha=0.8;ctx.drawImage((kl||rl?NART_KIT:NART).white(b),t.x+b.ox,t.y+b.oy,b.w,b.h);ctx.globalAlpha=1}
+  if(kl&&kl.k==='commando'&&!isoGhosting)cmdoFlash(t);
   if(kind==='brawler')t._pal=palState(t)} // the shield wall reads each Paladin's pose
 // Mirror Lattice copy, in the Echo glitch (as cBlit): a red and a cyan copy of the figure jittering either side, then the
 // figure itself in horizontal bands, a few slipped sideways and now and then one blinking out. Tints kept per bake.
@@ -22506,7 +22535,7 @@ function holoBlit(b,t){let e=HOLO_TINT.get(b);if(!e){const mk=col=>{const c=docu
 // Seasoned, Veteran, Elite) with each member's own look. Copied as they are into their own scope, and baked
 // like the other New art: once per facing, step and zoom, then only stamped.
 const NART_KIT=(()=>{
-let GX=null,GXU=0,GPOSE=0,CFIRE=0; // gear: parts to add while a body is built, whether a body took them, the Grenadier strap grip, the Commando firing pose
+let GX=null,GXU=0,GPOSE=0,CFIRE=0,CARMS=null; // gear: parts to add while a body is built, whether a body took them, the Grenadier strap grip, the Commando firing pose
 'use strict';
 let ctx=null;const S={t:0};let skShadowOn=true;
 // ---- copied from datascraper.html (parseCol, the sk renderer) ----
@@ -23199,7 +23228,10 @@ function trooperK(o){return (a,f,tw=0)=>{const a0=a,L=frame(a),P=[],kn=o.kneel||
   if(o.ease&&CFIRE>=4){const u=(CFIRE-3.5)/20,sm=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)},k=sm(u),bz=(A,B,C)=>A.map((v,i)=>v*(1-k)*(1-k)+2*B[i]*k*(1-k)+C[i]*k*k),
       e=bz([1.8,ch/2+0.7,tz1-1.2],[1.6,3.4,13],[-0.7,ch/2+1.2,tz0+o.torso*0.35]),h=bz([4,ch/2+0.3,tz1-0.6],[3,3.4,18],[0.3,ch/2+0.75,hip+0.9]);elR=L(...e);hR=L(...h);q.capHand=h;q.capLvl=2;q.capPitch=3.5*Math.PI*sm(u/0.9)}
   else if(o.ease&&CFIRE){const H=[null,[[-0.7,ch/2+1.2,tz0+o.torso*0.35],[0.3,ch/2+0.75,hip+0.9]],[[0.6,ch/2+1.1,tz0+o.torso*0.3],[2.4,ch/2+0.5,tz0+o.torso*0.45]],[[1.8,ch/2+0.7,tz1-1.2],[4,ch/2+0.3,tz1-0.6]]][CFIRE];elR=L(...H[0]);hR=L(...H[1]);q.capHand=H[1];q.capLvl=CFIRE;q.capPitch=CFIRE===2?-0.3:0}
-  if(o.dual){const sy=ch/2+1.9,e=tz0+o.torso*0.45;if(CFIRE){const zh=tz0+o.torso*0.8;elR=L(0.9,ch/2+1.3,e);elL=L(0.9,-(ch/2+1.3),e);hR=L(3.3,1.5,zh);hL=L(3.3,-1.5,zh);q.handsL=[[3.3,1.5,zh],[3.3,-1.5,zh]];q.lvl=1}
+  if(o.dual){const sy=ch/2+1.9,e=tz0+o.torso*0.45;if(CFIRE&&CARMS){const zh=tz0+o.torso*0.8,H=[],E=[]; // (each arm turned on its own: CARMS, 15° steps, +1 the clockwise side)
+      [1,-1].forEach((k,i)=>{const th=CARMS[i]*Math.PI/12,c=Math.cos(th),sn=Math.sin(th),hf=0.3+3*c,hy=k*1.5+3*sn,sf=0,sy2=k*(ch/2+0.4),dx=hf-sf,dy=hy-sy2,dl=Math.hypot(dx,dy)||1;let px=-dy/dl,py=dx/dl;if(py*k<0){px=-px;py=-py}
+        E.push(L((sf+hf)/2+px*0.9,(sy2+hy)/2+py*0.9,e));H.push([hf,hy,zh,th])});elR=E[0];elL=E[1];hR=L(H[0][0],H[0][1],zh);hL=L(H[1][0],H[1][1],zh);q.handsL=H;q.lvl=1}
+    else if(CFIRE){const zh=tz0+o.torso*0.8;elR=L(0.9,ch/2+1.3,e);elL=L(0.9,-(ch/2+1.3),e);hR=L(3.3,1.5,zh);hL=L(3.3,-1.5,zh);q.handsL=[[3.3,1.5,zh],[3.3,-1.5,zh]];q.lvl=1}
     else{const zh=tz1+1;elR=L(0.6,ch/2+1.5,e);hR=L(1.2,sy,zh+st*0.35);elL=L(0.6,-(ch/2+1.5),e);hL=L(1.2,-sy,zh-st*0.35);q.handsL=[[1.2,sy,zh+st*0.35],[1.2,-sy,zh-st*0.35]]}}
   [[sh(1),elR,hR],[sh(-1),elL,hL]].forEach(([s,e,h])=>{const AC=o.armCol||SUIT;P.push(each(skBeam(s,e,o.arm,AC)));P.push(each(skBeam(e,h,o.arm*0.9,AC)));if(!o.bareArms)P.push(each(plateBeam(e,h,0.2,0.9,o.arm*1.35,WA)))});
   P.push(...o.gun(Lg,a,aim?zg-o.torso*0.6:tz0,o.torso,q));
@@ -23709,8 +23741,10 @@ const sandbags=q=>{const {L,a,dp,ch,tz0}=q,x=-dp*0.5-1.25;return [skBox(...L(x,0
   skBeam(L(x-1.2,ch*0.3,tz0+0.6),L(x-1.2,-ch*0.3,tz0+6.6),0.3,'#7a6a4a'),skBox(...L(x-1.2,-ch*0.3,0).slice(0,2),tz0+6.4,tz0+7.8,0.25,1.1,a,STEELD)]};
 const CMD='#ff7a4c';
 // the Commando's pistols: barrels to the sky beside the head, or levelled in front to fire
-const gunDual=(L,a,tz0,to,q)=>{const P=[];(q.handsL||[]).forEach(([f,y,z])=>{
-  if(q.lvl){P.push(skBeam(L(f,y,z-1.1),L(f+0.1,y,z+0.5),0.9,'#4a525a'));P.push(skBeam(L(f-0.3,y,z+0.7),L(f+3.7,y,z+0.8),1.35,'#6a737e'));P.push(skBeam(L(f+0.9,y,z+1.45),L(f+3.4,y,z+1.5),0.6,'#8a939d'));P.push(emit(skBox(...L(f+3.85,y,0).slice(0,2),z+0.35,z+1.15,0.35,0.8,a,CMD),0.9))}
+const gunDual=(L0,a,tz0,to,q)=>{const P=[];(q.handsL||[]).forEach(([f,y,z,th])=>{
+  // (a hand turned th: the pistol is laid out along its own line, about the hand)
+  const c=Math.cos(th||0),sn=Math.sin(th||0),L=th?(x,yy,zz)=>L0(f+(x-f)*c-(yy-y)*sn,y+(x-f)*sn+(yy-y)*c,zz):L0,ah=a+(th||0);
+  if(q.lvl){P.push(skBeam(L(f,y,z-1.1),L(f+0.1,y,z+0.5),0.9,'#4a525a'));P.push(skBeam(L(f-0.3,y,z+0.7),L(f+3.7,y,z+0.8),1.35,'#6a737e'));P.push(skBeam(L(f+0.9,y,z+1.45),L(f+3.4,y,z+1.5),0.6,'#8a939d'));P.push(emit(skBox(...L(f+3.85,y,0).slice(0,2),z+0.35,z+1.15,0.35,0.8,ah,CMD),0.9))}
   else{P.push(skBeam(L(f-0.1,y,z-1.1),L(f,y,z+0.6),0.9,'#4a525a'));P.push(skBeam(L(f+0.6,y,z+0.1),L(f+0.8,y,z+4),1.35,'#6a737e'));P.push(skBeam(L(f+1.35,y,z+1.2),L(f+1.5,y,z+3.7),0.6,'#8a939d'));P.push(emit(skBox(...L(f+0.83,y,0).slice(0,2),z+4,z+4.35,0.8,0.8,a,CMD),0.9))}});return P};
 const nade=(p,col)=>[skPrism(p[0],p[1],p[2]-0.55,p[2]+0.55,0.6,0.6,8,0,'#4f5c3e',{top:'#66754f'}),emit(skPrism(p[0],p[1],p[2]+0.55,p[2]+0.85,0.3,0.25,6,0,col),0.8)];
 const commandoBits=q=>{const {L,a,hip,ch,dp,tz0,tz1,neck}=q,A=L(dp*0.5+0.45,ch/2-0.2,tz1-0.4),B=L(dp*0.5+0.45,-ch/2+0.2,tz0+1),P=[skBeam(A,B,0.5,'#3a342e'),skBeam(L(-dp*0.5-0.45,ch/2-0.2,tz1-0.4),L(-dp*0.5-0.45,-ch/2+0.2,tz0+1),0.5,'#3a342e')];
@@ -23827,8 +23861,8 @@ const UGEAR={spool:gSpool,satchel:gSatchel,trophy:gTrophies,overdrive:gInjectors
 const CGEARX={escort:q=>sash(GOLDP)(q),sandbag:sandbags,harpoon:harpoonBits,oath:oathBits,link:linkBits,barrage:rangeBits,wire:wireBits,tally:(q,G)=>tallyBits(q,G.tally||0),phase:phaseBits};
 function gearParts(kind,G,q0){const q={...q0,to:kind==='marksman'?5.2:(q0.to??(q0.tz1-q0.tz0)),bk:G.bk??(BKOFF[kind]||0)},P=[],C=CGEARX[G.cls],U=UGEAR[G.uni];
   if(C)P.push(...C(q,G));if(U)P.push(...U(q));return P}
-function gearBuild(tk,kind,G,a,f,tw){if(!G)return tk.build(a,f,tw);let P;GX=q=>gearParts(kind,G,q).map(S0=>(S0.gx=1,S0));GXU=0;GPOSE=G.ln?1:0;CFIRE=G.fire||0;
-  try{P=tk.build(a,G.ln?0:f,tw)}finally{GX=null;GPOSE=0;CFIRE=0}
+function gearBuild(tk,kind,G,a,f,tw){if(!G)return tk.build(a,f,tw);let P;GX=q=>gearParts(kind,G,q).map(S0=>(S0.gx=1,S0));GXU=0;GPOSE=G.ln?1:0;CFIRE=G.fire||0;CARMS=G.arms||null;
+  try{P=tk.build(a,G.ln?0:f,tw)}finally{GX=null;GPOSE=0;CFIRE=0;CARMS=null}
   if(!GXU&&GBODY[kind]){const X=gearParts(kind,G,kq(GBODY[kind],frame(a),a));P.push(...(kind==='brawler'?palWalkPose(X,a,f):X))}
   if(G.uni==='quiet')greyAll(P);
   if(G.ln)leanFwd(P,a,7.9,G.ln*0.155);
@@ -24467,7 +24501,7 @@ function gearLookG(t,kind){const q=t.sq!=null?sqOf(t):null;let cls=null,uni=null
     if(t.escort)cls='escort';if(t.captain&&uni)bk=[0.3,0.6,0.6,1.6][Math.max(0,Math.min(3,q.rank||0))]}
   // a Grenadier bows to fire: down fast as the shot goes, held a moment, then back up
   if(kind==='grenadier'){const s=S.t-Math.max(t.shotT??-9,t.podShotT??-9);ln=s<0.06?2:s<0.4?4:s<0.48?3:s<0.56?2:s<0.64?1:0}
-  if(cls==='commando'&&S.t-(t.shotT??-9)<0.3)fire=1;
+  let arms=null;if(cls==='commando'&&(S.t-(t.shotT??-9)<0.3||S.t-(t.cmAT??-9)<0.4)){fire=1;if(t.cmA&&S.t-(t.cmAT??-9)<0.5)arms=[Math.round(t.cmA[1]/CMDO_ARM_STEP),Math.round(t.cmA[-1]/CMDO_ARM_STEP)]} // (each arm in 15° steps)
   // the Captain draws to shoot and holsters again when the shooting stops (a quick draw, a slower return)
   if(t.captain){const up=S.t-(t.shotT??-9)<0.9,dt=Math.min(0.1,Math.max(0,S.t-(t._cfT??S.t))),c=t._cf||0;t._cfT=S.t;
     if(up){t._spT=null;t._cf=Math.min(3,c+dt*24);fire=Math.round(t._cf)}
@@ -24475,7 +24509,7 @@ function gearLookG(t,kind){const q=t.sq!=null?sqOf(t):null;let cls=null,uni=null
     else if(c>=3){t._spT=S.t;fire=4}
     else{t._cf=Math.max(0,c-dt*10);fire=Math.round(t._cf)}}
   if(kind==='mech'){mech=cls==='furnace'?'furnace'+Math.min(2,Math.floor((t.heat||0)/3)):cls==='carry'?'carry':null;return mech?{mech}:null}
-  if(!cls&&!uni&&!ln&&!fire)return null;return {cls,uni,tally:tal,ln,fire,bk,key:`|g${cls||''}.${uni||''}.${tal}.${ln}.${fire}`}}
+  if(!cls&&!uni&&!ln&&!fire)return null;return {cls,uni,tally:tal,ln,fire,bk,arms,key:`|g${cls||''}.${uni||''}.${tal}.${ln}.${fire}${arms?'.'+arms.join('.'):''}`}}
 function kitLook(t){const kind=t.kind||'troop',k=kitOf(t)||gearLookId(t,kind),U=kind==='troop'?null:NART_KIT.unitKit(kind,k);if(kind==='troop'?(k!=='shock'&&k!=='lmg'&&k!=='commando'&&k!=='captain'):!U)return null;const q=S.sqm?sqOf(t):null,n=U?U.n:4;
   let r=0,m=((t.id||0)%n+n)%n;if(q){r=Math.max(0,Math.min(3,q.rank||0));m=sqLookOf(t,q,n)}
   return {k,r,m,unit:!!U,kneel:(k==='lmg'||k==='amr'||k==='mortar')&&(t.dep||0)>0.5}}
@@ -24581,9 +24615,10 @@ function unitPose(t,u){const kind=u.kind,G=gearLookG(t,kind),a=t.ang||0,w=t.movi
   else if(kind==='mech'){up=S.t-Math.max(t.gatShotT??-9,t.shotT??-9,t.atkT??-9)<0.6;
     if(u.o.gear==='outrigger'&&w<0){if(t.planted)return['L'+(up?'a':'s')+outTurn(t),t.plantAng];if(!up&&(t.plantT||0)>OUT_PLANT-OT_DOWN)return['Lh',a]}}
   else up=(t.aimV??RIFLE_READY)>0.7;
-  return[(up?w<0?'a':'x'+w:w<0?'s':'w'+w),a]}
+  const n=up?w<0?'a':'x'+w:w<0?'s':'w'+w;if(up&&u.o.kit==='commando'&&G&&G.arms)return[n+'~'+G.arms.join('~'),a]; // (the pistols' arms, see cmdoFire)
+  return[n,a]}
 const outTurn=t=>Math.max(-2,Math.min(2,Math.round((t.gunOff||0)/OT_STEP)))||0;
-function unitPoseO(u,n){const p=UNIT_POSE[n]||(n[0]==='L'?{pose:n[1]==='a'?'aim':'carry',pl:1,tw:+n.slice(2)*OT_STEP}:0)||{pose:'kneel',tw:+n.slice(1)*TW_STEP};return Object.assign({},u.o,p)}
+function unitPoseO(u,n){if(n.includes('~')){const[b,r1,r2]=n.split('~');return Object.assign(unitPoseO(u,b),{arms:[+r1,+r2]})}const p=UNIT_POSE[n]||(n[0]==='L'?{pose:n[1]==='a'?'aim':'carry',pl:1,tw:+n.slice(2)*OT_STEP}:0)||{pose:'kneel',tw:+n.slice(1)*TW_STEP};return Object.assign({},u.o,p)}
 // the figure alone, without its soft shadow and in one flat colour (or tinted, with the figure still showing)
 function unitFlat(s,col,tint){const k='_'+col;if(s[k])return s[k];const c=document.createElement('canvas');c.width=s.w;c.height=s.h;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(s.c,0,0);const I=g.getImageData(0,0,s.w,s.h),d=I.data;for(let i=3;i<d.length;i+=4)if(d[i]<200)d[i]=0;g.putImageData(I,0,0);
   g.globalCompositeOperation='source-atop';g.globalAlpha=tint||1;g.fillStyle=col;g.fillRect(0,0,s.w,s.h);const f=UNIT_H/s.hp;return s[k]={c,ox:-s.ox*f,oy:-s.oy*f,w:s.w*f,h:s.h*f}}
@@ -24600,7 +24635,7 @@ function unitPic(t,u,n,a){const q=((Math.round(a/(Math.PI*2)*16)%16)+16)%16,st=u
 function drawUnit3D(t){const u=unit3D(t),[n,a]=unitPose(t,u),s=unitPic(t,u,n,a);if(!s)return false;if(u.kind==='brawler')t._pal=palState(t);
   const f=UNIT_H/s.hp;if(t.holo)holoBlit(unitFlat(s,'#7fc8ff',0.35),t);else ctx.drawImage(s.c,t.x-s.ox*f,t.y-s.oy*f,s.w*f,s.h*f);
   if(t.flashT>0){const b=unitFlat(s,'#fff'),A=ctx.globalAlpha;ctx.globalAlpha=A*0.8;ctx.drawImage(b.c,t.x+b.ox,t.y+b.oy,b.w,b.h);ctx.globalAlpha=A}
-  if(u.o.kit==='commando'&&S.t-(t.shotT??-9)<0.06&&!isoGhosting){const m=muzAt(gunMuzzle(t,11));ctx.save();ctx.translate(m.x,m.y);ctx.rotate(a+Math.PI/2);rifleFlash(0,0,0.9);ctx.restore()}return true}
+  if(u.o.kit==='commando'&&!isoGhosting&&cmdoFlash(t)){}else if(u.o.kit==='commando'&&S.t-(t.shotT??-9)<0.06&&!isoGhosting){const m=muzAt(gunMuzzle(t,11));ctx.save();ctx.translate(m.x,m.y);ctx.rotate(a+Math.PI/2);rifleFlash(0,0,0.9);ctx.restore()}return true}
 const squad3D=t=>SQUAD3D&&NEWART&&!!UNIT3D_N[t.kind||'troop'];
 // how far above its feet a unit's health bar sits (its head: a tall spear, coil or aerial doesn't push the bar up), and the box
 // that is looked at for rock in front of it
@@ -25123,7 +25158,7 @@ function drawRifleman(t){
     pack:()=>{rP([[-3,2],[3,1.6],[3,5],[-3,5.4]],'#999');rO(0,3.6,1.5,'#4d4d4d');ctx.strokeStyle=C.accent;ctx.lineWidth=0.5;ctx.beginPath();ctx.arc(0,3.6,1,0,Math.PI*2);ctx.stroke()},
     head:(hx,hy)=>{rO(hx,hy,2.8,fl?'#fff':'#e6e6e6',0.6);ctx.fillStyle='#4d4d4d';ctx.fillRect(hx-1.8,hy-2.3,3.6,1.1);ctx.fillStyle=C.ally;ctx.fillRect(hx-1.4,hy-2.2,2.8,0.5)}});
   ctx.restore();
-  if(since<0.06){const m=gunMuzzle(t,hasKit(t,'lmg')?18:11);ctx.save();ctx.translate(m.x,m.y);ctx.rotate(t.ang+Math.PI/2);rifleFlash(0,0,0.9);ctx.restore()}
+  if(since<0.06&&!(t.sq!=null&&hasKit(t,'commando')&&cmdoFlash(t))){const m=gunMuzzle(t,hasKit(t,'lmg')?18:11);ctx.save();ctx.translate(m.x,m.y);ctx.rotate(t.ang+Math.PI/2);rifleFlash(0,0,0.9);ctx.restore()}
 }
 // v4: the Anti-Materiel Marksman (a kit). It carries the rifle folded in half down its back with a tripod beside it;
 // setting up (t.dep 0 → 1) it swings the rifle round, the barrel unfolds and locks, and the tripod legs spread.
@@ -25892,6 +25927,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
           else if(Math.random()>=sqAcc(t)){const a=t.ang+rnd(-0.25,0.25);tracer(muzAt(gunMuzzle(t,16)),{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},C.accent)}
           else{damageEnemy(best,TROOP_DMG*LMG_DMG*S.mods.troopDmgMult,t);const j=rnd(-6,6);tracer(muzAt(gunMuzzle(t,16)),{x:best.x+j,y:best.y-j},C.accent)}
           if(sfxReady('lmg',0.05))sndAt(t.x,t.y,()=>sfx.rifle());t.cd=TROOP_CD/LMG_RATE/squadFireRateMult()}
+        else if(!t.captain&&t.sq!=null&&hasKit(t,'commando'))cmdoFire(t,best,range,movedNow,px0,py0);
         else{t.ang=Math.atan2(best.y-t.y,best.x-t.x);const hit=Math.random()<sqAcc(t); // (a miss is a wild shot: a bullet may still find something else)
           if(dbgBullets){let first=true;fireBullet(gunMuzzle(t,11),best,{src:t,range:range*1.15,spread:hit?0:0.22,dmg:TROOP_DMG*S.mods.troopDmgMult*cmdoK(t,best,range)*(t.captain?CAP_DMG:1),pierce:1+TROOP_PIERCE,col:kit==='shock'?'#8fe3ff':C.accent,onHit:t.captain?e=>{capHit={e,u:t,t:S.t}}:kit==='shock'?e=>{if(first){first=false;e.stunT=Math.max(e.stunT||0,SHOCK_STUN)}}:null})}
           else if(!hit){const a=t.ang+(Math.random()<0.5?-1:1)*rnd(0.07,0.22);tracer(muzAt(gunMuzzle(t,11)),{x:t.x+Math.cos(a)*range,y:t.y+Math.sin(a)*range},kit==='shock'?'#8fe3ff':C.accent)}
