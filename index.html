@@ -879,7 +879,7 @@ body.uiDemo #game{visibility:hidden}body.uiDemo :is(#chDock,#chSheet,#alerts,#ba
 .ldRigPic{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:2px;min-height:0;padding:6px;border:1px solid var(--line);border-radius:5px;background:radial-gradient(ellipse at 50% 80%,color-mix(in srgb,var(--kc) 24%,transparent),transparent 68%),#0b0e12}
 .ldRigPic img{display:block;width:100%;height:0;min-height:150px;flex:1 1 150px;object-fit:contain}.ldRigPic b{font:700 14px var(--mono);color:var(--fg)}.ldRigPic small{font:10.5px var(--mono);color:var(--muted);text-align:center}
 .ldRigR{display:flex;flex-direction:column;gap:10px;min-width:0}.ldSlots{display:flex;gap:6px;flex-wrap:wrap}
-.ldSl{display:flex;flex-direction:column;align-items:center;gap:3px;width:70px;font:9.5px/1.25 var(--mono);text-align:center}.ldSl b{font-weight:400;color:var(--fg);overflow-wrap:anywhere}.ldSl small{color:var(--muted)}
+.ldSl.shut .saS{color:#56606b;border-style:dashed;cursor:default;display:grid;place-items:center}.ldSl.shut small{color:#56606b}.ldSl{display:flex;flex-direction:column;align-items:center;gap:3px;width:70px;font:9.5px/1.25 var(--mono);text-align:center}.ldSl b{font-weight:400;color:var(--fg);overflow-wrap:anywhere}.ldSl small{color:var(--muted)}
 .ldBar{width:min(1120px,100%);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}.ldBar button{margin:0}.ldBarL{display:flex;gap:8px;justify-content:flex-start}.ldBarR{display:flex;justify-content:flex-end}
 .ldRow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
 .secArmy .ldCard,.secArmy button.ldCard{position:relative;width:88px;display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;padding:0;border:0;background:none;font-family:var(--mono);color:var(--fg);text-align:center}
@@ -3580,7 +3580,7 @@ function rigApply(){const M=S.mods,was=M.rigOn||[],now=rigWorn(M);
 const RIG_NO_POOL=new Set(['laserTower']);
 function rigGain(id,quiet){if(!RIG_GEAR[id])return false;if(storeFull()){const a=TIER_TRADE_DAT[RIG_GEAR[id].tier]||60;S.dat+=a;note(`Storage full: ${RIG_GEAR[id].name} traded for ${a} Dat.`);return false}rigStashOf(S.mods).push(id);if(!quiet)note(`${RIG_GEAR[id].name}: Rig gear, in the Rig's storage. Fit it between stops.`);return true}
 // a spare piece goes on (what was in that slot comes back to the spares); a fitted piece comes off
-function rigFit(M,id,key){const R=rigOf(M),st=rigStashOf(M),i=st.indexOf(id),sl=RIG_SLOTS.find(x=>x[0]===key);if(i<0||!RIG_GEAR[id]||!sl||sl[2]!==RIG_GEAR[id].slot)return false;
+function rigFit(M,id,key){const R=rigOf(M),st=rigStashOf(M),i=st.indexOf(id),sl=RIG_SLOTS.find(x=>x[0]===key);if(rigSlotShut(key)||i<0||!RIG_GEAR[id]||!sl||sl[2]!==RIG_GEAR[id].slot)return false;
   st.splice(i,1);if(R[key])st.push(R[key]);R[key]=id;return true}
 function rigUnfit(M,key){const R=rigOf(M);if(!R[key])return false;rigStashOf(M).push(R[key]);R[key]=null;return true}
 // Dat Collectors (auxiliary): drones that go and fetch shards near the Rig, instead of only scooping up what they fly over
@@ -3760,12 +3760,23 @@ const gearFor=K=>K.kind?sqKindName(K.kind):'Any squad';
 // The Rig's storage holds STORE_CAP pieces of gear (squad gear and Rig gear together). Full, a new piece of squad gear is left on the
 // ground where it was won (at = {x,y}, else beside the Rig) for a squad to fetch or wear, and a piece of Rig gear is traded for its
 // grade's Dat. Returns false when it didn't go into storage. The storage panel (top bar) can dump pieces mid-stop to make room
-const STORE_CAP=8, STORE_MORE=4; // (STORE_MORE: the settlement's Workshop, half repaired)
+const STORE_CAP=8, STORE_MORE=4; // (STORE_MORE: the settlement's Workshop, half repaired, in saves and runs from before the Landing pad's levels)
+// The Landing pad (settlement mode only) is where the Rig is upgraded: a settlement run's Rig starts with one turret slot and one wall slot
+// and grows from there. Indexed by the pad's level (0 working, then levels 1 to 4): turret slots, wall slots, Rig storage, hold slots.
+// padNow: the pad's level, from the settlement before a run (muster) or from what the run started with (RUN.perk); null outside
+// settlement mode, where the Rig is as it always was. old: the save bought the Workshop's storage step before it moved to the pad.
+const PAD_TUR=[1,1,2,2,2],PAD_WALL=[1,2,2,2,2],PAD_STORE=[8,8,8,12,16],PAD_HOLD=[10,10,10,12,14];
+const padNow=muster=>{if(tutorial||tutorialMap)return null;if(muster)return SETTLE_ON?{lv:settle.sites.pad,old:!!settle.oldSt}:null;const p=RUN&&RUN.perk;return p&&p.pad!=null?{lv:p.pad,old:!!p.oldSt}:null};
+const padI=p=>Math.max(0,Math.min(PAD_TUR.length-1,p.lv-SETTLE_SITES.pad.start));
+const rigSlotShut=(key,muster)=>{const p=padNow(muster);if(!p)return false;const i=padI(p);return key==='tur1'&&PAD_TUR[i]<2||key==='wall2'&&PAD_WALL[i]<2};
+const matCap=()=>{const p=padNow();return p?PAD_HOLD[padI(p)]:SETTLE_SLOTS};
+const RIG_SHUT_TIP='Shut. A Landing pad upgrade at the settlement opens it.',
+  rigShutHtml=lab=>`<span class="ldSl shut"><span class="saS gS" data-sl="${lab}" data-st="${RIG_SHUT_TIP}" aria-label="${lab}: shut"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><small>${lab}</small></span>`;
 // The Stash: the gear kept at home between runs (meta.hold, see musterGet). It holds STASH_CAP pieces, and STASH_MORE more for each
 // repair of the settlement's Storage. Gear that comes home to a full Stash is left behind, the lowest grades first (musterHome).
 const STASH_CAP=12, STASH_MORE=6, stashCap=()=>STASH_CAP+STASH_MORE*(SETTLE_ON?settle.sites.store|0:0),
   stashN=()=>Array.isArray(meta.hold)?meta.hold.filter(x=>x.at==null).length:0;
-const storeCap=muster=>STORE_CAP+((muster?SETTLE_ON&&settleWorks('shop',1):perk('store'))?STORE_MORE:0); // (muster: before a run, on the Loadout screen)
+const storeCap=muster=>{const p=padNow(muster);return p?Math.max(PAD_STORE[padI(p)],p.old?STORE_CAP+STORE_MORE:0):STORE_CAP+(perk('store')?STORE_MORE:0)}; // (muster: before a run, on the Loadout screen)
 const storeCount=M=>{M=M||S;return M?(M.stash||[]).length+(M.mods&&M.mods.rigStash?M.mods.rigStash.length:0):0};
 const storeFull=M=>storeCount(M)>=storeCap();
 // Geodes: what a vein's gear band pays. The crystal holds the real piece (squad gear or Rig gear), sealed inside, so it can't be worn,
@@ -7339,7 +7350,7 @@ function secRecruit(C,k){const n=sqSizeOf(k),cost=unitPrice(k)*n;if(C.sqs.length
 let secTab='map';
 function secTabNote(C){const n=Math.min(C.cracks==null?GEODE_CRACKS:C.cracks,(C.geodes||[]).filter(geoP).length);if(n>0&&!storeFull(C))return n+' to unpack';
   const RG=rigOf(C.mods||{}),open=q=>Math.max(sqSlots(q),sqWorn(q))-sqWorn(q)>0;
-  return (C.stash||[]).some(g=>KITS[g.id]&&C.sqs.some(q=>open(q)&&gearFits(g.id,q)))||rigStashOf(C.mods||(C.mods={})).some(id=>RIG_GEAR[id]&&RIG_SLOTS.some(([k,,sl])=>sl===RIG_GEAR[id].slot&&!RG[k]))?'gear to fit':''}
+  return (C.stash||[]).some(g=>KITS[g.id]&&C.sqs.some(q=>open(q)&&gearFits(g.id,q)))||rigStashOf(C.mods||(C.mods={})).some(id=>RIG_GEAR[id]&&RIG_SLOTS.some(([k,,sl])=>sl===RIG_GEAR[id].slot&&!RG[k]&&!rigSlotShut(k)))?'gear to fit':''}
 function secTabSync(C){const bar=document.getElementById('secTabs'),nx=document.getElementById('secNextBtn');if(!C)secTab='map';bar._hd=!C||secTab!=='map';nx._hd=!C||secTab!=='army';
   document.getElementById('secMain')._hd=secTab!=='map';document.getElementById('secText')._hd=secTab!=='map';document.getElementById('secArmy')._hd=secTab!=='army';
   if(C){const nt=secTabNote(C),b=document.getElementById('secBackBtn');b.innerHTML='‹ Back'+(nt?`<small>${nt}</small>`:'');b.title='Back to your army';nx.title='On to the map, to pick your next stop'}}
@@ -7391,7 +7402,7 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
   h+=`</div>`
     +(dp?'':`<div class="ldRigPic" data-uk="rig" data-ux="${esc(RC.name)}: your base on every stop.">${rigU?`<img src="${rigU}" alt="">`:sqBanHtml('rig',{col:RC.col,svg:GT_RIG})}<b>${esc(RC.name)}</b></div>`)+`<div class="ldRigR">`
     +`<div class="saH"><b>The Rig</b></div><div class="ldSlots">`
-    +RIG_SLOTS.map(([key,lab,slot])=>{const P=RG[key]&&RIG_GEAR[RG[key]]||null,can=!!(rsel&&rsel.slot===slot);
+    +RIG_SLOTS.map(([key,lab,slot])=>{if(rigSlotShut(key)&&!RG[key])return rigShutHtml(lab);const P=RG[key]&&RIG_GEAR[RG[key]]||null,can=!!(rsel&&rsel.slot===slot);
       return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}${SL&&SL.rig===key?' pick':''}" data-rs="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(RG[key],0,1,can?'Click to swap it for '+rsel.name+'.':'Click to send it back to the storage.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(rsel.name)+' here.':SL&&SL.rig===key?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':'Empty. Click it to see what fits, or click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?RG[key]:null,{z:56,rig:1,sl:slot})}</button>${P?`<b>${esc(P.name)}</b>`:''}<small>${lab}</small></span>`}).join('')+`</div>`;
   {const GL=(C.geodes||(C.geodes=[])),cr=C.cracks==null?GEODE_CRACKS:C.cracks,can=!live&&cr>0;
     h+=`<div class="saGB"><div class="saGeoW"><div class="saGeoHd"><span class="saL">Geodes${!GL.some(geoP)?'':live?' · unpacked between stops':cr>0?' · '+cr+' to unpack':' · no unpacking left'}</span></div><div class="saStash saGeo">`+(GL.some(geoP)?GL.map((g,i)=>{const P=geoP(g);if(!P)return '';const rig=g.k==='rig';
@@ -8071,7 +8082,7 @@ addEventListener('resize',()=>{if(document.getElementById('sectorOverlay').hidde
 // about the size the UI size setting asks for (never more than 0.85 of the map's own scale), so a big screen shows more room round them.
 function secK(){const z=uiZ(),s=Math.min(innerWidth/z/1280,innerHeight/z/720)*z;return Math.min(z*1.1,s*0.85)/s}
 // what each material is for, from the settlement's own costs: [short line, [[what for, how many, is it the pinned repair]]]
-function matUses(r){const L=[],P=[];for(const k in SETTLE_SITES){const S=SETTLE_SITES[k];if(S.locked)continue;S.steps.forEach((st,j)=>{const lv=S.start+j;if(lv<settle.sites[k]||!st[r])return;
+function matUses(r){const L=[],P=[];for(const k in SETTLE_SITES){const S=SETTLE_SITES[k];if(S.locked)continue;S.steps.forEach((st,j)=>{const lv=S.start+j;if(lv<settle.sites[k]||st.far||!st[r])return;
     L.push([`${S.name}, ${lv+1<2?'first':'last'}${S.up?' upgrade':' repair'}`,st[r],settle.pin===k&&lv===settle.sites[k]])})}
   const T=Object.keys(PRINT_COST).filter(t=>PRINT_COST[t][r]),q=T.map(t=>PRINT_COST[t][r]),rng=a=>Math.min(...a)===Math.max(...a)?Math.min(...a):`${Math.min(...a)} to ${Math.max(...a)}`;
   let out=L;if(L.length>4){const pin=L.filter(x=>x[2]),rest=L.filter(x=>!x[2]);out=[...pin,[pin.length?'Other repairs':'Repairs',rng(rest.map(x=>x[1]))]]}
@@ -8744,7 +8755,7 @@ function hubSideSync(){if(!hubS.moved||!S)return;const cb=document.getElementByI
   hubRing(cb,N,n,'#4fd1c5',N?'#8fb4d8':'#2c3742',0.75);hubRing(sb,storeCap(),it,full?'#ff8a5c':'#d9b27a','#2c3742');
   const set=(el,tn,tt,tip,c)=>{if(el.title){el._title=el.title;el.removeAttribute('title')}if(el.dataset.tn!==tn)el.dataset.tn=tn;if(el.dataset.tt!==tt)el.dataset.tt=tt;if(el.dataset.tip!==tip)el.dataset.tip=tip;el.style.setProperty('--tc',c)};
   set(cb,'Repair drones',N?`${N} drone${N===1?'':'s'}`:'None yet',N?`${n} minding the Rig, ${N-n} on everything else. Click to change the balance.`:'Drones mend the Rig and what you build.','#4fd1c5');
-  set(sb,'Storage',`${it} of ${storeCap()} slots filled`,(full?'Full: nothing more can be picked up. ':'')+(RUN&&RUN.mats?`Materials: ${matSlots()} of ${SETTLE_SLOTS} slots. `:'')+(gn?`${gn} geode${gn===1?'':'s'} to crack. `:'')+'Click to see what it holds.',full?'#ff8a5c':'#d9b27a')}
+  set(sb,'Storage',`${it} of ${storeCap()} slots filled`,(full?'Full: nothing more can be picked up. ':'')+(RUN&&RUN.mats?`Materials: ${matSlots()} of ${matCap()} slots. `:'')+(gn?`${gn} geode${gn===1?'':'s'} to crack. `:'')+'Click to see what it holds.',full?'#ff8a5c':'#d9b27a')}
 function hubDock(on){if(on===!!hubS.moved)return;
   if(on){hubS.moved=['crewBtn','storeBtn'].map(id=>{const n=document.getElementById(id);return [n,n.parentNode,n.nextSibling]});const cu=document.querySelector('.hud .stat.currencies');hubS.moved.push([cu,cu.parentNode,cu.nextSibling]);
     const tl=document.getElementById('tlPanel');tl.appendChild(hubSep);tl.appendChild(cu);const hub=hubEl.firstChild;[[0,24],[1,47]].forEach(([i,a])=>{const n=hubS.moved[i][0],[x,y]=hubSpot(a);n.style.left=x+'px';n.style.top=y+'px';hub.appendChild(n)})}
@@ -9305,8 +9316,9 @@ document.getElementById('unlocksBackBtn').onclick=()=>{
 // ---- The settlement (a test, behind [Debug] Settlement, off by default) ----
 // Where a run starts and ends: one picture with sites to repair using materials. While the switch is on, Play, the Expedition
 // screen's Back and the end of a run all lead here. It has a save of its own (SETTLE_KEY), apart from the real progress in meta.
-// What a repaired site does: the Barracks adds a squad (musterMore), the Workshop makes the Rig's storage bigger (storeCap) and then prints
-// from blueprints brought home (settlePrint), the Storage makes the Stash bigger (stashCap), the Scanner mast shows what the next stops' veins hold (scanRoll). A run keeps the effects
+// What a repaired site does: the Barracks adds a squad (musterMore), the Workshop prints
+// from blueprints brought home (settlePrint), the Landing pad's levels open the Rig's second wall and turret slots and make its
+// storage and hold bigger (padNow), the Storage makes the Stash bigger (stashCap), the Scanner mast shows what the next stops' veins hold (scanRoll). A run keeps the effects
 // it started with (RUN.perk). The Launch gate and the Robot bay do nothing yet.
 const SETTLE_ON_KEY='datascraper_settle_on',SETTLE_KEY='datascraper_settle_v1'+SAVE_SUFFIX,SETTLE_MAX=999;
 let SETTLE_ON=false;try{SETTLE_ON=localStorage.getItem(SETTLE_ON_KEY)==='1'}catch(e){}
@@ -9331,37 +9343,47 @@ const SETTLE_RES={
 // Logic core (else it's Plating or Conduit). Nav units and Nest hearts never come from salvage.
 const YARD_ODDS=[[0.15,0],[0.3,0],[0.4,0.05]],YARD_SPECIAL=['coolant','cell','servo','optics','glass','resin'],
   yardSays=l=>{const [a,b]=YARD_ODDS[l],q=x=>Math.round(x*100)+'%';return `${q(1-a-b)} Plating or Conduit, ${q(a)} something special${b?`, ${q(b)} a Logic core`:''}.`};
+// Past working (2), a site can have levels (3 and up), one per step. A step {far:1} needs a material from another planet: it is shown but
+// can't be bought until there are other planets. PAD_STEPS: the Landing pad's levels. (The last one's second auxiliary slot is not built
+// yet, since the level can't be reached.)
+const PAD_STEPS=[{plating:6,conduit:4,servo:2},{plating:8,conduit:6,cell:2,optics:2},{plating:10,conduit:8,coolant:3,core:1},{far:1}];
 const SETTLE_SITES={
   gate:{name:'Launch gate',x:540,y:165,tag:44,start:0,steps:[{plating:8,conduit:6},{plating:10,conduit:8,coolant:3,nav:1}],gives:{2:'Travel to other planets.'}},
   mast:{name:'Scanner mast',x:172,y:215,tag:40,start:0,steps:[{plating:4,conduit:4},{conduit:6,cell:2,optics:4}],gives:{2:'The sector map shows what the veins hold at each stop you can pick next.'}},
   bay:{name:'Robot bay',x:865,y:215,tag:62,start:0,locked:1,steps:[],gives:{2:'One robot squad to take on each run.'}},
-  shop:{name:'Workshop',x:195,y:410,tag:62,start:0,steps:[{plating:5,conduit:3},{plating:6,coolant:2,glass:2}],gives:{1:`The Rig's storage holds ${STORE_CAP+STORE_MORE} pieces of gear, not ${STORE_CAP}.`,2:'Prints gear from the blueprints you bring home.'}},
+  shop:{name:'Workshop',x:195,y:410,tag:62,start:0,steps:[{plating:5,conduit:3},{plating:6,coolant:2,glass:2}],gives:{2:'Prints gear from the blueprints you bring home.'}},
   store:{name:'Storage',x:900,y:330,tag:62,start:0,steps:[{plating:5,conduit:4},{plating:8,conduit:5,servo:2}],gives:{0:`The Stash holds ${STASH_CAP} pieces of gear.`,1:`The Stash holds ${STASH_CAP+STASH_MORE} pieces of gear, not ${STASH_CAP}.`,2:`The Stash holds ${STASH_CAP+2*STASH_MORE} pieces of gear.`}},
-  pad:{name:'Landing pad',x:545,y:400,tag:78,start:2,steps:[],gives:{2:'Runs start and end here.'}},
+  pad:{name:'Landing pad',x:545,y:400,tag:78,start:2,steps:PAD_STEPS,gives:{2:`Runs start and end here, and the Rig is upgraded here. It starts with ${PAD_TUR[0]} turret slot, ${PAD_WALL[0]} wall slot, storage for ${PAD_STORE[0]} pieces of gear and ${PAD_HOLD[0]} hold slots.`,
+    3:'A second wall slot on the Rig.',4:'A second turret slot on the Rig.',5:`The Rig's storage holds ${PAD_STORE[3]} pieces of gear and its hold has ${PAD_HOLD[3]} slots.`,
+    6:`The Rig's storage holds ${PAD_STORE[4]} pieces of gear, its hold has ${PAD_HOLD[4]} slots, and it gets a second auxiliary slot.`}},
   yard:{name:'Salvage yard',x:375,y:285,tag:46,start:0,up:1,steps:[{plating:6,conduit:4,servo:2},{plating:8,conduit:6,cell:2,optics:4}],gives:{0:yardSays(0),1:yardSays(1),2:yardSays(2)}},
   barracks:{name:'Barracks',x:820,y:405,tag:62,start:1,steps:[{plating:6,servo:2,resin:2}],gives:{2:'One more squad: the Loadout takes 7, with 2 more points to spend, and the squad limit in a run goes up by one.'}},
 };
 const SETTLE_STATE=[['Ruined','#ff8a5c'],['Half repaired','#f2b63c'],['Working','#9ad36a']],SETTLE_UP=['Working','Upgraded','Fully upgraded'];
-function settleNew(){return {stock:{},salv:0,bps:[],pin:null,sites:Object.fromEntries(Object.entries(SETTLE_SITES).map(([k,s])=>[k,s.start]))}}
+const settleTop=k=>{const s=SETTLE_SITES[k];return Math.max(2,s.start+s.steps.length)}; // (the highest level a site has)
+function settleNew(){return {v:2,stock:{},salv:0,bps:[],pin:null,sites:Object.fromEntries(Object.entries(SETTLE_SITES).map(([k,s])=>[k,s.start]))}}
 function settleLoad(){const d=settleNew();try{const r=JSON.parse(localStorage.getItem(SETTLE_KEY)||'null');if(r&&typeof r==='object'){
   for(const k in SETTLE_RES)d.stock[k]=Math.max(0,Math.min(SETTLE_MAX,(r.stock&&r.stock[k])|0));
-  for(const k in SETTLE_SITES)if(r.sites&&r.sites[k]!=null)d.sites[k]=Math.max(SETTLE_SITES[k].start,Math.min(2,r.sites[k]|0));
+  for(const k in SETTLE_SITES)if(r.sites&&r.sites[k]!=null)d.sites[k]=Math.max(SETTLE_SITES[k].start,Math.min(settleTop(k),r.sites[k]|0));
+  d.oldSt=r.oldSt?1:!r.v&&d.sites.shop>=1?1:0; // (the Workshop's storage step, bought before it moved to the Landing pad, is kept)
   d.salv=Math.max(0,Math.min(SETTLE_MAX,r.salv|0));
   if(Array.isArray(r.bps))d.bps=r.bps.filter(p=>typeof p==='string'&&p.length<60).slice(0,60);if(typeof r.pin==='string'&&SETTLE_SITES[r.pin])d.pin=r.pin}}catch(e){}return d}
 let settle=settleLoad(),settleSel='shop';
 function settleSave(){try{localStorage.setItem(SETTLE_KEY,JSON.stringify(settle))}catch(e){}}
 const settleWorks=(k,l=2)=>settle.sites[k]>=l;
-const settlePerks=()=>({army:settleWorks('barracks'),store:settleWorks('shop',1),scan:settleWorks('mast')}), perk=k=>!!(RUN&&RUN.perk&&RUN.perk[k]&&!tutorial&&!tutorialMap);
+const settlePerks=()=>({army:settleWorks('barracks'),pad:settle.sites.pad,oldSt:!!settle.oldSt,scan:settleWorks('mast')}), perk=k=>!!(RUN&&RUN.perk&&RUN.perk[k]&&!tutorial&&!tutorialMap);
 const settleHas=k=>settle.stock[k]||0;
 function settleAdd(k,n){settle.stock[k]=Math.max(0,Math.min(SETTLE_MAX,settleHas(k)+n))}
-const settleStep=k=>{const s=SETTLE_SITES[k];return s.locked?null:s.steps[settle.sites[k]-s.start]||null}; // (what the next repair costs, or null when there is none)
+const settleNext=k=>{const s=SETTLE_SITES[k];return s.locked?null:s.steps[settle.sites[k]-s.start]||null},settleFar=k=>!!(settleNext(k)||{}).far,
+  settleStep=k=>settleFar(k)?null:settleNext(k); // (what the next repair costs, or null when there is none)
 const settleCan=k=>{const c=settleStep(k);return !!c&&Object.keys(c).every(r=>settleHas(r)>=c[r])};
 // The pinned repair (settle.pin, a site): the sector map marks the stops that have what it still needs (matHints), and the hold and the
 // depots list it. What counts towards it is what is at home plus what is in the Rig's hold.
 const pinSite=()=>{const k=settle.pin;return k&&SETTLE_SITES[k]&&settleStep(k)?k:null};
 const pinHave=r=>settleHas(r)+(RUN&&RUN.mats&&RUN.mats[r]||0);
 const pinLeft=r=>{const k=pinSite();return k?Math.max(0,(settleStep(k)[r]||0)-pinHave(r)):0}; // (how many more of this material it needs)
-const stepName=k=>(settle.sites[k]+1<2?'first':'last')+(SETTLE_SITES[k].up?' upgrade':' repair'), pinName=k=>`${SETTLE_SITES[k].name}, ${stepName(k)}`;
+const settleUpg=k=>SETTLE_SITES[k].up||settle.sites[k]>=2, // (the next step is an upgrade: a level, not a repair)
+  stepName=k=>{const s=SETTLE_SITES[k],l=settle.sites[k];return !s.up&&l>=2?'level '+(l-1)+' upgrade':(l+1<2?'first':'last')+(s.up?' upgrade':' repair')}, pinName=k=>`${SETTLE_SITES[k].name}, ${stepName(k)}`;
 const PIN_SVG='<svg class="pinI" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 2h8v2l-1.5 1v6l3.5 3v2h-5v6h-2v-6H6v-2l3.5-3V5L8 4z"/></svg>';
 const pinChips=k=>{const c=settleStep(k);return `<span class="stCost">${Object.keys(c).map(r=>{const h=RUN&&RUN.mats&&RUN.mats[r]||0;return `<span class="${pinLeft(r)?'no':'ok'}" title="${SETTLE_RES[r].name}: ${settleHas(r)} at home${h?` and ${h} in the hold`:''}, ${c[r]} needed">${settleIcon(r)}${Math.min(pinHave(r),c[r])}/${c[r]}</span>`}).join('')}</span>`};
 function settlePin(k){settle.pin=pinSite()===k?null:settleStep(k)?k:null;settleSave();sfx.click();renderSettle()}
@@ -9392,16 +9414,16 @@ function renderSecPin(){const el=document.getElementById('secPin'),on=!!(RUN&&RU
   const left=k?Object.keys(settleStep(k)).filter(pinLeft):[],salv=RUN.carry&&RUN.carry.salvage|0;
   el.innerHTML=k?`<span class="pinT">${PIN_SVG}${pinName(k)}</span>${pinChips(k)}<small>${!left.length?'You have enough for this one, counting what is in the hold. Bring it home.':left.every(r=>SETTLE_RES[r].basic)?'Only Plating or Conduit is missing: nearly every vein has some.':'An amber frame on the map marks where what it still needs is likely to be.'}</small>`
     :'<small>Nearly every vein has Plating or Conduit. The marks under each stop are what else is likely there. Pin a repair at the settlement and the map frames what it needs.</small>';
-  el.innerHTML+=`<div class="hBox"><b>Hold · ${matSlots()} of ${SETTLE_SLOTS} slots</b><span>${matText(RUN.mats)||'No materials yet'}.${salv?` ${salv} salvage, which takes no room.`:''}</span></div>`}
+  el.innerHTML+=`<div class="hBox"><b>Hold · ${matSlots()} of ${matCap()} slots</b><span>${matText(RUN.mats)||'No materials yet'}.${salv?` ${salv} salvage, which takes no room.`:''}</span></div>`}
 // Materials in a run. Only a run started with the settlement switched on has a hold (RUN.mats, {material: how many}); in any other
-// run every function here does nothing. The hold has SETTLE_SLOTS slots: a basic stacks to 10, most others to 3, a rare one to 1.
+// run every function here does nothing. The hold has SETTLE_SLOTS slots (more with the Landing pad's levels, matCap): a basic stacks to 10, most others to 3, a rare one to 1.
 const SETTLE_SLOTS=10,settleStack=k=>SETTLE_RES[k].basic?10:SETTLE_RES[k].rare?1:3;
 function matsLoad(m){if(!m||typeof m!=='object')return null;const o={};for(const k in SETTLE_RES){const n=Math.max(0,Math.min(99,m[k]|0));if(n)o[k]=n}return o}
 const matSlots=(m=RUN.mats)=>Object.keys(m).reduce((a,k)=>a+Math.ceil(m[k]/settleStack(k)),0);
 const matText=m=>Object.keys(SETTLE_RES).filter(k=>m[k]>0).map(k=>m[k]+' '+SETTLE_RES[k].name).join(', ');
 function matAdd(k,n,at,quiet){const M=RUN&&RUN.mats;if(!M||tutorial||tutorialMap||!(n>0))return 0;let g=0;
-  while(g<n&&((M[k]||0)%settleStack(k)||matSlots()<SETTLE_SLOTS)){M[k]=(M[k]||0)+1;g++}
-  const nm=SETTLE_RES[k].name;if(g){S._matFl=S._matFt===S.t?(S._matFl||0)+1:0;S._matFt=S.t;floatText(at.x,at.y-38-S._matFl*17,'+'+g+' '+nm,SETTLE_RES[k].c);if(!quiet)logAt(at,`${g} ${nm} in the hold (${matSlots()} of ${SETTLE_SLOTS} slots used).`)}
+  while(g<n&&((M[k]||0)%settleStack(k)||matSlots()<matCap())){M[k]=(M[k]||0)+1;g++}
+  const nm=SETTLE_RES[k].name;if(g){S._matFl=S._matFt===S.t?(S._matFl||0)+1:0;S._matFt=S.t;floatText(at.x,at.y-38-S._matFl*17,'+'+g+' '+nm,SETTLE_RES[k].c);if(!quiet)logAt(at,`${g} ${nm} in the hold (${matSlots()} of ${matCap()} slots used).`)}
   if(g<n)bannerAt(at,`The hold is full: ${n-g} ${nm} left behind. Open the Rig's storage to drop something.`,'warning');return g}
 function matDrop(k){const M=RUN&&RUN.mats;if(!M||!M[k])return;M[k]-=M[k]%settleStack(k)||settleStack(k);if(M[k]<=0)delete M[k]} // (one slot's worth)
 // A vein (FIELD DRAIN's six pockets) gives up two pockets to materials: some Plating or Conduit, and one piece of what the stop lists. The
@@ -9418,7 +9440,7 @@ function matOffer(v,o){if(!RUN||!RUN.mats||!BOARD_FDRAIN||tutorial||o.length<6)r
 const bandFc=b=>b.k==='mat'?SETTLE_RES[b.id].c:b.k==='dat'?C.dat:null;
 const matIm={};function matDraw(g,k,x,y,r){let m=matIm[k];if(!m){m=matIm[k]=new Image();m.src='data:image/svg+xml,'+encodeURIComponent(settleIcon(k).replace('<svg ','<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" '))}if(!m.complete||!m.naturalWidth)return false;g.drawImage(m,x-r,y-r,r*2,r*2);return true}
 const matChips=m=>Object.keys(SETTLE_RES).filter(k=>m[k]>0).map(k=>`<span class="stRes">${settleIcon(k)}${SETTLE_RES[k].name}<b>${m[k]}</b></span>`).join('');
-function matPanel(){const M=RUN&&RUN.mats;if(!M||tutorial)return '';const L=Object.keys(SETTLE_RES).filter(k=>M[k]>0);return `<b class="stH">Materials · ${matSlots()} / ${SETTLE_SLOTS} slots</b>`+(pinSite()?`<div class="stPinL"><span class="pinT">${PIN_SVG}${pinName(pinSite())}</span>${pinChips(pinSite())}</div>`:'')+(L.length?`<div class="stL">${L.map(k=>`<div class="stI"><span style="flex:none;width:24px;height:24px">${settleIcon(k)}</span><span>${M[k]} ${SETTLE_RES[k].name}<small>${Math.ceil(M[k]/settleStack(k))} slot${M[k]>settleStack(k)?'s':''} · ${settleStack(k)} to a slot</small></span><button type="button" class="stD" data-dm="${k}" title="Drop one slot of it for good, to make room">Drop</button></div>`).join('')}</div>`:'<i class="stE">None yet. They go home to the settlement.</i>')}
+function matPanel(){const M=RUN&&RUN.mats;if(!M||tutorial)return '';const L=Object.keys(SETTLE_RES).filter(k=>M[k]>0);return `<b class="stH">Materials · ${matSlots()} / ${matCap()} slots</b>`+(pinSite()?`<div class="stPinL"><span class="pinT">${PIN_SVG}${pinName(pinSite())}</span>${pinChips(pinSite())}</div>`:'')+(L.length?`<div class="stL">${L.map(k=>`<div class="stI"><span style="flex:none;width:24px;height:24px">${settleIcon(k)}</span><span>${M[k]} ${SETTLE_RES[k].name}<small>${Math.ceil(M[k]/settleStack(k))} slot${M[k]>settleStack(k)?'s':''} · ${settleStack(k)} to a slot</small></span><button type="button" class="stD" data-dm="${k}" title="Drop one slot of it for good, to make room">Drop</button></div>`).join('')}</div>`:'<i class="stE">None yet. They go home to the settlement.</i>')}
 // ---- The Scanner mast: what the veins hold at the stops you can pick next ----
 // A vein's contents are normally rolled once you are there. With the mast working they are rolled as the sector map shows the stop
 // (node.scan, kept with the map), and the stop's own veins then take those very rolls (scanTake), so what you were shown is what is there.
@@ -9476,19 +9498,19 @@ function yardOpen(n){n=Math.min(n,settle.salv);if(n<1)return;const got={};settle
 const yardHtml=()=>`<b>Salvage: ${settle.salv}</b>${settleMsg}`+(settle.salv?`<div class="stBtns"><button type="button" id="stOpen1" class="secondary">Open one</button><button type="button" id="stOpenAll">Open all</button></div>`:settleMsg?'':'<p>None here. Salvage wrecks in a run and don’t sell the pieces at a depot. They take no room in the hold.</p>');
 function settleRepair(k,free){const c=settleStep(k);if(!c||(!free&&!settleCan(k)))return;if(!free)for(const r in c)settleAdd(r,-c[r]);settle.sites[k]++;if(!pinSite())settle.pin=null;settleSave();sfx.click();renderSettle()}
 const settleIcon=k=>{const r=SETTLE_RES[k];return `<svg viewBox="0 0 24 24" fill="${r.c}" stroke="${r.c}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${r.d}</svg>`};
-const settleState=k=>SETTLE_SITES[k].locked?['Locked','#7f8b98']:SETTLE_SITES[k].up?[SETTLE_UP[settle.sites[k]],'#9ad36a']:SETTLE_STATE[settle.sites[k]];
+const settleState=k=>SETTLE_SITES[k].locked?['Locked','#7f8b98']:SETTLE_SITES[k].up?[SETTLE_UP[settle.sites[k]],'#9ad36a']:settle.sites[k]>2?['Level '+(settle.sites[k]-2),'#9ad36a']:SETTLE_STATE[settle.sites[k]];
 function openSettle(){SKY.t0=performance.now();SKY.ft=0;['mainMenuOverlay','prepOverlay'].forEach(id=>document.getElementById(id)._hd=true);document.getElementById('settleOverlay')._hd=false;renderSettle()}
 function closeSettle(to){document.getElementById('settleOverlay')._hd=true;document.getElementById(to)._hd=false;refreshMenuMeta()}
 function renderSettle(){const $=id=>document.getElementById(id);if($('settleOverlay').hidden)return;
   $('stStock').innerHTML=Object.keys(SETTLE_RES).map(k=>{const r=SETTLE_RES[k];return `<span class="stRes${settleHas(k)?'':' none'}${pinLeft(k)?' want':''}" title="${r.name}: from ${r.at}">${settleIcon(k)}${r.name}<b>${settleHas(k)}</b></span>`}).join('');
   const tags=$('stTags'),had=tags.contains(document.activeElement);
-  tags.innerHTML=Object.keys(SETTLE_SITES).map(k=>{const t=settleState(k);return `<button type="button" data-st="${k}" class="${k===settleSel?'on':''}" aria-pressed="${k===settleSel}" style="--sc:${t[1]}">${k===pinSite()?PIN_SVG:''}${SETTLE_SITES[k].name}<small>${t[0]}${k==='yard'&&settle.salv?` · ${settle.salv} salvage`:''}${settleCan(k)?SETTLE_SITES[k].up?' · can upgrade':' · can repair':''}</small></button>`}).join('');
+  tags.innerHTML=Object.keys(SETTLE_SITES).map(k=>{const t=settleState(k);return `<button type="button" data-st="${k}" class="${k===settleSel?'on':''}" aria-pressed="${k===settleSel}" style="--sc:${t[1]}">${k===pinSite()?PIN_SVG:''}${SETTLE_SITES[k].name}<small>${t[0]}${k==='yard'&&settle.salv?` · ${settle.salv} salvage`:''}${settleCan(k)?settleUpg(k)?' · can upgrade':' · can repair':''}</small></button>`}).join('');
   tags.querySelectorAll('button').forEach(b=>b.onclick=()=>{settleSel=b.dataset.st;sfx.click();renderSettle()});if(had)tags.querySelector('.on').focus();
   const k=settleSel,s=SETTLE_SITES[k],t=settleState(k),c=settleStep(k),lv=settle.sites[k];
-  $('stCard').innerHTML=`<div><h2>${s.name}</h2><span class="stS" style="--sc:${t[1]}">${t[0]}</span></div>${k==='yard'?'<p>Each piece of salvage opens into one random material.</p>':''}${Object.keys(s.gives).filter(l=>l>=lv||!s.up&&!s.gives[0]).map(l=>`<p>${k==='pad'?'':lv>=l?'<b class="stOn">Now:</b> ':s.up?`After the ${l<2?'first':'last'} upgrade: `:l<2?'After the first repair: ':'Once it works: '}${s.gives[l]}</p>`).join('')}${k==='yard'?yardHtml():''}`+
+  $('stCard').innerHTML=`<div><h2>${s.name}</h2><span class="stS" style="--sc:${t[1]}">${t[0]}</span></div>${k==='yard'?'<p>Each piece of salvage opens into one random material.</p>':''}${Object.keys(s.gives).filter(l=>l>=lv||!s.up&&!s.gives[0]).map(l=>`<p>${k==='pad'&&lv==2&&l==2?'':lv>=l?'<b class="stOn">Now:</b> ':l>2?`At level ${l-2}: `:s.up?`After the ${l<2?'first':'last'} upgrade: `:l<2?'After the first repair: ':'Once it works: '}${s.gives[l]}</p>`).join('')}${k==='yard'?yardHtml():''}`+
     (s.locked?'<p class="stNote">This one can’t be repaired yet. It needs robot squads, which aren’t in the game.</p>':
-     c?`<b>${stepName(k).replace(/^./,c=>c.toUpperCase())}</b><div class="stNeed">${Object.keys(c).map(r=>`<div class="${settleHas(r)>=c[r]?'ok':''}">${settleIcon(r)}<span>${SETTLE_RES[r].name}<small>From ${SETTLE_RES[r].at}</small></span><i>${settleHas(r)} / ${c[r]}</i></div>`).join('')}</div><div class="stBtns"><button id="stRepairBtn"${settleCan(k)?'':' disabled'}>${s.up?'Upgrade':'Repair'}</button><button id="stPinBtn" class="secondary" aria-pressed="${pinSite()===k}" title="The sector map marks where to find what the pinned repair needs. One at a time.">${PIN_SVG}${pinSite()===k?'Unpin':'Pin'}</button></div>`:
-     k==='pad'?'<button id="stPadBtn">Expedition</button>':'')+
+     c?`<b>${stepName(k).replace(/^./,c=>c.toUpperCase())}</b><div class="stNeed">${Object.keys(c).map(r=>`<div class="${settleHas(r)>=c[r]?'ok':''}">${settleIcon(r)}<span>${SETTLE_RES[r].name}<small>From ${SETTLE_RES[r].at}</small></span><i>${settleHas(r)} / ${c[r]}</i></div>`).join('')}</div><div class="stBtns"><button id="stRepairBtn"${settleCan(k)?'':' disabled'}>${settleUpg(k)?'Upgrade':'Repair'}</button><button id="stPinBtn" class="secondary" aria-pressed="${pinSite()===k}" title="The sector map marks where to find what the pinned repair needs. One at a time.">${PIN_SVG}${pinSite()===k?'Unpin':'Pin'}</button></div>`:
+     settleFar(k)?'<p class="stNote">The next level needs a material from another planet. There are no other planets yet.</p>':'')+(k==='pad'?'<button id="stPadBtn">Expedition</button>':'')+
     (k==='gate'?'<p class="stNote">There are no other planets yet, so repairing this does nothing for now.</p>':k==='shop'?settleShopHtml():'');settleMsg='';
   $('stCard').querySelectorAll('[data-bp]').forEach(b=>b.onclick=()=>settlePrint(b.dataset.bp));
   for(const [id,n] of [['stOpen1',1],['stOpenAll',SETTLE_MAX]]){const b=$(id);if(b)b.onclick=()=>{yardOpen(n);const q=$(id);if(q)q.focus()}}
@@ -9513,7 +9535,7 @@ const SKY={st:0,ld:{},ok:{},plate:null,dep0:null,dep:null,base:null,old:null,spa
 const skyImg=u=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>{(i.decode?i.decode():Promise.resolve()).catch(()=>{}).then(()=>ok(i))};i.onerror=no;i.src='settlement/'+u});
 function skyDepth(im){try{const c=document.createElement('canvas');c.width=im.width;c.height=im.height;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
   const a=g.getImageData(0,0,c.width,c.height).data,n=c.width*c.height,f=new Float32Array(n),m=new Uint8Array(n);for(let i=0;i<n;i++){f[i]=(a[i*4]*256+a[i*4+1])/16-1500;m[i]=a[i*4+2]>127}return {w:c.width,h:c.height,f,m}}catch(e){return null}} // (null where the browser won't let the page read it, e.g. opened from a file: then nothing hides behind buildings)
-const skyKey=k=>{const l=settle.sites[k];return l>SKY_BASE[k]&&SKY_M.patch[k+l]?k+l:null};
+const skyKey=k=>{for(let l=settle.sites[k];l>SKY_BASE[k];l--)if(SKY_M.patch[k+l])return k+l;return null}; // (a level with no picture of its own yet shows the highest one there is)
 const skyNeed=()=>Object.keys(SKY_BASE).map(skyKey).filter(Boolean);
 function skyPatch(n){return SKY.ld[n]||(SKY.ld[n]=Promise.all([skyImg(n+'.webp'),skyImg(n+'-d.png')]).then(([c,d])=>{SKY.ok[n]={c,d:skyDepth(d)}}))}
 function skyLoad(){if(SKY.st)return;SKY.st=1;
@@ -9571,7 +9593,7 @@ const SKYL=(()=>{const C=SKY_M.cam,HG=SKY_M.hg,DEG=Math.PI/180,TAU=Math.PI*2,ZS=
   function posD(d){const a=DP[d.r[d.leg]],b=DP[d.r[1-d.leg]],k=ss(.08,.92,d.u),lift=ss(0,.2,d.u)*ss(1,.8,d.u);d.x=a[0]+(b[0]-a[0])*k;d.y=a[1]+(b[1]-a[1])*k;const g0=hgt(d.x,d.y);d.g=g0;d.z=g0+a[2]+(b[2]-a[2])*k+(d.alt-20)*lift+Math.sin(T*2.6+d.ph)*1.6;d.dir=b[0]>a[0]?1:-1;d.len=Math.hypot(b[0]-a[0],b[1]-a[1])}
   function stepD(d,dt){d.a=Math.min(1,d.a+dt*.8);if(d.hov>0){d.hov-=dt;posD(d);if(d.hov<=0&&d.retire)d.dead=1;return}d.u+=dt/(d.len/58+5);if(d.u>=1){d.u=0;d.leg=1-d.leg;d.hov=2+rnd()*3.5;d.cargo=d.type=='c'?d.leg==0:rnd()<.3}posD(d)}
   // how many of each, from the building it is tied to
-  const lv=k=>settle.sites[k]|0,want=()=>({t:[2,6,12][lv('barracks')],r:[0,3,7][lv('bay')],d:[0,2,4][lv('shop')],c:[0,1,2][lv('yard')]+[0,1,2][lv('store')]});
+  const lv=k=>Math.min(2,settle.sites[k]|0),want=()=>({t:[2,6,12][lv('barracks')],r:[0,3,7][lv('bay')],d:[0,2,4][lv('shop')],c:[0,1,2][lv('yard')]+[0,1,2][lv('store')]});
   let spT=0;function census(dt){spT-=dt;if(spT>0)return;spT=.7;const W=want();
     for(const k of ['t','r']){const L=E.filter(e=>e.type==k&&!e.retire),n=W[k];if(L.length<n)spawn(k);else if(L.length>n){L[L.length-1].retire=1;L[L.length-1].wait=0}}
     for(const k of ['d','c']){const L=D.filter(e=>e.type==k&&!e.retire),n=W[k];if(L.length<n)spawnD(k);else if(L.length>n)L[L.length-1].retire=1}}
@@ -9692,7 +9714,7 @@ const rigClassId=()=>RIG_PICK&&RIG_CLASSES[meta.rigClass]?meta.rigClass:'needle'
 function runRigStart(){if(tutorial||tutorialMap)return;const id=rigClassId(),R=RIG_CLASSES[id];S.rigClass=id;
   const G=rigOf(S.mods),got=[];
   if(meta.unlockPodTurret&&!G.tur0&&!rigOwned(S.mods,'tPod')){G.tur0='tPod';got.push(RIG_GEAR.tPod.name)} // (the Missile Pod unlock: every run starts with the piece in a turret slot)
-  Object.keys(R.rig||{}).forEach(k=>{const g=R.rig[k];if(RIG_GEAR[g]&&k in G&&!G[k]){G[k]=g;got.push(RIG_GEAR[g].name)}});rigApply();
+  Object.keys(R.rig||{}).forEach(k=>{const g=R.rig[k];if(RIG_GEAR[g]&&k in G&&!G[k]&&!rigSlotShut(k)){G[k]=g;got.push(RIG_GEAR[g].name)}});rigApply();
   if(got.length)setTimeout(()=>msg(`${R.name} Rig, fitted with: ${got.join(', ')}.`),160)}
 // ---- Muster: the screen before a run. The army is bought with an allowance (meta.muster, [{k:kind,r:0|1}]); the Stash
 // (meta.hold, [{t:'gear'|'rig',id,at}]) is a random selection of gear, and each piece is left aboard (at:null),
@@ -9728,7 +9750,7 @@ function musterGet(){const ks=musterKinds();let A=Array.isArray(meta.muster)?met
     else if(a==='stash')ok=nst++<room;
     else if(typeof a==='string'&&a[0]==='q'&&h.t==='gear'){const mm=/^q(\d+)u?$/.exec(a),q=mm&&A[+mm[1]];if(q)a=h.at='q'+mm[1]+(P.kind?'':'u');ok=!!q&&q.r>=1&&(!P.kind||P.kind===q.k)&&!seen.has(a)&&(q.r>=2||!seen.has('q'+mm[1]+(P.kind?'u':'')))}
     else if(a==='cap'&&h.t==='gear')ok=!!meta.musterCap&&!P.kind&&!seen.has(a); // (the Captain's slot: any-squad gear only)
-    else if(typeof a==='string'&&h.t==='rig'){const sl=RIG_SLOTS.find(x=>x[0]===a);ok=!!sl&&sl[2]===P.slot&&!seen.has(a)}
+    else if(typeof a==='string'&&h.t==='rig'){const sl=RIG_SLOTS.find(x=>x[0]===a);ok=!!sl&&sl[2]===P.slot&&!seen.has(a)&&!rigSlotShut(a,1)}
     if(ok&&a!=null)seen.add(a);if(!ok)h.at=null});
   meta.muster=A;return A}
 let musterSel=null,musterAdd=false,musterSlot=null; // (musterAdd: the row of squads to add is open; musterSlot: an open slot clicked first, so the storage shows only what fits it)
@@ -9752,7 +9774,7 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     worn=RIG_SLOTS.map(([key])=>{const g=H.find(x=>x.at===key);return g?g.id:R[key]}).filter(id=>id&&RIG_GEAR[id]),rigU=ldRigUrl(worn),
     port=(k,r,g,u2)=>{const v=sqPort3(k,{rank:r,gear:g&&g.id,uni:u2&&u2.id,gOn:true});if(v)return ` style="background-image:${v}"`;const u=sqPortUrl(k+'|'+r,()=>sqPortSprite(k,r),k);return u?` style="background-image:url(${u})"`:''},over=c=>musterCC(used+c)>musterCC(used)?` (+${musterCC(used+c)-musterCC(used)}⬢)`:'',rkCC=musterCC(used+MUSTER_RANK)-musterCC(used);
   // an open slot picked first (musterSlot): only the pieces in either storage that fit it stay lit
-  const mSlotOk=k=>{if(k==null||sel)return false;const rs=RIG_SLOTS.find(r=>r[0]===k);if(rs)return !H.some(x=>x.at===k)&&!(R[k]&&RIG_GEAR[R[k]]);if(k==='cap')return musterR(meta.musterCap)>=1&&!H.some(x=>x.at==='cap');
+  const mSlotOk=k=>{if(k==null||sel)return false;const rs=RIG_SLOTS.find(r=>r[0]===k);if(rs)return !rigSlotShut(k,1)&&!H.some(x=>x.at===k)&&!(R[k]&&RIG_GEAR[R[k]]);if(k==='cap')return musterR(meta.musterCap)>=1&&!H.some(x=>x.at==='cap');
       const mm=/^q(\d+)(u?)$/.exec(k),q=mm&&A[+mm[1]];if(!q||q.r<1)return false;if(q.r<2)return !mm[2]&&!H.some(x=>x.at==='q'+mm[1]||x.at==='q'+mm[1]+'u');return !H.some(x=>x.at===k)},
     mFit=x=>{const k=musterSlot;if(k==null)return false;const P=holdP(x),rs=RIG_SLOTS.find(r=>r[0]===k);if(rs)return x.t==='rig'&&P.slot===rs[2];if(x.t!=='gear')return false;if(k==='cap')return !P.kind;
       const mm=/^q(\d+)(u?)$/.exec(k),q=mm&&A[+mm[1]];if(!q)return false;return q.r<2?!P.kind||P.kind===q.k:mm[2]?!P.kind:P.kind===q.k};
@@ -9767,7 +9789,7 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     +`</div></div>`
     +`<div class="ldRigPic" data-uk="rig" data-ux="${esc(RC.name)}: your base on every stop.">${rigU?`<img src="${rigU}" alt="">`:sqBanHtml('rig',{col:RC.col,svg:GT_RIG})}<b>${esc(RC.name)}</b></div><div class="ldRigR">`
     +`<div class="saH"><b>The Rig</b></div><div class="ldSlots">`
-    +RIG_SLOTS.map(([key,lab,slot])=>{const g=H.find(x=>x.at===key),P=g?holdP(g):R[key]&&RIG_GEAR[R[key]]||null,can=!!(sel&&sel.t==='rig'&&SP.slot===slot);
+    +RIG_SLOTS.map(([key,lab,slot])=>{if(rigSlotShut(key,1))return rigShutHtml(lab);const g=H.find(x=>x.at===key),P=g?holdP(g):R[key]&&RIG_GEAR[R[key]]||null,can=!!(sel&&sel.t==='rig'&&SP.slot===slot);
       return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}${musterSlot===key?' pick':''}" data-mr="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(g?g.id:R[key],0,1,can?'Click to swap it for '+SP.name+'.':g?'Click to send it back to storage.':'Comes with the '+RC.name+' Rig.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(SP.name)+' here.':musterSlot===key?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':'Empty. Click it to see what fits, or click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?(g?g.id:R[key]):null,{z:56,rig:1,sl:slot})}</button>${P?`<b>${esc(P.name)}</b>`:''}<small>${lab}</small></span>`}).join('')+`</div>`
     +`<div class="saH"><b>Rig's storage · ${along.length+pushed} / ${storeCap(1)}</b><span>Spare gear to fit later</span></div><div class="ldGrid ldGridR">`
     +along.map(([x,i])=>cell(x,i,false,'Click to send it back to the Stash.')).join('')
@@ -9814,7 +9836,7 @@ function renderMuster(){const el=document.getElementById('musterBody');if(!el)re
     if(x.at!=null){x.at=null;musterSel=null}else musterSel=musterSel===i?null:i;done()});
   el.querySelectorAll('[data-ms]').forEach(b=>b.onclick=()=>{const at=b.dataset.ms,mm=/^q(\d+)/.exec(at),q=mm?A[+mm[1]]:null,cap=at==='cap';if(!q&&!cap)return;
     if(sel){if(sel.t!=='gear'||!fitGear(sel,at))return;musterSel=null}else if(!H.some(x=>x.at===at)){musterSlot=musterSlot===at?null:at;sfx.click();renderMuster();return}else{clear(at);musterSlot=null}done()});
-  el.querySelectorAll('[data-mr]').forEach(b=>b.onclick=()=>{const key=b.dataset.mr,sl=RIG_SLOTS.find(x=>x[0]===key);if(!sl)return;
+  el.querySelectorAll('[data-mr]').forEach(b=>b.onclick=()=>{const key=b.dataset.mr,sl=RIG_SLOTS.find(x=>x[0]===key);if(!sl||rigSlotShut(key,1))return;
     if(sel){if(sel.t!=='rig'||SP.slot!==sl[2]||!fitRig(sel,key))return;musterSel=null}else if(!H.some(x=>x.at===key)&&!(R[key]&&RIG_GEAR[R[key]])){musterSlot=musterSlot===key?null:key;sfx.click();renderMuster();return}else{clear(key);musterSlot=null}done()});
   el.querySelectorAll('[data-mt]').forEach(b=>b.onclick=()=>{if(!sel||along.length>=room)return;sel.at='stash';musterSel=null;done()});
   // (gear that no longer has a slot after a rank down goes back to the ship: musterGet checks every place on the next draw)
