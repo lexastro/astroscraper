@@ -17073,6 +17073,8 @@ const PLACE={spire:{name:'Light spire',mat:'cell',zone:['rim','split'],sr:22,h:3
   digger:{name:'Buried digger',mat:'servo',zone:['rim','split'],sr:96,h:46,w:400,mh:150,a:0,block:200,room:330,
     foot:(dx,dy)=>{const c=Math.cos(-0.28),s=Math.sin(-0.28),x=dx+55,y=dy+22,u=x*c+y*s,v=-x*s+y*c;return (u/205)**2+(v/105)**2<1}},
   pillar:{name:'Root pillar',mat:'resin',zone:['split','dense'],sr:70,h:262*0.34,w:520,mh:262,a:0.05,block:100,room:330},
+  canopy:{name:'Crystal canopy',mat:'glass',zone:['dense'],sr:0,h:0,w:0,mh:0,a:0,block:360,room:330,paint:0,noCore:1,
+    foot:(dx,dy)=>Math.abs(dx)>=CAN_IN&&Math.abs(dx)<=CAN_OUT&&Math.abs(dy)<CAN_HY,lane:(dx,dy)=>Math.abs(dx)<CAN_IN-10&&Math.abs(dy)<CAN_HY},  // (the two cliffs it hangs between, and the open lane under it)
   pools:{name:'Still pools',mat:'coolant',zone:['rim','split','dense'],sr:0,h:0,w:0,mh:0,a:0,block:270,room:340,walk:1,paint:0,
     foot:(dx,dy)=>poolField(dx,dy)>-0.08}};  // (the hull and the earth heaped round it)
 const PLACE_PAY=2,SPIRE_R=168,SPIRE_LINK=250,SPIRE_DRAIN_T=60,SPIRE_PULSE_T=9,SPIRE_WARN=2.2,SPIRE_DMG_U=20,SPIRE_DMG_E=45,SPIRE_ZAP_T=0.9,SPIRE_STUN_E=1.6,PLACE_ZK=0.825;
@@ -17081,6 +17083,14 @@ const placeModels=()=>(S.places||[]).filter(q=>PLACE[q.k].paint!==0).map(q=>{con
 // is any of the barrier (the rift band or the crystal wall) within r of q?
 function placeNearBarrier(q,r){const B=S.barrier;if(!B||!B.mask)return false;const cr=Math.ceil(r/TCELL),cx=Math.floor(q.x/TCELL),cy=Math.floor(q.y/TCELL);
   for(let gy=cy-cr;gy<=cy+cr;gy++)for(let gx=cx-cr;gx<=cx+cr;gx++){if(gx<0||gy<0||gx>=TGX||gy>=TGY||!B.mask[gy*TGX+gx])continue;if(Math.hypot((gx+0.5)*TCELL-q.x,(gy+0.5)*TCELL-q.y)<r)return true}return false}
+// a lane place (the canopy) at q: which way round it fits across a corridor, its cliffs mostly rock, rift or crystal already and its lane
+// open (a little rift or rock is cleared, a little crystal left), or -1. Changes nothing.
+function placeLaneFit(P,q){const cx=Math.floor(q.x/TCELL),cy=Math.floor(q.y/TCELL),cr=Math.ceil(P.block/TCELL),bm=i=>S.barrier&&S.barrier.mask&&S.barrier.mask[i],gl=i=>S.glass&&S.glass[i];
+  for(const ro of[0,1]){const L=(dx,dy)=>ro?[dy,dx]:[dx,dy],cs=[],ln=[];
+    for(let gy=cy-cr;gy<=cy+cr;gy++)for(let gx=cx-cr;gx<=cx+cr;gx++){if(gx<0||gy<0||gx>=TGX||gy>=TGY)continue;const d=L((gx+0.5)*TCELL-q.x,(gy+0.5)*TCELL-q.y),i=gy*TGX+gx;if(P.foot(...d))cs.push(i);else if(P.lane(...d))ln.push(i)}
+    if(!cs.length||cs.some(bm)||ln.some(bm)||cs.filter(i=>terrain[i]===2||terrain[i]===RIFT||gl(i)).length<cs.length*0.6)continue;
+    if(ln.filter(gl).length>ln.length*0.1||ln.filter(i=>!gl(i)&&terrain[i]!==0&&terrain[i]!==1).length>ln.length*0.25)continue;return ro}
+  return -1}
 function placePlaces(){S.places=[];
   if(!RUN||!RUN.mats||tutorial||tutorialMap||!STOP_BAND||megaStop()||subStop()||(stopInfo()&&stopInfo().final))return false;
   const nd=curNode();if(!nd||MAT_OWN[nd.type])return false;const M=nodeMats(nd),zone=STOP_SPLIT?'split':STOP_BAND,want=Object.keys(PLACE).filter(k=>M.includes(PLACE[k].mat)&&PLACE[k].zone.includes(zone));
@@ -17088,23 +17098,33 @@ function placePlaces(){S.places=[];
   // (its ring keeps clear of the drill zones, the landing, the breach and the nests; on a small or crowded map that is loosened step by step)
   for(const k of want.slice(0,STOP_BAND==='rim'&&!STOP_SPLIT?1:2)){const P=PLACE[k],C=[];
     for(const m of [1,0.8,0.62,0.5]){if(C.length>=6)break;
-    const mg=Math.max(200,P.block+50);for(let i=0;i<900&&C.length<60;i++){const q={x:mg+R()*(W-2*mg),y:mg+R()*(H-2*mg)};
+    const mg=Math.max(200,P.block+50);for(let i=0;i<(P.lane?2600:900)&&C.length<60;i++){const q={x:mg+R()*(W-2*mg),y:mg+R()*(H-2*mg)};
       if(terrainAt(q.x,q.y)!==0||glassHit(q.x,q.y,60)||frameAB(q.x,q.y).a>bar||dist(q,S.base)<Math.max(450,P.block+230)*m||placeNearBarrier(q,Math.max(300,P.block)*m))continue;
       if(S.sites.some(t=>dist(t,q)<(ZONE_R+P.room)*m)||(S.breachSite&&dist(S.breachSite,q)<420*m)||(S.contractSite&&dist(S.contractSite,q)<420*m))continue;
       if(nests.some(e=>dist(e,q)<(P.walk?300*m:(260+P.block)*Math.max(0.85,m))+(P.walk?0:0))||(S.wrecks||[]).some(w=>dist(w,q)<150)||S.places.some(o=>dist(o,q)<600)||(S.city&&cityAt(q.x,q.y)))continue;
+      if(P.lane&&placeLaneFit(P,q)<0)continue;
       q.s=gfabRoom(q)+m+R()*0.15;C.push(q)}}
     C.sort((a,b)=>b.s-a.s);
-    for(const q of C.slice(0,16)){const e={x:q.x+Math.max(P.block+70,SPIRE_R+30),y:q.y};if(!(lineClear(S.base.x,S.base.y,e.x,e.y,false)||astar(S.base.x,S.base.y,e.x,e.y,false)))continue;
-      const cells=[],cx=Math.floor(q.x/TCELL),cy=Math.floor(q.y/TCELL),cr=Math.ceil(P.block/TCELL);
-      for(let gy=cy-cr;gy<=cy+cr;gy++)for(let gx=cx-cr;gx<=cx+cr;gx++)if((gx===cx&&gy===cy)||(P.foot?P.foot((gx+0.5)*TCELL-q.x,(gy+0.5)*TCELL-q.y):Math.hypot((gx+0.5)*TCELL-q.x,(gy+0.5)*TCELL-q.y)<P.block))cells.push(gy*TGX+gx);
-      // all of its ground must be open; open water may clear a few rocks out of its way (not glass, not the barrier)
-      const rock=cells.filter(i=>terrain[i]!==0);if(cells.some(i=>(S.glass&&S.glass[i])||(S.barrier&&S.barrier.mask&&S.barrier.mask[i])||terrain[i]===RIFT)||(P.walk?rock.length>cells.length*0.3:rock.length))continue;
+    for(const q of C.slice(0,16)){const e=P.lane?{x:q.x,y:q.y}:{x:q.x+Math.max(P.block+70,SPIRE_R+30),y:q.y};if(!(lineClear(S.base.x,S.base.y,e.x,e.y,false)||astar(S.base.x,S.base.y,e.x,e.y,false)))continue;
+      const cx=Math.floor(q.x/TCELL),cy=Math.floor(q.y/TCELL),cr=Math.ceil(P.block/TCELL);let cells=null,rock=null,rot=0;
+      // (a place with a lane, the canopy, hangs across a corridor either way round: its two cliffs mostly rock or crystal already, the lane open)
+      for(const ro of P.lane?[0,1]:[0]){const L=(dx,dy)=>ro?[dy,dx]:[dx,dy],cs=[];
+        for(let gy=cy-cr;gy<=cy+cr;gy++)for(let gx=cx-cr;gx<=cx+cr;gx++)if((gx===cx&&gy===cy&&!P.noCore)||(P.foot?P.foot(...L((gx+0.5)*TCELL-q.x,(gy+0.5)*TCELL-q.y)):Math.hypot((gx+0.5)*TCELL-q.x,(gy+0.5)*TCELL-q.y)<P.block))cs.push(gy*TGX+gx);
+        // all of its ground must be open; open water may clear a few rocks out of its way (not glass, not the barrier)
+        const rk=cs.filter(i=>terrain[i]!==0);
+        if(P.lane){if(placeLaneFit(P,q)!==ro)continue;
+          const lane=[];for(let gy=cy-cr;gy<=cy+cr;gy++)for(let gx=cx-cr;gx<=cx+cr;gx++)if(gx>=0&&gy>=0&&gx<TGX&&gy<TGY&&P.lane(...L((gx+0.5)*TCELL-q.x,(gy+0.5)*TCELL-q.y)))lane.push(gy*TGX+gx);
+          lane.forEach(i=>{if(!(S.glass&&S.glass[i]))terrain[i]=0});cells=cs.filter(i=>!(S.glass&&S.glass[i]));rock=rk;rot=ro;break}
+        if(cs.some(i=>(S.glass&&S.glass[i])||(S.barrier&&S.barrier.mask&&S.barrier.mask[i])||terrain[i]===RIFT)||(P.walk?rk.length>cs.length*0.3:rk.length))continue;
+        cells=cs;rock=rk;break}
+      if(!cells)continue;
       if(P.walk)rock.forEach(i=>terrain[i]=0);
       if(P.walk)cells.length=0;else cells.forEach(i=>terrain[i]=2); // (open water is walked into, not round)
-      const o={k,x:q.x,y:q.y,sd:Math.floor(R()*1e6),cells,left:PLACE_PAY,seen:false};
+      const o={k,x:q.x,y:q.y,sd:Math.floor(R()*1e6),cells,left:PLACE_PAY,seen:false,rot};
       if(k==='spire')Object.assign(o,{drain:0,pT:SPIRE_PULSE_T,warn:0,zapT:-9,linked:false});
       if(k==='dome')Object.assign(o,{aim:R()*Math.PI*2,lock:0,eyes:DOME_EYES.map(()=>0),seenT:-9});
       if(k==='pools')Object.assign(o,{got:0,pump:0,copies:0});
+      if(k==='canopy')Object.assign(o,{anch:CAN_ANCH.map(()=>CAN_HP),fall:-1,crushed:0,rang:false});
       if(k==='pillar')Object.assign(o,{roots:PIL_ROOTS.map(()=>({hp:PIL_ROOT_HP,cutT:0})),spT:0,cuts:0});
       if(k==='digger')Object.assign(o,{got:0,arms:DIG_ARMS.map((A,i)=>({ang:A.a0,at:0,ph:'rest',T:1.2+i*2.6,j:A.jhp.slice()}))});
       S.places.push(o);any=true;break}}
@@ -17114,7 +17134,7 @@ function spireBulbs(q){if(q._b)return q._b;const c=Math.cos(0.3),s=Math.sin(0.3)
   for(let i=0;i<9;i++){const t=.3+i*.072,a=i*2.4+.5,b=bend(t),l=(62-i*4.6)*.88;B.push(w(b[0]+Math.cos(a)*l,b[1]+Math.sin(a)*l,t*345+58,13-i*.7))}
   const b=bend(1);B.push(w(b[0],b[1],345*.96,20));return q._b=B}
 function placesTick(dt){if(!S.places||!S.places.length)return;
-  S.places.forEach(q=>{if(q.k==='pools')return poolTick(q,dt);if(q.k==='pillar')return pilTick(q,dt);if(q.k==='dome')return domeTick(q,dt);if(q.k==='digger')return digTick(q,dt);if(q.k!=='spire')return;
+  S.places.forEach(q=>{if(q.k==='pools')return poolTick(q,dt);if(q.k==='canopy')return canTick(q,dt);if(q.k==='pillar')return pilTick(q,dt);if(q.k==='dome')return domeTick(q,dt);if(q.k==='digger')return digTick(q,dt);if(q.k!=='spire')return;
     if(!q.seen&&(dist(S.base,q)<520||S.troops.some(t=>t.hp>0&&dist(t,q)<460))){q.seen=true;
       bannerAt(q,'A light spire. Put a Relay up within reach of it to drain its Power cells. While it drains it lets go in pulses that shock everything close to it, your units too: when its ring flares, step back.','info')}
     if(q.left<=0)return;
@@ -17135,6 +17155,7 @@ function spirePulse(q){const R=SPIRE_R;
 function drawPlacesGround(){if(!S.places)return;const t=S.t;
   S.places.forEach(q=>{if(q.k==='dome'){if(inView(q.x,q.y,DOME_GZ+40))drawDomeGround(q);return}
     if(q.k==='pillar'){if(inView(q.x,q.y-60,360))drawPilGround(q);return}
+    if(q.k==='canopy'){if(inView(q.x,q.y,420))drawCanGround(q);return}
     if(q.k==='digger'){if(inView(q.x,q.y,320))drawDigGround(q);return}
     if(q.k==='pools'){if(inView(q.x,q.y,460))drawPoolGround(q);return}
     if(!NEWART&&inView(q.x,q.y,60)){ctx.save();ctx.fillStyle='#cfe3e0';ctx.strokeStyle='#ffd27a';ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,20,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()} // (old art: a plain marker for the tower)
@@ -17159,7 +17180,7 @@ function drawSpireGlow(q){const t=S.t,live=q.left>0,wk=q.warn?1-Math.max(0,q.pT)
   ctx.restore()}
 // over everything: the pulse's bolts, from the tower out to the ring and round it, and the crackle on whoever it caught
 function drawPlacesFx(){if(!S.places)return;const t=S.t;
-  S.places.forEach(q=>{if(q.k==='dome'){if(inView(q.x,q.y,DOME_GZ+40))drawDomeFx(q);return}if(q.k==='pillar'){if(inView(q.x,q.y-60,360))drawPilFx(q);return}if(q.k==='digger'){if(inView(q.x,q.y-60,360))drawDigFx(q);return}if(q.k==='pools'){if(inView(q.x,q.y,460))drawPoolFx(q);return}if(q.k!=='spire')return;if(inView(q.x,q.y-200,420))drawSpireGlow(q);const zap=1-(t-q.zapT)/0.45;if(zap<=0||!inView(q.x,q.y,400))return;ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=Math.min(1,zap*1.3);
+  S.places.forEach(q=>{if(q.k==='dome'){if(inView(q.x,q.y,DOME_GZ+40))drawDomeFx(q);return}if(q.k==='pillar'){if(inView(q.x,q.y-60,360))drawPilFx(q);return}if(q.k==='canopy'){if(inView(q.x,q.y-60,420))drawCanFx(q);return}if(q.k==='digger'){if(inView(q.x,q.y-60,360))drawDigFx(q);return}if(q.k==='pools'){if(inView(q.x,q.y,460))drawPoolFx(q);return}if(q.k!=='spire')return;if(inView(q.x,q.y-200,420))drawSpireGlow(q);const zap=1-(t-q.zapT)/0.45;if(zap<=0||!inView(q.x,q.y,400))return;ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=Math.min(1,zap*1.3);
     const sd=Math.floor(q.zapT*10);const bolt=(a,b,n,j,w0)=>{const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1,nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L,P=[];for(let i=0;i<=n;i++){const u=i/n,k=i&&i<n?(Math.random()-.5)*L*j:0;P.push([a[0]+(b[0]-a[0])*u+nx*k,a[1]+(b[1]-a[1])*u+ny*k])}
       for(const[w,c]of[[w0,'rgba(255,190,90,.25)'],[w0*.38,'rgba(255,220,150,.8)'],[w0*.16,'#fffdf2']]){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineJoin='round';ctx.beginPath();P.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke()}};
     for(let i=0;i<11;i++){const A=i/11*Math.PI*2+sd,h=60+((i*37+sd)%190);bolt([q.x,q.y-h*PLACE_ZK],[q.x+Math.cos(A)*SPIRE_R,q.y+Math.sin(A)*SPIRE_R],11,0.2,7)}
@@ -17168,7 +17189,7 @@ function drawPlacesFx(){if(!S.places)return;const t=S.t;
     ctx.restore()})}
 // over the fog: the drain dial on the ground round its foot while a Relay is linked, and its tag
 function drawPlacesTag(){if(!S.places)return;const z=1/cam.z;
-  S.places.forEach(q=>{if(q.k==='dome'){if(q.seen&&inView(q.x,q.y,300))drawDomeTag(q);return}if(q.k==='pillar'){if(q.seen&&inView(q.x,q.y,300))drawPilTag(q);return}if(q.k==='digger'){if(q.seen&&inView(q.x,q.y,300))drawDigTag(q);return}if(q.k==='pools'){if(q.seen&&inView(q.x,q.y,400))drawPoolTag(q);return}if(q.k!=='spire'||!q.seen||!inView(q.x,q.y,300))return;ctx.save();
+  S.places.forEach(q=>{if(q.k==='dome'){if(q.seen&&inView(q.x,q.y,300))drawDomeTag(q);return}if(q.k==='pillar'){if(q.seen&&inView(q.x,q.y,300))drawPilTag(q);return}if(q.k==='canopy'){if(q.seen&&inView(q.x,q.y,400))drawCanTag(q);return}if(q.k==='digger'){if(q.seen&&inView(q.x,q.y,300))drawDigTag(q);return}if(q.k==='pools'){if(q.seen&&inView(q.x,q.y,400))drawPoolTag(q);return}if(q.k!=='spire'||!q.seen||!inView(q.x,q.y,300))return;ctx.save();
     if(q.left>0&&q.drain>0){const a0=-Math.PI/2;ctx.lineWidth=2.5*z;ctx.strokeStyle='rgba(11,14,18,0.45)';ctx.beginPath();ctx.ellipse(q.x,q.y+6,58,36,0,0,Math.PI*2);ctx.stroke();ctx.lineWidth=3*z;ctx.strokeStyle=q.linked?'#ffd27a':'#8d9aa8';ctx.beginPath();ctx.ellipse(q.x,q.y+6,58,36,0,a0,a0+Math.PI*2*q.drain);ctx.stroke()}
     const f=11*z,txt=q.left>0?(q.linked?`DRAINING · ${Math.round(q.drain*100)}%`:'LIGHT SPIRE · LINK A RELAY'):'LIGHT SPIRE · DRAINED',y=q.y+58;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';const tw=ctx.measureText(txt).width;
     ctx.fillStyle='rgba(11,14,18,0.82)';ctx.fillRect(q.x-tw/2-4*z,y-2*z,tw+8*z,f+5*z);ctx.fillStyle=q.left>0?(q.linked?'#ffd27a':'#e3c48a'):'#8d9aa8';ctx.fillText(txt,q.x,y);
@@ -17264,6 +17285,92 @@ function drawDomeFx(q){const t=S.t,live=q.left>0,G=domeGeo(q),V=[0,0.636,0.771];
 function drawDomeTag(q){const z=1/cam.z,n=domeLeft(q),N=DOME_EYES.length;ctx.save();
   const f=11*z,txt=q.left>0?`WATCHER DOME · ${N-n}/${N} EYES OUT${domeRed(q)?' · HIGH ALERT':N-n?' · FRANTIC':''}`:'WATCHER DOME · BLIND',y=q.y+108;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';const tw=ctx.measureText(txt).width;
   ctx.fillStyle='rgba(11,14,18,0.82)';ctx.fillRect(q.x-tw/2-4*z,y-2*z,tw+8*z,f+5*z);ctx.fillStyle=q.left>0?(domeRed(q)?'#ff8a7a':'#e3c48a'):'#8d9aa8';ctx.fillText(txt,q.x,y);ctx.restore()}
+// Crystal canopy (Crystal thread): a lattice of crystal threads with lit joints, slung across a lane between two cliffs (the place
+// raises them: rock from CAN_IN to CAN_OUT either side, CAN_HY up and down). Four amber anchors on each cliff (CAN_ANCH) hold it: a unit
+// standing still within CAN_SHOOT of one shoots it (PIL_DPS, CAN_HP each). The first anchor to break makes the whole lattice ring, and
+// that calls a wave (CAN_WAVE_N) in along the lane from its far end. With every anchor on one side out it comes down (CAN_FALL_T):
+// whatever is under it is crushed (CAN_DMG_E, your units CAN_DMG_U), and it pays PLACE_PAY Crystal thread. So: lure the wave under first.
+const CAN_IN=250,CAN_OUT=340,CAN_HY=240,CAN_Z=85,CAN_HP=120,CAN_SHOOT=260,CAN_WAVE_N=5,CAN_FALL_T=0.7,CAN_DMG_E=400,CAN_DMG_U=60,CAN_LN=9,CAN_LM=3;
+const CAN_ANCH=[[-1,-150],[-1,-45],[-1,60],[-1,150],[1,-150],[1,-45],[1,60],[1,150]].map(([s,y])=>[s*(CAN_IN+14),y]);
+const canW=(q,x,y)=>q.rot?[q.x+y,q.y+x]:[q.x+x,q.y+y]; // (its own frame: cliffs at ±x, the lane along y)
+const canH=(q,i,j,k)=>{const x=Math.sin((q.sd%9973)*0.131+i*127.1+j*311.7+k*74.7)*43758.5453;return x-Math.floor(x)};
+// the lattice's joints, [x,y,z] in the world, as it hangs (the same every time for this canopy)
+function canGrid(q){if(q._g)return q._g;const G=[],A=CAN_ANCH;
+  for(let i=0;i<=CAN_LN;i++){G.push([]);for(let j=0;j<=CAN_LM;j++){const u=i/CAN_LN,v=j/CAN_LM,L=A[j],R=A[j+4],s=Math.sin(Math.PI*u),k=i>0&&i<CAN_LN?1:0;
+    G[i].push([...canW(q,L[0]+(R[0]-L[0])*u+(canH(q,i,j,3)-.5)*38*k,L[1]+(R[1]-L[1])*u+(canH(q,i,j,4)-.5)*52*k-(v-.5)*s*70),CAN_Z-64*s*(.7+.3*Math.sin(Math.PI*v))+(canH(q,i,j,5)-.5)*26*k])}}
+  // its threads: along, across and a diagonal in most cells, some missing; loose ends hang down
+  const E=[];for(let i=0;i<=CAN_LN;i++)for(let j=0;j<=CAN_LM;j++){const ed=j===0||j===CAN_LM,inn=i>0&&i<CAN_LN,cut=!ed&&inn&&canH(q,i,j,51)<.16;
+    if(i<CAN_LN&&!cut)E.push([i,j,i+1,j,ed?2.4:1.9]);if(inn&&j<CAN_LM&&canH(q,i,j,52)>.1)E.push([i,j,i,j+1,1.6]);
+    if(i<CAN_LN&&j<CAN_LM&&canH(q,i,j,53)<.8){const a=canH(q,i,j,42)<.5;E.push(a?[i,j,i+1,j+1,1.2]:[i+1,j,i,j+1,1.2])}}
+  q._e=E;return q._g=G}
+// where a joint is once fallen: on the ground, nudged; the side still anchored keeps its end up
+function canDown(q,i,j){const g=canGrid(q)[i][j],u=i/CAN_LN,from=q.fallSide<0?u:1-u,f=Math.min(1,Math.max(0,(1-from)/0.85));return[g[0]+(canH(q,i,j,7)-.5)*16*f,g[1]+(canH(q,i,j,8)-.5)*16*f,g[2]*(1-f)+f*(6+canH(q,i,j,6)*10)]}
+function canAt(q,i,j){if(q.fall<0)return canGrid(q)[i][j];const g=canGrid(q)[i][j],d=canDown(q,i,j),k=Math.min(1,q.fall/CAN_FALL_T),e=k*k;return[g[0]+(d[0]-g[0])*e,g[1]+(d[1]-g[1])*e,g[2]+(d[2]-g[2])*e]}
+// the ground it covers (and will come down on)
+function canOutline(q){if(q._o)return q._o;const G=canGrid(q),O=[];for(let i=0;i<=CAN_LN;i++)O.push([G[i][0][0],G[i][0][1]]);for(let i=CAN_LN;i>=0;i--)O.push([G[i][CAN_LM][0],G[i][CAN_LM][1]]);return q._o=O}
+function canUnder(q,x,y){const O=canOutline(q);let c=false;for(let a=0,b=O.length-1;a<O.length;b=a++){const[xa,ya]=O[a],[xb,yb]=O[b];if((ya>y)!==(yb>y)&&x<(xb-xa)*(y-ya)/(yb-ya)+xa)c=!c}return c}
+const canAnchXY=(q,i)=>canW(q,CAN_ANCH[i][0],CAN_ANCH[i][1]);
+// its ringing calls a wave in along the lane, from the far end from the unit that broke the anchor
+function canWave(q,u){const s=u&&(q.rot?u.x<q.x:u.y<q.y)?1:-1,cl=p=>({x:Math.max(60,Math.min(W-60,p[0])),y:Math.max(60,Math.min(H-60,p[1]))});let from=null;
+  for(const d of[760,640,520,900]){const p=cl(canW(q,rnd(-60,60),s*d));if(terrainAt(p.x,p.y)===0){from=p;break}}
+  if(!from){const p=cl(canW(q,0,s*700));from=nearestPlain(p.x,p.y)}
+  for(let k=0;k<CAN_WAVE_N;k++){const p=nearestPlain(from.x+rnd(-70,70),from.y+rnd(-50,50));const n0=S.enemies.length;spawnEnemy(p.x,p.y,'wave',{bigP:0,noSplinter:true,plain:true});
+    for(let j=n0;j<S.enemies.length;j++){const e=S.enemies[j];e.aggro=1e9;e.target=u&&u.hp>0?u:null;e.canWave=q.sd}}
+  sfx.wave();bannerAt(q,'The canopy is ringing, and something heard it: a wave is coming in along the lane. Bring the canopy down on them: shoot out the last anchors on one side while they are under it.','danger')}
+function canTick(q,dt){
+  if(!q.seen&&(dist(S.base,q)<600||S.troops.some(t=>t.hp>0&&dist(t,q)<540))){q.seen=true;
+    bannerAt(q,'A crystal canopy, slung between two cliffs. Shoot out all the amber anchors on one side and it comes down, crushing whatever is under it, your units too. Breaking an anchor makes it ring.','info')}
+  if(q.fall>=0&&q.fall<CAN_FALL_T){q.fall+=dt;if(q.fall>=CAN_FALL_T)canLand(q);return}
+  if(q.left<=0||q.fall>=0)return;q.shots=[];
+  const N=[];q.anch.forEach((h,i)=>{if(h>0){const[x,y]=canAnchXY(q,i);N.push({i,x,y,z:CAN_Z})}});
+  S.troops.forEach(t=>{if(t.hp<=0||t.dest||(t.zapT||0)>S.t)return;let b=null,bd=CAN_SHOOT;N.forEach(o=>{const d=Math.hypot(o.x-t.x,o.y-t.y);if(d<bd){bd=d;b=o}});if(!b||q.anch[b.i]<=0)return;
+    q.anch[b.i]-=PIL_DPS*dt;q.shots.push([t,b]);if(q.anch[b.i]>0)return;q.anch[b.i]=0;const sy=b.y-CAN_Z*PLACE_ZK;burst(b.x,sy,'#ffc070',18,150,0.6);burst(b.x,sy,'#c8d6ff',12,90,0.9);
+    sndAt(b.x,b.y,()=>{tone(1320,0.9,'sine',0.03,0,1250);tone(1980,0.7,'sine',0.02,0,1900)});
+    if(!q.rang){q.rang=true;canWave(q,t)}
+    const side=b.i<4?-1:1,gone=q.anch.filter((h,i)=>(i<4?-1:1)===side&&h<=0).length;
+    if(gone>=4){q.fall=0;q.fallSide=side;sndAt(q.x,q.y,()=>noiseCrack(0.7,0.06,1800))}
+    else if(gone===3)bannerAt(q,'One anchor left on that side holds the canopy up.','warning')})}
+function canLand(q){q.left=0;q.fall=CAN_FALL_T;let n=0,u=0;
+  S.enemies.forEach(e=>{if(e.hp>0&&e.kind!=='nest'&&!e.fly&&canUnder(q,e.x,e.y)){damageEnemy(e,CAN_DMG_E);if(e.hp<=0)n++}});
+  [S.troops,S.harvesters,S.builders].forEach(L=>L.forEach(t=>{if(t.hp>0&&canUnder(q,t.x,t.y)){t.hp-=allyHit(t,CAN_DMG_U);t.lastHitBy='enemy';hitFlash(t);u++}}));
+  q.crushed=n;const O=canOutline(q);for(let k=0;k<40;k++){const a=O[Math.floor(Math.random()*O.length)],b=O[Math.floor(Math.random()*O.length)],f=Math.random();burst(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,'#dceaff',4,120,0.8)}
+  shakeScreen(4,0.35);sndAt(q.x,q.y,()=>{noiseCrack(1.2,0.1,3000);for(let k=0;k<6;k++)tone(900+k*260,0.5+k*0.1,'sine',0.02,k*0.05,600)});
+  matAdd(PLACE.canopy.mat,PLACE_PAY,{x:q.x,y:q.y},true);
+  bannerAt(q,`The canopy came down${n?` and crushed ${n} of them`:''}${u?` (and caught ${u} of yours)`:''}. ${PLACE_PAY} Crystal thread from the wreck.`,n?'success':'info')}
+// on the ground: where it will come down (a pale outline while it hangs), and the splinters once it has
+function drawCanGround(q){const t=S.t,O=canOutline(q);ctx.save();
+  if(q.fall<0&&q.left>0){ctx.strokeStyle=`rgba(236,220,255,${0.32+0.12*Math.sin(t*2)})`;ctx.lineWidth=2;ctx.setLineDash([12,9]);ctx.beginPath();O.forEach((p,k)=>k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='rgba(140,110,210,0.07)';ctx.fill()}
+  if(q.fall>=CAN_FALL_T){if(!q._sp){q._sp=[];for(let k=0;k<90;k++){let x,y,g=0;do{[x,y]=canW(q,rnd(-CAN_IN,CAN_IN),rnd(-CAN_HY,CAN_HY))}while(!canUnder(q,x,y)&&++g<20);q._sp.push([x,y,rnd(0,Math.PI),rnd(4,14)])}}
+    ctx.strokeStyle='rgba(214,226,250,0.6)';ctx.lineWidth=1.6;ctx.beginPath();q._sp.forEach(([x,y,a,l])=>{ctx.moveTo(x-Math.cos(a)*l/2,y-Math.sin(a)*l/2);ctx.lineTo(x+Math.cos(a)*l/2,y+Math.sin(a)*l/2)});ctx.stroke()}
+  ctx.restore()}
+// over your units: the lattice (glowing threads, lit joints, loose strands hanging), and the anchors on the cliffs
+function drawCanFx(q){const t=S.t,G=canGrid(q),E=q._e,P=p=>[p[0],p[1]-p[2]*PLACE_ZK],down=q.fall>=CAN_FALL_T,live=q.left>0;ctx.save();ctx.lineCap='round';
+  const J=[];for(let i=0;i<=CAN_LN;i++){J.push([]);for(let j=0;j<=CAN_LM;j++)J[i].push(P(canAt(q,i,j)))}
+  const keep=e=>!down||canH(q,e[0]*7+e[1],e[2],61)>0.4; // (fallen: many threads snapped)
+  // the threads: a soft glow, then the thread
+  ctx.globalCompositeOperation='lighter';ctx.strokeStyle=`rgba(150,200,255,${down?0.08:0.22})`;E.forEach(e=>{if(!keep(e))return;ctx.lineWidth=e[4]*4;ctx.beginPath();ctx.moveTo(...J[e[0]][e[1]]);ctx.lineTo(...J[e[2]][e[3]]);ctx.stroke()});ctx.globalCompositeOperation='source-over';
+  ctx.strokeStyle=down?'rgba(206,220,240,0.75)':'#e4f0fb';E.forEach(e=>{if(!keep(e))return;ctx.lineWidth=e[4];ctx.beginPath();ctx.moveTo(...J[e[0]][e[1]]);ctx.lineTo(...J[e[2]][e[3]]);ctx.stroke()});
+  // loose strands from the cut joints and the edges
+  if(q.fall<0){ctx.strokeStyle='rgba(228,240,251,0.8)';ctx.lineWidth=1;for(let i=1;i<CAN_LN;i++)for(let j=0;j<=CAN_LM;j++){const ed=j===0||j===CAN_LM;if(!(ed&&canH(q,i,j,54)<.4))continue;const p=J[i][j],l=(20+canH(q,i,j,57)*28)*PLACE_ZK,sw=Math.sin(t*1.3+i+j)*2;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(p[0]+4+sw,p[1]+l);ctx.stroke()}}
+  // the lit joints
+  for(let i=1;i<CAN_LN;i++)for(let j=0;j<=CAN_LM;j++){if(canH(q,i,j,56)>=(down?.4:.62))continue;const p=J[i][j],a=down?0.3:0.55+0.2*Math.sin(t*2.2+i*1.7+j);
+    ctx.globalCompositeOperation='lighter';const g=ctx.createRadialGradient(p[0],p[1],0,p[0],p[1],22);g.addColorStop(0,`rgba(170,215,255,${a})`);g.addColorStop(1,'rgba(170,215,255,0)');ctx.fillStyle=g;ctx.fillRect(p[0]-22,p[1]-22,44,44);ctx.globalCompositeOperation='source-over';
+    ctx.fillStyle='#f0f8ff';ctx.beginPath();ctx.arc(p[0],p[1],3.6,0,Math.PI*2);ctx.fill()}
+  // the anchors: five white petals round an amber crystal; shot out, the crystal is gone and the petals hang dark
+  CAN_ANCH.forEach((A,i)=>{const[x,y]=canAnchXY(q,i),sy=y-CAN_Z*PLACE_ZK,on=q.anch[i]>0,s=A[0]<0?-1:1; // (fallen, the side still anchored stays lit and holds its end up)
+    for(let k=0;k<5;k++){const a=k/5*Math.PI*2+0.3;ctx.fillStyle=on?'#e9e6dc':'#8c8798';ctx.strokeStyle='#2a2734';ctx.lineWidth=1.5;ctx.beginPath();ctx.ellipse(x+Math.cos(a)*11,sy+Math.sin(a)*8,10,6,a,0,Math.PI*2);ctx.fill();ctx.stroke()}
+    if(on){ctx.globalCompositeOperation='lighter';const g=ctx.createRadialGradient(x,sy,0,x,sy,34);g.addColorStop(0,`rgba(255,190,100,${0.6+0.15*Math.sin(t*3+i)})`);g.addColorStop(1,'rgba(255,170,80,0)');ctx.fillStyle=g;ctx.fillRect(x-34,sy-34,68,68);ctx.globalCompositeOperation='source-over';
+      ctx.fillStyle='#ffb85a';ctx.beginPath();for(let k=0;k<6;k++){const a=k/6*Math.PI*2,r=k%2?11:6;k?ctx.lineTo(x+Math.cos(a)*r,sy+Math.sin(a)*r*0.8):ctx.moveTo(x+Math.cos(a)*r,sy+Math.sin(a)*r*0.8)}ctx.closePath();ctx.fill();ctx.fillStyle='#fff2d4';ctx.beginPath();ctx.arc(x,sy,4,0,Math.PI*2);ctx.fill();
+      const hp=q.anch[i]/CAN_HP;if(hp<1){ctx.strokeStyle='#ffe0a8';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(x,sy,20,-Math.PI/2,-Math.PI/2+Math.PI*2*hp);ctx.stroke()}}
+    else{ctx.strokeStyle='#54447a';ctx.lineWidth=3;for(let k=0;k<3;k++){const a=-Math.PI/2+(k-1)*0.6;ctx.beginPath();ctx.moveTo(x,sy);ctx.lineTo(x+Math.cos(a)*10,sy+Math.sin(a)*12);ctx.stroke()}}
+    // the end thread from the anchor to the lattice's corner joint
+    const j=i%4,c=J[s<0?0:CAN_LN][j];if(on){ctx.strokeStyle='#e4f0fb';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x,sy);ctx.lineTo(c[0],c[1]);ctx.stroke()}});
+  (q.shots||[]).forEach(([u,b],n)=>{if(((t*12+n*0.37)%1)>0.5)return;const e=[b.x+(Math.random()-.5)*8,b.y-b.z*PLACE_ZK+(Math.random()-.5)*6];ctx.strokeStyle='rgba(255,230,160,0.85)';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(u.x,u.y-20);ctx.lineTo(e[0],e[1]);ctx.stroke()});
+  ctx.restore()}
+function drawCanTag(q){const z=1/cam.z,n=q.anch.filter(h=>h<=0).length;ctx.save();
+  const f=11*z,txt=q.left>0?`CRYSTAL CANOPY · ${n}/8 ANCHORS OUT`:`CRYSTAL CANOPY · DOWN${q.crushed?` · ${q.crushed} CRUSHED`:''}`,y=q.y+(q.rot?CAN_IN:CAN_HY)+14;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';const tw=ctx.measureText(txt).width;
+  ctx.fillStyle='rgba(11,14,18,0.82)';ctx.fillRect(q.x-tw/2-4*z,y-2*z,tw+8*z,f+5*z);ctx.fillStyle=q.left>0?(n?'#ffbe5c':'#e3c48a'):'#8d9aa8';ctx.fillText(txt,q.x,y);ctx.restore()}
 // Root pillar (Brood resin): a trunk gone bad, bleeding dark sap. Once your units come close (PIL_WAKE) things climb out of its sap
 // every PIL_SPAWN_T: PIL_SPAWN_N, and one more for each root cut, from the cut stumps first (at most PIL_SAP_MAX of them about at once).
 // It has five roots (PIL_ROOTS, as the model), each with a glowing neck between two white collars: a unit near a neck, standing still,
@@ -26984,7 +27091,7 @@ const TPAINT={id:0,items:null,buckets:null,todo:0,got:0,focusT:-9,NTX:1,done:nul
 const TP_TS=256,TP_L={x:-0.62,y:-0.62,z:0.48};
 function terrainKinds(){const K=new Uint8Array(TGX*TGY),B=S.barrier;
   const Q=NEWART&&S.city?S.city.cell:null;for(let i=0;i<K.length;i++){const v=terrain[i];K[i]=Q&&Q[i]?6:(S.glass&&S.glass[i])?5:(NEWART&&S.gwall&&B&&B.mask&&B.mask[i])?0:v===1?1:v===RIFT?3:v===2?((B&&B.type===2&&B.mask&&B.mask[i])?4:2):0}
-  if(NEWART)(S.places||[]).forEach(q=>(q.cells||[]).forEach(i=>K[i]=0)); // (under a place: plain ground, drawn under its model)
+  if(NEWART)(S.places||[]).forEach(q=>{if(!PLACE[q.k].lane)(q.cells||[]).forEach(i=>K[i]=0)}); // (under a place: plain ground, drawn under its model; the canopy's cliffs stay rock)
   return K}
 // New art: which of the Rim's three grounds this run has (rust and ash, permafrost or slate), picked at random once per run
 function rimVariant(){if(!RUN)return 2;if(RUN.rimVar==null)RUN.rimVar=Math.floor(Math.random()*3);return RUN.rimVar}
