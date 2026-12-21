@@ -1926,6 +1926,7 @@ let MA=0,MB=0,MT=0,FB=-1;
     <button id="bDefend" class="uaB" disabled aria-label="Defend the Rig: stay round it and fight off what comes close"><img src="icons/unit-actions/defend-rig.svg" alt="" draggable="false"></button>
     <button id="bGroup" class="uaB" disabled aria-label="Save the selected units as a control group (Ctrl+1–9)"><img src="icons/unit-actions/group.svg" alt="" draggable="false"></button>
     <button id="bHold" class="uaB" disabled aria-label="Hold position (X)"><img src="icons/unit-actions/hold.svg" alt="" draggable="false"><span class="key">X</span></button>
+    <button id="bTether" class="uaB on" disabled aria-label="Tether Lock: the selected units keep their cable to the network"><img src="icons/unit-actions/tether-lock.svg" alt="" draggable="false"></button>
     <button id="bProtect" class="uaB" disabled aria-label="Protect: then click a unit or building for the selected units to guard"><img src="icons/unit-actions/protect.svg" alt="" draggable="false"></button>
     <button id="bTurFree" class="uaB" disabled aria-label="Target at will: drop the target you gave them and choose their own"><img src="icons/unit-actions/target-at-will.svg" alt="" draggable="false"></button>
     <button id="bStabX" class="uaB" disabled aria-label="Destroy the selected Stabilizer (Backspace): click twice. Its hotspot is free to pin again and you get the charge back"><img src="icons/unit-actions/delete.svg" alt="" draggable="false"></button>
@@ -16403,7 +16404,19 @@ function tautenTrail(u){let T=u.trail;if(!T||T.length<2)return;
 // Keeps a unit from paying out more cable than MAX_CABLE_LEN: once its deployed trail plus its
 // live run back to the last trail point hits the cap, it's pulled back to exactly that length —
 // a hard stop, not a snap to the anchor. Runs after movement, before severing.
-function cableLenPass(units){
+// Tether Lock: a locked unit (the default) whose cable, paid out by the Rig driving off, passes TLOCK_PULL of its length walks back
+// along it, at TLOCK_SPEED times its own pace, so it stays connected (a Rig faster than that can still snap it). An unlocked unit
+// (u.tFree) can walk on past the end of its cable: the cable unplugs and it goes on, cut off from the network, losing Sanity.
+const TLOCK_PULL=0.92,TLOCK_SPEED=1.15;
+const tlockPace=u=>(S.troops.includes(u)?TROOP_SPEED*BALV.spdUnit:S.harvesters.includes(u)?HARV_SPEED*S.mods.moveSpeedMult:BUILDER_SPEED*S.mods.moveSpeedMult)*TLOCK_SPEED;
+function tlockPull(u,maxCableLen,dt){const T=u.trail;if(!dt||u.kind==='relay'||u.tFree||u.fr||!T||!T.length)return;
+  const A=u.anchorRef,mv=A&&u._tlA?Math.hypot(A.x-u._tlA.x,A.y-u._tlA.y):0;if(A)u._tlA={x:A.x,y:A.y};
+  if(mv<0.2&&!(u.tPullT>S.t-0.3))return; // (only while the Rig or Relay at the other end is moving away, and a moment after)
+  if(u.cableLen+dist(T[T.length-1],u)<=maxCableLen*TLOCK_PULL)return;
+  let step=tlockPace(u)*dt;
+  for(let i=T.length-1;i>=0&&step>0;i--){const p=T[i],d=dist(p,u);if(d<1)continue;const k=Math.min(1,step/d);const nx=u.x+(p.x-u.x)*k,ny=u.y+(p.y-u.y)*k;if(terrainAt(nx,ny)===2)break;u.x=nx;u.y=ny;step-=d*k;break}
+  u.ang=Math.atan2(T[T.length-1].y-u.y,T[T.length-1].x-u.x);if(u.post)u.post={x:u.x,y:u.y};u.tPullT=S.t}
+function cableLenPass(units,dt){
   const maxCable0=MAX_CABLE_LEN+S.mods.cableLenAdd;
   units.forEach(u=>{
     if(!u.trail||u.trail.length===0){u.cableMaxed=false;return}
@@ -16418,6 +16431,8 @@ function cableLenPass(units){
     // cable just unplugs and it walks on, its Sanity kept by the field. It plugs back in once it comes within reach of the network.
     const warded=u.kind!=='relay'&&(u.wardC||wardAt(u));
     if(warded&&u.cableLen+dist(u.trail[u.trail.length-1],u)>maxCableLen){u.severed=true;u.tetherOk=false;u.trail=null;u.cableLen=0;u.cableMaxed=false;return}
+    if(u.tFree&&u.kind!=='relay'&&u.cableLen<=maxCableLen&&u.cableLen+dist(u.trail[u.trail.length-1],u)>maxCableLen){severUnit(u);return} // (Tether Lock off: it walks on and the cable unplugs)
+    tlockPull(u,maxCableLen,dt);
     if(u.cableLen>maxCableLen+1){ // (+1: a unit stopped right at the end of its cable measures a hair over from rounding, and used to snap its own cable)
       severUnit(u);
       voxHear('A cable stretched too far and snapped');
@@ -16820,7 +16835,7 @@ function positionPoiBtns(){
   if(g&&g.seen&&!g.done&&g.units.length){const reach=strandInReach();place(sb,g.x,g.y+38,`⚑ Take on Squad<span class="c">◆${g.cost}</span>${reach?'':'<span class="n">get closer</span>'}`,!reach||S.dat<g.cost)}else sb._hd=true;
 }
 document.getElementById('bFollow').onclick=followSelected;document.getElementById('bHold').onclick=holdSelected;document.getElementById('bStabX').onclick=()=>{const st=S.sel.stab;if(!st)return;if(delArm===st){delArm=null;destroyStab()}else{delArm=st;sfx.click()}}; // (the button asks for a second click; Backspace doesn't)
-document.getElementById('bTurFree').onclick=turFree;document.getElementById('bDefend').onclick=defendRig;
+document.getElementById('bTurFree').onclick=turFree;document.getElementById('bTether').onclick=tetherLockSel;document.getElementById('bDefend').onclick=defendRig;
 document.getElementById('bProtect').onclick=()=>{if(!S.sel.troops.size)return;protectMode=!protectMode;sfx.click();if(protectMode)note('Click a unit or building for them to protect');updateBuildBar()};
 // Shared by the top HUD selector buttons, their mobile equivalents next to the zoom controls, and
 // the T/H/U hotkeys — one selection path for "select every unit of this kind" everywhere it appears.
@@ -16871,6 +16886,10 @@ function turEnemyAt(w){let en=null,enD=Infinity;S.enemies.forEach(e=>{if(e.hp<=0
 function turFoc(tu,R,min=0,los=true){const f=tu.focus;if(!f)return null;if(f.hp<=0||!S.enemies.includes(f)){tu.focus=null;return null}const d=dist(f,tu);return d<R&&d>=min&&(!los||f.fly||shotLos(tu,f,f.r))?f:null}
 function destroyStab(){const st=S.sel.stab;if(!st||st.hp<=0)return;st.hp=0;st.silent=true;S.sel.stab=null;S.stabCharges=Math.min(STAB_CHARGES,S.stabCharges+1);
   burst(st.x,st.y,'#9ad36a',10,90,0.4);sfx.click();note('Stabilizer removed: its charge is back. Pin a hotspot again.');updateBuildBar()}
+// Tether Lock (on by default, per unit: u.tFree is set when it's off). See cableLenPass.
+const selUnitsAll=()=>[...[...S.sel.troops].map(id=>S.troops.find(x=>x.id===id)),...[...S.sel.harv].map(id=>S.harvesters.find(x=>x.id===id)),...[...S.sel.bu].map(id=>S.builders.find(x=>x.id===id))].filter(Boolean);
+function tetherLockSel(){const U=selUnitsAll();if(!U.length)return;const lock=U.some(u=>u.tFree);U.forEach(u=>{u.tFree=!lock});sfx.click();
+  note(lock?'Tether Lock on: they keep their cable':'Tether Lock off: they can walk out of the network, and lose Sanity there');updateBuildBar()}
 function turFree(){let n=0;S.sel.tur.forEach(tu=>{if(tu.focus){tu.focus=null;n++}});S.troops.forEach(t=>{if(S.sel.troops.has(t.id)&&t.focus){t.focus=null;n++}});if(n){sfx.click();note('Targeting at will again')}updateBuildBar()}
 let delArm=null,protectMode=false;
 // the unit orders' hover panels: what each one does, its key, and (greyed out) what it needs
@@ -16878,6 +16897,7 @@ const UA_TIP={bFollow:{n:'Follow Rig',k:'Z',d:'The selected units walk with the 
   bDefend:{n:'Defend Rig',d:'The selected units take up places round the Rig and fight off anything that comes close.',o:'Select combat units first.'},
   bGroup:{n:'Save group',k:'Ctrl+1–9',d:'Saves the selected units as a control group. Press its number to select it, twice to look at it.',o:'Select combat units first.'},
   bHold:{n:'Hold',k:'X',d:'The selected units plant where they stand and only fire from there. Again to release them.',o:'Select combat units first.'},
+  bTether:{n:'Tether Lock',d:'On: the selected units never break their own cable, and walk back along it to stay connected when the Rig pulls away. Off: they can walk past the end of their cable, out of the network, and lose Sanity there. Click to switch.',o:'Select units first.'},
   bProtect:{n:'Protect',d:'Then click a unit or building: the selected units guard it and follow it about. Right-click to cancel.',o:'Select combat units first.'},
   bTurFree:{n:'Target at will',d:'Selected Turrets and units drop the target you gave them and choose their own again.',o:'Select Turrets or units you gave a target (right-click an enemy).'},
   bStabX:{n:'Delete',k:'Backspace',d:'Destroys the selected Stabilizer: its hotspot is free to pin again and you get its charge back. Click twice to confirm; Backspace needs no confirm.',o:'Select a Stabilizer first (click it).'}};
@@ -18816,6 +18836,7 @@ function updateBuildBar(){
   const hb=document.getElementById('bHold'),selT=[...S.sel.troops].map(id=>S.troops.find(x=>x.id===id)).filter(Boolean);
   hb.disabled=selT.length===0;hb.classList.toggle('on',selT.length>0&&selT.every(t=>t.hold));
   {const d=document.getElementById('bDefend');d.disabled=selT.length===0;d.classList.toggle('on',selT.length>0&&selT.every(t=>t.guard===S.base&&t.state==='guard'))}
+  {const tb=document.getElementById('bTether'),U=selUnitsAll();tb.disabled=!U.length;tb.classList.toggle('on',!U.length||U.every(u=>!u.tFree))}
   {const p=document.getElementById('bProtect');p.disabled=selT.length===0;p.classList.toggle('on',protectMode)}
   S.sel.tur.forEach(tu=>{if(!S.turrets.includes(tu)||tu.hp<=0)S.sel.tur.delete(tu)});if(S.sel.stab&&(S.sel.stab.hp<=0||!S.stabs.includes(S.sel.stab)))S.sel.stab=null;
   document.getElementById('bTurFree').disabled=![...S.sel.tur].some(tu=>tu.focus&&tu.focus.hp>0)&&!selT.some(t=>t.focus&&t.focus.hp>0);
@@ -26701,7 +26722,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
   // (on a grid: see enemySepPass)
   enemySepPass();
 
-  cableLenPass(allies);
+  cableLenPass(allies,dt);
   cableSeverPass(allies.concat(S.relays.filter(r=>r.built)),dt);
 
   // deaths
