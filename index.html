@@ -1947,6 +1947,7 @@ let MA=0,MB=0,MT=0,FB=-1;
       <button id="bMortarTurret" data-mode="mortarturret" hidden><span class="icon tIc" style="--ic:#93c46a"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M20 26 H28 V44 H20 Z" fill="currentColor"/><path d="M5 42 Q22 -8 40 30" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M43 39 L33 33 L44 27 Z" fill="currentColor"/></svg></span><span>Mortar</span><span class="cost" id="cf_mortarturret">●</span></button>
       <button id="bWall" data-mode="wall"><span class="icon">▤</span><span>Wall</span><span class="cost" id="cWall">◆2/slat</span><span class="key">Q</span></button>
       <button id="bRelay" data-mode="relay"><span class="icon tIc" style="--ic:#7bd389"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="14" r="5" fill="currentColor"/><circle cx="24" cy="14" r="10.5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M24 19 L24 43 M24 27 L10 43 M24 27 L38 43" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></span><span>Relay</span><span class="cost" id="cf_relay">●●●</span><span class="key">V</span></button>
+      <button id="bConduit" data-mode="conduit" hidden><span class="icon tIc" style="--ic:#cfe9ff"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6 V43 M11 15 H37 M14 25 H34 M24 30 L12 43 M24 30 L36 43" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></span><span>Conduit</span><span class="cost" id="cf_conduit">●●●</span><span class="key">C</span></button>
     </div>
     <div class="build buildFolder" id="fold_units" hidden>
       <button id="bFabTroop" data-unit="troop"><span class="icon">▲</span><span>Trooper</span><span class="cost" id="cf_troop">●●</span></button>
@@ -2576,13 +2577,70 @@ const RELAY_ARMOR_MULT=3, TESLA_R=170, TESLA_JUMP_R=95, TESLA_DMG=24, TESLA_FALL
 const RELAY_RING_R=44, RELAY_RADAR_VISION=420, RELAY_VISION=150, CRADLE_RANGE=170, CRADLE_SPEED=150, CRADLE_HPS=10;
 const relayMaxHp=()=>Math.round(RELAY_HP*(S.mods.relayOff==='armored'?RELAY_ARMOR_MULT:1));
 const RELAY_CARD_NAMES={sonic:'Sonic Deterrent',tesla:'Electric Surge',armored:'Fortified Relay',walled:'Walled Relay',radar:'Radar Mast',repair:'Repair Cradle'};
+// ---- [Debug] New Relay (off by default; lessons and the campaign keep the old Relays): two kinds of mast.
+// A Relay is a position to fight around: short links, few of them, and a build ring. A Conduit carries the network further:
+// long links, more of them, no build ring. The Rig counts as a Conduit with any number of links. Each mast links to one mast
+// nearer the Rig (r.par), so the network is a tree. A link is a straight line between two masts: it needs a clear line (no
+// rock, crystal wall or barrier) and is no longer than the shorter reach of its two ends. Masts keep NRL_GAP apart (a Conduit
+// and a Relay only NRL_GAP_CONDUIT). Every number here is a first guess, to be tuned.
+let NEW_RELAY=false;try{NEW_RELAY=localStorage.getItem('dbgNewRelay')==='1'}catch(e){}
+const NRL_REACH={relay:300,conduit:520,rig:520}, NRL_LINKS={relay:2,conduit:4,rig:Infinity}, NRL_GAP=220, NRL_GAP_CONDUIT=150,
+  NRL_CONDUIT_HP=160, NRL_LOS_T=0.25, NRL_RELINK_T=0.5; // (NRL_LOS_T: how often each link's line is checked again; NRL_RELINK_T: how long a mast off the network waits before it links up again, in seconds)
+const nrl=()=>!!(S&&S.nrl);
+const isConduit=r=>!!r&&r.type==='conduit';
+const nrlKind=m=>m===S.base?'rig':m.type==='conduit'?'conduit':'relay';
+const nrlKindT=t=>t==='conduit'?'conduit':'relay';
+const nrlName=m=>m===S.base?'Rig':m.type==='conduit'?'Conduit':'Relay';
+const nrlReach=(ka,kb)=>Math.min(NRL_REACH[ka],NRL_REACH[kb]);
+const nrlLive=r=>r.built&&r.hp>0&&r.state!=='cut';
+// links in use: its own link toward the Rig, the live masts linked to it, and masts in flight that will link to it
+function nrlUsed(m){let n=m!==S.base&&m.par?1:0;S.relays.forEach(q=>{if(q.par===m&&nrlLive(q))n++});S.fabShots.forEach(sh=>{if(sh.par===m)n++});return n}
+const nrlFree=m=>NRL_LINKS[nrlKind(m)]-nrlUsed(m);
+const nrlGap=(ta,tb)=>(ta==='conduit')!==(tb==='conduit')?NRL_GAP_CONDUIT:NRL_GAP;
+// can a mast of type t ('relay' or 'conduit') stand at w? {ok, par: the mast it would link to, linkOk, d, reach, why, tone: ok | close | bad}
+function nrlPlaceCheck(w,t){const kt=nrlKindT(t);
+  if(terrainAt(w.x,w.y)===2)return {ok:false,why:'Not on rock',tone:'bad'};
+  if(glassHit(w.x,w.y,12))return {ok:false,why:'Not on crystal',tone:'bad'};
+  if(dist(w,S.base)<BASE_R+14)return {ok:false,why:'Too close to the Rig',tone:'bad'};
+  // the link: to the nearest mast on the network (or the Rig) in reach, with a free link and a clear line
+  let best=null,bd=Infinity,fail=null,fs=Infinity,fwhy='';
+  [S.base,...S.relays.filter(r=>nrlLive(r)&&r.tetherOk)].forEach(m=>{const d=dist(m,w),reach=nrlReach(kt,nrlKind(m)),cap=NRL_LINKS[nrlKind(m)];
+    const why=d>reach?`Too far: link ${Math.round(d)} of ${reach}`:nrlFree(m)<=0?`That ${nrlName(m)} has no free link (${cap} of ${cap})`:!lineClear(m.x,m.y,w.x,w.y)?'Link blocked by rock':'';
+    if(!why){if(d<bd){bd=d;best=m}}else{const sc=d>reach?1e6+d-reach:d;if(sc<fs){fs=sc;fail=m;fwhy=why}}});
+  const par=best||fail,Q=par?{par,linkOk:!!best,d:dist(par,w),reach:nrlReach(kt,nrlKind(par))}:{par:null,linkOk:false};
+  for(const m of S.relays){const g=nrlGap(t,m.type);if(dist(m,w)<g)return Object.assign(Q,{ok:false,why:`Too close to a ${nrlName(m)}: keep ${g} apart`,tone:'close'})}
+  for(const sh of S.fabShots){if(sh.k!=='relay'&&sh.k!=='conduit')continue;const g=nrlGap(t,sh.k);if(dist({x:sh.tx,y:sh.ty},w)<g)return Object.assign(Q,{ok:false,why:`Too close to a mast on its way: keep ${g} apart`,tone:'close'})}
+  if(!best)return Object.assign(Q,{ok:false,why:fwhy||'Nothing to link to',tone:'bad'});
+  return Object.assign(Q,{ok:true,why:'',tone:'ok'})}
+function nrlTryPlace(w){const t=buildMode;if(t==='relay'){const p=wallSnap(w,true);w={x:p.x,y:p.y}} // (a Relay still snaps onto a wall's end)
+  const Q=nrlPlaceCheck(w,t);if(!Q.ok){note(Q.why);return}
+  if(!useFab('relay'))return; // (for now a Conduit is paid from the Relay's charges too)
+  S.fabShots.push({k:t,par:Q.par,x0:S.base.x,y0:S.base.y,tx:w.x,ty:w.y,t:0,dur:Math.max(0.4,dist(w,S.base)/FAB_FLIGHT_SPEED)});
+  tone(200,0.12,'square',0.06,0,420);if(S.fab.relay.n<=0)setBuild(null);return true}
+// in place of relayTetherPass with New Relay on: which masts reach the Rig through their links. A link that grows too long
+// or loses its clear line breaks; a mast off the network for NRL_RELINK_T links up to the nearest mast on it that has a
+// free link in reach.
+function nrlTetherPass(){const chk=S.t-(S._nrlLosT??-9)>=NRL_LOS_T;if(chk)S._nrlLosT=S.t;
+  S.relays.forEach(r=>{if(r.state==='cut'&&S.t-(r.cutT??-99)>=RELAY_RECABLE_T)r.state=null; // (nothing cuts a link in this mode: a leftover cut heals)
+    const p=r.par;if(!p)return;
+    if(!nrlLive(r)||p!==S.base&&(!S.relays.includes(p)||!nrlLive(p))){r.par=null;return} // (a destroyed mast lets go of its links; repaired, it links up again)
+    if(chk&&(dist(p,r)>nrlReach(nrlKind(r),nrlKind(p))+0.5||!lineClear(p.x,p.y,r.x,r.y)))r.par=null});
+  const reached=new Set([S.base]),flood=()=>{for(let grew=true;grew;){grew=false;S.relays.forEach(r=>{if(!reached.has(r)&&r.par&&reached.has(r.par)&&nrlLive(r)){reached.add(r);grew=true}})}};
+  flood();
+  if(chk)for(let grew=true;grew;){grew=false;
+    S.relays.forEach(r=>{if(reached.has(r)||!nrlLive(r))return;if(r.darkT==null)r.darkT=S.t;if(S.t-r.darkT<NRL_RELINK_T)return;
+      let best=null,bd=Infinity;reached.forEach(m=>{const d=dist(m,r);if(d<bd&&d<=nrlReach(nrlKind(r),nrlKind(m))&&nrlFree(m)>0&&lineClear(m.x,m.y,r.x,r.y)){bd=d;best=m}});
+      if(best){r.par=best;reached.add(r);flood();grew=true}})}
+  S.relays.forEach(r=>{
+    if(!reached.has(r)){if(nrlLive(r)&&r.darkT==null)r.darkT=S.t;if(r.tetherOk||r.trail){r.tetherOk=false;r.trail=null;r.cableLen=0;r.cableMaxed=false}r.anchorRef=null;return}
+    const p=r.par;r.darkT=null;r.tetherOk=true;r.anchorRef=p;r.trail=[{x:p.x,y:p.y}];r.cableLen=dist(p,r);r.cableMaxed=false;if(!r.cableHp)r.cableHp=CABLE_HP_MAX*S.mods.cableHpMult})}
 function relaySlotNote(slot,id){const cur=S&&S.mods?S.mods[slot==='off'?'relayOff':'relayDef']:null;
   return `<span class="rcSwap" data-slot="${slot}" data-rep="${cur&&cur!==id?RELAY_CARD_NAMES[cur]:''}">${slot==='off'?'⚔ Offensive':'⛨ Defensive'} relay slot${cur&&cur!==id?` · replaces ${RELAY_CARD_NAMES[cur]}`:''}</span>`}
 function setRelaySlot(slot,id){
   if(slot==='off'){const old=S.mods.relayOff;if(old===id)return;
     if(old==='sonic')S.mods.energySurgeLevel=0;if(old==='tesla')S.mods.teslaLevel=0;
-    S.mods.relayOff=id;const hp=relayMaxHp();S.relays.forEach(r=>{const f=r.maxHp?r.hp/r.maxHp:1;r.maxHp=hp;r.hp=Math.max(1,Math.round(hp*f))})}
-  else{if(S.mods.relayDef===id)return;S.mods.relayDef=id;if(id==='walled')S.relays.forEach(r=>{if(r.built)relayRing(r)})}}
+    S.mods.relayOff=id;const hp=relayMaxHp();S.relays.forEach(r=>{if(isConduit(r))return;const f=r.maxHp?r.hp/r.maxHp:1;r.maxHp=hp;r.hp=Math.max(1,Math.round(hp*f))})}
+  else{if(S.mods.relayDef===id)return;S.mods.relayDef=id;if(id==='walled')S.relays.forEach(r=>{if(r.built&&!isConduit(r))relayRing(r)})}}
 // Energy Surge (reward card): every powered, tethered Relay pulses together on one shared timer
 // while a vein is actively being drilled. Each pulse is a ring that expands out from the Relay at
 // ENERGY_SURGE_WAVE_SPEED; an enemy the ring front reaches is knocked back away from that Relay
@@ -5626,6 +5684,7 @@ function reset(landing){
       energySurgeLevel:0,armedRelays:false,relayOff:null,relayDef:null,teslaLevel:0,martyrs:false,fabRateMult:1},
     rewardChoice:null,pingRing:null,pings:[],reanim:[],stabs:[],stabShots:[],pods:[],stabCharges:3,stabRechargeT:0,probes:[],probeCharges:3,probeRechargeT:0,paused:false,
     sel:{base:false,troops:new Set(),harv:new Set(),bu:new Set(),stab:null,tur:new Set()},
+    nrl:NEW_RELAY&&!tutorialMap&&!tutorial&&!CAMP_ON&&!(RUN&&(RUN.tut||RUN.camp)), // ([Debug] New Relay: lessons and the campaign keep the old Relays)
     // v2: harvesters, builders, depots and walls are gone — their arrays stay (always empty) so
     // the shared unit/structure code paths keep working untouched.
     fab:{},fabShots:[],drones:[],droneNoDatMsgT:-99,runUnlock:{},nestSproutT:NEST_SPROUT_T};
@@ -6125,7 +6184,7 @@ function subClearOfVeins(q){const av=[...S.veins,...S.sites,...(S.hiveSites||[])
     q.x=Math.max(120,Math.min(W-120,o.x+dx/d*(R+4)));q.y=Math.max(120,Math.min(H-120,o.y+dy/d*(R+4)))}return q}
 function raiseSubs(){S.subs=S.subSites.map((q,i)=>{const c=subClearOfVeins(q),p=nearestPlain(c.x,c.y);return {x:p.x,y:p.y,gate:!!q.gate,id:i,p:0,done:false,linked:false,held:false,waveT:SUB_FIRST_WAVE,sab:false,started:false,seed:Math.floor(rnd(0,1e4))}});S.subDome=pickSubDome();S.subBoot={p:0,on:false,run:false,done:false,waveT:SUB_BOOT_FIRST,k:0,why:''}}
 const subsLeft=()=>S.subs?S.subs.filter(s=>!s.done).length:0;
-function subLinkRelay(s){let best=null,bd=SUB_LINK_R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false)return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
+function subLinkRelay(s){let best=null,bd=SUB_LINK_R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false||isConduit(r))return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
 function subWave(s){const n=Math.round((5+2*(RUN?RUN.stop:0))*(STOP_BAND==='rim'?1:1.3)),q=arriveAt(s,SUB_SPAWN_D,rnd(0,Math.PI*2));
   for(let i=0;i<n;i++){const p=arriveSpread(q,rnd(-150,150),rnd(-150,150));spawnEnemy(p.x,p.y,'wave')}return q}
 function subPowered(s){s.done=true;s.p=1;S.dat+=SUB_DAT;matAdd('cell',1,s);matAdd('conduit',1,s);
@@ -7875,6 +7934,8 @@ const dbgSecMapBtn=dbgButton('New sector map: '+(NEW_SECMAP?'on':'off'),b=>{NEW_
   if(RUN&&RUN.sector&&!document.getElementById('sectorOverlay').hidden){if(NEW_SECMAP&&secCol===0&&!RUN.ch&&RUN.path&&!RUN.path.length)RUN.ch=chrDeal();if(NEW_SECMAP)secPaintStart(RUN.sector);renderSector()}
   msg(NEW_SECMAP?'Debug: new sector map on. The map fills the screen, on ground made for the run.':'Debug: new sector map off.')});if(NEW_SECMAP)dbgSecMapBtn.style.background='#5a2a12';
 const SEC_K=4,SEC_OX=645,SEC_OY=120,SEC_TC=60,SEC_IW=3870,SEC_IH=1440,SEC_VS=1280/760,SEC_VY=(720-420*SEC_VS)/2;
+const dbgRelayBtn=dbgButton('New Relay: '+(NEW_RELAY?'on':'off'),b=>{NEW_RELAY=!NEW_RELAY;try{localStorage.setItem('dbgNewRelay',NEW_RELAY?'1':'0')}catch(e){}b.textContent='New Relay: '+(NEW_RELAY?'on':'off');b.style.background=NEW_RELAY?'#5a2a12':'';
+  msg(NEW_RELAY?'Debug: new Relays on, from the next stop. Relays and Conduits (C) are two masts: Relays link 300 and take 2 links, Conduits link 520 and take 4, masts keep 220 apart, and a link needs a clear line. Lessons and the campaign keep the old Relays.':'Debug: new Relays off, from the next stop.')});if(NEW_RELAY)dbgRelayBtn.style.background='#5a2a12';
 const secFullOn=()=>NEW_SECMAP&&!!RUN&&!RUN.tut&&!RUN.custom;
 // Zone strips (step 2): with the switch on, each run rolls its own lines between the zones (sc.zs), wandering into tongues and
 // bays, and each stop is in the zone its place on the map falls in (node.band, node.split for the Rim / Dense edge, node.zb the
@@ -8699,9 +8760,10 @@ const HUB_IC={stab:'<path d="M4 40 C4 6 44 6 44 40" fill="none" stroke="currentC
   turret:TUR_IC.slot,
   wall:'<path d="M10 5 H17 V10 H21 V5 H27 V10 H31 V5 H38 V17 L33 21 V34 L38 38 V44 H10 V38 L15 34 V21 L10 17Z" fill="currentColor"/>', // (a rook)
   relay:'<circle cx="24" cy="14" r="5" fill="currentColor"/><circle cx="24" cy="14" r="10.5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M24 19 L24 43 M24 27 L10 43 M24 27 L38 43" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>',
+  conduit:'<path d="M24 6 V43 M11 15 H37 M14 25 H34 M24 30 L12 43 M24 30 L36 43" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>',
   heart:'<path d="M24 5 L31 17 L24 29 L17 17Z" fill="currentColor"/><path d="M9 21 L18 25 L16 41 L7 34Z" fill="currentColor"/><path d="M39 21 L30 25 L32 41 L41 34Z" fill="currentColor"/><circle cx="24" cy="38" r="4" fill="currentColor" opacity=".7"/>',
   lance:'<path d="M24 3 L35 17 H28 V29 H20 V17 H13Z" fill="currentColor"/><path d="M21 33 H27 L26 45 H22Z" fill="currentColor" opacity=".6"/>'};
-const HUB_REAL={stab:'bStab',probe:'bPing',build:'bFoldBuild',turret:'bTurret',wall:'bWall',relay:'bRelay',heart:'bHeart',lance:'bLance'},HUB_COST={stab:'cStab',probe:'cProbe',build:'cFoldBuild',turret:'cf_turret',wall:'cWall',relay:'cf_relay',heart:'cHeart',lance:'cLance'},HUB_OPT=['turret','wall','relay'];
+const HUB_REAL={stab:'bStab',probe:'bPing',build:'bFoldBuild',turret:'bTurret',wall:'bWall',relay:'bRelay',conduit:'bConduit',heart:'bHeart',lance:'bLance'},HUB_COST={stab:'cStab',probe:'cProbe',build:'cFoldBuild',turret:'cf_turret',wall:'cWall',relay:'cf_relay',conduit:'cf_conduit',heart:'cHeart',lance:'cLance'},HUB_OPT=['turret','wall','relay','conduit'];
 const WALL_IC={std:HUB_IC.wall,heavy:'<path d="M5 12 L10 7 H38 L43 12 V42 H5Z M12 15 V35 H21 V15Z M27 15 V35 H36 V15Z" fill="currentColor" fill-rule="evenodd"/>',
   elec:'<path d="M4 6 H10 V43 H4Z M38 6 H44 V43 H38Z" fill="currentColor"/><path d="M27 5 L15 27 H23 L20 43 L34 20 H26Z" fill="currentColor"/>',
   razor:'<path d="M3 35 L9 14 L15 30 L24 8 L33 30 L39 14 L45 35Z" fill="currentColor"/><path d="M3 40.5 H45" stroke="currentColor" stroke-width="5"/>',
@@ -8868,9 +8930,9 @@ function hubFrame(){requestAnimationFrame(hubFrame);const v=S&&S.activeVein,m=v&
   else pt=S.base?String(Math.round(S.base.hp)):'';
   const plate=document.getElementById('hubPlate');if(plate._t!==pt+pc){plate._t=pt+pc;plate.textContent=pt;plate.style.color=pc}
   // the buttons: each stands in for a real one in the (hidden) top bar, and shows its count and state
-  const real=hubReal,keys=['wall','turret','relay','stab','probe'];['heart','lance'].forEach(k=>{const b=real(k);if(b&&!b.hidden&&b.style.display!=='none')keys.push(k)});
+  const real=hubReal,keys=['wall','turret','relay',...(nrl()?['conduit']:[]),'stab','probe'];['heart','lance'].forEach(k=>{const b=real(k);if(b&&!b.hidden&&b.style.display!=='none')keys.push(k)});
   // the three builds down the hub's left side; Stabilizer and Probe across the top, beside the vein button (at -47), then any extras
-  const HA={wall:200,turret:180,relay:160,stab:-66,probe:-85,heart:-104,lance:-123},parts=keys.map(k=>{const b=real(k),c=document.getElementById(HUB_COST[k]),txt=c?c.textContent.trim():'',dots=(txt.match(/●/g)||[]).length,hasDots=/[●○]/.test(txt),opt=HUB_OPT.includes(k),ang=HA[k];
+  const HA={wall:200,turret:180,relay:160,conduit:140,stab:-66,probe:-85,heart:-104,lance:-123},parts=keys.map(k=>{const b=real(k),c=document.getElementById(HUB_COST[k]),txt=c?c.textContent.trim():'',dots=(txt.match(/●/g)||[]).length,hasDots=/[●○]/.test(txt),opt=HUB_OPT.includes(k),ang=HA[k];
     const key=(b.querySelector('.key')||{}).textContent||'',badge=opt?key:hasDots?String(dots):/^\d+s$/.test(txt)&&!hubRefill(k)?txt:k==='build'?(txt.match(/\d+/)||[''])[0]:'',chg=opt&&hasDots?String(dots):'';
     const cls=(b.classList.contains('active')||b.classList.contains('on')||(k==='turret'&&TUR_GEAR.includes(buildMode))?' act':'')+(b.disabled||b.classList.contains('dry')?' cd':'');
     return {k,a:ang,opt,badge,chg,cls,tip:(b.dataset.tip||b.title||b.textContent.trim().split(/\s+/)[0]||'')}});
@@ -10230,6 +10292,7 @@ const BUILD_INFO={
   shieldturret:{n:'Shield Turret',c:BI_B,d:'No gun: a dome that blocks most of the ranged fire aimed from outside it at your units and structures inside. Blows struck up close, and enemies inside it, hit at full strength.',p:'Among the things you most need to keep standing, facing enemies that shoot.'},
   mortarturret:{n:'Mortar Turret',c:BI_B,d:'Lobs heavy shells over walls and rock into the thickest crowd. Cannot fire at anything close.',p:'Behind walls, with the enemy kept at a distance.'},
   wall:{n:'Wall',c:BI_B,d:'Stops enemies. Your own units walk straight through.',t:'Units manning it take 25% less damage; gunners shoot 15% further.',p:'Across the side a wave banner names, between the nests and the Rig. Draw between two posts to mend it.'},
+  conduit:{n:'Conduit',c:BI_B,d:'Carries the network far: links up to 520 to another Conduit or the Rig, and takes four links.',t:'No build ring, and nothing for squads.',p:'A trunk out from the Rig, with Relays at the end where you fight.'},
   relay:{n:'Relay',c:BI_B,d:'Anchors unit cables and widens your build ring.',t:'Units beyond cable reach lose Sanity and can turn hostile.',p:'Along the route to far veins and nests, a step behind your front.'},
   stabilizer:{n:'Stabilizer',c:BI_B,d:'Fired onto a drifting hotspot: steadies the drill needle and the vein lasts longer.',p:'Lead the hotspot as it drifts. A miss wastes the charge.'},
   probe:{n:'Probe',c:BI_B,d:'Flies straight out, shows enemies on its path for 20s and finds veins for good.',p:'Into unexplored ground, or where a wave is coming from.'},
@@ -16841,7 +16904,7 @@ addEventListener('keydown',e=>{
   // v4: Q wall, T turret, E Stabilizer, G probe, Y power a rig, C call-downs, Ctrl+A all units, F drill (lock on / strike)
   else if(e.key==='F8'){e.preventDefault();setLowGfx(!lowGfx)}
   else if(e.key==='F9'){e.preventDefault();perf.on=!perf.on;if(perf.el)perf.el.hidden=!perf.on}
-  else if(e.key.toLowerCase()==='c'&&!e.ctrlKey&&!e.metaKey){if(callIds().length)toggleCallMenu()}
+  else if(e.key.toLowerCase()==='c'&&!e.ctrlKey&&!e.metaKey){if(nrl())setBuild(buildMode==='conduit'?null:'conduit');else if(callIds().length)toggleCallMenu()}
   else if(e.key.toLowerCase()==='u'){setFolder(buildFolder==='units'?null:'units');sfx.click()}
   else if(e.key.toLowerCase()==='y'){const r=S.rig;if(r&&r.seen&&!r.online&&!r.vein.done&&!(S.strand&&S.strand.seen&&strandInReach()))tryCaptureRig();else tryRescueStrand()}
   else if(e.key.toLowerCase()==='f'){if(!e.repeat)tryLockdown()}
@@ -16881,6 +16944,7 @@ document.getElementById('bFabCaptain').addEventListener('click',()=>{if(!S||S.sq
 // Trooper outright). Stocks top out at their usual size.
 function buyCharge(k){
   if(!S||S.over||menuOpen)return;
+  if(k==='conduit')k='relay';
   if(isSquadLike(k)){fabUnit(k);return}
   if(k==='wall')return;
   const isStab=k==='stabilizer', isProbe=k==='probe';
@@ -16898,7 +16962,7 @@ document.querySelectorAll('#buildBar button').forEach(b=>{
   let lp=null;b.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')return;b._lpDone=false;clearTimeout(lp);lp=setTimeout(()=>{b._lpDone=true;buyCharge(k);if(navigator.vibrate)navigator.vibrate(15)},520)});
   ['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>clearTimeout(lp)));
   b.addEventListener('click',e=>{if(b._lpDone){b._lpDone=false;e.stopImmediatePropagation();e.preventDefault()}},true); // the press already bought it
-  const cost=k==='stabilizer'?STAB_DAT:k==='probe'?PROBE_DAT:isSquadLike(k)?unitPrice(k):FAB_DAT[k];
+  const cost=k==='stabilizer'?STAB_DAT:k==='probe'?PROBE_DAT:isSquadLike(k)?unitPrice(k):FAB_DAT[k==='conduit'?'relay':k];
   b.title=isSquadLike(k)?`Deploy a ${k==='troop'?'Trooper':FABS[k].name} (${cost} Dat) — right-click works too`:`Right-click to buy another charge for ${cost} Dat`;
 });
 document.getElementById('poiDrill').onclick=e=>{e.stopPropagation();tryLockdown();positionPoiBtns()};
@@ -17003,6 +17067,7 @@ const UA_TIP={bFollow:{n:'Follow Rig',k:'Z',d:'The selected units walk with the 
 const HUB_TIP={wall:{n:'Wall',d:'Draw a wall: click where it starts, click where it ends. It blocks enemies and can join up your Turrets and Relays. Paid in Dat by the slat. With wall gear fitted, this opens the list of wall types.'},
   turret:{n:'Turret',d:'Build a Turret: it fires on enemies in reach. With turret gear fitted, this opens the list of turret types.'},
   relay:{n:'Relay',d:'Build a Relay: it carries the Rig\'s power further out, so what you build and field out there stays connected.'},
+  conduit:{n:'Conduit',d:'Build a Conduit: a tall mast that carries the network far (links up to 520, four links) but gives squads nothing and has no build ring. Relays link only 300 and take two links: use Conduits to branch and to reach.'},
   stab:{n:'Stabilizer',d:'Fire a Stabilizer onto a vein\'s hotspot. Pin a vein\'s hotspots and the Rig can drill it.'},
   probe:{n:'Probe',d:'Send out a Probe: it flies over the ground and finds veins.'},
   heart:{n:'Lantern Heart',d:'Soaks up Lantern beams, then sweeps a ring of fire round the Rig.'},
@@ -17653,7 +17718,7 @@ function placesTick(dt){if(!S.places||!S.places.length)return;
     if(q.pT<=0){q.pT=SPIRE_PULSE_T;q.warn=0;q.zapT=S.t;spirePulse(q)}
     if(q.drain>=1){q.left=0;q.drain=1;q.linked=false;matAdd(PLACE.spire.mat,PLACE_PAY,{x:q.x,y:q.y-60});burst(q.x,q.y-120,'#ffd27a',30,180,0.8);
       bannerAt(q,`The light spire is drained: ${PLACE_PAY} Power cells into the hold. It has gone quiet.`,'success')}})}
-function subLinkRelayR(s,R){let best=null,bd=R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false)return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
+function subLinkRelayR(s,R){let best=null,bd=R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false||isConduit(r))return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
 function spirePulse(q){const R=SPIRE_R;
   S.enemies.forEach(e=>{if(e.hp<=0||e.kind==='nest'||e.fly||dist(e,q)>R+(e.r||8))return;damageEnemy(e,SPIRE_DMG_E);e.stunT=Math.max(e.stunT||0,SPIRE_STUN_E)});
   [S.troops,S.harvesters,S.builders].forEach(L=>L.forEach(u=>{if(u.hp<=0||dist(u,q)>R+(u.r||8))return;u.hp-=allyHit(u,SPIRE_DMG_U);u.lastHitBy='enemy';hitFlash(u);u.zapT=S.t+SPIRE_ZAP_T}));
@@ -18723,9 +18788,12 @@ function landFabShot(sh){
     const pod=sh.k==='podturret',hp=GTUR[sh.k]?GTUR[sh.k].hp:pod?PODT_HP:TURRET_HP;
     S.turrets.push({x:w.x,y:w.y,hp,maxHp:hp,cd:0,ang:0,kind:sh.k,built:true,buildT:TURRET_BUILD_T,buildTotal:TURRET_BUILD_T,builder:null,repairer:null,tower:!!sh.free,pods:pod?PODT_CELLS:0});
   }else{
-    S.relays.push({x:w.x,y:w.y,hp:relayMaxHp(),maxHp:relayMaxHp(),kind:'relay',built:true,buildT:RELAY_BUILD_T,buildTotal:RELAY_BUILD_T,builder:null,repairer:null,
+    const cd=sh.k==='conduit',hp=cd?NRL_CONDUIT_HP:relayMaxHp(); // ([Debug] New Relay: a Conduit is the other kind of mast)
+    S.relays.push({x:w.x,y:w.y,hp,maxHp:hp,kind:'relay',built:true,buildT:RELAY_BUILD_T,buildTotal:RELAY_BUILD_T,builder:null,repairer:null,
       state:null,tetherOk:false,trail:null,cableHp:0,cableLen:0,cableMaxed:false,reconnectT:0,wasFree:false,gunCd:0,ang:0,landT:S.t});
-    if(S.mods.relayDef==='walled')relayRing(S.relays[S.relays.length-1]);
+    const nr=S.relays[S.relays.length-1];if(cd)nr.type='conduit';
+    if(nrl()){nr.par=sh.par&&(sh.par===S.base||S.relays.includes(sh.par)&&nrlLive(sh.par))?sh.par:null;nr.darkT=S.t-NRL_RELINK_T}
+    if(S.mods.relayDef==='walled'&&!cd)relayRing(nr);
   }
   burst(w.x,w.y,C.builder,12,120,0.45);shakeScreen(2,0.12);sndAt(w.x,w.y,()=>sfx.build());
 }
@@ -18864,6 +18932,7 @@ function updateBuildBar(){
   document.querySelectorAll('#buildBar button[data-mode],#buildMain button[data-mode]').forEach(b=>{
     b.classList.toggle('on',b.dataset.mode===buildMode);
     if(b.dataset.mode==='wall'){b._ds=false;b.classList.toggle('dry',S.dat<(WALL_DAT_BASE+WALL_DAT_PER_SLAT*2)*wallCostMult('std'));const c=document.getElementById('cWall');if(c)c._tc=`◆${WALL_DAT_PER_SLAT*wallCostMult()}/slat`;return}
+    if(b.dataset.mode==='conduit'){b._hd=!nrl();b._ds=false;b.classList.toggle('dry',S.fab.relay.n<=0);document.getElementById('cf_conduit')._tc=fabPips('relay');return} // ([Debug] New Relay: paid from the Relay's charges for now)
     if(b.dataset.mode==='stabilizer'){
       b._ds=false;b.classList.toggle('dry',S.stabCharges<=0);
       const c=document.getElementById('cStab');
@@ -20193,13 +20262,13 @@ function drawNoBuild(){const c=nbCv||(nbCv=document.createElement('canvas'));if(
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=0.2;ctx.drawImage(c,0,0);ctx.restore()}
 function inBuildRange(w){
   if(dist(w,S.base)<=RIG_BUILD_R)return true;
-  return S.relays.some(r=>r.built&&dist(w,r)<=BUILD_R);
+  return S.relays.some(r=>r.built&&!isConduit(r)&&dist(w,r)<=BUILD_R);
 }
 // A Turret needs power from the Rig or a live Relay within the same range you were allowed
 // to build it in — sever or destroy the Relay it was leaning on and it goes dark along with it.
 function turretPowered(tu){
   if(dist(tu,S.base)<=RIG_BUILD_R)return true;
-  return S.relays.some(r=>r.built&&r.tetherOk&&dist(tu,r)<=BUILD_R);
+  return S.relays.some(r=>r.built&&r.tetherOk&&!isConduit(r)&&dist(tu,r)<=BUILD_R);
 }
 // Same boundary as turretPowered: a harvester's auto-gather only chases deposits within the
 // Rig's own build range, or a live (tethered) Relay's — not the looser wireless/cable reach
@@ -20209,7 +20278,7 @@ function turretPowered(tu){
 function inHarvestRange(p){
   if(bandAt(p.x,p.y)==='rim')return true;
   if(dist(p,S.base)<=BUILD_R)return true;
-  return S.relays.some(r=>r.built&&r.tetherOk&&dist(p,r)<=BUILD_R);
+  return S.relays.some(r=>r.built&&r.tetherOk&&!isConduit(r)&&dist(p,r)<=BUILD_R);
 }
 function fireStabilizer(w){
   if(tutorial&&tutorial.lvl.stabAim){w=tutorial.lvl.stabAim(w);if(!w)return} // (a lesson can say where a Stabilizer may go)
@@ -20437,7 +20506,7 @@ function updateTesla(dt){
   
   S.teslaT=(S.teslaT??0)-dt*BALV.rateRelay;if(S.teslaT>0)return;S.teslaT=L>=2?2.6:4;
   let fired=false;
-  S.relays.forEach(r=>{if(!r.built||!r.tetherOk||r.tapT>S.t)return;
+  S.relays.forEach(r=>{if(!r.built||!r.tetherOk||r.tapT>S.t||isConduit(r))return;
     let cur=null,bd=TESLA_R;S.enemies.forEach(e=>{if(e.kind==='nest'||e.hp<=0)return;const d=dist(e,r);if(d<bd){bd=d;cur=e}});if(!cur)return;
     const hit=new Set(),pts=[[r.x,r.y,47]];let dmg=TESLA_DMG;
     for(let j=0;j<=(L>=2?3:2)+(teslaFence()?TESLA_FENCE_JUMPS:0)&&cur;j++){hit.add(cur);damageEnemy(cur,dmg);cur.stunT=Math.max(cur.stunT||0,TESLA_STUN);pts.push([cur.x,cur.y,3]);dmg*=TESLA_FALLOFF;
@@ -20461,7 +20530,7 @@ function cradleJobs(r){const out=[];const add=o=>{if(o.hp<o.maxHp&&dist(o,r)<=CR
   (S.wallLines||[]).forEach(L=>L.slats.forEach(sl=>{if(!sl.dead&&!(sl.downT>0))add(sl)}));S.troops.forEach(add);S.harvesters.forEach(add);S.builders.forEach(add);
   S.turrets.forEach(t=>{if(t.built)add(t)});S.relays.forEach(q=>{if(q.built)add(q)});S.stabs.forEach(add);return out}
 function updateCradles(dt){
-  S.relays.forEach(r=>{if(S.mods.relayDef!=='repair'||!r.built){r.cradle=null;return}
+  S.relays.forEach(r=>{if(S.mods.relayDef!=='repair'||!r.built||isConduit(r)){r.cradle=null;return}
     const dock={x:r.x+6,y:r.y-1,z:40};const c=r.cradle||(r.cradle={x:dock.x,y:dock.y,z:dock.z,target:null,scan:0,beamT:0});
     if(c.target&&(c.target.hp>=c.target.maxHp||c.target.dead||c.target.hp<=0))c.target=null;
     if((c.scan-=dt)<=0){c.scan=0.5;if(!c.target&&r.tetherOk){const j=cradleJobs(r);let best=null,bf=1;j.forEach(o=>{const f=o.hp/o.maxHp;if(f<bf){bf=f;best=o}});c.target=best}}
@@ -20783,6 +20852,8 @@ function drawWallPreview(){
 }
 function tryBuild(w){
   if(buildMode==='stabilizer')return fireStabilizer(w);
+  if(nrl()&&(buildMode==='relay'||buildMode==='conduit'))return nrlTryPlace(w);
+  if(buildMode==='conduit')return;
   if(isTurKind(buildMode)||buildMode==='relay'){const p=wallSnap(w,true);w={x:p.x,y:p.y}} // a Turret or Relay snaps onto a wall's end or corner
   if(!isTurKind(buildMode)&&buildMode!=='relay')return;
   if(!inBuildRange(w)){note('Inside the ring only');return}
@@ -20824,9 +20895,9 @@ function troopSees(p){
 function visible(p){if(p._vt===S.t&&p._vS===S)return p._vv;const v=visibleNow(p);p._vt=S.t;p._vS=S;p._vv=v;return v}
 // v4 (performance): is a point within m of what's on screen (S._view, set at the top of draw)
 function inView(x,y,m){const V=S._view;return !V||(x>V.x0-m&&x<V.x1+m&&y>V.y0-m&&y<V.y1+m)}
-function radarRelays(){return S.mods.relayDef==='radar'?S.relays.filter(r=>r.built&&r.tetherOk&&!(r.tapT>S.t)):[]}
+function radarRelays(){return S.mods.relayDef==='radar'?S.relays.filter(r=>r.built&&r.tetherOk&&!(r.tapT>S.t)&&!isConduit(r)):[]}
 // every standing Relay sees a little way round itself (RELAY_VISION), so you can tell when one is under attack; a Radar Relay on the network sees out to RELAY_RADAR_VISION
-function relaySight(r){return S.mods.relayDef==='radar'&&r.tetherOk?RELAY_RADAR_VISION:RELAY_VISION}
+function relaySight(r){return S.mods.relayDef==='radar'&&r.tetherOk&&!isConduit(r)?RELAY_RADAR_VISION:RELAY_VISION}
 function relaySees(p,vm,extra){for(const r of S.relays){if(!r.built||r.hp<=0)continue;const R=relaySight(r)*vm+(extra||0);if((r.x-p.x)**2+(r.y-p.y)**2<R*R)return true}return false}
 function visibleNow(p){const vm=S.mods.visionMult;if(dist(p,S.base)<BASE_VISION*vm)return true;if(S.relays.length&&relaySees(p,vm))return true;if(S.pings.length&&inActivePing(p))return true;if(troopSees(p))return true;if(S.harvesters.some(h=>dist(h,p)<HARV_VISION*vm))return true;return S.builders.some(b=>dist(b,p)<BUILDER_VISION*vm)}
 const ROAM_HOME_R=34;
@@ -26369,7 +26440,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   updateFabShots(dt);
   updateDrones(dt);
   // relays first — mobile units' anchor list depends on which relays are currently tethered
-  relayTetherPass();
+  if(nrl())nrlTetherPass();else relayTetherPass();
   // tether + Sanity maintenance, ahead of each type's own loop — severed units keep acting
   // normally below, they're just unpowered and draining Sanity until they reconnect or corrupt
   tetherPass(S.troops,TROOP_SPEED*BALV.spdUnit,dt);
@@ -28190,7 +28261,40 @@ function skFrustum(p0,p1,r0,r1,n,col,o={}){const d=[p1[0]-p0[0],p1[1]-p0[1],p1[2
   const ring=(q,r)=>Array.from({length:n},(_,i)=>{const a=i/n*Math.PI*2,c=Math.cos(a)*r,s=Math.sin(a)*r;return [q[0]+u[0]*c+v[0]*s,q[1]+u[1]*c+v[1]*s,q[2]+u[2]*c+v[2]*s]});
   const A=ring(p0,r0),B=ring(p1,r1),cc=[(p0[0]+p1[0])/2,(p0[1]+p1[1])/2,(p0[2]+p1[2])/2],F=[];for(let i=0;i<n;i++){const j=(i+1)%n;F.push(skFace([A[i],A[j],B[j],B[i]],col,cc,o))}F.push(skFace(B,o.cap||col,cc,o));F.push(skFace(A,col,cc,o));return {F,pts:A.concat(B),bias:o.bias||0}}
 function relayHook(){return S.mods.relayOff==='armored'?{r:8,z:22}:S.mods.relayOff==='tesla'?{r:9,z:32}:{r:9,z:42.5}}
-function relayHookFor(r,to){const H=relayHook(),a=Math.atan2(to.y-r.y,to.x-r.x),st=Math.PI/3,ha=Math.round(a/st)*st;return [r.x+Math.cos(ha)*H.r,r.y+Math.sin(ha)*H.r,H.z]}
+function relayHookFor(r,to){const a=Math.atan2(to.y-r.y,to.x-r.x);if(isConduit(r)){const H=NRL_CONDUIT_HOOK,st=Math.PI/2,ha=Math.round((a-st/2)/st)*st+st/2;return [r.x+Math.cos(ha)*H.r,r.y+Math.sin(ha)*H.r,H.z]}
+  const H=relayHook(),st=Math.PI/3,ha=Math.round(a/st)*st;return [r.x+Math.cos(ha)*H.r,r.y+Math.sin(ha)*H.r,H.z]}
+// [Debug] New Relay: the Conduit mast. A placeholder built from the Relay's own parts (four legs, a tall pole, two crossarms of
+// four hooks); the final art replaces this one function.
+const NRL_CONDUIT_HOOK={r:13,z:58},NRL_CONDUIT_LZ=68,NRL_CONDUIT_COL='#cfe9ff';
+function conduitSolids(x,y){const o=[],G='#999',DK='#4a4f57',INS='#d9a441',T=Math.PI*2;
+  for(let i=0;i<4;i++){const a=i*T/4+0.45,c=Math.cos(a),s=Math.sin(a);o.push(skBeam([x+c*4,y+s*4,17],[x+c*15,y+s*15,0.8],2.2,G));o.push(skPrism(x+c*15.5,y+s*15.5,0,1.6,3,2.6,6,0,'#6f7c89'))}
+  o.push(skPrism(x,y,0,5,7,6,8,0,DK,{top:'#5d6670'}));o.push(skPrism(x,y,5,9,4.4,3.6,8,0,'#6f7c89'));
+  o.push(skPrism(x,y,9,64,2.6,1.9,8,0,'#8d9aa8',{top:'#a9b6c4'}));
+  for(let k=0;k<5;k++)o.push(skPrism(x,y,20+k*3.6,22.4+k*3.6,5.4-k*0.3,4.8-k*0.3,12,0,INS,{top:'#e8c06a'}));
+  [[44,13,0],[58,13,T/8]].forEach(([hz,hr,ro])=>{for(let i=0;i<4;i++){const a=i/4*T+ro,c=Math.cos(a),s=Math.sin(a);o.push(skBeam([x,y,hz],[x+c*hr,y+s*hr,hz],1.5,G));
+    for(let k=0;k<3;k++)o.push(skPrism(x+c*hr,y+s*hr,hz-5+k*1.9,hz-3.6+k*1.9,1.9,1.6,8,0,INS,{top:'#e8c06a'}))}o.push(skPrism(x,y,hz-1,hz+1,3.4,3.4,8,0,DK))});
+  o.push(skPrism(x,y,64,66.5,3,2.2,8,0,DK));return o}
+// [Debug] New Relay, while placing a mast: every mast's keep-apart ring, how many links each has left, and the link the new mast
+// would make (green, or red when it is too long, blocked or the mast is full; the cursor ring goes amber when it is too close)
+function nrlPreview(){drawNoBuild();const t=buildMode,w=t==='relay'?wallSnap({x:mouse.wx,y:mouse.wy},true):{x:mouse.wx,y:mouse.wy},Q=nrlPlaceCheck(w,t),z=cam.z;
+  ctx.save();ctx.lineWidth=1.6/z;ctx.setLineDash([4/z,5/z]);ctx.strokeStyle='#dfe6ee';ctx.globalAlpha=0.7;
+  S.relays.forEach(m=>{ctx.beginPath();ctx.arc(m.x,m.y,nrlGap(t,m.type),0,Math.PI*2);ctx.stroke()});
+  ctx.setLineDash([]);ctx.globalAlpha=1;nrlPips();
+  const G='#7fd88a',R='#ff5c4d',A='#f2b63c',col=Q.ok?G:Q.tone==='close'?A:R;
+  if(Q.par){ctx.globalAlpha=0.35;ctx.strokeStyle=Q.linkOk?G:R;ctx.setLineDash([2/z,6/z]);ctx.beginPath();ctx.arc(Q.par.x,Q.par.y,Q.reach,0,Math.PI*2);ctx.stroke();
+    ctx.globalAlpha=0.95;ctx.lineWidth=1.8/z;ctx.setLineDash([6/z,5/z]);ctx.beginPath();ctx.moveTo(Q.par.x,Q.par.y);ctx.lineTo(w.x,w.y);ctx.stroke();ctx.setLineDash([])}
+  ctx.globalAlpha=0.9;ctx.strokeStyle=col;ctx.lineWidth=1.6/z;ctx.beginPath();ctx.arc(w.x,w.y,12,0,Math.PI*2);ctx.stroke();
+  if(w.snapped){ctx.beginPath();ctx.arc(w.x,w.y,16,0,Math.PI*2);ctx.stroke()}
+  const f=12/z,txt=Q.ok?`${t==='conduit'?'Conduit':'Relay'} · link ${Math.round(Q.d)} of ${Q.reach}`:Q.why;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';
+  const tw=ctx.measureText(txt).width,ty=w.y+20/z;ctx.globalAlpha=0.85;ctx.fillStyle='rgba(11,14,18,0.85)';ctx.fillRect(w.x-tw/2-4/z,ty-2/z,tw+8/z,f+4/z);ctx.globalAlpha=1;ctx.fillStyle=col;ctx.fillText(txt,w.x,ty);
+  ctx.restore()}
+// [Debug] New Relay: a dot for each link a mast can make above it, filled for those in use
+function nrlPips(){const z=cam.z,r0=2.6/Math.max(0.6,z);ctx.save();ctx.lineWidth=1/z;
+  S.relays.forEach(m=>{if(!m.built||!inView(m.x,m.y,60))return;const n=NRL_LINKS[nrlKind(m)],u=Math.min(n,nrlUsed(m)),col=!nrlLive(m)?'#8a96a3':isConduit(m)?NRL_CONDUIT_COL:C.ally,y=m.y-(isConduit(m)?44:34)-6/z,sp=8/Math.max(0.6,z);
+    for(let i=0;i<n;i++){const x=m.x-((n-1)/2-i)*sp;ctx.beginPath();ctx.arc(x,y,r0,0,Math.PI*2);if(i<u){ctx.fillStyle=col;ctx.fill()}else{ctx.strokeStyle=col;ctx.stroke()}}});
+  ctx.restore()}
+// the shape of a mast, by its type: the one place a mast's art is chosen
+function mastSolids(r){return isConduit(r)?conduitSolids(r.x,r.y):relayMastSolids(r)}
 function relayMastSolids(r){const o=[],x=r.x,y=r.y,G='#999',DK='#4a4f57',INS='#d9a441',off=S.mods.relayOff,def=S.mods.relayDef,on=r.tetherOk,t=S.t;
   const arm=off==='armored',tes=off==='tesla',top=arm?26:tes?36:44,hz=relayHook().z,hr=relayHook().r;
   if(arm){o.push(skPrism(x,y,0,6,13,11,6,Math.PI/6,'#7d8793',{top:'#9aa3ad'}));o.push(skPrism(x,y,6,9,7,6,6,Math.PI/6,'#5d6670'))}
@@ -28225,17 +28329,17 @@ function relayMastSprite(r,solids){const sc=Math.min(4,Math.ceil(cam.z*gDpr()*4)
     const keep=ctx,kx=SKO.x,ky=SKO.y;ctx=x;SKO.x=RM_X-r.x;SKO.y=RM_Y-r.y;try{skRender(solids,r.flashT>0)}finally{ctx=keep;SKO.x=kx;SKO.y=ky}r._rmk=k}
   ctx.drawImage(r._rmc,r.x-RM_X,r.y-RM_Y,RM_W,RM_H)}
 function drawRelayMast(r){SKO.x=0;SKO.y=0;SKO.s=1;SKO.lean=[0,0];SKO.shk=[0,0];
-  let solids=relayMastSolids(r);const since=r.landT!=null?S.t-r.landT:99,built=solids.length*RELAY_POP_GAP+SK_POP_T;
+  let solids=mastSolids(r);const since=r.landT!=null?S.t-r.landT:99,built=solids.length*RELAY_POP_GAP+SK_POP_T,cd=isConduit(r);
   if(since<built)solids=solids.map((S0,i)=>{const u=(since-i*RELAY_POP_GAP)/SK_POP_T;return u<=0?null:skPop(S0,Math.min(1,u))}).filter(Boolean);
-  if(solids.length){if(since<built)skRender(solids,r.flashT>0);else relayMastSprite(r,solids)}
+  if(solids.length){if(since<built||cd)skRender(solids,r.flashT>0);else relayMastSprite(r,solids)}
   if(since<built){if(since<0.25){const q=since/0.25;ctx.save();ctx.globalAlpha=(1-q)*0.6;ctx.strokeStyle='#cfd8e0';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(r.x,r.y,8+q*18,(8+q*18)*0.9,0,0,Math.PI*2);ctx.stroke();ctx.restore()}SKO.s=SK_SCALE;return}
-  const off=S.mods.relayOff,lz=off==='armored'?33:off==='tesla'?49:46.2,col=r.tetherOk?C.ally:C.enemy,on=since-built;
+  const off=cd?null:S.mods.relayOff,lz=cd?NRL_CONDUIT_LZ:off==='armored'?33:off==='tesla'?49:46.2,col=r.tetherOk?(cd?NRL_CONDUIT_COL:C.ally):C.enemy,on=since-built;
   const blink=(on<0.5?(Math.floor(on/0.1)%2?1:0.15):1)*(S.t-(r.gnawT??-9)<0.12?0.12:1); // the lamp stutters on, and flickers when a Gnaw stabs the Relay
   skGlow([r.x,r.y,lz],7,col,0.55*blink);skGlow([r.x,r.y,lz],2,'#ffffff',0.6*blink);
   if(on<0.6){const q=on/0.6;ctx.save();ctx.globalAlpha=(1-q)*0.7;ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(r.x,r.y,12+q*40,(12+q*40)*0.9,0,0,Math.PI*2);ctx.stroke();ctx.restore()}
   if(off==='tesla'&&r.tetherOk){const tp=skPJ([r.x,r.y,47]);ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle='#9fd8ff';ctx.lineWidth=0.7;ctx.globalAlpha=0.8;
     for(let k=0;k<3;k++){if(wsHash(Math.floor(S.t*14),k,r.x|0)>0.55)continue;const a=S.t*7+k*2.1,R=8.5;ctx.beginPath();ctx.moveTo(tp[0]+Math.cos(a)*R*0.6,tp[1]+Math.sin(a)*R*0.3);ctx.lineTo(tp[0]+Math.cos(a+0.3)*R*1.1+(Math.random()-0.5)*3,tp[1]+Math.sin(a+0.3)*R*0.55);ctx.stroke()}ctx.restore()}
-  if(S.mods.relayDef==='radar'&&r.tetherOk){ctx.save();ctx.globalCompositeOperation='lighter';const a=S.t*0.9,R=RELAY_RADAR_VISION*0.55,g=ctx.createRadialGradient(r.x,r.y,0,r.x,r.y,R);g.addColorStop(0,'rgba(94,200,255,0.12)');g.addColorStop(1,'rgba(94,200,255,0)');
+  if(S.mods.relayDef==='radar'&&r.tetherOk&&!cd){ctx.save();ctx.globalCompositeOperation='lighter';const a=S.t*0.9,R=RELAY_RADAR_VISION*0.55,g=ctx.createRadialGradient(r.x,r.y,0,r.x,r.y,R);g.addColorStop(0,'rgba(94,200,255,0.12)');g.addColorStop(1,'rgba(94,200,255,0)');
     ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(r.x,r.y);ctx.arc(r.x,r.y,R,a-0.45,a);ctx.closePath();ctx.fill();ctx.restore()}
   const c=r.cradle;if(c){const sx=c.x,sy=c.y-c.z*SK_TILT;ctx.fillStyle='rgba(0,0,0,0.3)';ctx.beginPath();ctx.arc(c.x+c.z*0.35,c.y+c.z*0.35,2.2,0,Math.PI*2);ctx.fill();
     // the Relay's own Warden: faces what it's fixing (or out toward you when idle) and scans it like the swarm does
@@ -28533,7 +28637,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
   if(buildMode||ovOn){ctx.setLineDash([6,10]);ctx.strokeStyle='rgba(242,182,60,0.35)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(B.x,B.y,RIG_BUILD_R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])} // (v4: only while building)
   // the heal ring: faint and green, while the Rig or any units are selected (units inside it mend: UNIT_REGEN_R)
   if(!B.lance&&(S.sel.base||S.sel.troops.size)){ctx.save();ctx.setLineDash([3,9]);ctx.strokeStyle='rgba(127,216,138,0.28)';ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(B.x,B.y,UNIT_REGEN_R,0,Math.PI*2);ctx.stroke();ctx.restore()}
-  if(buildMode||ovOn)S.relays.forEach(r=>{if(!r.built)return;ctx.setLineDash([6,10]);ctx.strokeStyle='rgba(242,182,60,0.35)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,BUILD_R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])});
+  if((buildMode||ovOn)&&!(nrl()&&(buildMode==='relay'||buildMode==='conduit')))S.relays.forEach(r=>{if(!r.built||isConduit(r))return;ctx.setLineDash([6,10]);ctx.strokeStyle='rgba(242,182,60,0.35)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,BUILD_R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])});
   drawGateWall();drawSubDome(); // (New art: the gate wall and the abandoned depot on a Substations stop)
   // walls
   drawManHover();
@@ -28827,6 +28931,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
       ctx.fillText(busy?'A POD IS ALREADY THERE':full?'ALL HOTSPOTS PINNED':`ANCHOR POD${v.tag?' → '+v.tag:''} · ${(POD_T0+Math.hypot(lx-B.x,ly-B.y)*POD_T_PER).toFixed(1)}s`,v.x,v.y-v.r-10)}
     else{ctx.strokeStyle='#8d96a1';ctx.globalAlpha=0.5;ctx.beginPath();ctx.arc(mouse.wx,mouse.wy,14/cam.z,0,Math.PI*2);ctx.stroke();ctx.fillStyle='#8d96a1';ctx.fillText('PICK A VEIN YOU\'VE FOUND',mouse.wx,mouse.wy-20/cam.z)}
     ctx.restore()}
+  else if(nrl()&&(buildMode==='relay'||buildMode==='conduit'))nrlPreview();
   else if(buildMode==='stabilizer'){if(!drillView)stabAimDraw()} // (the mining view draws it over its dark instead, see drawDrillView)
   else if(buildMode){drawNoBuild();const ok=inBuildRange({x:mouse.wx,y:mouse.wy})&&terrainAt(mouse.wx,mouse.wy)!==2&&S.fab[buildMode]&&S.fab[buildMode].n>0;ctx.globalAlpha=0.6;
     if(buildMode==='wall'){}
