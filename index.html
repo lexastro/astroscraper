@@ -10742,6 +10742,7 @@ const TUT_STANDOFF=TROOP_RANGE+70; // (where a parked enemy stops: just out of y
 // an ability fired in a step that didn't catch what it was meant to: it's ready again, and the step goes on waiting
 function tutAbMiss(k,msg){S.sqs.forEach(q=>{if(q.kind===k&&q.abAtStep===tutorial.step){q.abCd=0;q.abT=0;q.abLane=null;q.abAtStep=null}});delete tutorial.used['ab'+tutorial.step+k];sqUiSig='';note(msg);tone(240,0.15,'square',0.05)}
 const tutAbFired=k=>S.sqs.some(q=>q.kind===k&&q.abAtStep===tutorial.step&&q.abCd>0);
+const tutDarkUs=()=>S.troops.filter(t=>t.hp>0&&t.tFree); // (Into the Glass: the units you switched Tether Lock off for)
 const tutCleared=k=>{const g=tutorial[k];return !!g&&S.t-g.t>3&&!tutAlive(g.es).length};
 const tutSend=(k,es)=>{tutorial[k]={es,t:S.t};return es};
 function tutSwarmOf(es){es.forEach(e=>{e.tutSw=true;e.dmg*=TUT_SW_DMG});tutorial.swarm=es;tutorial.swEnd=null;return es}
@@ -11207,25 +11208,26 @@ const TUT_LEVELS=[
     done:()=>tutCleared('raid2')},
    {title:'Tether Lock',
     ui:()=>tutUiEl('bTether','TETHER LOCK'),
-    text:()=>{const n=S.troops.filter(t=>t.hp>0&&t.tFree).length;return n>1?`That's <b>${n}</b> units with Tether Lock off: just <b>one</b> this time. Select the others and press <b>Tether Lock</b> again to switch it back on for them.`
-      :`Every unit starts on <b>Tether Lock</b>: it never walks past the end of its own cable, and when the Rig or Relay it's plugged into moves away, it <b>walks back along the cable</b> to stay connected. That's why your units stopped dead at the end of the line. <b>Click one unit</b> to select it alone, then press the <b>Tether Lock</b> button to switch it off for that unit.`},
-    vox:"Every unit starts on Tether Lock. It never walks past the end of its cable, and it follows the cable back when its Rig or Relay moves away. Select just one unit, and switch its Tether Lock off.",
-    done:()=>S.troops.filter(t=>t.hp>0&&t.tFree).length===1},
+    text:()=>{const F=tutDarkUs(),q=new Set(F.map(t=>t.sq));return q.size>1||(F.length&&F.length>=S.troops.filter(t=>t.hp>0).length)?`Tether Lock is off for <b>${q.size>1?q.size+' squads':'everyone'}</b>: just <b>one squad</b> this time. Select the others and press <b>Tether Lock</b> again to switch it back on for them.`
+      :`Every unit starts on <b>Tether Lock</b>: it never walks past the end of its own cable, and when the Rig or Relay it's plugged into moves away, it <b>walks back along the cable</b> to stay connected. That's why your units stopped dead at the end of the line. <b>Click one squad</b> (a unit, or its card) to select it alone, then press the <b>Tether Lock</b> button to switch it off for that squad.`},
+    vox:"Every unit starts on Tether Lock. It never walks past the end of its cable, and it follows the cable back when its Rig or Relay moves away. Select just one squad, and switch its Tether Lock off.",
+    done:()=>{const F=tutDarkUs();return F.length>0&&new Set(F.map(t=>t.sq)).size===1&&F.length<S.troops.filter(t=>t.hp>0).length}},
    {title:'Into the dark',
-    enter:()=>{tutorial.darkU=S.troops.find(t=>t.hp>0&&t.tFree)||null},
-    text:()=>`Now <b>right-click the marker</b> with that unit. Without Tether Lock it walks on past the end of its cable: the cable <b>unplugs</b>, and it goes on alone, out of the network.`,
-    vox:"Now send it to the marker. Without Tether Lock, it walks right past the end of its cable, and the cable unplugs.",
-    target:()=>{const p=TP(...tutorial.lvl.marks.dark),u=tutorial.darkU;return [{x:p.x,y:p.y,r:50,label:'SEND IT HERE'}].concat(u&&u.hp>0?[{x:u.x,y:u.y,r:20}]:[])},
-    done:()=>{const u=tutorial.darkU;if(!u||u.hp<=0||!u.tFree){tutorial.darkU=S.troops.find(t=>t.hp>0&&t.tFree)||null;return false}return !!u.severed}},
+    enter:()=>{tutorial.darkUs=tutDarkUs()},
+    text:()=>`Now <b>right-click the marker</b> with that squad. Without Tether Lock they walk on past the end of their cables: the cables <b>unplug</b>, and they go on alone, out of the network.`,
+    vox:"Now send them to the marker. Without Tether Lock, they walk right past the end of their cables, and the cables unplug.",
+    target:()=>{const p=TP(...tutorial.lvl.marks.dark),m=tutMid(tutorial.darkUs.filter(u=>u.hp>0&&S.troops.includes(u)));return [{x:p.x,y:p.y,r:50,label:'SEND THEM HERE'}].concat(m?[{x:m.x,y:m.y,r:40}]:[])},
+    done:()=>{const D=tutorial.darkUs.filter(u=>u.hp>0&&S.troops.includes(u));if(!D.length||D.some(u=>!u.tFree)){tutorial.darkUs=tutDarkUs();return false}return D.every(u=>u.severed)}},
    {title:'Lost to the dark',
-    enter:()=>{tutorial.darkTurned=false},
-    tick:()=>{const u=tutorial.darkU;if(!tutorial.darkTurned&&S.enemies.some(e=>e.kind==='corrupted'&&e.hp>0)){tutorial.darkTurned=true;tutorial.n0--} // (losing it was the lesson: it doesn't cost the Everyone home medal)
-      const dt=Math.min(0.1,Math.max(0,S.t-(tutorial.darkT??S.t)));tutorial.darkT=S.t;if(u&&u.hp>0&&u.severed&&!wardAt(u))u.sanity=Math.max(0,u.sanity-SANITY_DRAIN*1.5*dt)}, // (it drains faster here than a lesson's usual half rate, so you see it turn in a few seconds)
-    text:()=>tutorial.darkTurned?`It's <b>turned</b>: a unit at zero Sanity stops being yours and <b>attacks</b>. Take it down with the rest of your squads. In a real stop, walk a unit back into cable reach, or bring a Relay to it, before its Sanity runs out.`
-      :`Out of the network, its violet <b>Sanity</b> bar drains. Watch what happens at <b>zero</b>.`,
-    vox:"Out there it has no line, and its Sanity drains. Watch. At zero, it stops being yours.",
-    target:()=>{const c=S.enemies.find(e=>e.kind==='corrupted'&&e.hp>0),u=tutorial.darkU;return c?{x:c.x,y:c.y,r:30,label:'TURNED'}:u&&u.hp>0?{x:u.x,y:u.y,r:26,label:'NO LINE'}:null},
-    done:()=>tutorial.darkTurned&&!S.enemies.some(e=>e.kind==='corrupted'&&e.hp>0)},
+    enter:()=>{tutorial.darkTurned=false;tutorial.n0Base=tutorial.n0},
+    tick:()=>{const D=tutorial.darkUs;if(S.enemies.some(e=>e.kind==='corrupted'&&e.hp>0))tutorial.darkTurned=true;
+      tutorial.n0=tutorial.n0Base-D.filter(u=>u.hp<=0||!S.troops.includes(u)).length; // (losing them was the lesson: it doesn't cost the Everyone home medal)
+      const dt=Math.min(0.1,Math.max(0,S.t-(tutorial.darkT??S.t)));tutorial.darkT=S.t;D.forEach(u=>{if(u.hp>0&&u.severed&&!wardAt(u))u.sanity=Math.max(0,u.sanity-SANITY_DRAIN*1.5*dt)})}, // (they drain faster here than a lesson's usual half rate, so you see them turn in a few seconds)
+    text:()=>tutorial.darkTurned?`They've <b>turned</b>: a unit at zero Sanity stops being yours and <b>attacks</b>. Take them down with the rest of your squads. In a real stop, walk units back into cable reach, or bring a Relay to them, before their Sanity runs out.`
+      :`Out of the network, their violet <b>Sanity</b> bars drain. Watch what happens at <b>zero</b>.`,
+    vox:"Out there they have no line, and their Sanity drains. Watch. At zero, they stop being yours.",
+    target:()=>{const c=S.enemies.find(e=>e.kind==='corrupted'&&e.hp>0),m=tutMid(tutorial.darkUs.filter(u=>u.hp>0&&S.troops.includes(u)));return c?{x:c.x,y:c.y,r:30,label:'TURNED'}:m?{x:m.x,y:m.y,r:40,label:'NO LINE'}:null},
+    done:()=>tutorial.darkUs.every(u=>u.hp<=0||!S.troops.includes(u)||!u.severed)&&!S.enemies.some(e=>e.kind==='corrupted'&&e.hp>0)},
    {title:'The Burrower',
     enter:()=>{const b=tutorial.lvl.marks.bur,p=TP(b[0],b[1]);spawnBurrow(p.x,p.y);tutorial.burT=S.t},
     text:()=>`That crack of light running through the ground is a <b>Burrower</b>, tunnelling for the Rig. Nothing can hit it underground, and it goes <b>under walls</b>. It comes up to bite, and it's <b>rooted while it bites</b>: bring your units back to the Rig and kill it before it dives again.`,
