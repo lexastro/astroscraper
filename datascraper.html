@@ -10762,6 +10762,10 @@ const tutBrMarks=()=>Object.values(tutorial.brs||{}).filter(g=>g.openT==null||S.
 function tutHeavyGuns(){if(tutorial.heavy)return;tutorial.heavy=true;const B=S.base,add=[];
   [['grenadier',SQ_SIZE.grenadier],['rocket',SQ_SIZE.rocket]].forEach(([k,n],j)=>{for(let i=0;i<n;i++){const u=mkTroop(300+j*10+i,k),a=Math.PI*0.5+j*0.6+i*0.3;u.x=B.x+Math.cos(a)*(B.r+24);u.y=B.y+Math.sin(a)*(B.r+24);S.troops.push(u);guardBastion(u);add.push(u)}});
   tutorial.n0+=add.length;if(S.sqm)sqTick(0);note('Reinforcements: a Grenadier squad and a Rocketeer squad')}
+const tutSiegeSlats=()=>(S.wallLines||[]).filter(L=>L.siege).flatMap(L=>L.slats);
+const tutDeadSlats=()=>tutSiegeSlats().filter(sl=>sl.dead);
+// break two slats in the middle of the west wall (if the Ram never managed it, or its step was skipped)
+function tutBreakSlat(){const W=tutRingWall(Math.PI);if(!W)return;const n=W.slats.length,m=Math.floor(n/2);[W.slats[m],W.slats[Math.max(0,m-1)]].forEach(sl=>{if(sl&&!sl.dead)damageWall(sl,sl.hp+1,true)})}
 const tutManned=(W,kind)=>!!W&&S.troops.some(t=>t.hp>0&&t.kind===kind&&t.manning===W);
 const tutDarkUs=()=>S.troops.filter(t=>t.hp>0&&t.tFree); // (Into the Glass: the units you switched Tether Lock off for)
 const tutCleared=k=>{const g=tutorial[k];return !!g&&S.t-g.t>3&&!tutAlive(g.es).length};
@@ -11161,14 +11165,22 @@ const TUT_LEVELS=[
     target:()=>{const L=[];[['bA',Math.PI],['bB',2*Math.PI/3]].forEach(([k,a])=>{const W=tutRingWall(a);if(W&&!tutManned(W,'brawler'))L.push({x:(W.x0+W.x1)/2,y:(W.y0+W.y1)/2,r:40,label:'PALADINS HERE'})});return L.length?L.concat(tutBrMarks()):null},
     done:()=>tutManned(tutRingWall(Math.PI),'brawler')&&tutManned(tutRingWall(2*Math.PI/3),'brawler')},
    {title:'They climb out',
-    enter:()=>{tutBrOpen('bA',p=>[...tutSpawn(7,p[0],p[1],'wave',30),...tutRams(1,p[0],p[1],20)]);tutBrOpen('bB',p=>[...tutSpawn(7,p[0],p[1],'wave',30),...tutBig(1,p[0],p[1],20)])},
+    enter:()=>{tutBrOpen('bA',p=>{const r=tutRams(1,p[0],p[1],20);tutorial.ram=r[0];tutKeep(r,0.3);return [...tutSpawn(7,p[0],p[1],'wave',30),...r]});tutBrOpen('bB',p=>[...tutSpawn(7,p[0],p[1],'wave',30),...tutBig(1,p[0],p[1],20)])},
     text:()=>`The breaches are open. Your Paladins on the walls take the first hit, the Turrets and Troopers shoot over them. Hold both walls.`,
     vox:"There they are. Hold both walls.",
+    tick:()=>{const r=tutorial.ram,g=tutorial.brs.bA;if(!r||!g||g.openT==null)return; // (the Ram can't be killed until it has broken a slat, so every player sees a wall go down)
+      if(tutDeadSlats().length){if(r.tutKeep)tutFree([r]);return}
+      if(r.hp>0&&S.t-g.openT>20){const sl=tutSiegeSlats().filter(x=>!x.dead&&x.up>=1).sort((a,b)=>dist(a,r)-dist(b,r))[0];if(sl&&dist(sl,r)<70)damageWall(sl,sl.hp+1,true)}
+      else if(S.t-g.openT>40)tutBreakSlat()},
     target:()=>{const m=tutMid(tutAlive([...tutBrEs('bA'),...tutBrEs('bB')]));return m?{x:m.x,y:m.y,r:60}:null},
-    done:()=>tutBrCleared('bA')&&tutBrCleared('bB')},
-   {title:'Patch the ring',
-    text:()=>`Walls take a beating. Repair drones mend them by themselves, and <b>redrawing a broken wall</b> end to end (<kbd>Q</kbd>) puts it straight back up. More Turrets (<kbd>T</kbd>) help where it's thin. Get ready for the rest.`,
-    vox:"Walls take a beating. The repair drones mend them on their own, and if one breaks, press Q and redraw it end to end to put it straight back up. Add Turrets where it's thin. Get ready, there's more coming."},
+    done:()=>tutBrCleared('bA')&&tutBrCleared('bB')&&tutDeadSlats().length>0},
+   {title:'Mend the wall',
+    enter:()=>{if(!tutDeadSlats().length)tutBreakSlat();S.dat=Math.max(S.dat,200)}, // (broken already, unless the step before was skipped)
+    ui:()=>tutDeadSlats().length?tutBuildUi('wall','bWall','WALL  Q'):null,
+    text:()=>`That Ram broke through. When a slat falls you hear an <b>alarm</b>, a <b>WALL DOWN</b> marker stands on the gap (pinned to the edge of the screen if it's out of view), and the <b>red marks on the ground</b> show where the broken slats stood: enemies walk straight through there. Repair drones patch walls that are only damaged, but a <b>broken slat</b> needs you. Press <kbd>Q</kbd> and <b>draw over the wall</b>, from one end to the other, and the broken slats rise again.`,
+    vox:"That Ram broke through. The alarm, the wall down marker, and the red marks on the ground all mean a slat has fallen, and enemies can walk straight through. Drones patch damaged walls, but not broken ones. Press Q, and draw over the wall from end to end to raise it again.",
+    target:()=>{const D=tutDeadSlats();if(!D.length)return null;const L=D[0].line;return {x:(L.x0+L.x1)/2,y:(L.y0+L.y1)/2,r:Math.hypot(L.x1-L.x0,L.y1-L.y0)/2+10,label:'DRAW OVER THIS WALL'}},
+    done:()=>!tutDeadSlats().length},
    {title:'Heavy guns',
     enter:()=>{tutHeavyGuns();tutBrWarn('bC')},
     text:()=>`Reinforcements: <b>Grenadiers</b> lob shells in an arc, over walls and into a crowd, and <b>Rocketeers</b> fire further than any rifle. Another breach is trembling to the <b>north-west</b>. Select the two new squads and <b>right-click the north-west wall</b> to put them both on it.`,
