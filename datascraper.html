@@ -10341,7 +10341,8 @@ let htUid=0;
 const HT3_DY=13;
 function ht3Draw(u,n,a,x,y,k=1){const h=Math.max(40,Math.round(UNIT_H*k*Math.abs(ctx.getTransform().a||1)/6)*6),q=((Math.round(a/(Math.PI*2)*16)%16)+16)%16,s=UNITS.now(u.id+'/'+n,unitPoseO(u,n),q,h);if(!s)return false;
   const f=UNIT_H*k/s.hp;ctx.drawImage(s.c,x-s.ox*f,y-s.oy*f,s.w*f,s.h*f);return true}
-function ht3Unit(u){if(!squad3D(u))return false;const L=look3D(u.kind||'troop',null,0);u.moving=u._hx!=null&&Math.hypot(u.x-u._hx,u.y-u._hy)>0.02;u._hx=u.x;u._hy=u.y;
+const WALK_HOLD=0.15; // (a unit counts as walking until this long after it last moved: a one- or two-frame stop doesn't break the walk cycle)
+function ht3Unit(u){if(!squad3D(u))return false;const L=look3D(u.kind||'troop',null,0);if(u._hx!=null&&Math.hypot(u.x-u._hx,u.y-u._hy)>0.02)u._mvD=S.t;u.moving=u._hx!=null&&S.t-(u._mvD??-9)<WALK_HOLD;u._hx=u.x;u._hy=u.y;
   if(u.shotT!==undefined&&u.kind!=='grenadier'){if(u.shotT>0)u._hs=u.shotT;u.aimV=S.t-(u._hs??-9)<1.2?1:0.4}
   const[n,a]=unitPose(u,L);u.y+=HT3_DY;if(u.kind==='brawler')u._pal=palState(u);if(ht3Draw(L,n,a,u.x,u.y))return true;u.y-=HT3_DY;return false}
 // a Trooper in the drawn scenes (caUnit's dot, until the new look is on)
@@ -18665,12 +18666,16 @@ function holdSelected(){
 // Moves a following unit toward its personal orbit point around the (possibly moving) Rig.
 function followMove(u,speed,dt){
   const fx=S.base.x+Math.cos(u.followAng)*u.followDist, fy=S.base.y+Math.sin(u.followAng)*u.followDist;
-  if(dist(u,{x:fx,y:fy})>8){
-    const factor=roughFactor(u.x,u.y);
-    const aim=waypointFor(u,fx,fy);
-    moveToward(u,aim,speed*factor,dt);
-  }
+  escortTo(u,fx,fy,speed*roughFactor(u.x,u.y),dt);
 }
+// Following or guarding: walk to a spot that moves with what's escorted. Full speed while far off, easing in as it
+// closes (ESC_EASE × the distance a second), so a unit keeps walking steadily beside a moving Rig instead of
+// stopping dead 8 px short and starting again every few frames (which made the walk cycle stutter).
+// Once there (within ESC_SETTLE px) it stands until the spot is ESC_GO px away, so neighbours nudging each other off
+// their spots don't keep it shuffling in place.
+const ESC_EASE=4, ESC_SETTLE=2, ESC_GO=10;
+function escortTo(u,fx,fy,speed,dt){const d=Math.hypot(fx-u.x,fy-u.y);if(u._escSet&&d<ESC_GO)return false;u._escSet=d<ESC_SETTLE;if(u._escSet)return false;
+  moveToward(u,d>24?waypointFor(u,fx,fy):{x:fx,y:fy},Math.min(speed,d*ESC_EASE),dt);return d>8}
 function releaseBuilderClaim(bu){
   if(!bu.target)return;
   if(bu.target.builder===bu)bu.target.builder=null;
@@ -19365,10 +19370,8 @@ function guardMove(t,range,speed,dt){
   }
   const r=guardRadius(g)+t.guardDist;
   const fx=g.x+Math.cos(t.guardAng)*r, fy=g.y+Math.sin(t.guardAng)*r;
-  if(dist(t,{x:fx,y:fy})>8){
-    if(t.kind==='mech'||t.kind==='brawler')faceTravel(t,Math.atan2(fy-t.y,fx-t.x));
-    moveToward(t,waypointFor(t,fx,fy),speed,dt);
-  }
+  if((t.kind==='mech'||t.kind==='brawler')&&dist(t,{x:fx,y:fy})>8)faceTravel(t,Math.atan2(fy-t.y,fx-t.x));
+  escortTo(t,fx,fy,speed,dt);
 }
 // v4: a right-click move sends a mixed group at the pace of its slowest unit (so Troopers don't run on
 // ahead of Paladins); right-clicking the same spot again straight away lets everyone go at their own pace
@@ -26336,11 +26339,11 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
       }
     }
     t.x=Math.max(10,Math.min(W-10,t.x));t.y=Math.max(10,Math.min(H-10,t.y));
-    if(mech||brawl)t.moving=(t.x-px0)**2+(t.y-py0)**2>0.02; // the Mech art's legs stomp while it walks, and the Paladins march
+    if(t._p0x!=null&&(px0-t._p0x)**2+(py0-t._p0y)**2>0.02)t._mvAt=S.t;t._p0x=px0;t._p0y=py0;const mvNow=S.t-(t._mvAt??-9)<WALK_HOLD; /* (walking: it really moved since last frame, after the units' shoving apart; a unit pressing against a crowd it can't get through stands) */if(mech||brawl)t.moving=mvNow; // the Mech art's legs stomp while it walks, and the Paladins march
     // Troopers and Marksmen: face where they walk unless they've just been shooting; raise the rifle to fire
     if(t.kind==='troop'||mark||gren||rock){const mvx=t.x-px0,mvy=t.y-py0,recent=S.t-(t.shotT??-9)<1.4||S.t-(t.podShotT??-9)<1.2||t.chargeT>0||t.paintT>0||t.volley||t.dep>0;
       if(!recent&&mvx*mvx+mvy*mvy>0.02)t.ang=Math.atan2(mvy,mvx);else if(!recent&&!t.dest&&t.formAng!=null)t.ang=t.formAng;
-      t.moving=mvx*mvx+mvy*mvy>0.02;const want=recent?1:RIFLE_READY;t.aimV=(t.aimV??RIFLE_READY)+(want-(t.aimV??RIFLE_READY))*Math.min(1,dt*(want>0.9?14:5));
+      t.moving=mvNow;const want=recent?1:RIFLE_READY;t.aimV=(t.aimV??RIFLE_READY)+(want-(t.aimV??RIFLE_READY))*Math.min(1,dt*(want>0.9?14:5));
       if(kit==='lmg'){const d=t.dep||0;t.aimV=LMG_LOW+(1-LMG_LOW)*d*d*(3-2*d)}} // (Line Holders: the gun hangs low across the body until it's set up)
     S.nodes.forEach(n=>{if(!n.found&&dist(n,t)<TROOP_VISION*S.mods.visionMult*S.mods.squadRangeMult)n.found=true});
   });balU=false;
