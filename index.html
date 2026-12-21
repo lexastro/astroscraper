@@ -10713,6 +10713,20 @@ const tutWallKey=t=>{const i=wallTypes().indexOf(t);return i===0?`<b>Double-tap<
 const tutWallUi=(t,label)=>{tutHubLit('wall:'+t);const b=tutVis(document.querySelector('#hubBtns .hbB[data-k="wall:'+t+'"]'));return b?tutUiEl(b,label):tutBuildUi('wall','bWall','WALL TYPES')};
 // Darts that come for the Rig in a lesson: flyers, so a lesson can show what a Shield pane is for
 function tutDarts(n,x,y,jit){const out=[];for(let i=0;i<n;i++){const p=TP(x+rnd(-jit,jit),y+rnd(-jit,jit));spawnDart(p.x,p.y,S.base,i,null);const e=S.enemies[S.enemies.length-1];e.aggro=1e9;out.push(e)}sfx.wave();return out}
+// enemies a step is waiting on: kept (they can't be shot below keep x their health, see damageEnemy0) and parked (they stand
+// where they were stopped) until you've done what the step asks; then freed to fight as usual. The twins the swarm rule
+// makes of them (swarmSweep copies an enemy whole) carry the same tutKid, so tutKin finds them too and they're freed with the rest
+let tutKidN=0;
+function tutKeep(es,k){const id=++tutKidN;(es||[]).forEach(e=>{if(e){e.tutKeep=k;e.tutKid=id}});return es}
+const tutKin=es=>{const ids=new Set((es||[]).map(e=>e&&e.tutKid).filter(Boolean));return S.enemies.filter(e=>e.hp>0&&(ids.has(e.tutKid)||(es||[]).includes(e)))};
+function tutFree(es){tutKin(es).concat(es||[]).forEach(e=>{if(e){e.tutKeep=0;e.tutPost=null}})}
+function tutPark(e){if(e&&!e.tutPost)e.tutPost={x:e.x,y:e.y}}
+function tutParkTick(){S.enemies.forEach(e=>{const p=e.tutPost;if(p&&e.hp>0&&(e.x!==p.x||e.y!==p.y)){e.x=p.x;e.y=p.y}})}
+const tutNearU=(e,r)=>S.troops.some(t=>t.hp>0&&!t.hidden&&Math.hypot(t.x-e.x,t.y-e.y)<r);
+const TUT_STANDOFF=TROOP_RANGE+70; // (where a parked enemy stops: just out of your rifles' reach from your nearest unit)
+// an ability fired in a step that didn't catch what it was meant to: it's ready again, and the step goes on waiting
+function tutAbMiss(k,msg){S.sqs.forEach(q=>{if(q.kind===k&&q.abAtStep===tutorial.step){q.abCd=0;q.abT=0;q.abLane=null;q.abAtStep=null}});delete tutorial.used['ab'+tutorial.step+k];sqUiSig='';note(msg);tone(240,0.15,'square',0.05)}
+const tutAbFired=k=>S.sqs.some(q=>q.kind===k&&q.abAtStep===tutorial.step&&q.abCd>0);
 const tutCleared=k=>{const g=tutorial[k];return !!g&&S.t-g.t>3&&!tutAlive(g.es).length};
 const tutSend=(k,es)=>{tutorial[k]={es,t:S.t};return es};
 function tutSwarmOf(es){es.forEach(e=>{e.tutSw=true;e.dmg*=TUT_SW_DMG});tutorial.swarm=es;tutorial.swEnd=null;return es}
@@ -10989,7 +11003,8 @@ const TUT_LEVELS=[
     target:()=>{const [a,b]=tutorial.lvl.marks.line.map(q=>TP(...q));return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,r:30,line:[a,b],label:'DRAG YOUR LINE HERE'}},
     done:()=>!!S.formDragged&&S.troops.some(t=>t.kind==='brawler'&&t.wall)},
    {title:'Shield wall',
-    enter:()=>tutSend('raid',tutSpawn(6,0,-1000+250,'wave',80)),
+    enter:()=>tutKeep(tutSend('raid',tutSpawn(6,0,-1000+250,'wave',80)),0.35), // (none falls before it has reached your line: long-range fire can't stop them short)
+    tick:()=>tutKin(tutorial.raid&&tutorial.raid.es).forEach(e=>{if(e.tutKeep&&tutNearU(e,140)){e.tutKeep=0}}),
     text:()=>`Paladins in a front line lock their shields into a <b>shield wall</b> that soaks up the fire aimed at the units behind. Their shields only <b>link together when they stand side by side, close enough</b>, facing the same way: a gap or a ragged line breaks the wall. Paladins still <b>step out</b> to swing at enemies that get close, and step back after. Enemies ahead: <b>hold the line</b> and let them come to you.`,
     vox:"Contacts ahead. The Paladins form a shield wall. Hold the line and let them come.",
     target:()=>{const m=tutMid(tutorial.raid&&tutorial.raid.es);return m?{x:m.x,y:m.y,r:60}:null},
@@ -11000,17 +11015,22 @@ const TUT_LEVELS=[
     vox:"Press X to hold. Held units stay put. Side by side they fire faster, and the Paladins keep their shield wall locked.",
     done:()=>{const L=S.troops.filter(t=>t.hp>0);return L.filter(t=>t.hold).length>=L.length*0.6}},
    {title:'Pick a target, keep the line',
-    enter:()=>{const h=tutPhalanx(0,-820,10);tutorial.heavy=h[0];tutSend('raid3',h)},
+    enter:()=>{const h=tutPhalanx(0,-820,10);tutorial.heavy=h[0];tutorial.phTold=false;tutKeep(h,0.4);tutSend('raid3',h)},
+    tick:()=>{const h=tutorial.heavy,es=tutorial.raid3.es;if(tutorial.phTold)return; // (it halts just out of your rifles' reach, swarm and all, and can't be shot down, until you've made it your held units' target)
+      if(!tutAlive([h]).length||S.troops.some(t=>t.hp>0&&t.focus===h)){tutorial.phTold=true;tutFree(es);return}
+      if(tutNearU(h,TUT_STANDOFF))tutKin(es).forEach(tutPark)},
     text:()=>`A <b>Phalanx</b> is marching in: a wall of glass plates, with a <b>swarm</b> sheltering behind it. Your squads are on Hold, so <b>right-click the Phalanx</b>: your held Troopers make it their target and <b>open fire once it's in range</b>, without leaving their posts. Keep the line together for the swarm that pours out when it falls.`,
     vox:"A Phalanx is marching in, with a swarm hiding behind it. Don't break the line to chase it. Right-click it, and your held Troopers will open fire once it's in range. Then hold together for the swarm.",
-    target:()=>{const b=tutorial.heavy;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:30,label:'RIGHT-CLICK'}:null},
-    done:()=>tutCleared('raid3')},
+    target:()=>{const b=tutorial.heavy;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:30,label:tutorial.phTold?null:'RIGHT-CLICK'}:null},
+    done:()=>tutorial.phTold&&tutCleared('raid3')},
    {title:'Go and get it',
-    enter:()=>{const s=tutSplinter(0,-605);s.seen=true;S.pings.push({x:s.x,y:s.y,r:120,t:S.t+30,probe:true});tutorial.brute=s;tutSend('raid2',[s])}, // (just past your rifles' reach, and too short-ranged to reach you: neither side can shoot)
+    enter:()=>{const s=tutSplinter(0,-605);s.seen=true;S.pings.push({x:s.x,y:s.y,r:120,t:S.t+30,probe:true});tutorial.brute=s;tutorial.goTold=false;tutKeep([s],0.5);tutSend('raid2',[s])},
+    tick:()=>{const s=tutorial.brute;if(tutorial.goTold)return; // (your Marksmen reach it from the line, but it can't fall until units have left Hold to go after it)
+      if(!tutAlive([s]).length||S.troops.some(t=>t.hp>0&&t.target===s&&!t.hold)){tutorial.goTold=true;tutFree([s])}}, // (just past your rifles' reach, and too short-ranged to reach you: neither side can shoot)
     text:()=>`A <b>Splinter</b> has set up to the north, <b>just out of your rifles' range</b>, and it won't come any closer. On Hold, a right-click would only make it their target. Select your units and <b>Shift + right-click the Splinter</b>: they <b>leave Hold</b> and <b>move up</b> until it's in range, then open fire.`,
     vox:"A Splinter's set up to the north, just out of range, and it isn't coming any closer. Select your units and Shift right-click it. They'll leave Hold and move up until they can hit it.",
-    target:()=>{const b=tutorial.brute;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:30,label:'SHIFT + RIGHT-CLICK'}:null},
-    done:()=>tutCleared('raid2')},
+    target:()=>{const b=tutorial.brute;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:30,label:tutorial.goTold?null:'SHIFT + RIGHT-CLICK'}:null},
+    done:()=>tutorial.goTold&&tutCleared('raid2')},
    {title:'Suppressing fire',
     enter:()=>{const p=nearestPlain(...Object.values(TP(0,-820)));spawnRam(p.x,p.y,false);const r=S.enemies[S.enemies.length-1];r.seen=true;r.tutHold=true;tutorial.ram=r;tutorial.ramHit=false;tutorial.ramMiss=0;tutSend('raid2',[r].concat(tutSpawn(5,0,-860,'wave',60)))},
     ui:()=>tutSqAbUi('troop','SUPPRESS'),
@@ -11026,21 +11046,30 @@ const TUT_LEVELS=[
     target:()=>{const b=tutorial.ram;return b&&b.hp>0&&S.enemies.includes(b)?{x:b.x,y:b.y,r:34,label:'RAM'}:null},
     done:()=>{const r=tutorial.ram;return (tutorial.ramHit||((tutorial.ramMiss||tutSqUsed('troop'))&&!(r&&r.hp>0&&S.enemies.includes(r))))&&tutCleared('raid2')}},
    {title:'Power shot',
-    enter:()=>{const big=tutBig(3,0,-800,24);big.forEach(e=>{e.seen=true});tutorial.col=big;tutSend('raid3',big.concat(tutSpawn(6,0,-740,'wave',50)))},
+    enter:()=>{const big=tutBig(3,0,-800,24);big.forEach(e=>{e.seen=true});tutorial.col=big;tutorial.pwHit=false;tutorial.pwMiss=0;tutKeep(big,0.4);tutSend('raid3',big.concat(tutSpawn(6,0,-740,'wave',50)))},
+    tick:()=>{const B=tutKin(tutorial.col);if(tutorial.pwHit)return; // (the Big Echoes halt just out of your rifles' reach and can't be shot down until a Power shot has gone through them)
+      if(!B.length||B.some(e=>e.sqPrimeT>S.t)){tutorial.pwHit=true;tutFree(tutorial.col);return}
+      if(tutAbFired('marksman')){tutorial.pwMiss++;tutAbMiss('marksman','The bolt missed the Big Echoes. Power shot is ready again.');return}
+      if(B.some(e=>tutNearU(e,TUT_STANDOFF)))B.forEach(tutPark)},
     ui:()=>tutSqAbUi('marksman','POWER SHOT'),
-    text:()=>tutSqUsed('marksman')?`Every enemy the bolt went through <b>flashes, then explodes</b>. The bolt passes over only the tiny swarming enemies, so a line of Echoes is a good target. Finish them off.`
+    text:()=>tutorial.pwHit?`Every enemy the bolt went through <b>flashes, then explodes</b>. The bolt passes over only the tiny swarming enemies, so a line of Echoes is a good target. Finish them off.`
+      :tutorial.pwMiss?`The bolt <b>missed the Big Echoes</b>, and the Marksmen's <b>➤</b> button is ready again. Press it, then <b>click right on the Big Echoes</b>: they're holding still, just out of your rifles' reach.`
       :`<b>Big Echoes</b> are marching in behind a screen of small ones. Press the Marksmen's <b>➤</b> button, then <b>click on the Big Echoes</b>. Each Marksman fires a heavy bolt along that line: it goes through every Echo, big or small, and every larger enemy, and passes over only the tiny swarmers.`,
     vox:"Big Echoes, marching in behind a screen of small ones. Press the Marksmen's ability button, then click on the big ones. The bolt goes through everything medium or larger.",
-    target:()=>{const m=tutMid(tutorial.col);return m?{x:m.x,y:m.y,r:50,label:'AIM HERE'}:null},
-    done:()=>tutSqUsed('marksman')&&tutCleared('raid3')},
+    target:()=>{const m=tutMid(tutorial.col);return m?{x:m.x,y:m.y,r:50,label:tutorial.pwHit?null:'AIM HERE'}:null},
+    done:()=>tutorial.pwHit&&tutCleared('raid3')},
    {title:'Shockwave',
-    enter:()=>tutSend('raid4',tutSpawn(14,0,-740,'wave',110)),
+    enter:()=>{tutorial.shHit=false;tutorial.shMiss=0;tutorial.shT0=S.t;tutKeep(tutSend('raid4',tutSpawn(14,0,-740,'wave',110)),0.5)},
+    tick:()=>{const es=tutKin(tutorial.raid4.es);if(tutorial.shHit)return; // (the crowd reaches the Paladins whatever your guns do, and can't be shot down until a Shockwave has thrown it back)
+      if(!es.length||es.some(e=>e.shockT>=tutorial.shT0)){tutorial.shHit=true;tutFree(tutorial.raid4.es);return}
+      if(tutAbFired('brawler')){tutorial.shMiss++;tutAbMiss('brawler','Too soon: the Shockwave only reaches enemies right next to the Paladins. It is ready again.')}},
     ui:()=>tutSqAbUi('brawler','SHOCKWAVE'),
-    text:()=>tutSqUsed('brawler')?`Thrown back and <b>stunned</b>: a few free seconds for your guns. Finish them off.`
+    text:()=>tutorial.shHit?`Thrown back and <b>stunned</b>: a few free seconds for your guns. Finish them off.`
+      :tutorial.shMiss?`<b>Too soon</b>: the Shockwave only reaches enemies <b>right next to the Paladins</b>, and it's ready again. Wait until the crowd is on them, then press the Paladins' <b>✹</b> button.`
       :`A crowd is rushing your line. Let them reach the Paladins, then press the Paladins' <b>✹</b> button: everything near them is <b>thrown back and stunned</b>. It needs no aiming.`,
     vox:"A crowd is rushing your line. Let them reach the Paladins, then hit the Paladins' ability. Everything near them is thrown back and stunned.",
     target:()=>{const m=tutMid(tutorial.raid4&&tutorial.raid4.es);return m?{x:m.x,y:m.y,r:70}:null},
-    done:()=>tutSqUsed('brawler')&&tutCleared('raid4')},
+    done:()=>tutorial.shHit&&tutCleared('raid4')},
    {title:'Recharge',
     done:()=>true, // (only a line to hear: moves on by itself once Vesper has said it)
     text:()=>`Abilities cost nothing, but each one <b>recharges</b> on its own timer: the button fills back up as it does. Higher ranks recharge sooner. With squads selected, <kbd>Shift</kbd>+<kbd>Q</kbd> uses their ability without reaching for the card. Grenadiers and Rocketeers have abilities of their own when you field them.`,
@@ -11683,7 +11712,7 @@ function tutTick(){
   // the wait after the job is done.
   const now=performance.now()/1000;if(tutorial.shown!==tutorial.step){tutorial.shown=tutorial.step;tutorial.shownT=now;tutorial.ok=false;tutorial.okT=0;tutorial.talkT=now;tutorial.readT=st.read??tutReadT(st)} // (read: a step's own reading time)
   {const tx=st.text();if(tutorial.tx!==tx){tutorial.tx=tx;document.getElementById('tutText')._ih=tx;tutLogText(st)}} // (a step's text can change while it's up)
-  tutUiTick(st);if(st.tick)st.tick();tutBtnsTick();tutDimTick(st);
+  tutUiTick(st);tutParkTick();if(st.tick)st.tick();tutBtnsTick();tutDimTick(st);
   if(st.alt)document.getElementById('tutAlt')._hd=!(!st.alt.show||st.alt.show()); // (a step's own button can come and go)
   if(L.rigFixed){S.base.dest=null;S.base.queue=null;if(S.sel.base)S.sel.base=false} // (the Rig stays put this lesson)
   if(L.noSel&&S.sel.troops.size)S.sel.troops.clear(); // (the crew is on guard duty: not yours to order this time)
@@ -17106,7 +17135,7 @@ const SQ_AB={
       try{S.enemies.forEach(e=>{if(e.hp<=0||e.kind==='nest'||e.kind==='quaker'||e.kind==='burrower'||e.boss||e.mega||e.megaGlass||(e.fly&&!e.low))return;
         let near=null,nd=1e9;m.forEach(t=>{const d=dist(t,e);if(d<nd){nd=d;near=t}});if(!near||nd>SQ_SHOCK_R+(e.r||0))return;
         const a=Math.atan2(e.y-near.y,e.x-near.x),k=(e.kind==='brute'?0.4:1)*SQ_SHOCK_KB*(1-0.35*Math.min(1,nd/SQ_SHOCK_R));
-        e.kbx=Math.cos(a)*k;e.kby=Math.sin(a)*k;e.stunT=Math.max(e.stunT||0,SQ_SHOCK_STUN);damageEnemy(e,SQ_SHOCK_DMG);q._oathN=(q._oathN||0)+1})}finally{S._sqCred=k0}
+        e.kbx=Math.cos(a)*k;e.kby=Math.sin(a)*k;e.stunT=Math.max(e.stunT||0,SQ_SHOCK_STUN);e.shockT=S.t;damageEnemy(e,SQ_SHOCK_DMG);q._oathN=(q._oathN||0)+1})}finally{S._sqCred=k0}
       if(q.gear==='oath'&&q._oathN){const h=Math.min(OATH_HEAL_MAX,q._oathN*OATH_HEAL);m.forEach(t=>{t.hp=Math.min(t.maxHp,t.hp+t.maxHp*h)})}q._oathN=0;
       m.forEach(t=>{sqFx(t.x,t.y,SQ_SHOCK_R,0.45,'#f2b63c');t.bashT=S.t;burst(t.x,t.y,'#f2b63c',10,220,0.4)});
       sndAt(m[0].x,m[0].y,()=>{sfx.shieldBash();tone(70,0.5,'sine',0.12,0,35)})}},
@@ -20619,6 +20648,7 @@ function damageEnemy(e,d,src){if(!S.sqm)return damageEnemy0(e,d,src);
   if(cred!=null&&h>0){const dealt=h-Math.max(0,e.hp);if(dealt>0)sqCredit(cred,dealt,e)}
   if(h>0&&e.hp<=0&&src&&src.kind==='marksman'&&src.sq!=null)tallyKill(src,e)}
 function damageEnemy0(e,d,src){if(!e.tutSw&&(src?BAL_UNIT[src.kind]&&src.maxHp!=null:balU||S._sqCred!=null))d*=BALV.dmgUnit;if(e.tutHold)d=Math.min(d,Math.max(0,e.hp-e.maxHp*0.4)); // (Training: the Ram waiting to be pinned can't be shot down first)
+  if(e.tutKeep)d=Math.min(d,Math.max(0,e.hp-e.maxHp*e.tutKeep)); // (Training: an enemy a step is waiting on can't be shot down before you've done what the step asks: see tutKeep)
   if(e.tutSw)d=S._callDmg?Math.max(d,e.hp+1):d*TUT_SW_TAKE; // (the tutorial's swarm: only a call-down kills it)
   const lmg=!!src&&src.kind==='troop'&&src.hp!=null&&hasKit(src,'lmg'); // (a Line Holder's rounds bite a little into armour)
   if(lmg&&e.kind!=='nest'&&amrArmoured(e))d*=LMG_AP;
