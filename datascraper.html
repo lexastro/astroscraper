@@ -10742,6 +10742,27 @@ const TUT_STANDOFF=TROOP_RANGE+70; // (where a parked enemy stops: just out of y
 // an ability fired in a step that didn't catch what it was meant to: it's ready again, and the step goes on waiting
 function tutAbMiss(k,msg){S.sqs.forEach(q=>{if(q.kind===k&&q.abAtStep===tutorial.step){q.abCd=0;q.abT=0;q.abLane=null;q.abAtStep=null}});delete tutorial.used['ab'+tutorial.step+k];sqUiSig='';note(msg);tone(240,0.15,'square',0.05)}
 const tutAbFired=k=>S.sqs.some(q=>q.kind===k&&q.abAtStep===tutorial.step&&q.abCd>0);
+// Hold the Line's breaches: a real breach (the ground trembles, bursts and closes as in a run), held trembling until the
+// lesson opens it, with the run's red wave markers pointing at it; what climbs out is spawned by the lesson so a step can follow it
+function tutBrWarn(k){if(tutorial.brs[k])return tutorial.brs[k].b;const m=tutorial.lvl.marks[k],p=TP(m[0],m[1]),b={x:p.x,y:p.y,nest:null,fab:false,t0:S.t,q:[],out:0,total:0,seed:Math.floor(brHash(p.x,p.y,7)*1e6),ang:Math.atan2(p.y-S.base.y,p.x-S.base.x),band:bandAt(p.x,p.y),tutHold:true};
+  (S.breaches||(S.breaches=[])).push(b);const ping={x:b.x,y:b.y,r:110,t:1e9,probe:true,breach:true};S.pings.push(ping);
+  sndAt(b.x,b.y,()=>tone(55,BREACH_WARN,'sawtooth',0.04,0,35));tutorial.brs[k]={b,ping,es:[],t:S.t,m,spawn:null,openT:null};return b}
+// open it (after a few more seconds of trembling, if lead is given): what climbs out is spawn(mark)
+function tutBrOpen(k,spawn,lead){if(!tutorial.brs[k])tutBrWarn(k);const g=tutorial.brs[k];if(g.openT!=null)return;g.spawn=spawn;g.openT=S.t+(lead||0.4)}
+function tutBrTick(){const B=tutorial.brs||{},src=[];
+  Object.keys(B).forEach(k=>{const g=B[k],b=g.b;
+    if(g.openT==null||S.t<g.openT){b.t0=S.t-Math.min(S.t-b.t0,BREACH_WARN-0.4);src.push({x:b.x,y:b.y});return} // (held just short of bursting)
+    if(b.tutHold){b.tutHold=false;b.t0=S.t-BREACH_WARN;g.ping.t=BREACH_BURST+BREACH_POUR+2}
+    if(g.spawn&&S.t-g.openT>=BREACH_BURST*0.5){const f=g.spawn;g.spawn=null;g.es=f(g.m)||[];g.es.forEach(e=>{e.seen=true});g.t=S.t;b.doneT=S.t+1.5}});
+  if(src.length)S.waveWarn={src,t0:S.t-1,end:S.t-0.01,big:false,tag:'BREACH'};else if(S.waveWarn&&S.waveWarn.tag==='BREACH')S.waveWarn=null}
+const tutBrEs=k=>{const g=tutorial.brs&&tutorial.brs[k];return g?g.es:[]};
+const tutBrCleared=k=>{const g=tutorial.brs&&tutorial.brs[k];return !!g&&g.es.length>0&&S.t-g.t>3&&!tutKin(g.es).length&&!tutAlive(g.es).length};
+const tutBrMarks=()=>Object.values(tutorial.brs||{}).filter(g=>g.openT==null||S.t<g.openT).map(g=>({x:g.b.x,y:g.b.y,r:46,label:'BREACH'}));
+// Hold the Line's reinforcements: a Grenadier squad and a Rocketeer squad, come down from the Rig (once)
+function tutHeavyGuns(){if(tutorial.heavy)return;tutorial.heavy=true;const B=S.base,add=[];
+  [['grenadier',SQ_SIZE.grenadier],['rocket',SQ_SIZE.rocket]].forEach(([k,n],j)=>{for(let i=0;i<n;i++){const u=mkTroop(300+j*10+i,k),a=Math.PI*0.5+j*0.6+i*0.3;u.x=B.x+Math.cos(a)*(B.r+24);u.y=B.y+Math.sin(a)*(B.r+24);S.troops.push(u);guardBastion(u);add.push(u)}});
+  tutorial.n0+=add.length;if(S.sqm)sqTick(0);note('Reinforcements: a Grenadier squad and a Rocketeer squad')}
+const tutManned=(W,kind)=>!!W&&S.troops.some(t=>t.hp>0&&t.kind===kind&&t.manning===W);
 const tutDarkUs=()=>S.troops.filter(t=>t.hp>0&&t.tFree); // (Into the Glass: the units you switched Tether Lock off for)
 const tutCleared=k=>{const g=tutorial[k];return !!g&&S.t-g.t>3&&!tutAlive(g.es).length};
 const tutSend=(k,es)=>{tutorial[k]={es,t:S.t};return es};
@@ -11107,54 +11128,94 @@ const TUT_LEVELS=[
     done:()=>(!tutorial.nest||tutorial.nest.hp<=0||!S.enemies.includes(tutorial.nest))&&!S.enemies.some(e=>e.hp>0)},
   ]},
  {id:'defend',name:'Hold the Line',topic:'Tower Defense',
-  blurb:'Learn to hold a drill site against waves with walls, Turrets and crews.',
-  outro:`Drained, and the ring still stands. Outstanding, Commander! You struck the vein, manned the walls and held every wave. That's a stop in miniature: the drill draws them in, and the walls, Turrets and crews hold. Next, the Dense Field.`,
+  blurb:'Learn to hold a drill site: read the breach warnings, man the walls that face them, and use Grenadiers and Rocketeers.',
+  outro:`Drained, and the ring still stands. Outstanding, Commander! You read the breaches before they opened, put crews on the walls that faced them, and shelled them as they climbed out. That's a real stop: the drill draws them in, the ground warns you where, and the walls, Turrets and crews hold. Next, the Dense Field.`,
   map:{start:[0,0],open:[[0,0,600],[250,-250,1080,-880,3],[1080,-880,250],[250,250,1080,880,3],[1080,880,250]],rock:[],veins:[[0,0,70,'peak']]},
-  noLanding:true,bands:true,noRed:()=>true,lay:zs=>zs.filter(z=>!z.q.red), // (no red here: this lesson is about the walls)
-  drainK:()=>tutorial.step<tutIdx("Hold till it's tapped")?0.5:3, // (the pockets drain slowly until the last stand, then quickly)
+  noLanding:true,bands:true,abil:true,noRed:()=>true,lay:zs=>zs.filter(z=>!z.q.red), // (no red here: this lesson is about the walls)
+  marks:{bA:[-480,0],bB:[-240,416],bC:[-240,-416],bD:[-410,-290]}, // (the breaches: each faces a wall of the ring, west, south-west and north-west)
+  drainK:()=>tutorial.step<tutIdx("Hold till it's tapped")?0.2:3, // (the pockets drain slowly until the last stand, then quickly)
   setup:()=>{const v=tutorial.vein=S.veins[0],B=S.base;B.x=v.mine.x;B.y=v.mine.y;cam={x:B.x,y:B.y,z:0.9};
     v.hot.forEach(h=>pinStabAt(v,h));v.surveyed=true;
     S.troops.forEach((u,i)=>{const a=i*2.4;u.x=B.x+Math.cos(a)*(B.r+30);u.y=B.y+Math.sin(a)*(B.r+30);u.hidden=false});(S.drones||[]).forEach(d=>{d.hidden=false});
     tryLockdown();buildSiegeRing();
     {const R=BUILD_R-SIEGE_RING_IN,off=Math.PI/SIEGE_RING_N;[5,0,1,4].forEach(i=>{const a=off+i/SIEGE_RING_N*Math.PI*2;landFabShot({k:'turret',tx:B.x+Math.cos(a)*R,ty:B.y+Math.sin(a)*R})})} // (on the ring's corners either side of the two passes)
-    // the Troopers man the walls that face the north-east pass; the Paladins wait for the player
-    const ne=tutRingWall(-0.79);
-    if(S.sqm)sqTick(0); // (squads first: a wall takes whole squads)
-    if(ne)manWall(ne,S.troops.filter(t=>t.kind!=='brawler'));
-    tutorial.hp0=B.hp;tutorial.n0=S.troops.length;tutorial.used={}},
+    // (nobody on the walls yet: the squads wait by the Rig until the breach warnings show which walls need them)
+    tutorial.hp0=B.hp;tutorial.n0=S.troops.length;tutorial.used={};tutorial.brs={}},
   medals:[{id:'unhurt',name:'Not a scratch',desc:'The Rig takes no damage',fail:()=>S.base.hp<tutorial.hp0},
           {id:'home',name:'Everyone home',desc:'Lose no units',fail:()=>S.troops.filter(t=>t.hp>0).length<tutorial.n0}],
   steps:[
    {title:'Site Ember',
     ui:()=>tutUiEl('hubCv','THE DIAL  F',{fx:0.26,h:40}),
-    text:()=>`<i>Site Ember.</i> The Rig is parked on a rich vein inside a <b>Siege Ring</b> of walls, with Turrets and crews in place. Draining it will take a few minutes, and everything nearby will hear the drill start. When you're ready, <b>hold</b> <kbd>F</kbd> as the gold line on the dial crosses a pocket and <b>let go</b> on it to <b>strike</b>. The drill works through the rest of the vein by itself.`,
-    vox:"We're set up on a rich vein inside a Siege Ring. Strike the vein when you're ready. Once the drill starts, they'll come, so hold till it's done.",
+    text:()=>`<i>Site Ember.</i> The Rig is parked on a rich vein inside a <b>Siege Ring</b> of walls, with Turrets on its corners. Your squads are waiting by the Rig. Draining the vein will take a few minutes, and every nest nearby will hear the drill start. When you're ready, <b>hold</b> <kbd>F</kbd> as the gold line on the dial crosses a pocket and <b>let go</b> on it to <b>strike</b>. The drill works through the rest of the vein by itself.`,
+    vox:"We're set up on a rich vein inside a Siege Ring. Strike the vein when you're ready. Once the drill starts, every nest nearby will hear it.",
     done:()=>{const m=tutVein().meter;return !!m&&(m.phase==='zoom'||m.phase==='drill')}},
-   {title:'Man the walls',
-    text:()=>`Your Troopers are <b>manning</b> the north-east walls: units on a wall take less damage and shoot further. Select your <b>Paladins</b> (double-click one) and <b>right-click a south-east wall</b> to man it too.`,
-    vox:"Units on a wall take less damage and shoot further. Put the Paladins on the south-east walls.",
-    target:()=>{const L=tutRingWall(0.79);return L?{x:(L.x0+L.x1)/2,y:(L.y0+L.y1)/2,r:40,label:'MAN THIS WALL'}:null},
-    done:()=>S.troops.some(t=>t.kind==='brawler'&&t.manning)},
-   {title:'First wave',
-    enter:()=>tutSend('w1',[...tutSpawn(8,1080,-880,'wave',80),...tutRams(1,1120,-920,30)]),
-    text:()=>`The first wave is coming down the <b>north-east pass</b>. Your Turrets and wall crews can handle this one: watch them work.`,
-    vox:"First wave, north-east pass.",
-    target:()=>{const m=tutMid(tutorial.w1&&tutorial.w1.es);return m?{x:m.x,y:m.y,r:60}:null},
-    done:()=>tutCleared('w1')},
+   {title:'Nest breaches',
+    enter:()=>{tutBrWarn('bA');tutBrWarn('bB')},
+    text:()=>`They heard it. A nest too far away to walk here <b>tunnels</b> instead: the ground cracks open at a <b>breach</b> near the Rig and its wave <b>climbs out</b> there. You always get a warning first: the ground <b>trembles and glows red</b> where it's about to open, and a red marker at the edge of the screen points at it. Two are coming, to the <b>west</b> and the <b>south-west</b>.`,
+    vox:"They heard the drill. Nests too far away to walk here tunnel instead, and come up through the ground at a breach. You always get a warning: the ground trembles and glows red where it's about to open. Two are coming, west and south-west.",
+    target:()=>tutBrMarks()},
+   {title:'Crews to the walls',
+    enter:()=>{tutBrWarn('bA');tutBrWarn('bB')},
+    text:()=>`Meet each breach at the wall that faces it. <b>Click a Paladin</b> to select its squad and <b>right-click the west wall</b>, then put the <b>other Paladin squad</b> on the <b>south-west wall</b>. Units on a wall take less damage and hold the line there. Your Troopers can stay by the Rig: from the middle of the ring their rifles reach both walls.`,
+    vox:"Meet each breach at the wall that faces it. Put one Paladin squad on the west wall, and the other on the south-west wall.",
+    target:()=>{const L=[];[['bA',Math.PI],['bB',2*Math.PI/3]].forEach(([k,a])=>{const W=tutRingWall(a);if(W&&!tutManned(W,'brawler'))L.push({x:(W.x0+W.x1)/2,y:(W.y0+W.y1)/2,r:40,label:'PALADINS HERE'})});return L.length?L.concat(tutBrMarks()):null},
+    done:()=>tutManned(tutRingWall(Math.PI),'brawler')&&tutManned(tutRingWall(2*Math.PI/3),'brawler')},
+   {title:'They climb out',
+    enter:()=>{tutBrOpen('bA',p=>[...tutSpawn(7,p[0],p[1],'wave',30),...tutRams(1,p[0],p[1],20)]);tutBrOpen('bB',p=>[...tutSpawn(7,p[0],p[1],'wave',30),...tutBig(1,p[0],p[1],20)])},
+    text:()=>`The breaches are open. Your Paladins on the walls take the first hit, the Turrets and Troopers shoot over them. Hold both walls.`,
+    vox:"There they are. Hold both walls.",
+    target:()=>{const m=tutMid(tutAlive([...tutBrEs('bA'),...tutBrEs('bB')]));return m?{x:m.x,y:m.y,r:60}:null},
+    done:()=>tutBrCleared('bA')&&tutBrCleared('bB')},
    {title:'Patch the ring',
     text:()=>`Walls take a beating. Repair drones mend them by themselves, and <b>redrawing a broken wall</b> end to end (<kbd>Q</kbd>) puts it straight back up. More Turrets (<kbd>T</kbd>) help where it's thin. Get ready for the rest.`,
     vox:"Walls take a beating. The repair drones mend them on their own, and if one breaks, press Q and redraw it end to end to put it straight back up. Add Turrets where it's thin. Get ready, there's more coming."},
+   {title:'Heavy guns',
+    enter:()=>{tutHeavyGuns();tutBrWarn('bC')},
+    text:()=>`Reinforcements: <b>Grenadiers</b> lob shells in an arc, over walls and into a crowd, and <b>Rocketeers</b> fire further than any rifle. Another breach is trembling to the <b>north-west</b>. Select the two new squads and <b>right-click the north-west wall</b> to put them both on it.`,
+    vox:"Reinforcements. Grenadiers lob shells over walls, and Rocketeers outrange any rifle. Another breach is coming, north-west. Put both new squads on the north-west wall.",
+    target:()=>{const W=tutRingWall(-2*Math.PI/3),ok=W&&tutManned(W,'grenadier')&&tutManned(W,'rocket');return (ok||!W?[]:[{x:(W.x0+W.x1)/2,y:(W.y0+W.y1)/2,r:40,label:'NEW SQUADS HERE'}]).concat(tutBrMarks())},
+    done:()=>{const W=tutRingWall(-2*Math.PI/3);return !!W&&tutManned(W,'grenadier')&&tutManned(W,'rocket')}},
+   {title:'Bombard the breach',
+    enter:()=>{tutorial.bmHit=false;tutorial.bmMiss=0;tutHeavyGuns();tutBrWarn('bC')}, // (all in place even if the step before was skipped)
+    tick:()=>{if(tutorial.bmHit||!tutAbFired('grenadier'))return;const g=tutorial.brs.bC,q=S.sqs.find(x=>x.kind==='grenadier'&&x.abAtStep===tutorial.step&&x.abAt);
+      if(!g||!q||dist(q.abAt,g.b)>130){tutorial.bmMiss++;tutAbMiss('grenadier','Those shells would miss the breach. Bombard is ready again.');return}
+      tutorial.bmHit=true;tutBrOpen('bC',p=>[...tutSpawn(12,p[0],p[1],'wave',30),...tutBig(2,p[0],p[1],20)])}, // (the breach holds until the shells are called on it, so they're already falling when the wave climbs out)
+    ui:()=>tutSqAbUi('grenadier','BOMBARD'),
+    text:()=>tutorial.bmHit?`Shells are falling on the breach as they climb out. Finish off whatever gets through.`
+      :tutorial.bmMiss?`That was <b>too far from the breach</b>, and Bombard is ready again. Press the Grenadiers' <b>⁂</b> button, then <b>click right on the breach</b>.`
+      :`A breach is the best target there is: the whole wave comes up in one spot. Press the Grenadiers' <b>⁂</b> button (Bombard) and <b>click right on the breach</b>. For 12 seconds they fire four times as fast at that spot, so the shells are already falling when the wave climbs out.`,
+    vox:"A breach is the best target there is. The whole wave comes up in one spot. Press the Grenadiers' ability button, and click right on the breach.",
+    target:()=>{const g=tutorial.brs.bC;if(!tutorial.bmHit&&g)return {x:g.b.x,y:g.b.y,r:50,label:'BOMBARD HERE'};const m=tutMid(tutAlive(tutBrEs('bC')));return m?{x:m.x,y:m.y,r:60}:null},
+    done:()=>tutorial.bmHit&&tutBrCleared('bC')},
+   {title:'Salvo line',
+    enter:()=>{tutorial.svHit=false;tutorial.svMiss=0;tutorial.svT=null;tutHeavyGuns();tutBrWarn('bD');tutBrOpen('bD',p=>tutKeep([...tutSpawn(9,p[0],p[1],'wave',36),...tutBig(1,p[0],p[1],20)],0.5),3)},
+    tick:()=>{const g=tutorial.brs.bD,P=tutKin(tutBrEs('bD'));if(!g||!g.es.length)return;
+      if(tutorial.svT!=null){if(S.t-tutorial.svT>1.6){tutFree(tutBrEs('bD'));tutUnreveal('svLit');tutorial.svT=-1}return}
+      if(tutAbFired('rocket')){const q=S.sqs.find(x=>x.kind==='rocket'&&x.abAtStep===tutorial.step),Q=(q&&q.abQ)||[];
+        if(Q.length&&!Q.some(r=>P.some(e=>Math.hypot(e.x-r.x,e.y-r.y)<70))){tutorial.svMiss++;q.abQ=[];tutAbMiss('rocket','That line missed the pack. Salvo line is ready again.');return}
+        tutorial.svHit=true;tutorial.svT=S.t;return}
+      P.forEach(e=>{if(S.t-g.t>1.2)tutPark(e)});tutReveal('svLit',P)}, // (they stop at the breach mouth and hold there, alive, until the salvo comes down on them)
+    ui:()=>tutSqAbUi('rocket','SALVO LINE'),
+    text:()=>tutorial.svHit?`Every tube along the line at once. The Rocketeers take twice as long to reload now: finish the rest.`
+      :tutorial.svMiss?`That line <b>missed the pack</b>, and Salvo line is ready again. Press the Rocketeers' <b>☰</b> button and draw the line <b>right through them</b>.`
+      :`That one opened before anyone could shell it, and the pack is gathering at the mouth. Press the Rocketeers' <b>☰</b> button (Salvo line), then <b>click where the line starts and where it ends</b>, right through the pack. They empty every tube along it.`,
+    vox:"That one opened before we could shell it. Press the Rocketeers' ability button, and draw a line right through the pack.",
+    target:()=>{const m=tutMid(tutAlive(tutBrEs('bD')));return m?{x:m.x,y:m.y,r:60,label:tutorial.svHit?null:'SALVO THROUGH HERE'}:null},
+    done:()=>tutorial.svHit&&tutBrCleared('bD')},
    {title:'Hold till it\'s tapped',
     enter:()=>{tutorial.waveT=S.t+4;tutorial.waveN=0},
     text:()=>`They'll keep coming until the vein is drained. Hold the ring. Pockets drained: <b>${tutSpots().filter(z=>z.gone).length}</b> of ${tutSpots().length}.`,
     vox:"They'll keep coming until we're done. Hold the ring.",
+    target:()=>tutBrMarks(),
     done:()=>tutVein().done},
   ],
   tick:()=>{{const v=tutVein(),m=v&&v.meter,D=m&&m.zd;if(D&&m.phase==='drill'&&!v.done&&!D.drag){const Q=D.queue||(D.queue=[]);D.zs.forEach(z=>{if(!z.q.red&&!z.gone&&!Q.includes(z)&&zdReach(v,z))Q.push(z)})}} // (the drill is given every pocket in reach to work through: this lesson's work is on the walls)
-    // the waves while the last of the vein drains: every 18 s, from one pass then the other
-    if(tutorial.step!==tutIdx('Hold till it\'s tapped')||S.t<tutorial.waveT)return;const k=tutorial.waveN++;tutorial.waveT=S.t+18;
-    const p=k%2?[1080,880]:[1080,-880];tutSpawn(6+k,p[0],p[1],'wave',80);if(k%2)tutBig(1,p[0],p[1],30);else tutRams(1+(k>1?1:0),p[0],p[1],40);
-    banner(`Wave incoming from the ${k%2?'south-east':'north-east'} pass!`,'danger')}},
+    tutBrTick();
+    // the last stand: every 16 s a breach is warned, then opens 5 s later, round the ring's west side in turn
+    if(tutorial.step!==tutIdx('Hold till it\'s tapped')||S.t<tutorial.waveT)return;const k=tutorial.waveN++;tutorial.waveT=S.t+16;
+    const P=[[-480,60],[-200,-430],[-260,400],[-450,-200],[-420,230]],p=P[k%P.length],key='fin'+k;
+    tutorial.lvl.marks[key]=p;tutBrWarn(key);tutBrOpen(key,q=>{const es=tutSpawn(6+k,q[0],q[1],'wave',30);if(k%2)es.push(...tutBig(1,q[0],q[1],20));else es.push(...tutRams(1,q[0],q[1],20));return es},5)}},
+
  {id:'dense',name:'Into the Glass',topic:'The Dense Field',
   blurb:'Learn the Dense Field: cables, Relays, Sanity and the glass that hunts there.',
   outro:`The wreck is ours, and the line held. Well done, Commander! Out here nothing works without a cable: Relays carry it further, and a unit left in the dark too long stops being yours. Break the Choir's fork first, kill Fractures at range, and hit Burrowers while they bite. On a real stop a wall of crystal waits too, with a breach vein to drain to get through it. One lesson left: the sector map.`,
@@ -29426,7 +29487,7 @@ function voxChain(b){if(VOXP.chain&&VOXP.chain.ac===b.ac)return VOXP.chain;const
   VOXP.chain={ac:b.ac,inp:out,out};return VOXP.chain}
 // lines whose words have changed since their clip was recorded: the browser voice reads the new words until they're re-recorded
 // (a clip is found by its id alone, so without this an old clip would go on saying the old line). Empty this when re-packing.
-const VOX_STALE=new Set(['tutOutro:drain','tut:drain:Line them up','tut:build:Launch a Relay','tut:build:The Shield Turret','tutOutro:build','tut:drain:Bank the vein']);
+const VOX_STALE=new Set(['tutOutro:drain','tut:drain:Line them up','tut:build:Launch a Relay','tut:build:The Shield Turret','tutOutro:build','tut:drain:Bank the vein','tut:defend:Site Ember','tutOutro:defend']);
 function voxPlayClip(it,end){const b64=VOXP.state==='ready'&&voxRec()&&it.id&&!VOX_STALE.has(it.id)&&VOXP.clips[it.id];if(!b64)return false;const b=audioBus();if(!b)return false;
   const go=buf=>{if(VOXQ.cur!==it){end();return}const ch=voxChain(b),src=b.ac.createBufferSource();src.buffer=buf;src.connect(ch.inp);src.onended=end;it.src=src;
     ch.out.gain.setValueAtTime(VOX.vol,b.ac.currentTime);src.start(b.ac.currentTime+0.1);setTimeout(end,buf.duration*1000+1500)};
