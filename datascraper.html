@@ -454,6 +454,7 @@ body.tutDock #depotOverlay{justify-content:flex-start}
 #settleOverlay>.ldBar,#settleOverlay>.stStock,#settleOverlay>.stTest,#settleOverlay .stCard{position:relative;z-index:1}#settleOverlay .stCard{grid-column:2;align-self:start;max-height:100%}#settleOverlay .ldBar h1{text-shadow:0 1px 3px rgba(0,0,0,.8),0 0 14px rgba(0,0,0,.5)}
 #settleOverlay .ldBar{width:100%}#settleOverlay .ldBar h1{font-size:22px}#settleOverlay .ldBar button{padding-top:8px;padding-bottom:8px}
 .stStock{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;flex:none}
+.campBar{flex:none;align-self:center;max-width:min(760px,94%);padding:7px 14px;background:rgba(11,14,18,.82);border:1px solid #f2b63c66;border-radius:6px;font-size:13px;line-height:1.45;text-align:center;color:#e8dcc4}.campBar b{color:#f2b63c;margin-right:6px}.campBar small{display:block;color:#9aa6b3;font-size:12px}
 .stRes{display:flex;align-items:center;gap:6px;padding:4px 9px 4px 6px;background:var(--panel);border:1px solid var(--line);border-radius:5px;font-size:12px;color:var(--muted)}
 .stRes svg{width:20px;height:20px;flex:none}.stRes b{font-family:var(--mono);font-size:14px;font-weight:600;color:var(--fg)}.stRes.none{opacity:.7}
 .ovMats{display:flex;flex-direction:column;gap:8px;align-items:center;max-width:620px;font-size:13px;color:var(--muted)}.ovMats[hidden]{display:none}
@@ -2075,7 +2076,8 @@ let MA=0,MB=0,MT=0,FB=-1;
 
 <div class="overlay" id="mainMenuOverlay">
   <h1>Astroscraper</h1>
-  <button id="playBtn">Play</button>
+  <button id="campBtn">Campaign</button>
+  <button id="playBtn" class="secondary">Free play</button>
   <button id="tutorialBtn" class="secondary">Tutorial</button>
   <button id="settingsBtn" class="secondary">Settings</button>
   <button id="editorBtn" class="secondary" onclick="location.href='editor.html'">Map editor</button>
@@ -2127,6 +2129,7 @@ let MA=0,MB=0,MT=0,FB=-1;
   <!-- a test behind [Debug] Settlement (off by default): see openSettle -->
   <div class="ldBar"><span class="ldBarL"><button id="settleBackBtn" class="secondary">Back</button></span><h1>Settlement</h1><span class="ldBarR"><button id="settleGoBtn">Expedition</button></span></div>
   <div class="stStock" id="stStock"></div>
+  <div class="campBar" id="campBar" hidden></div>
   <div class="stMain"><div class="stStage" id="stStage"><canvas id="stCanvas" role="img" aria-label="The settlement"></canvas><div class="stTags" id="stTags"></div></div><div class="stCard" id="stCard" aria-live="polite"></div></div>
   <div class="stTest" id="stTest"><span>Test:</span><button id="stAddBtn" class="secondary">Add materials and salvage</button><button id="stFixBtn" class="secondary">Finish this repair free</button><button id="stResetBtn" class="secondary">Reset settlement</button></div>
 </div>
@@ -2338,6 +2341,7 @@ let mapType=MAP_TYPES[0], mapLayout=LAYOUTS[0];
 // Set while building/playing the guided tutorial's map: a fixed seed and layout, no roaming
 // packs, a bigger starting Dat stockpile and a shorter drill warm-up, so the first vein is a calm
 // place to learn the loop. Cleared again as soon as the tutorial ends.
+let CAMP_ON=false,campCur=null; // (the campaign is open; campCur: the chapter-1 run being played, see CAMP_RUNS)
 let tutorialMap=false,tutSqm=false; // (tutSqm: the lesson being started fights in squads: every lesson does, unless it says sqm:false)
 const TUTORIAL_SEED=4242, TUTORIAL_START_DAT=200, TUTORIAL_PREP_TIME=20;
 // v4: Dat a run starts with (was 60; the 'lean' Pressure keeps about a third of it, as before)
@@ -2498,7 +2502,7 @@ const BAL_WAS=[['spGunner','spSplinter'],['spHeavy','spRam'],['spInfused','spFra
 const BAL_OWN={gunner:'gnHp',heavy:'hvHp',infused:'ifHp',orb:'orbHp',slim:'slHp',hover:'hoHp'}; // (each new enemy's own health slider, on top of Tougher enemies)
 const BAL_GEN={};BAL_ADV.forEach(r=>{BAL_GEN[r[0]]=r[2]||''});
 let balAdv=false;try{balAdv=localStorage.getItem('balAdv')==='1'}catch(e){}
-function balSp(k){return balAdv?BALV[k]:BAL_GEN[k]?BALV[BAL_GEN[k]]:1}
+function balSp(k){{const z=campSp(k);if(z!=null)return z}return balAdv?BALV[k]:BAL_GEN[k]?BALV[BAL_GEN[k]]:1}
 function balCnt(n,k){const x=n*balSp(k),f=Math.floor(x+1e-9),fr=x-f;return f+(fr>1e-6&&Math.random()<fr?1:0)} // (a count: a part left over is a chance of one more)
 // BAL_DEF: rows whose default is not 100% (and which are off Auto by default). DEFAULTS_V: once per browser, the defaults changed on
 // 2026-12-18 are applied over what was saved: veins on the map at 30%, the new squad look and the city ruins on.
@@ -5885,7 +5889,7 @@ function pressureNote(){return RUN&&RUN.pressure&&RUN.pressure.ids.length?` Pres
 // Pressure and Loadout, and everything carried into the stop (cards, Dat, units, call-downs, kits).
 // Resume (main menu) rebuilds that stop from there. It's cleared when the run ends.
 const RUN_SAVE_KEY='astroscraper_v4_run';
-function saveRun(carry){if(!RUN||tutorialMap||RUN.custom)return;try{localStorage.setItem(RUN_SAVE_KEY,JSON.stringify({v:1,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,perk:RUN.perk||null,ch:RUN.ch||null},carry:carry||null}))}catch(e){}}
+function saveRun(carry){if(!RUN||tutorialMap||RUN.custom)return;try{localStorage.setItem(RUN_SAVE_KEY,JSON.stringify({v:1,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,perk:RUN.perk||null,ch:RUN.ch||null,camp:RUN.camp??null},carry:carry||null}))}catch(e){}}
 // v4: the live save — the whole stop as it stands, so Resume puts you back mid-fight. The map itself is
 // built again from its seed (same spawn, same stop directions), then everything that changes in play is
 // laid back over it: units, enemies, veins and the drill, walls, Relays, Turrets, Stabilizers, nests,
@@ -5932,7 +5936,7 @@ function btwResume(d){const b=d.btw;RUN.carry=b.carry;btwLive=d.live;RUN.btw={k:
 function liveSave(){if(!RUN||tutorialMap||RUN.custom||!S||S.over||S.rewardChoice||(S.landing&&!S.landing.touch)||menuOpen||(TPAINT.loading&&!(RUN.btw&&btwLive))||!S._spawn)return;
   try{const btw=RUN.btw&&RUN.carry?{...RUN.btw,carry:RUN.carry}:null,top={};if(!btw||!btwLive)for(const k of Object.keys(S)){if(k[0]==='_'||SNAP_SKIP.has(k))continue;top[k]=S[k]}
     let fog=null;if(!btw||!btwLive)try{fog=fogC.toDataURL()}catch(e){}
-    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,perk:RUN.perk||null,ch:RUN.ch||null},carry:RUN.stopCarry||null, btw,
+    const d={v:2,t:Date.now(),run:{rimVar:RUN.rimVar,city:RUN.city||null,stop:RUN.stop,pressure:RUN.pressure,loadout:RUN.loadout,exit:RUN.exit,stats:RUN.stats||{},sector:RUN.sector||null,path:RUN.path||null,exped:!!RUN.exped,sqm:!!RUN.sqm,fd:!!RUN.fd,muster:RUN.muster||null,mats:RUN.mats||null,perk:RUN.perk||null,ch:RUN.ch||null,camp:RUN.camp??null},carry:RUN.stopCarry||null, btw,
       live:btw&&btwLive||{mapSeed,spawn:S._spawn,entry:ENTRY_EDGE,exitDir:EXIT_DIR,cam:{x:cam.x,y:cam.y,z:cam.z},fog,terrain:b64enc(terrain),tg:[TGX,TGY],snap:snapEncode(top)}};
     if(btw)btwLive=d.live;
     localStorage.setItem(RUN_SAVE_KEY,JSON.stringify(d));liveSaveAt=performance.now()}catch(e){console.warn('live save failed',e)}}
@@ -5945,7 +5949,7 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   // didn't store them, and for those the saved state itself says which were on)
   if(d.run.sqm==null)d.run.sqm=!!top.sqm;if(d.run.exped==null)d.run.exped=!!top.exped;
   if(d.run.fd==null)d.run.fd=true; // (a mid-stop save didn't store Field Drain until now, so a resumed stop fell back to the old mining and its fields weren't drawn: those saves are all Field Drain runs)
-  RUN={stop:d.run.stop,carry:null,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stopCarry:d.carry||null,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),perk:d.run.perk||null,ch:d.run.ch||null};mineModeFor(RUN.fd);
+  RUN={stop:d.run.stop,carry:null,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stopCarry:d.carry||null,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),perk:d.run.perk||null,ch:d.run.ch||null,camp:d.run.camp??null};mineModeFor(RUN.fd);
   if(RUN.stopCarry&&RUN.stopCarry.sqs)RUN.stopCarry.sqs=JSON.parse(JSON.stringify(RUN.stopCarry.sqs,sqCarryKey)); // (older saves carried a copy of the Rig in every squad)
   menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   {const st0=stopInfo();STOP_BAND=st0.band;STOP_SPLIT=!!st0.split}ENTRY_EDGE=L.entry;EXIT_DIR=L.exitDir;
@@ -5976,15 +5980,15 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   if(!d.btw)msg(`Run resumed where you left off — stop ${RUN.stop+1} of ${RUN_STOPS.length}. Paused: press Space when you're ready.`)}
 function loadRunSave(){try{const d=JSON.parse(localStorage.getItem(RUN_SAVE_KEY)||'null');if(!d||(d.v!==1&&d.v!==2)||!d.run||!(d.run.stop>=0&&d.run.stop<RUN_STOPS.length)||!d.run.sqm)return null;return d}catch(e){return null}} // (a run saved before Squads became the only mode can't be resumed)
 function clearRunSave(){try{localStorage.removeItem(RUN_SAVE_KEY)}catch(e){}}
-function resumeRun(){const d=loadRunSave();if(!d)return;
+function resumeRun(){const d=loadRunSave();if(!d)return;campAlign(d.run.camp??null);
   if(d.v===2&&d.live){try{resumeLive(d);if(d.btw&&d.btw.carry&&RUN.sector)btwResume(d);return}catch(e){console.warn('live resume failed, going back to the start of the stop',e)}}
-  RUN={stop:d.run.stop,carry:d.carry,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),perk:d.run.perk||null,ch:d.run.ch||null};mineModeFor(RUN.fd);
+  RUN={stop:d.run.stop,carry:d.carry,pressure:d.run.pressure||{ids:[],bonus:0},loadout:d.run.loadout||callLoadout(),exit:d.run.exit,stats:d.run.stats||{},sector:d.run.sector||null,path:d.run.path||null,exped:!!d.run.exped,sqm:!!d.run.sqm,fd:!!d.run.fd,rimVar:d.run.rimVar,city:d.run.city||null,muster:d.run.muster||null,mats:matsLoad(d.run.mats),perk:d.run.perk||null,ch:d.run.ch||null,camp:d.run.camp??null};mineModeFor(RUN.fd);
   menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   buildStop(d.carry);msg(`Run resumed — back at the start of stop ${RUN.stop+1} of ${RUN_STOPS.length}.`)}
 // Restart (pause menu): a fresh run with the same Pressure (already paid for, so not charged again)
 function restartRun(){const p=RUN&&RUN.pressure,mu=RUN&&RUN.muster||null;document.getElementById('pauseOverlay')._hd=true;
   if(tutorial||tutorialMap){startTutorial();return}
-  if(!RUN)return;clearRunSave();RUN={stop:0,carry:null,pressure:p||{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,muster:mu,mats:RUN.mats?{}:null,perk:RUN.mats?settlePerks():null};mineModeFor(true);RUN.sector=genSector();RUN.path=[];RUN.ch=chrDeal();showSector(0,'Sector map')}
+  if(!RUN)return;clearRunSave();RUN={stop:0,carry:null,pressure:p||{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,muster:mu,mats:RUN.mats?{}:null,perk:RUN.mats?settlePerks():null,camp:RUN.camp??null};mineModeFor(true);RUN.sector=genSector();RUN.path=[];RUN.ch=chrDeal();showSector(0,'Sector map')}
 // ---------- hand-made stops (the map editor, editor.html) ----------
 // A map made in the editor stands in for one stop of a run: its ground (open, mud, rock, rift and the barrier, painted
 // cell by cell), the landing, its veins, the breach vein, nests and enemy groups are laid out as drawn instead of rolled
@@ -7244,6 +7248,8 @@ function genSector(){const R=Math.random,cols=[],FM=secFullOn()?secMapSc(secMapD
   if(FM){cols.forEach((c,ci)=>c.forEach((nd,i)=>nd.next=FM.cols[ci][i].next.slice()));RUN.rimVar=SEC_MAPS[FM.m].rv} // (a fixed map's own links, drawn into its ground, and its Rim look)
   // squads mode: a supply depot stands on the way to one stop of the second column, and sometimes one of the third
   if(RUN.sqm)cols.forEach((col,ci)=>{if(ci<1||RUN_STOPS[ci].final||(ci>1&&R()<0.5))return;const ok=col.filter(n=>n.type!=='sub');if(ok.length)ok[Math.floor(R()*ok.length)].shop=true});
+  {const C=campCfg();if(C&&C.stops)cols.forEach((col,ci)=>col.forEach(nd=>{if(ci>=C.stops||nd.type==='contract')return;nd.band='rim';nd.split=false; // (a campaign run: Rim stops)
+    if(nd.type==='nest'||nd.type==='sub'&&!C.depot){nd.type='drill';if(!nd.bonus||nd.bonus==='card'&&!(nd.ground||[]).includes('brood'))nd.bonus=nd.bonus||'dat'}if(!C.depot){nd.shop=false;nd.gfab=false}}))}
   if(RUN.mats)matDeal({cols});
   return FM?{cols,h:FM.h,zs:FM.zs,m:FM.m,cv:FM.cv}:ZR?{cols,h:ZR.h,zs:ZR.zs}:{cols}}
 function curNode(){const sc=RUN&&RUN.sector,p=RUN&&RUN.path;return sc&&p&&p[RUN.stop]!=null&&sc.cols[RUN.stop]?sc.cols[RUN.stop][p[RUN.stop]]||null:null}
@@ -7479,6 +7485,7 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
 function renderSecBrief(){const el=document.getElementById('secBrief'),sc=RUN.sector,ci=typeof secSel==='number'?secCol:secSel.c,i=typeof secSel==='number'?secSel:secSel.i,
     n=sc.cols[ci][i],sg=secSight(ci),B=SECTOR_BAND[sectorBandKey(stopSt(ci,i))],T=SECTOR_TYPE[n.type],can=ci===secCol;
   if(tutorial&&tutorial.seen)tutorial.seen.add(ci+':'+i);
+  {const lk=campColLock(ci);if(lk){el.innerHTML=`<div class="k" style="color:${B.col}">${B.name} · stop ${ci+1}</div><h2>Locked</h2><p class="fog">${lk}</p>`;return}}
   const esc=t=>String(t).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
   if(sg==='band'){el.innerHTML=`<div class="k" style="color:${B.col}">${B.name} · stop ${ci+1}</div><h2>Unknown stop</h2><p class="fog">Too far off to make out. You'll see what kind of stop it is once you're two stops away.</p>`;return}
   let h=`<div class="k" style="color:${T.col}">${B.name} · stop ${ci+1}</div><h2>${T.name}</h2><p>${T.desc}</p>`;
@@ -7795,6 +7802,7 @@ function drawMegaNest(m){
 function finishStop(){
   if(!RUN||!(S.barrier&&S.barrier.open||S.megaDone))return;
   chrClear();RUN.carry=captureCarry();S.paused=true;
+  {const C=campCfg();if(C&&C.stops&&RUN.stop+1>=C.stops){S.over='win';sfx.win();showOverlay('Run complete',`All ${C.stops} stops cleared. The Rig lifts off and everyone comes home.`);return}}
   if(RUN.sector){const go=()=>showSector(RUN.stop+1,`Stop ${RUN.stop+1} cleared`),dn=curNode();
     if(RUN.sqm&&dn&&dn.type==='sub'&&RUN.carry.sqs&&!(tutorial&&RUN.tut))openDepot('vault',dn,go);else go();return}
   const next=RUN_STOPS[RUN.stop+1];
@@ -9137,7 +9145,7 @@ function startRun(mu){
   // (Pressure is switched off for now: PRESSURE_ON. Its button is hidden and no run starts under it.)
   const ids=[];if(PRESSURE_ON)meta.pressure.forEach(id=>{if(PRESSURE.some(p=>p.id===id)&&pressureCost([...ids,id])<=meta.condensedBank)ids.push(id)});
   meta.condensedBank-=pressureCost(ids);saveMeta();
-  RUN={stop:0,carry:null,pressure:{ids,bonus:pressureBonus(ids)},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,mats:SETTLE_ON?{}:null,perk:SETTLE_ON?settlePerks():null,muster:mu||null};mineModeFor(true);
+  RUN={stop:0,carry:null,pressure:{ids,bonus:pressureBonus(ids)},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,mats:SETTLE_ON?{}:null,perk:SETTLE_ON?settlePerks():null,muster:mu||null,camp:CAMP_ON&&campCur!=null&&!CAMP_RUNS[campCur].lesson?campCur:null};mineModeFor(true);
   menuOpen=false;
   ['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   RUN.sector=genSector();RUN.path=[];secCitySync();RUN.ch=chrDeal();showSector(0,'Sector map');
@@ -9413,7 +9421,7 @@ const SETTLE_SITES={
 const SETTLE_STATE=[['Ruined','#ff8a5c'],['Half repaired','#f2b63c'],['Working','#9ad36a']],SETTLE_UP=['Working','Upgraded','Upgraded twice','Upgraded three times'];
 const settleTop=k=>{const s=SETTLE_SITES[k];return Math.max(2,s.start+s.steps.length)}; // (the highest level a site has)
 function settleNew(){return {v:2,prn:0,vault:0,yards:{},sets:[],stock:{},salv:0,bps:[],pin:null,sites:Object.fromEntries(Object.entries(SETTLE_SITES).map(([k,s])=>[k,s.start]))}}
-function settleLoad(){const d=settleNew();try{const r=JSON.parse(localStorage.getItem(SETTLE_KEY)||'null');if(r&&typeof r==='object'){
+function settleLoad(key){const d=settleNew();try{const r=JSON.parse(localStorage.getItem(key||SETTLE_KEY)||'null');if(r&&typeof r==='object'){
   for(const k in SETTLE_RES)d.stock[k]=Math.max(0,Math.min(SETTLE_MAX,(r.stock&&r.stock[k])|0));
   for(const k in SETTLE_SITES)if(r.sites&&r.sites[k]!=null)d.sites[k]=Math.max(SETTLE_SITES[k].start,Math.min(settleTop(k),r.sites[k]|0));
   if(r.yards&&typeof r.yards==='object')for(const k in TRAIN_MAT)d.yards[k]=Math.max(0,Math.min(TRAIN_TOP,r.yards[k]|0));
@@ -9423,14 +9431,88 @@ function settleLoad(){const d=settleNew();try{const r=JSON.parse(localStorage.ge
   d.salv=Math.max(0,Math.min(SETTLE_MAX,r.salv|0));
   if(Array.isArray(r.bps))d.bps=r.bps.filter(p=>typeof p==='string'&&p.length<60).slice(0,60);if(typeof r.pin==='string'&&SETTLE_SITES[r.pin])d.pin=r.pin}}catch(e){}return d}
 let settle=settleLoad(),settleSel='shop';
-function settleSave(){try{localStorage.setItem(SETTLE_KEY,JSON.stringify(settle))}catch(e){}}
+function settleSave(){try{localStorage.setItem(CAMP_ON?CAMP_SETTLE_KEY:SETTLE_KEY,JSON.stringify(settle))}catch(e){}}
+// ---------- The campaign: chapter 1 ----------
+// It sits beside free play and the lessons, with a save of its own (CAMP_KEY: how far it has got) and a settlement of its own
+// (CAMP_SETTLE_KEY), which is its base. While it is open (CAMP_ON) the settlement, materials, the new sector map and run challenges
+// are on whatever the debug switches say; leaving for the title screen puts them back (campLeave).
+// CAMP_RUNS: chapter 1's six Rim runs, one new thing each, played in order (camp.done of them so far).
+//   lesson: a guided run, played on that lesson's map with its steps. stops: a normal run that ends, won, after that many stops, all
+//   of them Rim stops; the stops past them show as locked. foes: the only enemies it sends (glass creatures and the rest come as one
+//   of these, and the kinds not listed are off); no list: the Rim's normal mix. depot: supply depots and gear fabricators. chal: run
+//   challenges. recall: Recall. gift (a site) / salv: what finishing a guided run pays, so the repair it leads to can be made at once.
+// CAMP_GOAL: the base's goal line once that many runs are done (a repair it suggests, and pins). CAMP_OPEN: in chapter 1 a building's
+// repairs open after that many runs (not listed: when the Dense opens), and its levels when the Dense opens. CAMP_FAIL_PASS: a run
+// failed that many times counts as done, so no teaching run has to be played more than twice.
+const CAMP_KEY='datascraper_camp_v1'+SAVE_SUFFIX,CAMP_SETTLE_KEY='datascraper_camp_settle_v1'+SAVE_SUFFIX,CAMP_FAIL_PASS=2,CAMP_SALV=6;
+const CAMP_RUNS=[
+  {name:'First light',learn:'Move your squads, fight together and break a nest.',lesson:'troops',foes:['slim'],gift:'barracks'},
+  {name:'The old Rig',learn:'The Rig: find a vein, pin its Stabilizers, then drain and bank it while you hold it.',lesson:'drain',foes:['slim','hover'],gift:'shop'},
+  {name:'Walls and guns',learn:'Turrets and walls: hold a line against a heavier attack.',lesson:'build',foes:['slim','hover','gunner'],salv:CAMP_SALV},
+  {name:'Two stops',learn:'The sector map: choose between two stops, read what they hold and pin a repair.',stops:2,foes:['slim','hover','gunner','heavy']},
+  {name:'The depot',learn:'Gear: a supply depot, blueprints, and printing at home.',stops:2,depot:true},
+  {name:'The first contract',learn:'A full Rim run, with run challenges to pick before you land. Recall if it goes wrong.',stops:3,depot:true,chal:true,recall:true}];
+const CAMP_GOAL=[null,['barracks',2,'Repair the Barracks: it takes one more squad.'],['shop',1,'Start repairing the Workshop.'],[null,0,'Open your salvage at the Salvage yard.'],
+  ['mast',1,'Start repairing the Scanner mast.'],['shop',2,'Finish the Workshop, so it prints gear at home.']];
+const CAMP_OPEN={barracks:1,shop:2,yard:3,mast:4};
+const CAMP_SP_BOT={spSlim:'slim',spHover:'hover',spGunner:'gunner',spHeavy:'heavy',spInfused:'inf',spOrb:'orb'},
+  CAMP_SP_OFF=['spDart','spCaller','spQuaker','spColossus','spHulk','spLancer','spBurrow','spChoir','spShard','spHorde','spSab'];
+const campNew=()=>({v:1,done:0,fails:[]});
+function campLoad(){try{const r=JSON.parse(localStorage.getItem(CAMP_KEY)||'null');if(r&&r.v===1)return {...campNew(),...r,done:Math.max(0,Math.min(CAMP_RUNS.length,r.done|0)),fails:Array.isArray(r.fails)?r.fails:[]}}catch(e){}return campNew()}
+let camp=campLoad(),campFree=null;
+function campSave(){try{localStorage.setItem(CAMP_KEY,JSON.stringify(camp))}catch(e){}}
+const campCh1=()=>CAMP_ON&&camp.done<CAMP_RUNS.length;
+// the run being played, if it is one of chapter 1's
+function campCfg(){if(!CAMP_ON)return null;if(tutorial)return campCur!=null&&CAMP_RUNS[campCur].lesson?CAMP_RUNS[campCur]:null;const i=RUN&&RUN.camp;return i!=null?CAMP_RUNS[i]:null}
+function campSp(k){const C=campCfg();if(!C||!C.foes)return null;if(CAMP_SP_BOT[k])return C.foes.includes(CAMP_SP_BOT[k])?null:0;return CAMP_SP_OFF.includes(k)?0:null}
+// one of the run's robots in place of a glass creature (a swarmling or saboteur stays as frail as it was)
+function campFoe(L,x,y,core,kind,opts){let k=opts&&opts.bigP>=1&&L.includes('heavy')?'heavy':L[Math.floor(rand()*L.length)];if(k==='heavy'&&!ramRoom(heavyBand()))k=L[0];
+  ({slim:spawnSlim,hover:spawnHover,gunner:spawnGunner,heavy:spawnHeavy})[k](x,y,core);
+  if(kind==='swarm'||kind==='saboteur'){const e=S.enemies[S.enemies.length-1],h=Math.max(4,Math.round((opts&&opts.hp)||SWARM_HP));if(e&&e.maxHp>h)e.hp=e.maxHp=h}}
+// a stop past the run's last: shown, not reachable
+function campColLock(ci){const C=campCfg();return C&&C.stops&&ci>=C.stops?`Locked: this run ends after stop ${C.stops}. The Dense opens when chapter 1 is done.`:null}
+// a building that chapter 1 hasn't opened yet: why (or null)
+function campLock(k){if(!campCh1())return null;const s=SETTLE_SITES[k],lv=settle.sites[k],o=CAMP_OPEN[k];
+  if(o!=null&&camp.done<o)return `Opens after run ${o}: ${CAMP_RUNS[o-1].name}.`;
+  if(s.up||lv>=2)return 'Its upgrades open when the Dense opens, at the end of chapter 1.';
+  return o==null?'Its repair opens when the Dense opens, at the end of chapter 1.':null}
+const campGoalNow=()=>{const g=CAMP_GOAL[camp.done];if(!g)return null;return g[0]?(settle.sites[g[0]]<g[1]?g:null):(settle.salv?g:null)};
+function campBarHtml(){const d=camp.done,n=CAMP_RUNS.length;if(d>=n)return `<b>Chapter 1 complete</b>The Dense is open: Expedition now goes as deep as you like. More of the campaign is coming.`;
+  const g=campGoalNow(),R=CAMP_RUNS[d],f=camp.fails[d]|0;
+  return `<b>Chapter 1 · Run ${d+1} of ${n}</b>${g?g[2]+' Then':'Next:'} <i>${R.name}</i>.<small>${R.learn}${f?` Tried ${f} time${f>1?'s':''}: ${f>=CAMP_FAIL_PASS-1?'if it goes wrong once more, it counts anyway':'it can be tried again'}.`:''}</small>`}
+function campPin(){const g=campGoalNow();if(g&&g[0]&&settleStep(g[0])&&!campLock(g[0]))settle.pin=g[0]}
+// a run is done: the next one opens, a guided run pays for the repair it leads to, the goal's repair is pinned. Returns what to say.
+function campDone(i){if(camp.done!==i)return '';const R=CAMP_RUNS[i];camp.done++;const got={};
+  if(R.gift){const c=settleStep(R.gift);if(c)for(const k in c){settleAdd(k,c[k]);got[k]=c[k]}}
+  if(R.salv)settle.salv=Math.min(SETTLE_MAX,settle.salv+R.salv);
+  campPin();campSave();settleSave();const L=Object.keys(got).map(k=>`${got[k]} ${SETTLE_RES[k].name}`);
+  return (L.length?` The outfit pays ${L.join(', ')}: enough to repair the ${SETTLE_SITES[R.gift].name}.`:'')+(R.salv?` ${R.salv} salvage came in from the site: open it at the Salvage yard.`:'')+
+    (camp.done>=CAMP_RUNS.length?' Chapter 1 complete: the Dense is open. More of the campaign is coming.':` Next: run ${camp.done+1}, ${CAMP_RUNS[camp.done].name}.`)}
+function campFail(i){if(camp.done!==i)return '';camp.fails[i]=(camp.fails[i]|0)+1;campSave();
+  return camp.fails[i]>=CAMP_FAIL_PASS?' It counts anyway: you have tried it twice.'+campDone(i):' Try it once more: if it goes wrong again, it counts anyway.'}
+// the end of a normal campaign run (showOverlay)
+function campRunEnd(){const i=RUN&&RUN.camp;if(!CAMP_ON||i==null)return '';return S.over==='lose'?' Campaign:'+campFail(i):' Campaign: run '+(i+1)+' done.'+campDone(i)}
+// the end screen of a guided run (tutShowEnd)
+function campTutEnd(o){const i=campCur;if(!CAMP_ON||i==null||!CAMP_RUNS[i].lesson)return o;const R=CAMP_RUNS[i],k=`Campaign · Chapter 1 · Run ${i+1}`;
+  if(o.retry){const t=campFail(i),pass=camp.done>i;return {...o,kick:k,title:`${R.name}: failed`,story:o.story.replace(/ Try it again:.*$/,'')+t,retry:!pass,next:null}}
+  return {...o,kick:k,title:`${R.name}: complete`,story:String(o.story||'').replace(/\s*Next,[^.!]*[.!]\s*$/,'')+campDone(i),next:null}}
+function campOn(){if(CAMP_ON)return;campFree={on:SETTLE_ON,map:NEW_SECMAP,settle};CAMP_ON=true;SETTLE_ON=true;NEW_SECMAP=true;settle=settleLoad(CAMP_SETTLE_KEY);camp=campLoad();campCur=null;skyLoad()}
+function campLeave(){if(!CAMP_ON)return;CAMP_ON=false;campCur=null;if(campFree){SETTLE_ON=campFree.on;NEW_SECMAP=campFree.map;settle=campFree.settle}campFree=null}
+function campEnter(){campOn();if(!camp.done&&!settle.pin)campPin();openSettle(true)}
+// back to the base after a guided run (or leaving one)
+function campBase(){openMainMenu(true);openSettle(true)}
+// the base's Expedition button: chapter 1's next run, or after it a run as deep as you like
+function campGo(){const d=camp.done;if(d>=CAMP_RUNS.length){campCur=null;closeSettle('prepOverlay');return}campCur=d;const R=CAMP_RUNS[d];sfx.click();
+  if(R.lesson){document.getElementById('settleOverlay')._hd=true;startTutLevel(R.lesson);return}closeSettle('prepOverlay')}
+// a saved run is resumed: open or leave the campaign to match it
+function campAlign(i){if(i!=null&&!CAMP_ON)campOn();else if(i==null&&CAMP_ON)campLeave()}
 const settleWorks=(k,l=2)=>settle.sites[k]>=l;
 const settlePerks=()=>({mast:settle.sites.mast,army:settleWorks('barracks'),bar:settle.sites.barracks,prn:settle.prn|0,vault:!!settle.vault,pad:settle.sites.pad,oldSt:!!settle.oldSt,scan:settleWorks('mast')}), perk=k=>!!(RUN&&RUN.perk&&RUN.perk[k]&&!tutorial&&!tutorialMap);
 const settleHas=k=>settle.stock[k]||0;
 function settleAdd(k,n){settle.stock[k]=Math.max(0,Math.min(SETTLE_MAX,settleHas(k)+n))}
 const settleNext=k=>{const s=SETTLE_SITES[k];return s.locked?null:s.steps[settle.sites[k]-s.start]||null},settleFar=k=>!!(settleNext(k)||{}).far,
   settleStep=k=>settleFar(k)?null:settleNext(k); // (what the next repair costs, or null when there is none)
-const settleCan=k=>{const c=settleStep(k);return !!c&&Object.keys(c).every(r=>settleHas(r)>=c[r])};
+const settleCan=k=>{const c=settleStep(k);return !!c&&!campLock(k)&&Object.keys(c).every(r=>settleHas(r)>=c[r])};
 // The pinned repair (settle.pin, a site): the sector map marks the stops that have what it still needs (matHints), and the hold and the
 // depots list it. What counts towards it is what is at home plus what is in the Rig's hold.
 const pinSite=()=>{const k=settle.pin;return k&&SETTLE_SITES[k]&&settleStep(k)?k:null};
@@ -9600,19 +9682,21 @@ function renderSettle(){const $=id=>document.getElementById(id);if($('settleOver
   tags.innerHTML=Object.keys(SETTLE_SITES).map(k=>{const t=settleState(k);return `<button type="button" data-st="${k}" class="${k===settleSel?'on':''}" aria-pressed="${k===settleSel}" style="--sc:${t[1]}">${k===pinSite()?PIN_SVG:''}${SETTLE_SITES[k].name}<small>${t[0]}${k==='yard'&&settle.salv?` · ${settle.salv} salvage`:''}${settleCan(k)?settleUpg(k)?' · can upgrade':' · can repair':''}</small></button>`}).join('');
   tags.querySelectorAll('button').forEach(b=>b.onclick=()=>{settleSel=b.dataset.st;sfx.click();renderSettle()});if(had)tags.querySelector('.on').focus();
   const k=settleSel,s=SETTLE_SITES[k],t=settleState(k),c=settleStep(k),lv=settle.sites[k];
-  $('stCard').innerHTML=`<div><h2>${s.name}</h2><span class="stS" style="--sc:${t[1]}">${t[0]}</span></div>${k==='yard'?'<p>Each piece of salvage opens into one random material.</p>':''}${Object.keys(s.gives).filter(l=>l>=lv||!s.up&&!s.gives[0]).map(l=>`<p>${k==='pad'&&lv==2&&l==2?'':lv>=l?'<b class="stOn">Now:</b> ':s.up?`After the ${['','first','second','third','fourth'][l]} upgrade: `:l>2?`At level ${l-2}: `:l<2?'After the first repair: ':'Once it works: '}${s.gives[l]}</p>`).join('')}${k==='yard'?yardHtml():''}`+
-    (s.locked?'<p class="stNote">This one can’t be repaired yet. It needs robot squads, which aren’t in the game.</p>':
+  $('stCard').innerHTML=`<div><h2>${s.name}</h2><span class="stS" style="--sc:${t[1]}">${t[0]}</span></div>${k==='yard'?'<p>Each piece of salvage opens into one random material.</p>':''}${Object.keys(s.gives).filter(l=>l>=lv||!s.up&&!s.gives[0]).map(l=>`<p>${k==='pad'&&lv==2&&l==2?'':lv>=l?'<b class="stOn">Now:</b> ':s.up?`After the ${['','first','second','third','fourth'][l]} upgrade: `:l>2?`At level ${l-2}: `:l<2?'After the first repair: ':'Once it works: '}${s.gives[l]}</p>`).join('')}${k==='yard'?(campLock('yard')&&camp.done<CAMP_OPEN.yard?'':yardHtml()):''}`+
+    (s.locked?'<p class="stNote">This one can’t be repaired yet. It needs robot squads, which aren’t in the game.</p>':campLock(k)&&c?`<p class="stNote">${campLock(k)}</p>`:
      c?`<b>${stepName(k).replace(/^./,c=>c.toUpperCase())}</b><div class="stNeed">${Object.keys(c).map(r=>`<div class="${settleHas(r)>=c[r]?'ok':''}">${settleIcon(r)}<span>${SETTLE_RES[r].name}<small>From ${SETTLE_RES[r].at}</small></span><i>${settleHas(r)} / ${c[r]}</i></div>`).join('')}</div><div class="stBtns"><button id="stRepairBtn"${settleCan(k)?'':' disabled'}>${settleUpg(k)?'Upgrade':'Repair'}</button><button id="stPinBtn" class="secondary" aria-pressed="${pinSite()===k}" title="The sector map marks where to find what the pinned repair needs. One at a time.">${PIN_SVG}${pinSite()===k?'Unpin':'Pin'}</button></div>`:
-     settleFar(k)?'<p class="stNote">The next level needs a material from another planet. There are no other planets yet.</p>':'')+(k==='pad'?'<button id="stPadBtn">Expedition</button>':'')+
-    (k==='gate'?'<p class="stNote">There are no other planets yet, so repairing this does nothing for now.</p>':k==='shop'?settleShopHtml():k==='barracks'?settleYardsHtml():k==='pad'?settlePrinterHtml():'');settleMsg='';
+     settleFar(k)?'<p class="stNote">The next level needs a material from another planet. There are no other planets yet.</p>':'')+(k==='pad'?`<button id="stPadBtn">${campGoLabel()}</button>`:'')+
+    (k==='gate'?'<p class="stNote">There are no other planets yet, so repairing this does nothing for now.</p>':k==='shop'?settleShopHtml():k==='barracks'?settleYardsHtml():k==='pad'?(campCh1()?'':settlePrinterHtml()):'');settleMsg='';
   $('stCard').querySelectorAll('[data-bp]').forEach(b=>b.onclick=()=>settlePrint(b.dataset.bp));
   $('stCard').querySelectorAll('[data-yd]').forEach(b=>b.onclick=()=>settleTrain(b.dataset.yd));
   $('stCard').querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>settleBuy(b.dataset.pv));
   $('stCard').querySelectorAll('[data-mend]').forEach(b=>b.onclick=()=>settleMend(+b.dataset.mend));
   $('stCard').querySelectorAll('[data-rw]').forEach(b=>b.onclick=()=>settleRework(+b.dataset.rw));
   for(const [id,n] of [['stOpen1',1],['stOpenAll',SETTLE_MAX]]){const b=$(id);if(b)b.onclick=()=>{yardOpen(n);const q=$(id);if(q)q.focus()}}
-  const rb=$('stRepairBtn'),pb=$('stPadBtn');if(rb){rb.onclick=()=>settleRepair(k);$('stPinBtn').onclick=()=>{settlePin(k);$('stPinBtn').focus()}}if(pb)pb.onclick=()=>closeSettle('prepOverlay');
-  $('stFixBtn')._ds=!c;const z=$('stResetBtn');z.dataset.armed='';z._tc='Reset settlement';settleDraw()}
+  const rb=$('stRepairBtn'),pb=$('stPadBtn');if(rb){rb.onclick=()=>settleRepair(k);$('stPinBtn').onclick=()=>{settlePin(k);$('stPinBtn').focus()}}if(pb)pb.onclick=settleGo;
+  $('stFixBtn')._ds=!c;const z=$('stResetBtn');z.dataset.armed='';z._tc=CAMP_ON?'Reset campaign':'Reset settlement';
+  $('settleGoBtn')._tc=campGoLabel();const cb=$('campBar');cb._hd=!CAMP_ON;if(CAMP_ON)cb.innerHTML=campBarHtml();settleDraw()}
+const campGoLabel=()=>campCh1()?`Run ${camp.done+1}: ${CAMP_RUNS[camp.done].name}`:'Expedition',settleGo=()=>{if(CAMP_ON)campGo();else closeSettle('prepOverlay')};
 // The picture: the base seen low from the south, full screen. It is baked ahead of time into settlement/: a wide plate with every
 // building at its starting level, a cut-out of each building at each later level (only the pixels that change), and half-size depth
 // maps so what moves can pass behind buildings. The plate is 4800x1350; the base sits in the middle 1800x690 (SKY_M.core), which is
@@ -9793,11 +9877,12 @@ function settleDraw(){const cv=document.getElementById('stCanvas'),w=cv.clientWi
   if(!SKY.raf){SKY.last=performance.now();SKY.raf=requestAnimationFrame(skyFrame)}}
 window.__skyDbg=v=>{if(v)SKY.v={...SKY.v,...v};return {st:SKY.st,lv:SKY.lv,v:SKY.v,first:SKY.ft,work:SKY.fw,running:!!SKY.raf,life:SKYL.count(),sites:{...settle.sites}}}; // (for testing from the console)
 document.getElementById('stCanvas').onclick=e=>{const c=e.currentTarget,r=c.getBoundingClientRect(),q=r.width/c.clientWidth||1,hit=skyHitAt((e.clientX-r.left)/q,(e.clientY-r.top)/q);if(hit){settleSel=hit;sfx.click();renderSettle()}};
-document.getElementById('settleBackBtn').onclick=()=>closeSettle('mainMenuOverlay');
-document.getElementById('settleGoBtn').onclick=()=>closeSettle('prepOverlay');
+document.getElementById('settleBackBtn').onclick=()=>{campLeave();closeSettle('mainMenuOverlay')};
+document.getElementById('settleGoBtn').onclick=()=>settleGo();
+document.getElementById('campBtn').onclick=()=>{sfx.click();campEnter()};
 document.getElementById('stAddBtn').onclick=()=>{for(const k in SETTLE_RES)settleAdd(k,SETTLE_RES[k].t);settle.salv=Math.min(SETTLE_MAX,settle.salv+10);if(!settleBps().length){const p=patPick(Math.random,['troop','brawler'],{},[]);if(p)bpKeep(p)}settleSave();sfx.click();renderSettle()};
 document.getElementById('stFixBtn').onclick=()=>settleRepair(settleSel,true);
-document.getElementById('stResetBtn').onclick=e=>{const b=e.currentTarget;if(!b.dataset.armed){b.dataset.armed='1';b._tc='Click again to reset';return}settle=settleNew();settleSave();renderSettle()};
+document.getElementById('stResetBtn').onclick=e=>{const b=e.currentTarget;if(!b.dataset.armed){b.dataset.armed='1';b._tc='Click again to reset';return}settle=settleNew();if(CAMP_ON){camp=campNew();campSave();campPin()}settleSave();renderSettle()};
 addEventListener('resize',()=>requestAnimationFrame(()=>{if(!document.getElementById('settleOverlay').hidden)settleDraw()}));
 dbgSettleSync();if(SETTLE_ON)setTimeout(skyLoad,800); // (the settlement's pictures load early, so opening it doesn't wait)
 // v4: the menu is two screens: the first is Play, Tutorial and Settings; Play opens the Expedition
@@ -10027,7 +10112,7 @@ function musterRecover(){musterLost=0;musterRec={n:0,br:0,reach:true};const p=RU
 // Recall: leave the run early from the sector map, between stops. It costs one Living Crystal (one the run is carrying,
 // else one from the bank), brings everyone and everything out, and banks RECALL_PAY of the run's Condensed Crystal.
 const RECALL_COST=1, RECALL_PAY=0.75; // (a recall banks this share of the run's Condensed Crystal: a destroyed Rig banks half, a win all of it)
-const recallCan=()=>!!(RUN&&RUN.carry&&S&&!S.over&&secCol>0&&!tutorial&&!tutorialMap);
+const recallCan=()=>!!(RUN&&RUN.carry&&S&&!S.over&&secCol>0&&!tutorial&&!tutorialMap&&!(campCfg()&&!campCfg().recall));
 const recallPays=()=>{const C=RUN.carry;return (C.living|0)>=RECALL_COST?'run':meta.livingBank>=RECALL_COST?'bank':null};
 function recallBtn(armed){const b=document.getElementById('secRecallBtn');if(!b)return;if(!recallCan()){b._hd=true;return}const pay=recallPays();
   b._hd=false;b.disabled=!pay;b.dataset.armed=armed&&pay?'1':'';
@@ -10546,7 +10631,8 @@ document.getElementById('recordingToggleBtn').onclick=()=>setRecordingConsent(!m
 document.getElementById('expedToggleBtn').onclick=()=>setExpedOn(!EXPED_ON);paintExpedBtn();
 [['volMusic','music'],['volAmb','amb'],['volSfx','sfx']].forEach(([id,k])=>{const el=document.getElementById(id);el.value=Math.round(AUD[k]*100);el.oninput=()=>{startAudioEngine();setAudVol(k,el.value/100);if(k==='sfx'&&sfxReady('volTest',0.15))tone(660,0.08,'triangle',0.06)}});
 // Opens the main menu again after a run ends — Play then rolls a fresh map.
-function openMainMenu(){
+function openMainMenu(keepCamp){
+  if(!keepCamp)campLeave();
   if(RUN&&!S.over)liveSave(); // (leaving a run for the menu keeps it resumable as it stands)
   endTutorialState();
   RUN=null;STOP_BAND=null;STOP_SPLIT=false;document.getElementById('stopOverlay')._hd=true;
@@ -11580,7 +11666,7 @@ function endTutorialState(){
 function renderTutorialStep(){
   const st=TUTORIAL_STEPS[tutorial.step],L=tutorial.lvl,n=TUT_SHOWN().indexOf(L)+1;
   document.getElementById('tutPanel')._hd=true;document.body.classList.add('tutLog');
-  document.getElementById('tutStep')._tc=`Lesson ${n} · ${L.name} · ${tutorial.step+1} / ${TUTORIAL_STEPS.length}`;
+  document.getElementById('tutStep')._tc=`${CAMP_ON&&campCur!=null?`Run ${campCur+1} · ${CAMP_RUNS[campCur].name}`:`Lesson ${n} · ${L.name}`} · ${tutorial.step+1} / ${TUTORIAL_STEPS.length}`;
   document.getElementById('tutTitle')._tc=st.title;
   if(st.enter&&!st.entered){st.entered=true;st.enter()}
   document.getElementById('tutText')._ih=st.text();
@@ -11674,7 +11760,7 @@ function tutShowEndAfterTalk(o){const tut=tutorial,t0=performance.now();
     if(talking&&performance.now()-t0<60000){setTimeout(wait,200);return}
     setTimeout(()=>{if(tutorial===tut)tutShowEnd(o)},talking?0:600)};
   wait()}
-function tutShowEnd(o){
+function tutShowEnd(o){o=campTutEnd(o);document.getElementById('tutEndMenu')._tc=CAMP_ON?'Back to base':'Exit';
   document.getElementById('tutPanel')._hd=true;document.querySelectorAll('.tutUiMark').forEach(m=>m._hd=true);
   document.getElementById('tutEndKick')._tc=o.kick;document.getElementById('tutEndTitle')._tc=o.title;document.getElementById('tutEndStory')._tc=o.story;
   document.getElementById('tutEndMedals')._ih=o.medals?o.medals.map(({m,won})=>`<div class="tutMedalRow${won?' won':''}"><span class="s">${won?'★':'☆'}</span><b>${m.name}</b><span>${m.desc}</span></div>`).join(''):'';
@@ -11750,7 +11836,7 @@ TUT_ART.drain=`<svg viewBox="0 0 220 110" aria-hidden="true"><path d="M0 98 Q60 
   <g fill="#9ad36a"><polygon points="110,13 115,18 110,23 105,18"/><polygon points="142,67 147,72 142,77 137,72"/><polygon points="78,67 83,72 78,77 73,72"/></g></svg>`;
 const tutMedalHtml=(m,won,lost)=>`<span class="tutMedal${won?' won':''}${lost?' lost':''}" title="${m.desc}"><span class="st">${won?'★':'☆'}</span><span class="nm">${m.name}</span></span>`;
 // The training menu: one card per lesson (its topic, what it teaches, its medals and what it still pays)
-function openTutMenu(){
+function openTutMenu(){if(CAMP_ON){campBase();return} // (a guided campaign run goes back to the base)
   if(tutorial||!menuOpen)openMainMenu();
   document.getElementById('mainMenuOverlay')._hd=true;
   const el=document.getElementById('tutLevels');
@@ -12241,6 +12327,7 @@ function waveLine(v,n){const L=v.waveAt;if(L&&L.n===n)return L;const q=arriveAt(
 function waveLineNow(v,n){const L=waveLine(v,n);if(!tutorial&&foeGap(L.x,L.y)<0){const q=arriveAt(v,WAVE_SPAWN_DIST,L.a);v.waveAt={n,x:q.x,y:q.y,a:q.a}}return v.waveAt}
 function spawnEnemy(x,y,kind,opts){
   const core=(opts&&opts.core)||bandAt(x,y)==='core';
+  {const C=campCfg();if(C&&C.foes&&(kind==='wave'||kind==='roam'||kind==='swarm'||kind==='saboteur')){campFoe(C.foes,x,y,core,kind,opts);return}} // (a campaign run that sends robots only)
   // Brutes only ever show up as a rare roll on a Core roam spawn — never on a wave/saboteur/
   // ambient call — so they read as something you stumble across guarding the Core, not something
   // that comes at you in a rush.
@@ -16872,7 +16959,7 @@ function updateTouchCtrls(){
 document.getElementById('selTroopsBtn2').onclick=()=>selectAllUnitsOfKind('troops');
 document.getElementById('drillCancelBtn').onclick=()=>closeDrillSelect();
 document.getElementById('helpClose').onclick=()=>{const h=document.getElementById('help');h._hd=true;h.classList.remove('open')};
-document.getElementById('ovBtn').onclick=()=>{document.getElementById('overlay')._hd=true;openMainMenu();if(SETTLE_ON)openSettle(true)};
+document.getElementById('ovBtn').onclick=()=>{document.getElementById('overlay')._hd=true;openMainMenu(CAMP_ON);if(SETTLE_ON)openSettle(true)};
 document.getElementById('pauseResumeBtn').onclick=togglePause;
 const miniWrap=document.getElementById('miniWrap'), miniToggle=document.getElementById('miniToggle');
 function setMiniExpanded(v){
@@ -26807,7 +26894,7 @@ function showOverlay(t,s,payoutMult){
   meta.livingBank+=livingPaid;
   chrPay();
   const home=S.over==='win'?musterHome():S.over==='recall'?musterHome(RUN&&RUN.carry):S.over==='lose'?musterRecover():0;if(S.over==='lose'){const P=RUN&&RUN.perk||{},pc=n=>`${n} piece${n===1?'':'s'}`;if(musterRec.reach&&home)s+=` Recovery printer: ${pc(home)} of gear recovered${musterRec.br?`, ${musterRec.br} broken`:''}, in the Stash.`;else if(!musterRec.reach&&(P.prn||home))s+=`${home?` The vault kept ${pc(home)}.`:''} ${P.prn?'The Recovery printer can’t reach this deep, so the rest of the gear was lost.':'The rest of the gear was lost.'}`}else if(home)s+=` ${home} piece${home===1?'':'s'} of gear came home to the Stash.`;if(musterLost)s+=` ${musterLost} more didn’t fit in the Stash and ${musterLost===1?'was':'were'} left behind.`;settleHome(payoutMult===undefined?1:payoutMult,S.over==='win'?S:S.over==='recall'?RUN&&RUN.carry:null);
-  saveMeta();
+  s+=campRunEnd();saveMeta();
   document.getElementById('ovTitle')._tc=t;
   document.getElementById('ovText')._tc=`${s} Banked ${paidOut} Condensed Crystal (total: ${meta.condensedBank})`+
     (livingPaid?` and ${livingPaid} Living Crystal (total: ${meta.livingBank}).`:'.')+(pb>1?` Pressure bonus: +${Math.round((pb-1)*100)}%.`:'');
@@ -28691,7 +28778,7 @@ const chrText=o=>CHR_TEXT[o.id](o), chrTaken=()=>RUN&&RUN.ch?RUN.ch.p.map(i=>RUN
   chrOffer=()=>!!(RUN&&RUN.ch&&!RUN.ch.lk&&secCol===0&&secFullOn()), chrGate=()=>chrOffer()&&RUN.ch.p.length<CHR_MAX,
   chrPayH=p=>p[0]==='cry'?`<span class="crystalIcon condensed">⬢</span>${p[1]}`:p[0]==='bp'?CHR_BP+'1':settleIcon(p[0])+p[1],
   chrPayW=p=>p[0]==='cry'?`${p[1]} Condensed Crystal`:p[0]==='bp'?'a blueprint':`${p[1]} ${SETTLE_RES[p[0]].name}`;
-function chrDeal(){if(!NEW_SECMAP||tutorial||!RUN||!RUN.sqm||RUN.custom||!RUN.sector)return null;
+function chrDeal(){if(!NEW_SECMAP||tutorial||!RUN||!RUN.sqm||RUN.custom||!RUN.sector)return null;{const C=campCfg();if(C&&!C.chal)return null}
   const cols=RUN.sector.cols,R=Math.random,mix=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(R()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a},
     // the most of something one route can pass: only what this map allows is offered
     best=f=>{let v=null;for(let c=cols.length-1;c>=0;c--){const w=v;v=cols[c].map((n,i)=>f(n,c,stopSt(c,i))+(w&&n.next.length?Math.max(...n.next.map(j=>w[j])):0))}return Math.max(...v)},
