@@ -2594,6 +2594,23 @@ const NRL_REACH={relay:300,conduit:520,rig:520}, NRL_LINKS={relay:2,conduit:4,ri
 // A mast can be taken back (NRL_TAKE_T) while the Rig or any of your units is within NRL_TAKE_R of it and no enemy is.
 const NRL_RIG_POWER=10, NRL_CONDUIT_POWER=2, NRL_DRAW={relay:1}, NRL_CONDUIT_STOCK=3, NRL_TAKE_T=3, NRL_TAKE_R=220, NRL_TAKE_FOE_R=220;
 const nrl=()=>!!(S&&S.nrl);
+// Short cable, strong signal (step 3): what a Relay gives, a squad gets in full with up to NRL_SIG_FULL of cable out, fading to
+// nothing at NRL_SIG_END. A Relay's effect is shared by the squads plugged into it (NRL_SHARE: 1, 2, 3, 4 or more squads), and
+// weakened in a brown-out. A plain Relay's own effect: Sanity comes back faster, by up to NRL_RELAY_SANITY (0.5 = half as fast
+// again). A Conduit gives nothing.
+const NRL_SIG_FULL=120, NRL_SIG_END=400, NRL_SHARE=[1,0.75,0.6,0.5], NRL_RELAY_SANITY=0.5, NRL_SIG_COL='#8fe3ff';
+const nrlSig=L=>L<=NRL_SIG_FULL?1:Math.max(0,1-(L-NRL_SIG_FULL)/(NRL_SIG_END-NRL_SIG_FULL));
+const nrlShare=n=>NRL_SHARE[Math.max(0,Math.min(NRL_SHARE.length,n)-1)];
+// the cable a unit has out to its mast, and the mast (a Relay or Conduit on the network) or null
+const nrlCableL=u=>{const T=u.trail;return T&&T.length?u.cableLen+dist(T[T.length-1],u):0};
+function nrlMastOf(u){const a=u&&u.trail&&u.tetherOk?u.anchorRef:null;return a&&a!==S.base&&a.kind==='relay'&&S.relays.includes(a)?a:null}
+// how much of its Relay's effect a unit gets now, 0 to 1 (0 on the Rig, on a Conduit, off the network, or with New Relay off)
+function nrlStrength(u){if(!nrl())return 0;const a=nrlMastOf(u);if(!a||isConduit(a)||!nrlOn(a))return 0;return nrlSig(nrlCableL(u))*nrlShare(a.nrlN||1)*nrlK()}
+// which squads are plugged into each mast (a squad counts once, whichever of its members carry the cable)
+function nrlShareTick(){S.relays.forEach(r=>{r.nrlN=0;r.nrlG=null});const seen=new Set();
+  S.troops.forEach(u=>{if(u.hp<=0)return;const a=nrlMastOf(u);if(!a)return;const k=a.x+','+a.y+'|'+(u.sq!=null?'q'+u.sq:'u'+u.id);if(seen.has(k))return;seen.add(k);a.nrlN++;(a.nrlG||(a.nrlG=[])).push(u)})}
+const nrlSanK=u=>{if(!nrl())return 1;const s=nrlStrength(u);return s>0?1+NRL_RELAY_SANITY*s:1};
+function nrlSigCol(s,tint){const full=tint||NRL_SIG_COL;return s>=0.5?mixCol('#f2b63c',full,(s-0.5)*2):mixCol('#59626c','#f2b63c',s*2)}
 const nrlOn=r=>r.tetherOk&&!r.taking&&nrlLive(r); // (on the network and working: a mast being taken back gives its power back at once)
 function nrlPowerCalc(){let cap=NRL_RIG_POWER,used=0;S.relays.forEach(r=>{if(!nrlOn(r))return;if(isConduit(r))cap+=NRL_CONDUIT_POWER;else used+=NRL_DRAW[r.type||'relay']||NRL_DRAW.relay});
   S.nrlPow={cap,used,k:used>cap?cap/used:1};return S.nrlPow}
@@ -2647,7 +2664,7 @@ function nrlTetherPass(){const chk=S.t-(S._nrlLosT??-9)>=NRL_LOS_T;if(chk)S._nrl
   S.relays.forEach(r=>{
     if(!reached.has(r)){if(nrlLive(r)&&r.darkT==null)r.darkT=S.t;if(r.tetherOk||r.trail){r.tetherOk=false;r.trail=null;r.cableLen=0;r.cableMaxed=false}r.anchorRef=null;return}
     const p=r.par;r.darkT=null;r.tetherOk=true;r.anchorRef=p;r.trail=[{x:p.x,y:p.y}];r.cableLen=dist(p,r);r.cableMaxed=false;if(!r.cableHp)r.cableHp=CABLE_HP_MAX*S.mods.cableHpMult});
-  nrlPowerCalc();nrlTakeTick()}
+  nrlPowerCalc();nrlTakeTick();nrlShareTick()}
 // taking a mast back: can it be done now? '' if so, else why not
 function nrlTakeWhy(m){if(!m||!S.relays.includes(m))return 'Select a mast first';if(m.taking)return 'Already coming down';
   if(S.enemies.some(e=>e.hp>0&&e.kind!=='nest'&&dist(e,m)<NRL_TAKE_FOE_R))return 'Enemies too close to take it down';
@@ -16479,7 +16496,7 @@ function tetherPass(units,speed,dt){
       if(!wardAt(u))u.sanity=Math.max(0,u.sanity-(u.sq!=null&&!u.holo&&hasKit(u,'holo')?HOLO_SANITY:1)*SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*(tutorial?TUT_SANITY_K:1)*dt); // (a Ward Generator's field holds it)
       return;
     }
-    if(u.sanity<SANITY_MAX)u.sanity=Math.min(SANITY_MAX,u.sanity+SANITY_REGEN*dt);
+    if(u.sanity<SANITY_MAX)u.sanity=Math.min(SANITY_MAX,u.sanity+SANITY_REGEN*nrlSanK(u)*dt); // ([Debug] New Relay: faster on a short cable to a Relay)
     if(nd<=tol){u.tetherOk=true;u.trail=null;u.cableLen=0;u.cableMaxed=false;u.nearA=bestA;return}
     if(!u.trail){u.trail=[{x:bestA.x,y:bestA.y}];u.cableHp=CABLE_HP_MAX*S.mods.cableHpMult}
     // v4: back at the Rig (or newly hooked onto it) the cable reels in to a straight run
@@ -16904,6 +16921,7 @@ function wheelZoomF(e){const px=e.deltaY*(e.deltaMode===1?33:e.deltaMode===2?400
   return Math.min(1.1,Math.max(0.9,Math.exp(-px*(pinch?ZOOM_PINCH_K:ZOOM_PAD_K)*(meta.padZoom??100)/100)))}
 {const el=document.getElementById('padZoom');el.value=meta.padZoom??100;el.oninput=()=>{meta.padZoom=+el.value;saveMeta()}} // Settings → Trackpad zoom (10–200%)
 addEventListener('keyup',e=>{if(e.key==='Alt'&&RUN)e.preventDefault()});
+addEventListener('keyup',e=>{if((e.key==='n'||e.key==='N')&&S)S.nrlView=false});addEventListener('blur',()=>{if(S)S.nrlView=false}); // ([Debug] New Relay: the network view shows while N is held)
 const CAM_ZMAX=4; // (how close the camera can zoom in: 4x)
 cv.addEventListener('wheel',e=>{e.preventDefault();if(e.altKey&&!e.ctrlKey){const k=e.deltaMode===1?33:e.deltaMode===2?400:1;let dx=e.deltaX*k,dy=e.deltaY*k;if(e.shiftKey&&!dx){dx=dy;dy=0}cam.x+=dx/cam.z;cam.y+=dy/cam.z;clampCam();return}const w0=toWorld(e.clientX,e.clientY);cam.z=Math.min(CAM_ZMAX,Math.max(0.35,cam.z*wheelZoomF(e)));const w1=toWorld(e.clientX,e.clientY);cam.x+=w0.x-w1.x;cam.y+=w0.y-w1.y;clampCam()},{passive:false});
 addEventListener('keydown',e=>{
@@ -16922,7 +16940,7 @@ addEventListener('keydown',e=>{
     if(buildFolder==='units'&&!e.ctrlKey&&!e.metaKey){const k=unitFoldKeys()[(n+9)%10];if(k&&!e.repeat)fabUnit(k);return}
     if(e.ctrlKey||e.metaKey)assignGroup(n);else if(!e.repeat)recallGroup(n);return}
   if(S&&S.sqm&&e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&/^[qer]$/i.test(e.key)){e.preventDefault();if(!e.repeat)sqAbKey({q:0,e:1,r:2}[e.key.toLowerCase()]);return} // squad mode: Shift+Q / Shift+E / Shift+R, the selected squads' abilities
-  if(e.key.toLowerCase()==='q'){if(!e.repeat)wallKeyDown()} else if(e.key.toLowerCase()==='t'){if(!e.repeat)turKeyDown()} else if(e.key.toLowerCase()==='v')setBuild(buildMode==='relay'?null:'relay'); else if(e.key.toLowerCase()==='n'&&drainB()){if(!e.repeat)drainWalk()} else if(e.key.toLowerCase()==='p'&&S.mods.laserTower){if(!e.repeat)ltPlant()} else if(e.key.toLowerCase()==='e')setBuild(buildMode==='stabilizer'?null:'stabilizer'); else if(e.key.toLowerCase()==='m'&&fabUnlocked('podturret'))setBuild(buildMode==='podturret'?null:'podturret');
+  if(e.key.toLowerCase()==='q'){if(!e.repeat)wallKeyDown()} else if(e.key.toLowerCase()==='t'){if(!e.repeat)turKeyDown()} else if(e.key.toLowerCase()==='v')setBuild(buildMode==='relay'?null:'relay'); else if(e.key.toLowerCase()==='n'&&drainB()){if(!e.repeat)drainWalk()} else if(e.key.toLowerCase()==='n'&&nrl()){S.nrlView=true} else if(e.key.toLowerCase()==='p'&&S.mods.laserTower){if(!e.repeat)ltPlant()} else if(e.key.toLowerCase()==='e')setBuild(buildMode==='stabilizer'?null:'stabilizer'); else if(e.key.toLowerCase()==='m'&&fabUnlocked('podturret'))setBuild(buildMode==='podturret'?null:'podturret');
   else if(e.key==='Escape'&&lanceMode){setLanceMode(false)}
   else if(e.key==='Escape'&&heartMode){setHeartMode(false)}
   else if(e.key==='Escape'){if(!document.getElementById('drillSelectOverlay').hidden){closeDrillSelect()}else if(callMode||callMenuOpen){callMode=null;toggleCallMenu(false)}else if(probeMode){setProbeMode(false)}else if(pingMode){setPingMode(false)}else if(buildMode||prodMenuOpen){setBuild(null);closeProdMenu()}else if(buildFolder){setFolder(null)}else togglePause()} else if(e.key.toLowerCase()==='b'){if(zdBankOk()&&!e.repeat)zdBank()} /* (FIELD DRAIN, while draining: B banks the vein. B no longer opens the old Build folder) */ // R selects the Rig
@@ -28313,7 +28331,7 @@ function conduitSolids(x,y){const o=[],G='#999',DK='#4a4f57',INS='#d9a441',T=Mat
 function nrlPreview(){drawNoBuild();const t=buildMode,w=t==='relay'?wallSnap({x:mouse.wx,y:mouse.wy},true):{x:mouse.wx,y:mouse.wy},Q=nrlPlaceCheck(w,t),z=cam.z;
   ctx.save();ctx.lineWidth=1.6/z;ctx.setLineDash([4/z,5/z]);ctx.strokeStyle='#dfe6ee';ctx.globalAlpha=0.7;
   S.relays.forEach(m=>{ctx.beginPath();ctx.arc(m.x,m.y,nrlGap(t,m.type),0,Math.PI*2);ctx.stroke()});
-  ctx.setLineDash([]);ctx.globalAlpha=1;nrlPips();
+  ctx.setLineDash([]);ctx.globalAlpha=1;nrlNetView(true);
   const G='#7fd88a',R='#ff5c4d',A='#f2b63c',col=Q.ok?G:Q.tone==='close'?A:R;
   if(Q.par){ctx.globalAlpha=0.35;ctx.strokeStyle=Q.linkOk?G:R;ctx.setLineDash([2/z,6/z]);ctx.beginPath();ctx.arc(Q.par.x,Q.par.y,Q.reach,0,Math.PI*2);ctx.stroke();
     ctx.globalAlpha=0.95;ctx.lineWidth=1.8/z;ctx.setLineDash([6/z,5/z]);ctx.beginPath();ctx.moveTo(Q.par.x,Q.par.y);ctx.lineTo(w.x,w.y);ctx.stroke();ctx.setLineDash([])}
@@ -28323,6 +28341,24 @@ function nrlPreview(){drawNoBuild();const t=buildMode,w=t==='relay'?wallSnap({x:
   const tw=ctx.measureText(txt).width,ty=w.y+20/z;ctx.globalAlpha=0.85;ctx.fillStyle='rgba(11,14,18,0.85)';ctx.fillRect(w.x-tw/2-4/z,ty-2/z,tw+8/z,f+4/z);ctx.globalAlpha=1;ctx.fillStyle=col;ctx.fillText(txt,w.x,ty);
   ctx.restore()}
 // [Debug] New Relay: a dot for each link a mast can make above it, filled for those in use
+// [Debug] New Relay, the network view (hold N): the map dims and the network is drawn over it: links (thicker toward the Rig), each
+// mast's power and free links, each Relay's signal rings (full inside NRL_SIG_FULL, the cable's end at NRL_SIG_END) and the strength
+// each squad gets. While placing a mast the same is drawn without the dimming.
+function nrlNetView(placing){const z=cam.z,V=S._view,B=S.base,P=S.nrlPow||nrlPowerCalc();ctx.save();
+  if(!placing&&V){ctx.fillStyle='rgba(6,8,11,0.62)';ctx.fillRect(V.x0-50,V.y0-50,V.x1-V.x0+100,V.y1-V.y0+100)}
+  const lw=m=>{let n=1;const sub=q=>{S.relays.forEach(c=>{if(c.par===q&&c.tetherOk){n++;sub(c)}})};sub(m);return Math.min(6,1.2+n*0.6)};
+  S.relays.forEach(r=>{if(!r.tetherOk||!r.par)return;ctx.strokeStyle=NRL_CONDUIT_COL;ctx.globalAlpha=0.85;ctx.lineWidth=lw(r)/z;ctx.beginPath();ctx.moveTo(r.par.x,r.par.y);ctx.lineTo(r.x,r.y);ctx.stroke()});
+  S.relays.forEach(r=>{if(isConduit(r)||!nrlOn(r))return;ctx.globalAlpha=0.8;ctx.strokeStyle=C.ally;ctx.lineWidth=1.3/z;ctx.beginPath();ctx.arc(r.x,r.y,NRL_SIG_FULL,0,Math.PI*2);ctx.stroke();
+    ctx.globalAlpha=0.4;ctx.setLineDash([5/z,6/z]);ctx.beginPath();ctx.arc(r.x,r.y,NRL_SIG_END,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])});
+  const f=11/z;ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='middle';
+  if(!placing)S.troops.forEach(u=>{const a=nrlMastOf(u);if(!a||u.hp<=0)return;const s=isConduit(a)?0:nrlStrength(u);ctx.globalAlpha=0.9;ctx.strokeStyle=nrlSigCol(s);ctx.lineWidth=1.5/z;ctx.setLineDash(s>0.02?[]:[3/z,4/z]);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(u.x,u.y);ctx.stroke();ctx.setLineDash([])});
+  if(!placing){const done=new Set();S.relays.forEach(r=>{if(!r.nrlG||isConduit(r))return;r.nrlG.forEach(u=>{const s=nrlStrength(u),k=u.sq!=null?'q'+u.sq:'u'+u.id;if(done.has(k))return;done.add(k);ctx.globalAlpha=1;ctx.fillStyle=nrlSigCol(s);ctx.fillText(Math.round(s*100)+'%',u.x,u.y-22/z)})})}
+  S.relays.forEach(r=>{if(!r.built)return;const cd=isConduit(r),col=!nrlOn(r)?'#8a96a3':cd?NRL_CONDUIT_COL:C.ally;ctx.globalAlpha=1;ctx.fillStyle='#0b0e12';ctx.strokeStyle=col;ctx.lineWidth=2/z;ctx.beginPath();ctx.arc(r.x,r.y,9/z,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.fillStyle=col;ctx.fillText(cd?'+'+NRL_CONDUIT_POWER:String(NRL_DRAW[r.type||'relay']||NRL_DRAW.relay),r.x,r.y+0.5/z);
+    if(!placing&&!cd&&r.nrlN)ctx.fillText(`${r.nrlN} squad${r.nrlN===1?'':'s'} · ${Math.round(nrlShare(r.nrlN)*100)}% each`,r.x,r.y+20/z)});
+  if(!placing){ctx.globalAlpha=1;ctx.fillStyle='#5ec8ff';ctx.beginPath();ctx.arc(B.x,B.y,11/z,0,Math.PI*2);ctx.fill();
+    const tx=`POWER  ${P.used} / ${P.cap}`,fz=15/z;ctx.font=`700 ${fz}px ${css('--mono')}`;ctx.fillStyle=P.used>P.cap?'#ff5c4d':P.used===P.cap?'#f2b63c':'#5ec8ff';ctx.textAlign='center';ctx.fillText(tx,B.x,B.y+30/z)}
+  ctx.restore();nrlPips()}
 function nrlPips(){const z=cam.z,r0=2.6/Math.max(0.6,z);ctx.save();ctx.lineWidth=1/z;
   S.relays.forEach(m=>{if(!m.built||!inView(m.x,m.y,60))return;const n=NRL_LINKS[nrlKind(m)],u=Math.min(n,nrlUsed(m)),col=!nrlLive(m)?'#8a96a3':isConduit(m)?NRL_CONDUIT_COL:C.ally,y=m.y-(isConduit(m)?44:34)-6/z,sp=8/Math.max(0.6,z);
     for(let i=0;i<n;i++){const x=m.x-((n-1)/2-i)*sp;ctx.beginPath();ctx.arc(x,y,r0,0,Math.PI*2);if(i<u){ctx.fillStyle=col;ctx.fill()}else{ctx.strokeStyle=col;ctx.stroke()}}});
@@ -28370,6 +28406,7 @@ function drawRelayMast(r){SKO.x=0;SKO.y=0;SKO.s=1;SKO.lean=[0,0];SKO.shk=[0,0];
   const off=cd?null:S.mods.relayOff,lz=cd?NRL_CONDUIT_LZ:off==='armored'?33:off==='tesla'?49:46.2,col=r.tetherOk?(cd?NRL_CONDUIT_COL:C.ally):C.enemy,on=since-built;
   const blink=(on<0.5?(Math.floor(on/0.1)%2?1:0.15):1)*(S.t-(r.gnawT??-9)<0.12?0.12:1); // the lamp stutters on, and flickers when a Gnaw stabs the Relay
   skGlow([r.x,r.y,lz],7,col,0.55*blink);skGlow([r.x,r.y,lz],2,'#ffffff',0.6*blink);
+  if(!cd&&r.nrlG&&r.tetherOk&&nrl())r.nrlG.forEach(u=>{const h=relayHookFor(r,u);skGlow(h,4.2,C.ally,0.95);skGlow(h,1.4,'#ffffff',0.8)}); // ([Debug] New Relay: a lit arm tip for each squad sharing it)
   if(on<0.6){const q=on/0.6;ctx.save();ctx.globalAlpha=(1-q)*0.7;ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(r.x,r.y,12+q*40,(12+q*40)*0.9,0,0,Math.PI*2);ctx.stroke();ctx.restore()}
   if(off==='tesla'&&r.tetherOk){const tp=skPJ([r.x,r.y,47]);ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle='#9fd8ff';ctx.lineWidth=0.7;ctx.globalAlpha=0.8;
     for(let k=0;k<3;k++){if(wsHash(Math.floor(S.t*14),k,r.x|0)>0.55)continue;const a=S.t*7+k*2.1,R=8.5;ctx.beginPath();ctx.moveTo(tp[0]+Math.cos(a)*R*0.6,tp[1]+Math.sin(a)*R*0.3);ctx.lineTo(tp[0]+Math.cos(a+0.3)*R*1.1+(Math.random()-0.5)*3,tp[1]+Math.sin(a+0.3)*R*0.55);ctx.stroke()}ctx.restore()}
@@ -28452,7 +28489,7 @@ function stepRope(u,a0,dt){let R=u.rope;const tx=u.x,ty=u.y;
   while(R.wind>=ROPE_SEG&&P.length>2){R.wind-=ROPE_SEG;P.splice(1,1)}
   if(!rate)R.wind=0;R.sleep=motion<0.3&&!rate?R.sleep+dt:0}
 function drawTethers(){
-  const front=[],bb=[],fb=[]; // (the back and front batches of unit cables)
+  const front=[],bb=[],fb=[],bs=[],fs=[]; // (the back and front batches of unit cables; bs, fs: [Debug] New Relay's signal stripes on them)
   const dt=Math.max(0,Math.min(0.05,S.t-(S._ropeT??S.t)));S._ropeT=S.t;
   // the load each Relay carries: units hanging off it by cable, plus every Relay below it and its own load
   const relays=S.relays.filter(r=>r.built&&r.trail&&r.anchorRef),units=S.troops.concat(S.harvesters,S.builders);
@@ -28469,10 +28506,15 @@ function drawTethers(){
     if(u.rope&&L<=TETHER_DOCK_R){u.rope.reel=Math.max(u.rope.reel||0,0.3);u.rope.sleep=0} // v4: back by its Rig or Relay, the slack winds straight in (fast)
     stepRope(u,touch,dt);if(u.rope.anc!==u.anchorRef)u.rope.anc=u.anchorRef;const hangPts=[];for(let k=0;k<=8;k++){const f=k/8;hangPts.push([h[0]+ux*td*f,h[1]+uy*td*f,h[2]*Math.pow(1-f,2.2)])}
     const pts=hangPts.concat(u.rope.P.slice(1).map(q=>[q.x,q.y,0.2]));
-    drawHoses(pts,1,(u.id||0)%8,u.cableMaxed,u.anchorRef===S.base&&rigHookFront(S.base,h)?fb:bb)});
-  drawHoseBatch(bb);front.push(()=>drawHoseBatch(fb));
+    drawHoses(pts,1,(u.id||0)%8,u.cableMaxed,u.anchorRef===S.base&&rigHookFront(S.base,h)?fb:bb);
+    if(nrl()&&nrlMastOf(u)&&S.troops.includes(u))(u.anchorRef===S.base?fs:bs).push(()=>nrlStripe(pts,isConduit(u.anchorRef)?0:nrlStrength(u)))});
+  drawHoseBatch(bb);bs.forEach(f=>f());front.push(()=>{drawHoseBatch(fb);fs.forEach(f=>f())});
   S._frontHoses=front;
 }
+// [Debug] New Relay: a thin stripe along a unit's cable, its colour the signal it gets (bright blue full, amber half, grey none; dashed at none)
+function nrlStripe(pts,s){if(!inView(pts[pts.length-1][0],pts[pts.length-1][1],500))return;SKO.x=0;SKO.y=0;SKO.s=1;SKO.lean=[0,0];SKO.shk=[0,0];const P=resample3(pts,36).map(skPJ);
+  ctx.save();ctx.lineCap='round';ctx.strokeStyle=nrlSigCol(s);ctx.globalAlpha=0.35+0.6*Math.max(s,0.25);ctx.lineWidth=0.85;ctx.setLineDash(s>0.02?[]:[2,3]);
+  ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]-0.2):ctx.moveTo(q[0],q[1]-0.2));ctx.stroke();ctx.restore();SKO.s=SK_SCALE}
 // the cables leaving the front of the Rig, drawn after it (set aside by drawTethers)
 function drawTethersFront(){const f=S._frontHoses;S._frontHoses=null;if(f)f.forEach(d=>d())}
 // v4 (performance): every single unit cable in one go — all their shadows in one stroke, then all the
@@ -28975,6 +29017,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
     else{const tur=isTurKind(buildMode),rng=tur?(buildMode==='shieldturret'?SHT_R:turRange(buildMode)):wirelessTol('dense'),sp=tur||buildMode==='relay'?wallSnap({x:mouse.wx,y:mouse.wy},true):{x:mouse.wx,y:mouse.wy};ctx.fillStyle=ok?C.accent:C.enemy;ctx.beginPath();ctx.arc(sp.x,sp.y,11,0,Math.PI*2);ctx.fill();if(sp.snapped){ctx.strokeStyle=C.accent;ctx.lineWidth=1.5/cam.z;ctx.beginPath();ctx.arc(sp.x,sp.y,16,0,Math.PI*2);ctx.stroke()}if(rng>0){ctx.strokeStyle=ok?C.accent:C.enemy;ctx.lineWidth=1;ctx.setLineDash([4,6]);ctx.beginPath();ctx.arc(sp.x,sp.y,rng,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])}
       const mn=buildMode==='mortarturret'?MORT_MIN:buildMode==='lanceturret'?LNCT_MIN:0;if(mn){ctx.strokeStyle=C.enemy;ctx.globalAlpha=0.4;ctx.lineWidth=1;ctx.setLineDash([2,5]);ctx.beginPath();ctx.arc(sp.x,sp.y,mn,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=0.6}}
     ctx.globalAlpha=1}
+  if(nrl()&&S.nrlView&&!(buildMode==='relay'||buildMode==='conduit'))nrlNetView(false); // ([Debug] New Relay: hold N)
   drawDrillView();
   if(ovOn&&!buildMode)drawNoBuild(); // (hold Alt: the ground nothing can walk through)
   drawFormationPreview();
