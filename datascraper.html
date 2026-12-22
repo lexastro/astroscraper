@@ -1226,7 +1226,7 @@ body.mapPreview :is(.tlPanel,.callDock,.drillIdle){display:none!important}
 // site), lights it from the top-left with hard cast shadows, and sends it back tile by tile, nearest
 // the camera first. Loose stones and glass chunks go back as a list for the game to draw on top.
 let JOB=0,FOCUS={x:0,y:0};
-onmessage=e=>{const d=e.data;if(d.type==='focus'){FOCUS=d;return}if(d.type==='job'){JOB=d.id;run(d).catch(err=>postMessage({type:'error',id:d.id,msg:String(err&&err.stack||err)}))}};
+onmessage=e=>{const d=e.data;if(d.type==='focus'){FOCUS={x:d.x+(d.pad||0),y:d.y+(d.pad||0)};return}if(d.type==='job'){JOB=d.id;run(d).catch(err=>postMessage({type:'error',id:d.id,msg:String(err&&err.stack||err)}))}};
 const Y=()=>new Promise(r=>setTimeout(r,0)); // let a newer job's message in
 function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 function mkNoise(rand){const L=new Float32Array(65536);for(let i=0;i<65536;i++)L[i]=rand();
@@ -1543,7 +1543,20 @@ function make(b,zn){M={t:[],id:0};ZONE=zn===1?'dense':zn===2?'core':null;const F
 return {make,reach};
 })();
 
+// The land past the map's edge (d.pad px of it on every side): the job is widened by that much and everything in it moved over, so the
+// ground, the rock and the light carry on across the edge without a seam. What comes back is moved back (see OFF).
+const CLF=7,CLF_DN=175;
+function padJob(d){const P=d.pad,n=P/d.TC,gx=d.GX,gy=d.GY,GX=gx+2*n,GY=gy+2*n,K=new Uint8Array(GX*GY),cl=(v,m)=>v<0?0:v>m?m:v;d.W0=d.W;d.H0=d.H;
+  const C0=d.city&&d.city.cell,C=C0?new C0.constructor(GX*GY):null;
+  for(let y=0;y<GY;y++)for(let x=0;x<GX;x++){const ox=x-n,oy=y-n,inn=ox>=0&&oy>=0&&ox<gx&&oy<gy,v=d.kind[cl(oy,gy-1)*gx+cl(ox,gx-1)];K[y*GX+x]=inn?v:v===6||v===GLASS?G:v;if(C&&inn)C[y*GX+x]=C0[oy*gx+ox]}
+  d.kind=K;d.GX=GX;d.GY=GY;d.W+=2*P;d.H+=2*P;for(let i=0;i<d.net.length;i++)d.net[i]+=P;
+  const mv=L=>(L||[]).forEach(q=>{q.x+=P;q.y+=P});mv(d.sites);mv(d.shards);d.epi.x+=P;d.epi.y+=P;
+  if(d.city){d.city.cell=C;mv(d.city.b);mv(d.city.pl);d.city.roads.forEach(r=>r.p.forEach(q=>{q[0]+=P;q[1]+=P}))}
+  d.tiles.forEach(t=>{t.x+=P;t.y+=P});FOCUS={x:FOCUS.x+P,y:FOCUS.y+P}}
 async function run(d){
+  const OFF=d.pad||0;if(OFF)padJob(d);
+  // (the far part of the land past the edge is left for last: nothing on the map reaches it, and only the part near the landing is wanted at once)
+  const BX=FOCUS.x,BY=FOCUS.y,LATE=110,NR=(d.near||0)+350,late=(x,y)=>OFF&&(x<OFF-LATE||y<OFF-LATE||x>=OFF+d.W0+LATE||y>=OFF+d.H0+LATE)&&(Math.abs(x-BX)>NR||Math.abs(y-BY)>NR);let lateDone=!OFF;
   const id=d.id,W=d.W,H=d.H,TC=d.TC,GX=d.GX,GY=d.GY,K=d.kind,NP=W*H;
   const N=mkNoise(mulberry(d.seed*7+5)),rand=mulberry(d.seed*131+1);
   const IP=d.iso?[IPAL_RIM[((d.rimVar|0)%3+3)%3],IPAL_DENSE,IPAL_CORE]:null,WCA=Math.cos(0.3),WSA=Math.sin(0.3);
@@ -1587,6 +1600,7 @@ let MA=0,MB=0,MT=0,FB=-1;
     const c=CT.cell[((y/TC)|0)*GX+((x/TC)|0)];if(!c)return 0;const q=CT.b[c-1],px=x-q.x,py=y-q.y;return Math.abs(px*q.ca+py*q.sa)<q.w/2&&Math.abs(-px*q.sa+py*q.ca)<q.d/2?q.h:0};
   const mat=new Uint8Array(NP);
   for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}for(let x=0;x<W;x++){
+    if(OFF&&(x<OFF-60||y<OFF-60||x>=OFF+d.W0+60||y>=OFF+d.H0+60)&&!(d.edge.gap&&Math.abs((d.edge.gap.s==='E'||d.edge.gap.s==='W'?y:x)-OFF-d.edge.gap.at)<360))continue; // (well past the edge: all boundary, set below)
     const wx=x+smp(gWX,x,y),wy=y+smp(gWY,x,y),gx=wx/TC-0.5,gy=wy/TC-0.5,ix=Math.floor(gx),iy=Math.floor(gy),tx=gx-ix,ty=gy-iy;
     const a=cellK(ix,iy),b=cellK(ix+1,iy),c=cellK(ix,iy+1),e4=cellK(ix+1,iy+1);
     if(a===b&&b===c&&c===e4){if(a===G||a===6)continue;if(a===ROCK||a===WALL||a===RIFT){mat[y*W+x]=a;continue}} // well inside one kind: no edge to roughen
@@ -1598,7 +1612,14 @@ let MA=0,MB=0,MT=0,FB=-1;
     const fR=((a===ROCK?wA:0)+(b===ROCK?wB:0)+(c===ROCK?wC:0)+(e4===ROCK?wD:0));if(fR>0&&fR+e>0.5)m=ROCK;
     const fW=((a===WALL?wA:0)+(b===WALL?wB:0)+(c===WALL?wC:0)+(e4===WALL?wD:0));if(fW>0&&fW+e*0.8>0.5)m=WALL;
     mat[y*W+x]=m}}
-  await Y();if(id!==JOB)return;
+  // past the map's edge: a strip of the same ground with a ragged line to it, then the boundary itself, a mountain or a cliff
+  // (d.edge.m), but for the pass where the Rig walks out (d.edge.gap)
+  if(OFF){const X1=OFF+d.W0,Y1=OFF+d.H0,M=d.edge.m==='cliff'?CLF:ROCK,g=d.edge.gap;
+    for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}const ey=y<OFF?OFF-y:y>=Y1?y-Y1+1:0;for(let x=0;x<W;x++){if(!ey&&x===OFF)x=X1;
+      const ex=x<OFF?OFF-x:x>=X1?x-X1+1:0,e=ex&&ey?Math.hypot(ex,ey):ex+ey,i=y*W+x;if(e<50&&e<8+34*N.fbm(x/46+9,y/46,2)+7*N.val(x/7,y/7))continue;
+      if(g){const o=g.s==='E'?x>=X1:g.s==='W'?x<OFF:g.s==='S'?y>=Y1:y<OFF;if(o){const t=Math.abs((g.s==='E'||g.s==='W'?y:x)-OFF-g.at);if(t<g.w+e*0.25+(N.fbm(x/50+3,y/50+7,2)-0.5)*90){if(mat[i]!==MUD)mat[i]=G;continue}}}
+      mat[i]=M}}
+    await Y();if(id!==JOB)return}
   // ---- distance in from the edge of each region (one chamfer pass for every material at once)
   const DT=new Uint16Array(NP);
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x,m=mat[i];if(m===G||m===GLASS){DT[i]=0;continue}
@@ -1620,22 +1641,31 @@ let MA=0,MB=0,MT=0,FB=-1;
   // (CID, for its tone), how near its edge (CE, for the seam), and which side of it (CSD, lit on the left and dark on the right).
   const CID=d.iso?new Uint8Array(NP):null,CE=d.iso?new Uint8Array(NP):null,CSD=d.iso?new Int8Array(NP):null,VO=[0,0,0,0];
   const vorS=(x,y,cell,salt)=>{const cx=Math.floor(x/cell),cy=Math.floor(y/cell);let d1=1e9,d2=1e9,bx=0,by=0,bid=0;
-    for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const gx=cx+i,gy=cy+j,px=(gx+0.12+0.76*hash(gx+salt,gy))*cell,py=(gy+0.12+0.76*hash(gy+91+salt,gx-37))*cell,dd=Math.hypot(x-px,y-py);
+    for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const gx=cx+i,gy=cy+j,px=(gx+0.12+0.76*hash(gx+salt,gy))*cell,py=(gy+0.12+0.76*hash(gy+91+salt,gx-37))*cell,dd=Math.sqrt((x-px)*(x-px)+(y-py)*(y-py));
       if(dd<d1){d2=d1;d1=dd;bx=px;by=py;bid=hash(gx*7+salt,gy*13+5)}else if(dd<d2)d2=dd}VO[0]=(d2-d1)*0.5;VO[1]=bid;VO[2]=bx;VO[3]=by};
+  // (the same for the rock, which asks for every pixel of it: each cell's point is worked out once and kept)
+  const VCP=new Map(),vorC=(x,y,cell,salt)=>{let c=VCP.get(salt);if(!c){const w=Math.ceil(W/cell)+8,h=Math.ceil(H/cell)+8,P=new Float64Array(w*h*3);
+      for(let j=0;j<h;j++)for(let i=0;i<w;i++){const gx=i-4,gy=j-4,o=(j*w+i)*3;P[o]=(gx+0.12+0.76*hash(gx+salt,gy))*cell;P[o+1]=(gy+0.12+0.76*hash(gy+91+salt,gx-37))*cell;P[o+2]=hash(gx*7+salt,gy*13+5)}VCP.set(salt,c={w,P})}
+    const P=c.P,w3=c.w*3;let q=((Math.floor(y/cell)+3)*c.w+Math.floor(x/cell)+3)*3,d1=1e18,d2=1e18,b=0;
+    for(let j=0;j<3;j++,q+=w3)for(let o=q;o<q+9;o+=3){const dx=x-P[o],dy=y-P[o+1],dd=dx*dx+dy*dy;if(dd<d1){d2=d1;d1=dd;b=o}else if(dd<d2)d2=dd}
+    VO[0]=(Math.sqrt(d2)-Math.sqrt(d1))*0.5;VO[1]=P[b+2];VO[2]=P[b];VO[3]=P[b+1]};
   const ddAt=(x,y)=>{x=x<0?0:x>=W?W-1:x|0;y=y<0?0:y>=H?H-1:y|0;const i=y*W+x;return mat[i]===ROCK?DT[i]/4:0}; // how far inside the rock a point is
   const chunkRock=(i,x,y)=>{const b=bandAt(x,y),wx=x+smp(gWX,x,y)*0.28,wy=y+smp(gWY,x,y)*0.28;let hp,half=10,lv=1;
-    if(b===0){vorS(wx,wy,54,0);let ds=ddAt(VO[2],VO[3]);const near=Math.min(Math.abs(ds-30),Math.abs(ds-62)),big=!(hash(VO[1]*99991,7)<0.22||near<9||ds<10);
-      if(!big){vorS(wx,wy,17,300);ds=ddAt(VO[2],VO[3])+(VO[1]-0.5)*6}
+    if(b===0){vorC(wx,wy,54,0);let ds=ddAt(VO[2],VO[3]);const near=Math.min(Math.abs(ds-30),Math.abs(ds-62)),big=!(hash(VO[1]*99991,7)<0.22||near<9||ds<10);
+      if(!big){vorC(wx,wy,17,300);ds=ddAt(VO[2],VO[3])+(VO[1]-0.5)*6}
       lv=ds<=2?0:1+(ds>30?1:0)+(ds>62?1:0);hp=lv===0?5+VO[1]*11:[26,48,66][lv-1]+(VO[1]-0.5)*(big?5:15);half=big?24:8}
-    else if(b===1){vorS(wx,wy,34,600);const ds=ddAt(VO[2],VO[3]),a=VO[1]*6.283,tilt=((wx-VO[2])*Math.cos(a)+(wy-VO[3])*Math.sin(a))*0.7;hp=Math.max(5,12+54*VO[1]*ss(4,70,ds)+tilt);lv=1+Math.min(3,ds/25|0);half=13}
-    else{vorS(wx,wy,13,900);const ds=ddAt(VO[2],VO[3]);lv=Math.max(0,Math.round(ds/9+VO[1]*2.2));hp=8+Math.min(7,lv)*9;half=6}
+    else if(b===1){vorC(wx,wy,34,600);const ds=ddAt(VO[2],VO[3]),a=VO[1]*6.283,tilt=((wx-VO[2])*Math.cos(a)+(wy-VO[3])*Math.sin(a))*0.7;hp=Math.max(5,12+54*VO[1]*ss(4,70,ds)+tilt);lv=1+Math.min(3,ds/25|0);half=13}
+    else{vorC(wx,wy,13,900);const ds=ddAt(VO[2],VO[3]);lv=Math.max(0,Math.round(ds/9+VO[1]*2.2));hp=8+Math.min(7,lv)*9;half=6}
     Hh[i]=Math.min(80,hp)/HPX;LV[i]=Math.min(12,lv*3);CID[i]=VO[1]*255;CE[i]=Math.min(255,VO[0]*16);CSD[i]=Math.max(-127,Math.min(127,(wx-VO[2])/half*127))};
-  for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}for(let x=0;x<W;x++){const i=y*W+x,m=mat[i];if(m===G||m===GLASS)continue;const dd=DT[i]/4;
+  const heights=async only=>{for(let y=0;y<H;y++){if((y&63)===0){await Y();if(id!==JOB)return}for(let x=0;x<W;x++){const i=y*W+x,m=mat[i];if(m===G||m===GLASS)continue;const dd=DT[i]/4;
+    if(OFF&&(m===ROCK||m===CLF)&&late(x,y)){if(!only){if(m===CLF)Hh[i]=-6;continue}}else if(only)continue;
     if(m===ROCK&&CID)chunkRock(i,x,y);
     else if(m===ROCK){const maxLv=3+Math.floor(smp(gMax,x,y)*9.6),sc=0.8+smp(gSc,x,y)*0.6,lv=tierOf((dd+(smp(gT,x,y)-0.5)*9)/sc,maxLv,TIER_W);LV[i]=lv;Hh[i]=0.35+lv*0.24+smp(gRough,x,y)+(N.val(x/4,y/4)-0.5)*0.03}
     else if(m===WALL){const lv=tierOf((dd+(smp(gWT,x,y)-0.5)*10)/1.1,8,WALL_W);LV[i]=lv;Hh[i]=0.5+lv*0.3}
     else if(m===RIFT){const maxLv=3+Math.floor(smp(gRM,x,y)*4.8),lv=tierOf((dd+(smp(gRT,x,y)-0.5)*8)/0.9,maxLv,RIFT_W);LV[i]=lv;Hh[i]=-(0.22+lv*0.22)+smp(gRough,x,y)*0.6}
-    else if(m===MUD){Hh[i]=-0.07*ss(0,7,dd)}}}
+    else if(m===MUD){Hh[i]=-0.07*ss(0,7,dd)}
+    else if(m===CLF){vorC(x+smp(gWX,x,y)*0.3,y+smp(gWY,x,y)*0.3,46,1200);const q=dd+(VO[1]-0.5)*44,lv=q<34?0:q<92?1:2;LV[i]=lv;Hh[i]=-([84,122,156][lv]+(VO[1]-0.5)*14)/HPX}}}}; // (the cliff's foot: a sheer drop, then broken ledges stepping further down)
+  await heights(false);if(id!==JOB)return;
   await Y();if(id!==JOB)return;
   // ---- cracks: cut into the ground as crisp trenches, as wide and deep as the crack itself
   let CUTS=new Uint8Array(NP);const CK=new Uint8Array(NP),CD=new Uint8Array(NP),net=d.net,dep=d.dep,cid=d.cid,sites=d.sites,FLD=d.iso&&d.field?d.field:0; // (FLD: the Drain mining test's field radius: every vein is one spread of assorted cracks)
@@ -1765,7 +1795,7 @@ let MA=0,MB=0,MT=0,FB=-1;
   // ---- cast shadows: one sweep down each diagonal toward the light
   const SH=new Uint8Array(NP),C=0.55*1.414,SHS=d.iso?HPX:HS; // (New art rock stands much taller, so its shadows are measured in the same pixels it is drawn in)
   const sweep=(sx,sy)=>{let m=-1e9,prev=-1e9,k=0;for(let x=sx,y=sy;x<W&&y<H;x++,y++,k++){const i=y*W+x,v=(CT?Math.max(Hh[i]*SHS,cityH(x,y)*0.34):Hh[i]*SHS)+C*k;if(m>v)SH[i]=1;if(prev>m)m=prev;prev=v}};
-  for(let x=0;x<W;x++)sweep(x,0);for(let y=1;y<H;y++)sweep(0,y);
+  const sweepAll=()=>{SH.fill(0);for(let x=0;x<W;x++)sweep(x,0);for(let y=1;y<H;y++)sweep(0,y)};sweepAll();
   // ---- loose stones, glass chunks (one per blocking shard) and the crystal wall's heap of glass
   const items=[],pal=b=>PAL[b];
   const chunk=(x,y,R,lift,col)=>{const n=3+(rand()*3|0),angs=[];for(let j=0;j<n;j++)angs.push(rand()*6.283);angs.sort((p,q)=>p-q);
@@ -1790,6 +1820,7 @@ let MA=0,MB=0,MT=0,FB=-1;
     items.push({t:0,x,y,R,P,tone,col:(IP?IP[bandAt(x,y)]:pal(bandAt(x,y))).rock})}}
   if(d.iso)items.forEach(c=>{if(c.wi==null)return;const up=Math.max(0,Hh[c.wi]*HPX);c.y-=up;for(let j=1;j<c.P.length;j+=2)c.P[j]-=up;c.front=1});
   items.sort((p,q)=>p.y-q.y);
+  if(OFF){items.forEach(q=>{q.x-=OFF;q.y-=OFF;if(q.P)for(let j=0;j<q.P.length;j++)q.P[j]-=OFF});lights.forEach(q=>{q.x-=OFF;q.y-=OFF;if(q.f){q.f.x-=OFF;q.f.y-=OFF}})}
   postMessage({type:'meta',id,items,lights});
   // ---- tiles, nearest the camera first
   // (New art) where the drifts lie: one field stretched along the wind, and how close the rock is, for banking them against it
@@ -1797,7 +1828,7 @@ let MA=0,MB=0,MT=0,FB=-1;
   const gRk=IP?(()=>{const a=grid((x,y)=>mat[Math.min(H-1,y|0)*W+Math.min(W-1,x|0)]===ROCK?1:0),b=new Float32Array(a.length);
     for(let j=0;j<GH;j++)for(let i=0;i<GW;i++){let sm=0,n=0;for(let q=-6;q<=6;q+=2)for(let pp=-6;pp<=6;pp+=2){const ii=i+pp,jj=j+q;if(ii<0||jj<0||ii>=GW||jj>=GH)continue;sm+=a[jj*GW+ii];n++}b[j*GW+i]=sm/n}return b})():null;
   const gN1=grid((x,y)=>N.fbm(x/140,y/140,3)),gN2=grid((x,y)=>N.fbm(x/28,y/28,3)),gRT2=grid((x,y)=>N.fbm(x/18,y/18,3)),gEm=grid((x,y)=>N.ridge(x/70,y/70,3)),gEmF=grid((x,y)=>N.fbm(x/40,y/40,2)),gWeb=grid((x,y)=>N.ridge(x/45,y/45,3)),gMT=grid((x,y)=>N.fbm(x/16,y/16,2)),gWl=grid((x,y)=>N.fbm(x/14,y/14,2));
-  const tiles=[];for(let ty=0;ty<H;ty+=TS)for(let tx=0;tx<W;tx+=TS)tiles.push({x:tx,y:ty,w:Math.min(TS,W-tx),h:Math.min(TS,H-ty)});
+  const tiles=d.tiles||[];if(!d.tiles)for(let ty=0;ty<H;ty+=TS)for(let tx=0;tx<W;tx+=TS)tiles.push({x:tx,y:ty,w:Math.min(TS,W-tx),h:Math.min(TS,H-ty)});
   const VC2=13,vor=(x,y)=>{const cx=Math.floor(x/VC2),cy=Math.floor(y/VC2);let d1=1e9,d2=1e9;for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){const px=(cx+i+hash(cx+i,cy+j))*VC2,py=(cy+j+hash(cy+j+91,cx+i-37))*VC2,dd=Math.hypot(x-px,y-py);if(dd<d1){d2=d1;d1=dd}else if(dd<d2)d2=dd}return d2-d1};
   const flat=0.35+0.85*(Lz/0.9);
   let SR=0,SG=0,SB=0;
@@ -1824,6 +1855,7 @@ let MA=0,MB=0,MT=0,FB=-1;
           if(CE[i]<24){const k=bd===0?0.84:bd===2?0.62:0.75;r*=k;g*=k;b*=k; // the seam between two chunks
             if(bd===2&&P.ember){const q=0.3*ss(0.52,0.66,N.fbm(x/24,y/24,2));er+=P.ember[0]*q;eg+=P.ember[1]*q;eb+=P.ember[2]*q*0.8}}}
         if(P.ember&&strata>0.9&&lv<=1&&steep>0.2){const k=ss(0.9,0.97,strata);er=P.ember[0]*k*0.6;eg=P.ember[1]*k*0.5;eb=P.ember[2]*k*0.3}}
+      else if(m===CLF){const RK=IP?IP[bandAt(x,y)].rock:P.rock,k=[0.4,0.27,0.16][LV[i]]*(0.9+0.35*(smp(gRT2,x,y)-0.5)+0.05*(gr-0.5));r=RK[0]*k;g=RK[1]*k;b=RK[2]*k*1.06;lit=0.55+0.45*Math.min(1.2,lit)}
       else if(m===RIFT){const lv=LV[i],depth=Math.min(1,lv/5),steep=1-nz,c0=P.riftWall,c1=P.riftFloor,base=0.9+0.4*(smp(gRT2,x,y)-0.5)+0.05*(gr-0.5);
         r=(c0[0]+(c1[0]-c0[0])*depth)*base;g=(c0[1]+(c1[1]-c0[1])*depth)*base;b=(c0[2]+(c1[2]-c0[2])*depth)*base;
         if(steep>0.15&&N.ridge(x/9+h*5,y/30,2)>0.85){r*=0.8;g*=0.8;b*=0.8}
@@ -1840,13 +1872,16 @@ let MA=0,MB=0,MT=0,FB=-1;
   // New art: the same height map, stood up. Every point is drawn as many pixels up the screen as it is high, each column from
   // the front to the back, so rock hides what is behind it and shows its near face as a cliff. Also sends back, for every pixel,
   // how far forward the thing shown there really stands (0 on flat ground): the game uses it to hide units behind the rock.
-  const projectTile=T=>{const buf=new Uint8ClampedArray(T.w*T.h*4),occ=new Uint8Array(T.w*T.h),yA=Math.max(0,T.y-MAXDN),yB=Math.min(H-1,T.y+T.h-1+MAXUP),bot=T.y+T.h;
+  const projectTile=T=>{const buf=new Uint8ClampedArray(T.w*T.h*4),occ=new Uint8Array(T.w*T.h),yA=Math.max(0,T.y-(OFF&&d.edge.m==='cliff'?CLF_DN:MAXDN)),yB=Math.min(H-1,T.y+T.h-1+MAXUP),bot=T.y+T.h;
     for(let xx=0;xx<T.w;xx++){const x=T.x+xx;let yb=bot,lr=0,lg=0,lb=0;
       for(let y=yB;y>=yA&&yb>T.y;y--){const i=y*W+x,hp=Hh[i]*(mat[i]===RIFT?HPR:HPX),top=Math.ceil(y-hp);if(top>=yb)continue;
         const r1=yb<bot?yb:bot,r0=top>T.y?top:T.y;yb=top;if(r1<=r0)continue;
         shadeAt(x,y);const tr=SR,tg=SG,tb=SB,m=mat[i],hf=y+1<H?Hh[i+W]*(mat[i+W]===RIFT?HPR:HPX):Math.min(hp,0),cliff=hp-hf>2.5,rock=m===ROCK||m===WALL;
         const f=Math.max(-1,Math.min(1,((x<W-2?Hh[i+2]:Hh[i])-(x>1?Hh[i-2]:Hh[i]))*HPX/12)),fl=rock?(CSD&&m===ROCK?(0.84-0.26*CSD[i]/127)*(0.82+0.36*CID[i]/255)*0.82:0.66+0.2*f):0.55,core=CID&&m===ROCK&&bandAt(x,y)===2,band=7.3+LV[i]*3.1+Math.floor(x/90)*5.7;
+        // (the boundary cliff's face: layers of rock, light and dark, lying a little uneven, broken into upright slabs)
+        const drop=cliff&&y+1<H&&mat[i+W]===CLF,dRK=drop?(IP?IP[bandAt(x,y)].rock:PAL[bandAt(x,y)].rock):null,dW=drop?(N.fbm(x/60,4.2,2)-0.5)*26:0,dV=drop?Math.floor(x/(17+15*N.val(x/90,8))):0,dF=drop?0.8+0.4*hash(dV,77):0;
         for(let row=r0;row<r1;row++){const z=y-row,o=((row-T.y)*T.w+xx)*4;let cr=tr,cg=tg,cb=tb;
+          if(drop&&z<hp-1.3){const u=(z+dW)/11,sv=N.val(3.7,u+40),t=(0.62+0.62*ss(0.4,0.58,sv))*(0.93+0.14*N.val(x/3,z/5))*(1-0.55*ss(20,150,-z))*dF*1.35;cr=dRK[0]*t;cg=dRK[1]*t;cb=dRK[2]*t}
           if(cliff&&row!==top&&z<hp-1.3){const k=fl*(rock?0.84+0.3*N.val(band,z/5.5):1)*(0.72+0.28*Math.min(1,(z-hf)/Math.max(6,(hp-hf)*0.6)));cr*=k;cg*=k;cb*=k*1.03;
             if(core&&z<13){const q=(1-z/13)*ss(0.42,0.62,N.fbm(x/8,y/8+3,2))*0.7;cr+=(255-cr)*q;cg+=(105-cg)*q;cb+=(36-cb)*q}} // ember light at the foot of the basalt
           else if(cliff&&rock&&row===top){cr*=1.2;cg*=1.2;cb*=1.22}
@@ -1856,20 +1891,22 @@ let MA=0,MB=0,MT=0,FB=-1;
     return {buf,occ}};
   // the buildings each tile shows, made when first needed and dropped after their last tile; a pixel of one wins where the ground
   // under it lies further down the map than what the ground drew there, exactly as rock in front hides what is behind it
+  const tix=v=>Math.floor((v-OFF)/TS)+(OFF?2:0); // (which tile a point is in; two more lie before the map's own first one)
   const CTT=new Map(),CTN=CT?new Int32Array(CT.b.length):null,CTP=new Map(),CZ=CT?new Uint8Array(CT.b.length):null;
   // (each building's zone: across a blend between two, it is one or the other, the further across the more likely the outer)
-  if(CT)CT.b.forEach((q,bi)=>{bandMix(q.x,q.y);CZ[bi]=MT>hash(q.sd,911)?MB:MA;const R=CITYD.reach(q,CZ[bi]);for(let ty=Math.max(0,Math.floor((q.y-R.r-R.up)/TS));ty<=Math.min(Math.ceil(H/TS)-1,Math.floor((q.y+R.r)/TS));ty++)for(let tx=Math.max(0,Math.floor((q.x-R.r)/TS));tx<=Math.min(Math.ceil(W/TS)-1,Math.floor((q.x+R.r)/TS));tx++){const k=ty*65536+tx;(CTT.get(k)||CTT.set(k,[]).get(k)).push(bi);CTN[bi]++}});
-  const cityMerge=(T,buf,occ)=>{const L=CTT.get(Math.floor(T.y/TS)*65536+Math.floor(T.x/TS));if(!L)return;
+  if(CT)CT.b.forEach((q,bi)=>{bandMix(q.x,q.y);CZ[bi]=MT>hash(q.sd,911)?MB:MA;const R=CITYD.reach(q,CZ[bi]);for(let ty=Math.max(0,tix(q.y-R.r-R.up));ty<=Math.min(tix(H-1),tix(q.y+R.r));ty++)for(let tx=Math.max(0,tix(q.x-R.r));tx<=Math.min(tix(W-1),tix(q.x+R.r));tx++){const k=ty*65536+tx;(CTT.get(k)||CTT.set(k,[]).get(k)).push(bi);CTN[bi]++}});
+  const cityMerge=(T,buf,occ)=>{const L=CTT.get(tix(T.y)*65536+tix(T.x));if(!L)return;
     for(const bi of L){let p=CTP.get(bi);if(!p){p=CITYD.make(CT.b[bi],CZ[bi]);CTP.set(bi,p)}
       const xa=Math.max(T.x,p.x0),xb=Math.min(T.x+T.w,p.x0+p.w),ya=Math.max(T.y,p.y0),yb=Math.min(T.y+T.h,p.y0+p.h);
       for(let row=ya;row<yb;row++)for(let x=xa;x<xb;x++){const j=(row-p.y0)*p.w+(x-p.x0),gy=p.GY[j];if(gy<0)continue;const o=(row-T.y)*T.w+(x-T.x);if(gy+0.5<row+occ[o])continue;
         buf[o*4]=p.C[j*3];buf[o*4+1]=p.C[j*3+1];buf[o*4+2]=p.C[j*3+2];buf[o*4+3]=255;const z=Math.round(gy-row);occ[o]=z>0?(z<255?z:255):0}
       if(--CTN[bi]<=0)CTP.delete(bi)}};
   const step=()=>{if(id!==JOB)return;if(!tiles.length){postMessage({type:'done',id});return}
-    let bi=0,bd=1e18;for(let k=0;k<tiles.length;k++){const t=tiles[k],dx=t.x+t.w/2-FOCUS.x,dy=t.y+t.h/2-FOCUS.y,dd=dx*dx+dy*dy;if(dd<bd){bd=dd;bi=k}}
+    let bi=0,bd=1e18;for(let k=0;k<tiles.length;k++){const t=tiles[k],dx=t.x+t.w/2-FOCUS.x,dy=t.y+t.h/2-FOCUS.y,dd=dx*dx+dy*dy+(t.late?1e12:0);if(dd<bd){bd=dd;bi=k}}
+    if(tiles[bi].late&&!lateDone){lateDone=true;heights(true).then(()=>{if(id!==JOB)return;sweepAll();step()}).catch(err=>postMessage({type:'error',id,msg:String(err&&err.stack||err)}));return} // (all that's left is the far land past the edge)
     const T=tiles.splice(bi,1)[0];if(d.iso){const R=projectTile(T),ck=new Uint8Array(T.w*T.h);for(let yy=0;yy<T.h;yy++)for(let xx=0;xx<T.w;xx++){const i=(T.y+yy)*W+T.x+xx;if(CK[i])ck[yy*T.w+xx]=CK[i]*(0.35+0.65*CD[i]/255)}
-      postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:R.buf.buffer,occ:R.occ.buffer,ck:ck.buffer},[R.buf.buffer,R.occ.buffer,ck.buffer])}
-    else{const buf=shadeTile(T);postMessage({type:'tile',id,x:T.x,y:T.y,w:T.w,h:T.h,buf:buf.buffer},[buf.buffer])}setTimeout(step,0)};
+      postMessage({type:'tile',id,x:T.x-OFF,y:T.y-OFF,w:T.w,h:T.h,buf:R.buf.buffer,occ:R.occ.buffer,ck:ck.buffer},[R.buf.buffer,R.occ.buffer,ck.buffer])}
+    else{const buf=shadeTile(T);postMessage({type:'tile',id,x:T.x-OFF,y:T.y-OFF,w:T.w,h:T.h,buf:buf.buffer},[buf.buffer])}setTimeout(step,0)};
   step();
 }
 
@@ -8021,6 +8058,11 @@ function setNewArt(on){NEWART=on;try{localStorage.setItem(NART_KEY,on?'1':'0')}c
 let SQUAD3D=true;try{SQUAD3D=localStorage.getItem('datascraper_squad3d')!=='0'}catch(e){} // (see drawUnit3D)
 const dbgArtBtn=dbgButton('New art: '+(NEWART?'on':'off'),()=>setNewArt(!NEWART));
 let CITY_ON=true;try{CITY_ON=localStorage.getItem('dbgCity')!=='0'}catch(e){} // (see placeCity)
+// (the land past the map's edge: how much of it, the dark beyond, and what closes the map in. See edgeStart)
+const EDGE_PAD=300,EDGE_NEAR=640,EDGE_DARK='#060709',EDGE_LOOKS=[['mtn','Mountains'],['cliff','Cliff']];
+let EDGE_LOOK='mtn';try{const v=localStorage.getItem('dbgEdge');if(EDGE_LOOKS.some(q=>q[0]===v))EDGE_LOOK=v}catch(e){}
+const dbgEdgeBtn=dbgButton('Map edge: '+EDGE_LOOKS.find(q=>q[0]===EDGE_LOOK)[1],b=>{EDGE_LOOK=EDGE_LOOKS[(EDGE_LOOKS.findIndex(q=>q[0]===EDGE_LOOK)+1)%EDGE_LOOKS.length][0];try{localStorage.setItem('dbgEdge',EDGE_LOOK)}catch(e){}
+  b.textContent='Map edge: '+EDGE_LOOKS.find(q=>q[0]===EDGE_LOOK)[1];if(S&&S.crackNet&&!menuOpen)startTerrainPaint();msg('Debug: the map is closed in by '+(EDGE_LOOK==='cliff'?'a cliff':'mountains')+'.')});
 const dbgCityBtn=dbgButton('City ruins: '+(CITY_ON?'on':'off'),b=>{CITY_ON=!CITY_ON;try{localStorage.setItem('dbgCity',CITY_ON?'1':'0')}catch(e){}b.textContent='City ruins: '+(CITY_ON?'on':'off');b.style.background=CITY_ON?'#5a2a12':'';msg(CITY_ON?'Debug: city ruins on. A new run rolls whether it has a ruined city (one, two, only traces, or none); the buildings are solid like rock, and drawn from the next stop on. Needs New art.':'Debug: city ruins off. Stops built from now on have no city.')});if(CITY_ON)dbgCityBtn.style.background='#5a2a12';
 // ---- [Debug] New sector map: the map full screen, its ground painted for each run by the terrain painter ----
 // The stops keep the places secSpot gives them (its 760x420 map, set in a 1280x720 stage); the painted ground runs on past the
@@ -27252,7 +27294,7 @@ function rebuildFog(){const B=S.base;
   {const vm=S.mods.visionMult;
   unveil(B.x,B.y,BASE_VISION*vm);S.pings.forEach(pg=>unveil(pg.x,pg.y,pg.probe?pg.r*Math.min(1,pg.t/2):pg.r));{const r=TROOP_VISION*vm*S.mods.squadRangeMult,q=r*0.09,done=new Map(); // units bunched within q of one already drawn cut practically the same hole: skip them
    S.troops.forEach(t=>{const k=Math.floor(t.x/q)*65536+Math.floor(t.y/q);if(done.has(k))return;done.set(k,1);unveil(t.x,t.y,r)})}S.harvesters.forEach(h=>unveil(h.x,h.y,HARV_VISION*vm));S.builders.forEach(bu=>unveil(bu.x,bu.y,BUILDER_VISION*vm));S.relays.forEach(r=>{if(r.built&&r.hp>0)unveil(r.x,r.y,relaySight(r)*vm)});}
-  softenFogLayers();
+  softenFogLayers();edgeFog();
 }
 // Blurred copies of the fog veil and vision mask — what actually gets drawn/used each frame.
 let dimSoftC=document.createElement('canvas'), dimSoftX=dimSoftC.getContext('2d');
@@ -27908,6 +27950,7 @@ function buildTerrainBlur(){
   const b=poolCv('blurB',Math.round(W/4),Math.round(H/4));const bx=b.getContext('2d');bx.imageSmoothingEnabled=true;bx.drawImage(a,0,0,b.width,b.height);
   terrainBlurC.width=w;terrainBlurC.height=h;const tx=terrainBlurC.getContext('2d');tx.imageSmoothingEnabled=true;
   tx.filter=`blur(${FOG_BLUR_PX*0.6}px)`;tx.drawImage(b,0,0,w,h);tx.filter='none'; // one blur, at build time only
+  if(edgeOn())edgeBlur();
 }
 // ---- old cables ----
 // v4: tether cables left in the ground by earlier crews (the "Mix" from concepts/old-cables.html, at 40%):
@@ -28006,6 +28049,35 @@ function paintOldCables(c,x,y,w,h){if(!terrain||!terrain.length||!S||!S.base)ret
 let terrainWorker=null;
 try{terrainWorker=new Worker(URL.createObjectURL(new Blob([document.getElementById('terrainWorkerSrc').textContent],{type:'text/javascript'})))}catch(e){terrainWorker=null}
 const TPAINT={id:0,items:null,buckets:null,todo:0,got:0,focusT:-9,NTX:1,done:null,on:false};
+// The land past the map's edge (New art): EDGE_PAD px of it on every side, painted with the map and never walked on. A mountain or a
+// cliff closes the map in, open only where the Rig walks out, and the fog closes over it before the paint runs out.
+// Kept in four strips round the map's own picture (TPAINT.edge: N and S run the full width, corners and all), with small copies
+// of the blurred ground (edgeBlurC) and the fog (edgeDimC, edgeMaskC) that reach over it too.
+const edgeOn=()=>!!(NEWART&&terrainWorker&&TPAINT.edge&&TPAINT.edge.W===W);
+const edgeBlurC=document.createElement('canvas'),edgeDimC=document.createElement('canvas'),edgeMaskC=document.createElement('canvas'),edgeRimC=document.createElement('canvas');
+function edgeStart(){const P=EDGE_PAD,key=mapSeed+'|'+W+'|'+EDGE_LOOK;if(TPAINT.edge&&TPAINT.edge.key===key)return; // (a repaint of the same map keeps the old strips up until the new tiles land)
+  TPAINT.edge={key,W,S:[['edN',-P,-P,W+2*P,P],['edS',-P,H,W+2*P,P],['edW',-P,0,P,H],['edE',W,0,P,H]].map(([k,x,y,w,h])=>({x,y,w,h,c:poolCv(k,w,h)}))};edgeRim();edgeFog()}
+// the tiles outside the map, cut on the same grid as its own
+function edgeTiles(){const P=EDGE_PAD,L=[],cuts=(a,b)=>{const C=[a];for(let v=Math.ceil((a+1)/TP_TS)*TP_TS;v<b;v+=TP_TS)C.push(v);C.push(b);return C};
+  TPAINT.edge.S.forEach(q=>{const X=[...new Set([...cuts(q.x,q.x+q.w),0,W])].filter(v=>v>=q.x&&v<=q.x+q.w).sort((a,b)=>a-b),Y=cuts(q.y,q.y+q.h);
+    for(let j=0;j+1<Y.length;j++)for(let i=0;i+1<X.length;i++)L.push({x:X[i],y:Y[j],w:X[i+1]-X[i],h:Y[j+1]-Y[j]})});return L}
+function edgeTile(d){const E=TPAINT.edge,q=E&&E.S.find(q=>d.x>=q.x&&d.y>=q.y&&d.x<q.x+q.w&&d.y<q.y+q.h);if(!q)return;
+  const t=document.createElement('canvas'),k=document.createElement('canvas');t.width=k.width=d.w;t.height=k.height=d.h;const tx=t.getContext('2d'),kx=k.getContext('2d'),c=q.c.getContext('2d'),oc=new Uint8Array(d.occ),im=kx.createImageData(d.w,d.h);
+  for(let i=0;i<oc.length;i++)if(oc[i]>3)im.data[i*4+3]=255;kx.putImageData(im,0,0);c.putImageData(new ImageData(new Uint8ClampedArray(d.buf),d.w,d.h),d.x-q.x,d.y-q.y);
+  const L=(TPAINT.edgeItems||[]).filter(it=>it.x>d.x-30&&it.x<d.x+d.w+30&&it.y>d.y-30&&it.y<d.y+d.h+30);tx.translate(-d.x,-d.y);L.forEach(it=>{if(it.t===0)drawStone(tx,it)});tx.setTransform(1,0,0,1,0,0);
+  tx.globalCompositeOperation='destination-out';tx.drawImage(k,0,0);c.drawImage(t,d.x-q.x,d.y-q.y);if(!--TPAINT.edgeN)edgeBlur()}
+function edgeBlur(){const E=TPAINT.edge;if(!E||E.W!==W)return;const P=EDGE_PAD,k=TERRAIN_BLUR_DOWN,x=edgeBlurC.getContext('2d');edgeBlurC.width=Math.round((W+2*P)/k);edgeBlurC.height=Math.round((H+2*P)/k);
+  x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';x.scale(1/k,1/k);x.translate(P,P);x.filter=`blur(${FOG_BLUR_PX*0.6}px)`;E.S.forEach(q=>x.drawImage(q.c,q.x,q.y));x.filter='none';x.drawImage(terrainBlurC,0,0,W,H)}
+// the dark that closes over the far side of it, drifting in and out like a fog bank
+function edgeRim(){const P=EDGE_PAD,k=12,n=Math.ceil((W+2*P)/k),m=Math.ceil((H+2*P)/k),x=edgeRimC.getContext('2d');edgeRimC.width=n;edgeRimC.height=m;const im=x.createImageData(n,m),s=mapSeed%97;
+  for(let j=0;j<m;j++)for(let i=0;i<n;i++){const X=(i+0.5)*k-P,Y=(j+0.5)*k-P,ex=Math.max(-X,X-W,0),ey=Math.max(-Y,Y-H,0),e=Math.hypot(ex,ey)/P;if(!e)continue;
+    const w=0.09*Math.sin(X/83+s+Math.sin(Y/61))+0.07*Math.sin(Y/71-s+Math.sin(X/47)*1.3)+0.04*Math.sin((X+Y)/29),t=Math.max(0,Math.min(1,(e+w-0.22)/0.6)),o=(j*n+i)*4;im.data[o]=6;im.data[o+1]=7;im.data[o+2]=9;im.data[o+3]=255*Math.max(t*t*(3-2*t),Math.min(1,(e-0.86)/0.1))}
+  x.putImageData(im,0,0)}
+// the fog over it: what the map's own fog is at the nearest point of the edge
+function edgeFog(){if(!edgeOn()||!dimSoftC.width)return;const p=Math.round(EDGE_PAD/FOG_S);[[edgeDimC,dimSoftC],[edgeMaskC,blurMaskC]].forEach(([c,src])=>{const w=src.width,h=src.height,x=c.getContext('2d');if(!w||!h)return;
+  if(c.width!==w+2*p||c.height!==h+2*p){c.width=w+2*p;c.height=h+2*p}else x.clearRect(0,0,c.width,c.height);x.drawImage(src,p,p);
+  x.drawImage(src,0,1,w,1,p,0,w,p);x.drawImage(src,0,h-2,w,1,p,p+h,w,p);x.drawImage(src,1,0,1,h,0,p,p,h);x.drawImage(src,w-2,0,1,h,p+w,p,p,h);
+  [[1,1,0,0],[w-2,1,p+w,0],[1,h-2,0,p+h],[w-2,h-2,p+w,p+h]].forEach(a=>x.drawImage(src,a[0],a[1],1,1,a[2],a[3],p,p))})}
 const TP_TS=256,TP_L={x:-0.62,y:-0.62,z:0.48};
 function terrainKinds(){const K=new Uint8Array(TGX*TGY),B=S.barrier;
   const Q=NEWART&&S.city?S.city.cell:null;for(let i=0;i<K.length;i++){const v=terrain[i];K[i]=Q&&Q[i]?6:(S.glass&&S.glass[i])?5:(NEWART&&S.gwall&&B&&B.mask&&B.mask[i])?0:v===1?1:v===RIFT?3:v===2?((B&&B.type===2&&B.mask&&B.mask[i])?4:2):0}
@@ -28020,13 +28092,19 @@ function startTerrainPaint(loading){
   TPAINT.items=null;TPAINT.buckets=null;TPAINT.got=0;TPAINT.done=new Set();TPAINT.on=true;TPAINT.NTX=Math.ceil(W/TP_TS);TPAINT.todo=TPAINT.NTX*Math.ceil(H/TP_TS);
   const sites=(S.crackSites||[]).filter(Boolean).map(st=>({x:st.x,y:st.y,ang:st.knotAng||[]}));
   const shards=(S.glassShards||[]).map(sh=>({x:sh.x,y:sh.y,r:sh.r}));
+  const pad=NEWART?EDGE_PAD:0;TPAINT.pad=pad;TPAINT.edgeItems=null;let eT=[],tiles=null,gap=null;
+  if(pad){edgeStart();eT=edgeTiles();TPAINT.edgeN=eT.length;
+    eT.forEach(t=>{const cx=Math.max(t.x,Math.min(S.base.x,t.x+t.w)),cy=Math.max(t.y,Math.min(S.base.y,t.y+t.h));t.late=Math.hypot(cx-S.base.x,cy-S.base.y)>EDGE_NEAR}); // (only what the Rig can see from the landing is wanted at once)
+    tiles=eT.slice();for(let y=0;y<H;y+=TP_TS)for(let x=0;x<W;x+=TP_TS)tiles.push({x,y,w:Math.min(TP_TS,W-x),h:Math.min(TP_TS,H-y)});
+    const xp=S.barrier&&S.barrier.exitPt;if(xp)gap={s:EXIT_DIR,at:EXIT_DIR==='N'||EXIT_DIR==='S'?xp.x:xp.y,w:210}}else TPAINT.edge=null;
   terrainWorker.postMessage({type:'focus',x:S.base.x,y:S.base.y});TPAINT.focusT=S.t+1;
   // the loading screen waits for every tile that a screen round the landing spot touches
   TPAINT.need=null;TPAINT.loading=false;TPAINT.tilesT=0;
   if(loading&&!menuOpen){const R=Math.max(innerWidth,innerHeight)*0.75+TP_TS,need=new Set();
     for(let ty=0;ty<Math.ceil(H/TP_TS);ty++)for(let tx=0;tx<TPAINT.NTX;tx++){const cx=Math.max(tx*TP_TS,Math.min(S.base.x,(tx+1)*TP_TS)),cy=Math.max(ty*TP_TS,Math.min(S.base.y,(ty+1)*TP_TS));if(Math.hypot(cx-S.base.x,cy-S.base.y)<R)need.add(ty*TPAINT.NTX+tx)}
+    eT.forEach(t=>{if(!t.late)need.add(t.x+','+t.y)});
     TPAINT.need=need;TPAINT.needN=need.size;TPAINT.loading=true;TPAINT.loadT0=performance.now();showLoading(true);unitAheadT=-1e9}
-  terrainWorker.postMessage({type:'job',id,iso:NEWART,rimVar:rimVariant(),W,H,TC:TCELL,GX:TGX,GY:TGY,kind:terrainKinds(),seed:mapSeed,band:STOP_BAND&&!STOP_SPLIT?{rim:0,dense:1,core:2}[STOP_BAND]:null,
+  terrainWorker.postMessage({type:'job',id,pad,near:EDGE_NEAR,tiles,edge:{m:EDGE_LOOK,gap},iso:NEWART,rimVar:rimVariant(),W,H,TC:TCELL,GX:TGX,GY:TGY,kind:terrainKinds(),seed:mapSeed,band:STOP_BAND&&!STOP_SPLIT?{rim:0,dense:1,core:2}[STOP_BAND]:null,
     epi:{x:EPI.x,y:EPI.y},coreR:CORE_R,denseR:DENSE_R,net:S.crackNet,dep:S.crackDepth,cid:S.crackId,sites,shards,field:NEWART&&(BOARD_DRAIN||BOARD_FIELD)?ZONE_R:0,knot:BOARD_FDRAIN,
     city:NEWART&&(S.city||(S.places&&S.places.length))?{b:[...(S.city?S.city.b.map(q=>({k:q.k,x:q.x,y:q.y,w:q.w,d:q.d,h:q.h,a:q.a,sd:q.sd,dm:q.dm})):[]),...placeModels()],roads:S.city?S.city.roads:[],cell:S.city?S.city.cell:new Uint16Array(TGX*TGY),
       pl:(S.places||[]).filter(q=>PLACE[q.k].sr).map(q=>({x:q.x,y:q.y,sr:PLACE[q.k].sr,h:PLACE[q.k].h}))}:null});
@@ -28035,10 +28113,10 @@ function showLoading(on){TPAINT.loading=on;const el=document.getElementById('loa
 // the ground is ready: your units' pictures may hold the loading screen a little longer (New squad look only), never over UNIT_WAIT
 const UNIT_WAIT=2000;
 function loadCheck(){if(!TPAINT.loading||!TPAINT.tilesT)return;if(SQUAD3D&&NEWART&&!UNITS.ready()&&performance.now()-TPAINT.tilesT<UNIT_WAIT)return;TPAINT.tilesT=0;showLoading(false)}
-function terrainFocus(){if(terrainWorker&&TPAINT.got<TPAINT.todo&&S.t-TPAINT.focusT>0.4){TPAINT.focusT=S.t;terrainWorker.postMessage({type:'focus',x:cam.x,y:cam.y})}}
+function terrainFocus(){if(terrainWorker&&TPAINT.got<TPAINT.todo&&S.t-TPAINT.focusT>0.4){TPAINT.focusT=S.t;terrainWorker.postMessage({type:'focus',pad:TPAINT.pad,x:cam.x,y:cam.y})}}
 if(terrainWorker)terrainWorker.onmessage=e=>{const d=e.data;if(d.id!==TPAINT.id)return;
   if(d.type==='error'){console.error('terrain painter:',d.msg);showLoading(false);return}
-  if(d.type==='meta'){TPAINT.items=d.items;const NT=TPAINT.NTX*Math.ceil(H/TP_TS),bk=new Array(NT);
+  if(d.type==='meta'){TPAINT.items=d.items;if(TPAINT.pad)TPAINT.edgeItems=d.items.filter(it=>it.x<30||it.y<30||it.x>W-30||it.y>H-30);const NT=TPAINT.NTX*Math.ceil(H/TP_TS),bk=new Array(NT);
     d.items.forEach(it=>{const e=it.t===1?it.R*1.6+it.h*0.75+4:it.t===2?it.L+3:it.R*1.6+2;
       for(let ty=Math.max(0,Math.floor((it.y-e)/TP_TS));ty<=Math.min(Math.ceil(H/TP_TS)-1,Math.floor((it.y+e)/TP_TS));ty++)
         for(let tx=Math.max(0,Math.floor((it.x-e)/TP_TS));tx<=Math.min(TPAINT.NTX-1,Math.floor((it.x+e)/TP_TS));tx++){const k=ty*TPAINT.NTX+tx;(bk[k]||(bk[k]=[])).push(it)}});
@@ -28048,6 +28126,8 @@ if(terrainWorker)terrainWorker.onmessage=e=>{const d=e.data;if(d.id!==TPAINT.id)
       const b=document.createElement('canvas');b.width=b.height=L.size+16;const bx=b.getContext('2d');bx.filter='blur(4px)';bx.drawImage(c,8,8);
       st._light={x:L.x,y:L.y,size:L.size,sharp:c,blur:b,tint:{}};st._field=L.f||null});
     return}
+  if(d.type==='tile'&&(d.x<0||d.y<0||d.x>=W||d.y>=H)){edgeTile(d); // (past the map's edge)
+    if(TPAINT.loading&&TPAINT.need){TPAINT.need.delete(d.x+','+d.y);if(!TPAINT.need.size){buildTerrainBlur();TPAINT.need=null;TPAINT.tilesT=performance.now();loadCheck()}}return}
   if(d.type==='tile'){const tc=terrainCv.getContext('2d');tc.putImageData(new ImageData(new Uint8ClampedArray(d.buf),d.w,d.h),d.x,d.y);
     if(d.occ){ // New art: stones and old cables lie on the ground, so anything standing in front of them hides them
       const oc=new Uint8Array(d.occ),D=TPAINT.depth;if(D)for(let r=0;r<d.h;r++)D.set(oc.subarray(r*d.w,(r+1)*d.w),(d.y+r)*W+d.x);
@@ -28117,9 +28197,9 @@ function blurFogged(vw,vh,shkx,shky){
   const X=fogBlurX, dpr=gDpr();
   X.setTransform(1,0,0,1,0,0);X.globalCompositeOperation='source-over';X.globalAlpha=1;X.clearRect(0,0,w,h);
   X.setTransform(dpr/FOG_BLUR_DOWN,0,0,dpr/FOG_BLUR_DOWN,0,0);X.translate(vw/2+shkx,vh/2+shky);X.scale(cam.z,cam.z);X.translate(-cam.x,-cam.y);
-  X.imageSmoothingEnabled=true;X.drawImage(terrainBlurC,0,0,W,H);
+  X.imageSmoothingEnabled=true;const E=edgeOn()&&edgeMaskC.width?EDGE_PAD:0;X.drawImage(E?edgeBlurC:terrainBlurC,-E,-E,W+2*E,H+2*E);
   X.globalCompositeOperation='destination-in';
-  X.drawImage(blurMaskC,0,0,W,H); // v4: full blur in the unknown, a little over explored ground
+  X.drawImage(E?edgeMaskC:blurMaskC,-E,-E,W+2*E,H+2*E); // v4: full blur in the unknown, a little over explored ground
   X.setTransform(1,0,0,1,0,0);X.globalCompositeOperation='source-over';
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingEnabled=true;ctx.drawImage(fogBlurC,0,0,cv.width,cv.height);ctx.restore();
 }
@@ -28698,7 +28778,7 @@ function drawStuffyAir(x0,y0,x1,y1){
   if(A.gT>=0){A.gT+=dt;A.g=ss(0,2.5,A.gT)*ss(AIR_GUST_T,5.5,A.gT);if(A.gT>AIR_GUST_T){A.gT=-1;A.g=0}}
   const g=A.g,n=lowGfx?5:AIR_WISPS,mk=any=>{const s=(1.4+Math.random()*1.8)/cl(z,0.5,1);return {x:any?x0-640*s+Math.random()*(vw+640*s):x0-640*s-Math.random()*300,y:y0+Math.random()*vh,s,v:16+Math.random()*26,a:0.5+Math.random()*0.5}};
   while(A.W.length<n)A.W.push(mk(true));A.W.length=n;
-  ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();ctx.imageSmoothingEnabled=true;
+  const E=edgeOn()?EDGE_PAD:0;ctx.save();ctx.beginPath();ctx.rect(-E,-E,W+2*E,H+2*E);ctx.clip();ctx.imageSmoothingEnabled=true; // (E: it rolls on over the land past the map's edge)
   for(let i=0;i<n;i++){let f=A.W[i];f.x+=f.v*(1+(AIR_GUST_FAST-1)*g)*dt;let w=640*f.s,h=220*f.s;
     if(f.x>x1+60)f=A.W[i]=mk(false);else if(f.x+w<x0-900||f.y<y0-h||f.y>y1+h)f=A.W[i]=mk(true);w=640*f.s;h=220*f.s;
     const b=bandAt(cl(f.x+w/2,0,W),cl(f.y,0,H));if(!AIR_FOG[b])continue;
@@ -28708,11 +28788,11 @@ function drawStuffyAir(x0,y0,x1,y1){
     for(let i=0;i<26;i++){const x=x0-vw*0.2+((glh(i,1,331)*span+t*(240+glh(i,2,332)*220)/z)%span),y=y0+glh(i,3,333)*vh,l=(40+glh(i,4,334)*70)/z;ctx.moveTo(x,y);ctx.lineTo(x-l,y+2/z)}ctx.stroke()}
   if(z>=0.4){const step=lowGfx||z<0.6?2:1,C=AIR_CELL*step,px=1.6/z,zk=Math.max(0.35,Math.min(1,z))*(lowGfx?0.5:1)*step*step*(1+g);
     const gx0=Math.floor(x0/C)-1,gx1=Math.floor(x1/C)+1,gy0=Math.floor(y0/C)-1,gy1=Math.floor(y1/C)+1;ctx.globalCompositeOperation='lighter';ctx.globalAlpha=1;
-    for(let gy=gy0;gy<=gy1;gy++)for(let gx=gx0;gx<=gx1;gx++){const cx=(gx+0.5)*C,cy=(gy+0.5)*C;if(cx<0||cy<0||cx>W||cy>H)continue;const b=bandAt(cx,cy);if(!AIR_SPECKS[b]||b==='rim')continue;
+    for(let gy=gy0;gy<=gy1;gy++)for(let gx=gx0;gx<=gx1;gx++){const cx=(gx+0.5)*C,cy=(gy+0.5)*C;if(cx<-E||cy<-E||cx>W+E||cy>H+E)continue;const b=bandAt(cl(cx,0,W),cl(cy,0,H));if(!AIR_SPECKS[b]||b==='rim')continue;
       const id=gx*4099+gy,f=AIR_SPECKS[b]*zk,N=Math.floor(f)+(glh(id,5,209)<f%1?1:0),core=b==='core';
       for(let i=0;i<N;i++){const life=3+glh(id,i,211)*3,ph=glh(id,i,212)*life,u=((t+ph)%life)/life,k=Math.floor((t+ph)/life);
         const bx=gx*C+C*glh(id,i*7+k,213),by=gy*C+C*glh(i*7+k,id,214),stp=Math.floor(u*life/0.3),jx=Math.round((glh(id,i*31+stp,k)-0.5)*2)*3*px*(glh(id,i*31+stp+50,k)<0.3?1:0);
-        const x=bx+jx+Math.sin(u*5+i)*6+u*g*60,y=by-u*34;if(x<0||y<0||x>W||y>H)continue;const a=Math.sin(u*Math.PI)*0.8,s=(glh(id,i,215)<0.25?2:1)*px,c=glh(id,i,216);
+        const x=bx+jx+Math.sin(u*5+i)*6+u*g*60,y=by-u*34;if(x<-E||y<-E||x>W+E||y>H+E)continue;const a=Math.sin(u*Math.PI)*0.8,s=(glh(id,i,215)<0.25?2:1)*px,c=glh(id,i,216);
         ctx.fillStyle=c<0.15?`rgba(255,255,255,${a})`:core?(c<0.6?`rgba(255,120,70,${a})`:`rgba(255,70,90,${a})`):(c<0.6?`rgba(200,120,255,${a})`:`rgba(255,110,220,${a})`);ctx.fillRect(x,y,s,s);
         if(s>px){ctx.fillStyle=`rgba(80,220,255,${a*0.5})`;ctx.fillRect(x-px,y,s,s);ctx.fillStyle=`rgba(255,60,80,${a*0.5})`;ctx.fillRect(x+px,y,s,s)}}}}
   ctx.restore()}
@@ -28737,13 +28817,14 @@ function drawRiftSmoke(x0,y0,x1,y1){
 }
 function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wait.size)port3Frame()}
   const B=S.base,dpr=gDpr(),vw=cv.width/dpr,vh=cv.height/dpr;
-  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#0b0e12';ctx.fillRect(0,0,vw,vh);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=edgeOn()?EDGE_DARK:'#0b0e12';ctx.fillRect(0,0,vw,vh);
   const shk=S.shake.t>0&&!S.tacPause?S.shake.mag*(S.shake.t/S.shake.dur):0;
   const shkx=shk?rnd(-shk,shk):0, shky=shk?rnd(-shk,shk):0;
   ctx.translate(vw/2+shkx,vh/2+shky);ctx.scale(cam.z,cam.z);ctx.translate(-cam.x,-cam.y);
   const x0=cam.x-vw/2/cam.z,y0=cam.y-vh/2/cam.z,x1=cam.x+vw/2/cam.z,y1=cam.y+vh/2/cam.z;
   S._view={x0,y0,x1,y1}; // (what's on screen, for culling)
   // ground (terrain + depth-band tint)
+  if(edgeOn())TPAINT.edge.S.forEach(q=>{if(q.x<x1&&q.y<y1&&q.x+q.w>x0&&q.y+q.h>y0)ctx.drawImage(q.c,q.x,q.y)});
   ctx.drawImage(terrainCv,0,0,W,H);
   if(!terrainWorker)drawCrackNet(vw,vh,shkx,shky,x0,y0,x1,y1); // otherwise the cracks are cut into the painted ground
   terrainFocus();
@@ -29025,7 +29106,10 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
   S.particles.forEach(p=>{ctx.globalAlpha=Math.max(0,1-p.t/p.life);ctx.fillStyle=p.col;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill()});ctx.globalAlpha=1;
   drawSlatFx();drawGlassPops();
   // fog
-  if(!debugNoFog){blurFogged(vw,vh,shkx,shky);ctx.imageSmoothingEnabled=true;ctx.drawImage(dimSoftC,0,0,W,H)}
+  if(!debugNoFog){blurFogged(vw,vh,shkx,shky);ctx.imageSmoothingEnabled=true;const E=edgeOn()&&edgeDimC.width?EDGE_PAD:0;ctx.drawImage(E?edgeDimC:dimSoftC,-E,-E,W+2*E,H+2*E)}
+  if(edgeOn()&&(x0<0||y0<0||x1>W||y1>H)){ctx.imageSmoothingEnabled=true;ctx.drawImage(edgeRimC,-EDGE_PAD,-EDGE_PAD,W+2*EDGE_PAD,H+2*EDGE_PAD);
+    ctx.strokeStyle=EDGE_DARK;ctx.lineWidth=12;ctx.strokeRect(-EDGE_PAD,-EDGE_PAD,W+2*EDGE_PAD,H+2*EDGE_PAD)} // (its outer rim painted over: no hairline where the pictures end)
+  // (and the dark that closes over the land past the map's edge)
   drawExit();drawCallerBeams();
   drawSqTags();sqUI();hudClearSync();
   drawWallAlerts(x0,y0,x1,y1);
@@ -29066,7 +29150,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
   S.floaters.forEach(f=>{ctx.globalAlpha=Math.max(0,1-f.t/f.life);ctx.fillStyle=f.col;ctx.font='700 13px '+css('--mono');ctx.textAlign='center';ctx.fillText(f.text,f.x,f.y)});ctx.globalAlpha=1;
   drawTutorialTarget();drawStabGuide();
   // map edge
-  ctx.strokeStyle=C.line;ctx.lineWidth=3/cam.z;ctx.strokeRect(0,0,W,H);
+  if(!edgeOn()){ctx.strokeStyle=C.line;ctx.lineWidth=3/cam.z;ctx.strokeRect(0,0,W,H)}
   // ping targeting preview: the reach ring around the Rig, and the scan circle under the cursor
   if(pingMode){const reach=pingReach(),ok=dist({x:mouse.wx,y:mouse.wy},B)<=reach,col=ok?C.dat:C.enemy;
     ctx.strokeStyle=C.dat;ctx.globalAlpha=0.45;ctx.lineWidth=1.5/cam.z;ctx.setLineDash([10/cam.z,8/cam.z]);
