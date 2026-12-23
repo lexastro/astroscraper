@@ -41,6 +41,7 @@ input[type=number]{width:70px}
 body.vGraph #wrap{display:none} body.vGraph #gwrap,body.vSplit #gwrap{display:block}
 #gbar{position:absolute;left:8px;top:8px;z-index:2;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 16px)}
 #gbar button{font-size:12px;padding:3px 7px;background:rgba(28,36,46,.92)}
+.nodeLink{display:block;width:100%;text-align:left;margin-bottom:3px;font-size:12px}
 #ghint{position:absolute;left:8px;bottom:8px;z-index:2;font-family:var(--mono);font-size:11px;color:var(--muted);pointer-events:none;background:rgba(0,0,0,.5);padding:3px 6px;border-radius:3px}
 .seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0}.seg button.on{border-color:var(--accent);background:#2a2416}
 textarea{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:4px 8px;width:100%;resize:vertical}
@@ -84,6 +85,7 @@ canvas{display:block}
   <div class="row" style="margin-top:6px"><label>Brush</label><input type="range" id="brush" min="1" max="6" value="2" style="width:90px"><span id="brushV" style="font-family:var(--mono)">2</span></div>
   <h2>Pieces</h2>
   <div id="pieceTools"></div>
+  <button id="shotViewBtn" style="width:100%;margin-top:4px" title="A camera shot framing exactly what the map view shows now">+ Camera shot from this view</button>
   <h2>Controls</h2>
   <p class="note">Left-click paints or places; with a ground brush, right-click erases back to open ground. With <b>Select</b>, drag pieces to move them; <kbd>Del</kbd> removes the selected one.<br>Middle-drag or Space-drag pans (right-drag too, with a piece tool); the wheel zooms. <kbd>[</kbd> <kbd>]</kbd> change the brush.</p>
 </aside>
@@ -100,6 +102,7 @@ canvas{display:block}
   <div class="row"><label>Exit edge</label><select id="mExit"><option value="E">East</option><option value="N">North</option><option value="S">South</option><option value="W">West</option></select></div>
   <div class="row"><label>Barrier</label><select id="mBarrier"><option value="">Zone default</option><option value="rift">Rift (units wade it)</option><option value="crystal">Crystal wall</option></select></div>
   <div class="row"><label></label><label style="min-width:0"><input type="checkbox" id="mNoSprout"> No new nests sprout</label></div>
+  <div class="row" title="Made once and kept when the map is renamed: voice line ids are built from it"><label>Mission id</label><span id="mMid" class="lineid"></span></div>
   <h2>Selected</h2>
   <div id="props" class="note">Nothing selected.</div>
   <h2>Checks</h2>
@@ -109,7 +112,7 @@ canvas{display:block}
 <script>
 (()=>{
 // ---- constants matching the game (datascraper.html) ----
-const TCELL=60, MSZ=5020*0.7, ZONE_R=200, BARRIER_HALF=150, BREACH_GAP=170, EXIT_TRIG=110;
+const TCELL=60, MSZ=5020*0.7, ZONE_R=200, BARRIER_HALF=150, BREACH_GAP=170, EXIT_TRIG=110, EXIT_GAP=230, SHOT_ASPECT=16/9;
 const STOP_RICH={rim:[20,30],dense:[40,58]};
 const NEST_R={small:20,medium:28,large:38};
 const PLAYTEST_KEY='astroscraper_editor_playtest', LIB_KEY='astroscraper_editor_maps', CUR_KEY='astroscraper_editor_current';
@@ -123,11 +126,13 @@ const PIECES=[
   {k:'select',name:'Select / move',col:'#d7dde5',key:'V'},
   {k:'land',name:'Landing (the Rig)',col:'#5ec8ff',key:'L'},
   {k:'vein',name:'Vein',col:'#9ad36a',key:'N'},
+  {k:'exit',name:'Extraction point',col:'#ffd27a',key:'X'},
   {k:'breach',name:'Breach vein',col:'#f2b63c',key:'B'},
   {k:'nest',name:'Nest',col:'#ff6fd8',key:'E'},
   {k:'enemy',name:'Enemy group',col:'#ff5c4d',key:'G'},
   {k:'zone',name:'Zone marker',col:'#6ff0ff',key:'Z'},
-  {k:'point',name:'Point marker',col:'#ffe27a',key:'P'}];
+  {k:'point',name:'Point marker',col:'#ffe27a',key:'P'},
+  {k:'shot',name:'Camera shot',col:'#c9a6ff',key:'K'}];
 
 // ---- the map ----
 let M=null, grid=null, G=0; // grid: Uint8Array G*G, one digit per cell
@@ -140,19 +145,20 @@ function frameAB(x,y,W,d){const H=W;switch(d){case 'S':return{a:y,b:W-x};case 'W
 const FXY=(a,b)=>frameXY(a,b,M.size,M.exit), FAB=(x,y)=>frameAB(x,y,M.size,M.exit);
 const defRich=band=>Math.round((STOP_RICH[band][0]+STOP_RICH[band][1])/2);
 
-// a starting layout like a generated stop: a barrier across the way on, the landing at the back, the breach vein and a few veins and nests
+// a starting layout like a generated stop: the landing at the back, the extraction point on the exit edge, a few veins and nests.
+// (Generated stops have had no barrier or breach vein since the extraction points came in; a map can still paint a barrier and
+// place a breach vein to play the old way.)
+const newMid=()=>'m'+Math.random().toString(36).slice(2,8)+Date.now().toString(36).slice(-3);
+function snapExit(p){const f=FAB(p.x,p.y),b=Math.max(300,Math.min(M.size-300,f.b)),q=FXY(M.size-190,b);return {x:Math.round(q.x),y:Math.round(q.y)}}
 function newMap(o){
   const size=sizeFor(o.f), W=size;
-  M={v:1,name:o.name||'',band:o.band,size,cell:TCELL,exit:o.exit,barrierType:null,land:null,veins:[],breach:null,nests:[],enemies:[],noSprout:false,markers:[],graph:{nodes:[],wires:[]}};
+  M={v:1,mid:newMid(),name:o.name||'',band:o.band,size,cell:TCELL,exit:o.exit,barrierType:null,land:null,veins:[],breach:null,extract:null,nests:[],enemies:[],noSprout:false,markers:[],graph:{nodes:[],wires:[]}};
   G=Math.ceil(size/TCELL);grid=new Uint8Array(G*G);
   if(o.template){
-    const bx=W*0.64,p1=Math.random()*6,p2=Math.random()*6,centre=b=>bx+Math.sin(b/TCELL*0.045+p1)*70+Math.sin(b/TCELL*0.13+p2)*30;
-    for(let gy=0;gy<G;gy++)for(let gx=0;gx<G;gx++){const c=FAB(gx*TCELL+TCELL/2,gy*TCELL+TCELL/2);if(Math.abs(c.a-centre(c.b))<=BARRIER_HALF)grid[gy*G+gx]=4}
     M.land=FXY(420,W/2);
-    const r=STOP_RICH[o.band];
-    M.breach={...FXY(bx-BARRIER_HALF-500,W*0.3),rich:Math.round(r[1]*1.3)};
-    [[W*0.3,W*0.2],[W*0.32,W*0.78],[W*0.5,W*0.55],[W*0.85,W*0.5]].forEach(([a,b])=>M.veins.push({...FXY(a,b),rich:defRich(o.band),live:true}));
-    [[bx-BARRIER_HALF-450,W*0.15,'small'],[bx-BARRIER_HALF-700,W*0.4,'medium'],[W*0.5,W*0.85,'small']].forEach(([a,b,s])=>M.nests.push({...FXY(a,b),size:s}));
+    M.extract=snapExit(FXY(W-190,W*(0.3+Math.random()*0.4)));
+    [[W*0.3,W*0.2],[W*0.32,W*0.78],[W*0.55,W*0.45],[W*0.78,W*0.75]].forEach(([a,b])=>M.veins.push({...FXY(a,b),rich:defRich(o.band),live:true}));
+    [[W*0.45,W*0.15,'small'],[W*0.62,W*0.62,'medium'],[W*0.85,W*0.25,'small']].forEach(([a,b,s])=>M.nests.push({...FXY(a,b),size:s}));
     // a few rocks and a mud patch so it isn't bare
     for(let i=0;i<7;i++){const a=W*(0.15+Math.random()*0.4),b=W*(0.1+Math.random()*0.8);paintDisk(FXY(a,b),1+Math.floor(Math.random()*2),i<5?2:1,true)}
   }
@@ -161,10 +167,10 @@ function newMap(o){
 function encode(){const rows=[];for(let gy=0;gy<G;gy++){let s='';for(let gx=0;gx<G;gx++)s+=grid[gy*G+gx];rows.push(s)}return {...M,rows}}
 function decode(d){
   if(!d||!Array.isArray(d.rows)||!(d.size>0))throw new Error('not a map');
-  M={v:1,name:d.name||'',band:d.band==='dense'?'dense':'rim',size:d.size,cell:TCELL,exit:'NESW'.includes(d.exit)&&d.exit.length===1?d.exit:'E',barrierType:d.barrierType||null,
-    land:d.land||null,veins:(d.veins||[]).map(v=>({x:v.x,y:v.y,rich:v.rich,live:v.live!==false})),breach:d.breach||null,
+  M={v:1,mid:typeof d.mid==='string'&&d.mid?d.mid:newMid(),name:d.name||'',band:d.band==='dense'?'dense':'rim',size:d.size,cell:TCELL,exit:'NESW'.includes(d.exit)&&d.exit.length===1?d.exit:'E',barrierType:d.barrierType||null,
+    land:d.land||null,veins:(d.veins||[]).map(v=>({x:v.x,y:v.y,rich:v.rich,live:v.live!==false})),breach:d.breach||null,extract:d.extract?{x:d.extract.x,y:d.extract.y}:null,
     nests:(d.nests||[]).map(n=>({x:n.x,y:n.y,size:NEST_R[n.size]?n.size:'small'})),enemies:(d.enemies||[]).map(e=>({x:e.x,y:e.y,n:e.n|0||4})),noSprout:!!d.noSprout,
-    markers:(d.markers||[]).filter(m=>m&&(m.kind==='zone'||m.kind==='point')).map(m=>({id:m.id|0,name:String(m.name||''),kind:m.kind,x:m.x,y:m.y,...(m.kind==='zone'?{r:m.r||250}:{})})),
+    markers:(d.markers||[]).filter(m=>m&&(m.kind==='zone'||m.kind==='point'||m.kind==='shot')).map(m=>({id:m.id|0,name:String(m.name||''),kind:m.kind,x:m.x,y:m.y,...(m.kind==='zone'?{r:m.r||250}:m.kind==='shot'?{w:m.w||1600}:{})})),
     graph:{nodes:(d.graph&&Array.isArray(d.graph.nodes)?d.graph.nodes:[]),wires:(d.graph&&Array.isArray(d.graph.wires)?d.graph.wires:[])}};
   G=Math.ceil(M.size/TCELL);grid=new Uint8Array(G*G);const c=d.cell||TCELL;
   for(let gy=0;gy<G;gy++)for(let gx=0;gx<G;gx++){const r=d.rows[Math.floor((gy*TCELL+TCELL/2)/c)],ch=r?r.charCodeAt(Math.floor((gx*TCELL+TCELL/2)/c))-48:0;grid[gy*G+gx]=ch>=0&&ch<=4?ch:0}
@@ -172,7 +178,7 @@ function decode(d){
 }
 // a new size: the ground is stretched to fit, and every piece moves with it
 function resize(f){const d=encode(),k=sizeFor(f)/M.size;if(k===1)return;pushUndo();
-  const mv=p=>{if(p){p.x*=k;p.y*=k}};mv(d.land);mv(d.breach);d.veins.forEach(mv);d.nests.forEach(mv);d.enemies.forEach(mv);d.markers.forEach(m=>{mv(m);if(m.r)m.r=Math.round(m.r*k)});
+  const mv=p=>{if(p){p.x*=k;p.y*=k}};mv(d.land);mv(d.breach);d.veins.forEach(mv);d.nests.forEach(mv);d.enemies.forEach(mv);mv(d.extract);d.markers.forEach(m=>{mv(m);if(m.r)m.r=Math.round(m.r*k);if(m.w)m.w=Math.round(m.w*k)});
   d.cell=TCELL*k;d.size=sizeFor(f);decode(d);fit();changed()}
 
 // ---- painting ----
@@ -212,17 +218,20 @@ let gap=null;
 function runChecks(){const out=[],add=(c,t)=>out.push(`<div class="${c}">${c==='ok'?'✓':c==='warn'?'!':'✗'} ${t}</div>`);
   gap=gapCells();
   if(!M.land)add('bad','No landing: place the Rig with the Landing tool.');
-  if(!M.breach)add('bad','No breach vein: the stop can only be left by draining one.');
   const bar=grid.some(t=>t===4);
+  if(!M.breach&&!M.extract)add('bad','No way out: place an Extraction point on the exit edge (or a breach vein, for a stop with a barrier to break through).');
+  if(M.breach&&M.extract)add('warn','There is a breach vein, so the stop plays the old way (drain it to open the barrier) and the extraction point is not used.');
+  if(!M.breach&&bar)add('warn','A barrier is painted but there is no breach vein: it never opens, so nothing can cross it.');
   if(M.breach&&!bar)add('warn','No barrier painted: the way on is open as soon as the breach vein is drained.');
   if(M.breach&&bar&&!gap.some(Boolean))add('warn','The breach vein\'s line doesn\'t cross the barrier, so draining it opens nothing. The gap opens across the map at the breach vein\'s height, toward the exit (the bright cells).');
   if(M.land){const pre=rigReach(M.land,null);
     // the game clears round the landing too
     const reach=p=>nearReach(pre,p,90);
     if(M.breach)add(reach(M.breach)?'ok':'bad',reach(M.breach)?'The Rig can drive to the breach vein.':'The Rig can\'t drive to the breach vein from the landing.');
+    else if(M.extract){const ok=nearReach(pre,M.extract,160);add(ok?'ok':'bad',ok?'The Rig can drive to the extraction point: the way out is open from the start.':'The Rig can\'t drive to the extraction point from the landing.')}
     const post0=M.breach&&bar?rigReach(M.land,gap):pre,reach2=p=>nearReach(post0,p,90);
     const near=M.veins.filter(reach).length,far=M.veins.filter(v=>!reach(v)&&reach2(v)).length,lost=M.veins.length-near-far;
-    if(M.veins.length)add(lost?'warn':'ok',`The Rig can reach ${near} vein${near===1?'':'s'} before the breach${far?` and ${far} more once it's open`:''}.${lost?` ${lost} it can't reach at all.`:''}`);
+    if(M.veins.length)add(lost?'warn':'ok',M.breach?`The Rig can reach ${near} vein${near===1?'':'s'} before the breach${far?` and ${far} more once it's open`:''}.${lost?` ${lost} it can't reach at all.`:''}`:`The Rig can reach ${near} of ${M.veins.length} vein${M.veins.length===1?'':'s'}.${lost?` ${lost} it can't reach at all.`:''}`);
     if(M.breach&&bar){const post=rigReach(M.land,gap);let edge=false;for(let k=0;k<G&&!edge;k++){const ai=G-1-Math.floor(EXIT_TRIG/TCELL);for(let d=0;d<=0;d++){const p=FXY(M.size-EXIT_TRIG/2,(k+0.5)*TCELL),gx=Math.floor(p.x/TCELL),gy=Math.floor(p.y/TCELL);if(gx>=0&&gy>=0&&gx<G&&gy<G&&post[gy*G+gx])edge=true}}
       add(edge?'ok':'bad',edge?'Once the breach is open the Rig can reach the exit edge.':'Even with the breach open, the Rig can\'t reach the exit edge.')}
   }
@@ -231,11 +240,13 @@ function runChecks(){const out=[],add=(c,t)=>out.push(`<div class="${c}">${c==='
   const GN=M.graph.nodes;if(GN.length){
     if(!GN.some(n=>n.type==='start'))add('warn','The mission has no "Mission starts" node, so only zone events can start it.');
     const noZone=GN.filter(n=>n.type==='enter'&&!M.markers.some(m=>m.id===n.zone&&m.kind==='zone')).length;if(noZone)add('bad',`${noZone} "Unit enters zone" node${noZone>1?'s have':' has'} no zone (or its zone was removed).`);
+    const noMark=GN.filter(n=>n.type==='camera'&&(n.mode==='shot'||n.mode==='point')&&!M.markers.some(m=>m.id===nodeMark(n.type,n)&&m.kind===n.mode)).length;if(noMark)add('bad',`${noMark} Camera node${noMark>1?'s have':' has'} no ${noMark>1?'shot or point':'shot or point'} picked (or it was removed).`);
+    if(GN.some(n=>n.type==='cineOn')&&!GN.some(n=>n.type==='cineOff'))add('warn','A Cinematic on with no Cinematic off: the game turns it off by itself when its chain ends, but say where it should end.');
     const noText=GN.filter(n=>(n.type==='say'||n.type==='objective')&&!String(n.text||'').trim()).length;if(noText)add('warn',`${noText} Say or Objective node${noText>1?'s have':' has'} no text.`);
     const into=new Set(M.graph.wires.map(w=>w.to)),loose=GN.filter(n=>n.type!=='start'&&n.type!=='enter'&&!into.has(n.id)).length;if(loose)add('warn',`${loose} node${loose>1?'s have':' has'} no wire coming in, so ${loose>1?'they never run':'it never runs'}.`);
-    if(!noZone&&!noText&&!loose)add('ok',`Mission: ${GN.length} nodes, ${M.graph.wires.length} wires.`)}
+    if(!noZone&&!noText&&!loose&&!noMark)add('ok',`Mission: ${GN.length} nodes, ${M.graph.wires.length} wires.`)}
   document.getElementById('checks').innerHTML=out.join('');
-  return !!(M.land&&M.breach)}
+  return !!(M.land&&(M.breach||M.extract))}
 
 // ---- drawing ----
 function rebuildGrid(){gridCv.width=G;gridCv.height=G;const gx=gridCv.getContext('2d'),im=gx.createImageData(G,G);
@@ -255,10 +266,18 @@ function draw(){if(!M)return;const dpr=devicePixelRatio||1,w=cv.width,h=cv.heigh
     const m=FXY(a+EXIT_TRIG/2,W/2);label&&text(label,m.x,m.y,'#fff',12)};
   edge(M.exit,'rgba(242,182,60,0.25)','EXIT');
   {const p0=FXY(0,0),p1=FXY(EXIT_TRIG,W);ctx.fillStyle='rgba(94,200,255,0.12)';ctx.fillRect(Math.min(p0.x,p1.x),Math.min(p0.y,p1.y),Math.abs(p1.x-p0.x),Math.abs(p1.y-p0.y));const m=FXY(EXIT_TRIG/2,W/2);text('ENTRY',m.x,m.y,'#cfefff',12)}
+  // the extraction point: the stretch of the exit edge the Rig leaves through
+  if(M.extract){const f=FAB(M.extract.x,M.extract.y),b0=f.b-EXIT_GAP,b1=f.b+EXIT_GAP,a0=W-EXIT_TRIG-90,p0=FXY(a0,b0),p1=FXY(W,b1);
+    ctx.fillStyle=M.breach?'rgba(255,210,122,0.12)':'rgba(255,210,122,0.38)';ctx.fillRect(Math.min(p0.x,p1.x),Math.min(p0.y,p1.y),Math.abs(p1.x-p0.x),Math.abs(p1.y-p0.y));
+    ctx.strokeStyle='#ffd27a';ctx.lineWidth=2*z;ctx.strokeRect(Math.min(p0.x,p1.x),Math.min(p0.y,p1.y),Math.abs(p1.x-p0.x),Math.abs(p1.y-p0.y));
+    ctx.fillStyle='#ffd27a';circ(M.extract.x,M.extract.y,Math.max(16,6*z));ctx.fill();const lp=FXY(a0-60,f.b);text(M.breach?'EXTRACTION (unused)':'EXTRACTION',lp.x,lp.y,'#ffe9b8',11)}
   // markers
-  const lit=gSel&&gSel.properties&&gSel.properties.zone;
+  const lit=gSel&&gSel.properties?nodeMark(gSel.mtype,gSel.properties):null;
   M.markers.forEach(m=>{const on=m.id===lit;
     if(m.kind==='zone'){ctx.save();ctx.fillStyle=on?'rgba(255,226,122,0.22)':'rgba(111,240,255,0.08)';circ(m.x,m.y,m.r);ctx.fill();ctx.restore();ring(m.x,m.y,m.r,on?'#ffe27a':'#6ff0ff',on?1:0.75,!on);if(on){ctx.save();ctx.strokeStyle='#ffe27a';ctx.lineWidth=5*z;ctx.globalAlpha=0.35;circ(m.x,m.y,m.r+8*z);ctx.stroke();ctx.restore()}text(m.name||'(zone)',m.x,m.y,on?'#ffe27a':'#bff8ff',12)}
+    else if(m.kind==='shot'){const w=m.w,h=w/SHOT_ASPECT,x0=m.x-w/2,y0=m.y-h/2,c=on?'#ffe27a':'#c9a6ff',k=Math.min(w,h)*0.12;ctx.save();ctx.strokeStyle=c;ctx.globalAlpha=on?1:0.8;ctx.lineWidth=(on?2.5:1.5)*z;if(!on)ctx.setLineDash([8*z,6*z]);ctx.strokeRect(x0,y0,w,h);ctx.setLineDash([]);ctx.lineWidth=(on?4:3)*z;
+      [[x0,y0,1,1],[x0+w,y0,-1,1],[x0,y0+h,1,-1],[x0+w,y0+h,-1,-1]].forEach(([x,y,sx,sy])=>{ctx.beginPath();ctx.moveTo(x+sx*k,y);ctx.lineTo(x,y);ctx.lineTo(x,y+sy*k);ctx.stroke()});ctx.restore();
+      ctx.fillStyle=c;circ(m.x,m.y,Math.max(9,4*z));ctx.fill();ctx.fillStyle='#14101c';circ(m.x,m.y,Math.max(4,1.8*z));ctx.fill();text('🎥 '+(m.name||'(shot)'),m.x,y0+Math.max(14,7*z),on?'#ffe27a':'#e6d8ff',11)}
     else{const r=Math.max(10,4*z);ctx.fillStyle=on?'#ffe27a':'#ffd24a';ctx.beginPath();ctx.moveTo(m.x,m.y);ctx.lineTo(m.x-r,m.y-r*2.2);ctx.lineTo(m.x+r,m.y-r*2.2);ctx.closePath();ctx.fill();circ(m.x,m.y-r*2.4,r*0.9);ctx.fill();text(m.name||'(point)',m.x,m.y-r*4,'#ffefb3',11)}});
   // pieces
   M.veins.forEach(v=>{ring(v.x,v.y,ZONE_R,'#9ad36a',v.live?0.8:0.35,true);diamond(v.x,v.y,22*Math.max(1,z*0.6),'#9ad36a',v.live);text(`${v.rich}${v.live?'':' · later'}`,v.x,v.y+ZONE_R*0.35,'#cfeebb',11)});
@@ -266,7 +285,7 @@ function draw(){if(!M)return;const dpr=devicePixelRatio||1,w=cv.width,h=cv.heigh
   M.nests.forEach(n=>{const r=Math.max(NEST_R[n.size]*1.6,10*z);ctx.fillStyle='#ff6fd8';circ(n.x,n.y,r);ctx.fill();ring(n.x,n.y,r+8*z,'#ff6fd8',0.6);text(n.size.toUpperCase()+' NEST',n.x,n.y-r-10*z,'#ffc4f0',10)});
   M.enemies.forEach(e=>{ctx.fillStyle='#ff5c4d';for(let k=0;k<Math.min(e.n,12);k++){const a=k*2.4,r=8+k*5;circ(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r,Math.max(6,3*z));ctx.fill()}text(`${e.n} ENEMIES`,e.x,e.y-60,'#ffb3ab',10)});
   if(M.land){const l=M.land;ring(l.x,l.y,150,'#5ec8ff',0.5,true);ctx.fillStyle='#5ec8ff';circ(l.x,l.y,Math.max(30,9*z));ctx.fill();ctx.fillStyle='#06121a';circ(l.x,l.y,Math.max(12,4*z));ctx.fill();text('RIG',l.x,l.y-Math.max(30,9*z)-10*z,'#cfefff',11)}
-  if(sel){const p=sel.o;ctx.strokeStyle='#fff';ctx.lineWidth=2*z;ctx.setLineDash([6*z,4*z]);circ(p.x,p.y,(sel.t==='vein'||sel.t==='breach'?ZONE_R*0.4:sel.t==='marker'&&p.kind==='zone'?p.r+10*z:60));ctx.stroke();ctx.setLineDash([])}
+  if(sel){const p=sel.o;ctx.strokeStyle='#fff';ctx.lineWidth=2*z;ctx.setLineDash([6*z,4*z]);circ(p.x,p.y,(sel.t==='vein'||sel.t==='breach'?ZONE_R*0.4:sel.t==='marker'&&p.kind==='zone'?p.r+10*z:sel.t==='marker'&&p.kind==='shot'?Math.max(30,12*z):60));ctx.stroke();ctx.setLineDash([])}
   // brush outline
   if(hover&&typeof tool==='number'){ctx.strokeStyle='rgba(255,255,255,0.7)';ctx.lineWidth=1.5*z;circ(Math.floor(hover.x/TCELL)*TCELL+TCELL/2,Math.floor(hover.y/TCELL)*TCELL+TCELL/2,(brush-0.5)*TCELL);ctx.stroke()}
   function circ(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2)}
@@ -285,27 +304,34 @@ function pieceAt(p){const z=1/view.z,cands=[];
   M.enemies.forEach(o=>cands.push({t:'enemy',o,r:Math.max(60,12*z)}));
   M.nests.forEach(o=>cands.push({t:'nest',o,r:Math.max(NEST_R[o.size]*1.6+10,14*z)}));
   if(M.breach)cands.push({t:'breach',o:M.breach,r:Math.max(70,16*z)});
+  if(M.extract)cands.push({t:'exit',o:M.extract,r:Math.max(140,24*z)});
   M.veins.forEach(o=>cands.push({t:'vein',o,r:Math.max(70,16*z)}));
-  M.markers.forEach(o=>cands.push({t:'marker',o,r:o.kind==='zone'?Math.max(60,Math.min(o.r*0.35,140)):Math.max(40,12*z)}));
+  M.markers.forEach(o=>cands.push({t:'marker',o,r:o.kind==='zone'?Math.max(60,Math.min(o.r*0.35,140)):o.kind==='shot'?Math.max(40,14*z):Math.max(40,12*z)}));
   let best=null,bd=1e9;cands.forEach(c=>{const d=Math.hypot(c.o.x-p.x,c.o.y-p.y);if(d<c.r&&d<bd){bd=d;best=c}});return best}
 function removeSel(){if(!sel)return;pushUndo();const o=sel.o;
-  if(sel.t==='land')M.land=null;else if(sel.t==='breach')M.breach=null;
+  if(sel.t==='land')M.land=null;else if(sel.t==='breach')M.breach=null;else if(sel.t==='exit')M.extract=null;
   else{const arr=sel.t==='vein'?M.veins:sel.t==='nest'?M.nests:sel.t==='marker'?M.markers:M.enemies;arr.splice(arr.indexOf(o),1)}
   sel=null;changed()}
 function place(p){pushUndo();const c={x:Math.round(p.x),y:Math.round(p.y)};let o;
   if(tool==='land'){M.land=c;o=M.land}
   else if(tool==='breach'){M.breach={...c,rich:Math.round(STOP_RICH[M.band][1]*1.3)};o=M.breach}
+  else if(tool==='exit'){M.extract=snapExit(c);o=M.extract}
   else if(tool==='vein'){o={...c,rich:defRich(M.band),live:true};M.veins.push(o)}
   else if(tool==='nest'){o={...c,size:lastNest};M.nests.push(o)}
   else if(tool==='enemy'){o={...c,n:lastEnemyN};M.enemies.push(o)}
-  else if(tool==='zone'||tool==='point'){o={id:1+Math.max(0,...M.markers.map(m=>m.id)),name:markerName(tool),kind:tool,...c,...(tool==='zone'?{r:250}:{})};M.markers.push(o);sel={t:'marker',o};changed();return}
+  else if(tool==='zone'||tool==='point'||tool==='shot'){o={id:1+Math.max(0,...M.markers.map(m=>m.id)),name:markerName(tool),kind:tool,...c,...(tool==='zone'?{r:250}:tool==='shot'?{w:viewShotW()}:{})};M.markers.push(o);sel={t:'marker',o};changed();return}
   sel={t:tool,o};changed()}
-function markerName(k){const base=k==='zone'?'Zone':'Point';let i=1;while(M.markers.some(m=>m.name===base+' '+i))i++;return base+' '+i}
+// a camera shot: what the map view shows now, at the game's aspect (16:9), with a little margin
+function viewShotW(){const r=wrap.getBoundingClientRect();if(!r.width)return Math.round(M.size*0.4);return Math.round(Math.min(r.width/view.z,r.height/view.z*SHOT_ASPECT)*0.94)}
+function shotFromView(m){m.x=Math.round(view.x);m.y=Math.round(view.y);m.w=viewShotW()}
+function lookThrough(m){const r=wrap.getBoundingClientRect();if(!r.width)return;view.x=m.x;view.y=m.y;view.z=Math.min(r.width/m.w,r.height/(m.w/SHOT_ASPECT))*0.94;draw()}
+document.getElementById('shotViewBtn').onclick=()=>{if(viewMode==='graph')setView('split');pushUndo();const o={id:1+Math.max(0,...M.markers.map(m=>m.id)),name:markerName('shot'),kind:'shot',x:0,y:0,w:0};shotFromView(o);M.markers.push(o);pickMap({t:'marker',o});changed()};
+function markerName(k){const base=k==='zone'?'Zone':k==='shot'?'Shot':'Point';let i=1;while(M.markers.some(m=>m.name===base+' '+i))i++;return base+' '+i}
 let lastNest='small',lastEnemyN=5;
 
 // ---- properties of the selected piece ----
 function renderProps(){const el=document.getElementById('props');if(!sel&&gSel){renderNodeProps(el);return}if(!sel){el.innerHTML='Nothing selected.';el.className='note';return}el.className='';const o=sel.o;let h='';
-  const name={land:'Landing',vein:'Vein',breach:'Breach vein',nest:'Nest',enemy:'Enemy group',marker:o.kind==='zone'?'Zone marker':'Point marker'}[sel.t];
+  const name={land:'Landing',vein:'Vein',breach:'Breach vein',nest:'Nest',enemy:'Enemy group',exit:'Extraction point',marker:o.kind==='zone'?'Zone marker':o.kind==='shot'?'Camera shot':'Point marker'}[sel.t];
   h+=`<div class="row"><b>${name}</b></div>`;
   if(sel.t==='vein'||sel.t==='breach'){const r=STOP_RICH[M.band];h+=`<div class="row"><label>Richness</label><input type="number" id="pRich" min="1" max="400" value="${o.rich}"></div><p class="note">How much the vein holds. Generated ${M.band==='rim'?'Rim':'Dense Field'} veins hold ${r[0]} to ${r[1]}${sel.t==='breach'?'; a breach vein about a third more':''}. Its reward bands come from the zone.</p>`}
   if(sel.t==='vein')h+=`<div class="row"><label></label><label style="min-width:0"><input type="checkbox" id="pLive" ${o.live?'checked':''}> Live from the start</label></div><p class="note">Unticked, it's an empty site where a vein comes up later in the stop.</p>`;
@@ -314,7 +340,11 @@ function renderProps(){const el=document.getElementById('props');if(!sel&&gSel){
   if(sel.t==='land')h+=`<p class="note">Where the Rig touches down. Ground within the ring is cleared for it in the game.</p>`;
   if(sel.t==='marker'){h+=`<div class="row"><label>Name</label><input type="text" id="pName" value="${esc(o.name)}" style="width:150px"></div>`;
     if(o.kind==='zone')h+=`<div class="row"><label>Radius</label><input type="number" id="pR" min="60" max="2000" step="10" value="${o.r}"></div>`;
-    const uses=M.graph.nodes.filter(n=>n.zone===o.id).length;h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch: "when the Rig enters here".':'A spot the mission graph can refer to (used by later node types).'} Nothing shows in the game. ${uses?`Used by ${uses} node${uses>1?'s':''}.`:'Not used by any node yet.'}</p>`}
+    if(o.kind==='shot')h+=`<div class="row"><label>Width</label><input type="number" id="pW" min="300" max="20000" step="50" value="${o.w}"></div><div class="row"><button id="pShotSet" title="Frame the map view the way you want the shot, then press this">Set shot from view</button><button id="pShotLook">Look through it</button></div>`;
+    h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch: "when the Rig enters here".':o.kind==='shot'?'A camera framing for Camera nodes: the outline is what the game shows (16:9). Frame the map view and press Set shot from view to change it.':'A spot the mission graph can refer to (a Camera node can go to it).'} Nothing shows in the game.</p>`;
+    const users=lgraph?lgraph._nodes.filter(n=>nodeMark(n.mtype,n.properties)===o.id):[];
+    h+=users.length?`<div class="note" style="margin-bottom:4px">Used by:</div>`+users.map(n=>`<button class="nodeLink" data-nid="${n.id}">${esc(NODE_DEFS[n.mtype].title)} · ${esc(nodeLines(n).join(' ').slice(0,40))}</button>`).join(''):`<p class="note">Not used by any node yet.</p>`}
+  if(sel.t==='exit')h+=`<p class="note">The way out: the Rig leaves the stop by walking into this gap on the exit edge (it always sits on that edge). With no breach vein it is open from the start, as in generated stops; the game marks it on the ground and the minimap.</p>`;
   h+=`<div class="row" style="margin-top:6px"><button id="pDel">Remove</button></div>`;
   el.innerHTML=h;
   const on=(id,f)=>{const e=document.getElementById(id);if(e)e.onchange=()=>{pushUndo();f(e);changed()}};
@@ -324,6 +354,10 @@ function renderProps(){const el=document.getElementById('props');if(!sel&&gSel){
   on('pN',e=>{o.n=Math.max(1,Math.min(30,Math.round(+e.value)||1));lastEnemyN=o.n});
   on('pName',e=>{o.name=e.value.trim()||o.name;if(lcanvas)lcanvas.setDirty(true,true)});
   on('pR',e=>{o.r=Math.max(60,Math.min(2000,Math.round(+e.value)||250))});
+  on('pW',e=>{o.w=Math.max(300,Math.min(20000,Math.round(+e.value)||1600))});
+  const bt=(id,f)=>{const e=document.getElementById(id);if(e)e.onclick=f};
+  bt('pShotSet',()=>{pushUndo();shotFromView(o);changed()});bt('pShotLook',()=>lookThrough(o));
+  el.querySelectorAll('.nodeLink').forEach(b=>b.onclick=()=>selectGraphNode(+b.dataset.nid));
   document.getElementById('pDel').onclick=removeSel}
 
 // ---- tools palette ----
@@ -351,7 +385,7 @@ addEventListener('mousemove',e=>{const p=toWorld(e.clientX,e.clientY);const r=cv
   if(!drag){draw();return}
   if(drag.pan){view.x=drag.vx-(e.clientX-drag.sx)/view.z;view.y=drag.vy-(e.clientY-drag.sy)/view.z;draw();return}
   if(drag.paint){paintLine(drag.last,p,brush,drag.k);drag.last=p;gap=gapCells();rebuildGrid();draw();return}
-  if(drag.move&&sel){sel.o.x=Math.round(Math.max(0,Math.min(M.size,p.x+drag.dx)));sel.o.y=Math.round(Math.max(0,Math.min(M.size,p.y+drag.dy)));drag.moved=true;gap=gapCells();rebuildGrid();draw()}});
+  if(drag.move&&sel){sel.o.x=Math.round(Math.max(0,Math.min(M.size,p.x+drag.dx)));sel.o.y=Math.round(Math.max(0,Math.min(M.size,p.y+drag.dy)));if(sel.t==='exit')Object.assign(sel.o,snapExit(sel.o));drag.moved=true;gap=gapCells();rebuildGrid();draw()}});
 addEventListener('mouseup',()=>{if(!drag)return;const d=drag;drag=null;if(d.move&&!d.moved)undoS.pop();if(d.paint||d.moved)changed()});
 cv.addEventListener('wheel',e=>{e.preventDefault();const p=toWorld(e.clientX,e.clientY),k=Math.exp(-e.deltaY*0.0015);view.z=Math.max(0.05,Math.min(3,view.z*k));
   const q=toWorld(e.clientX,e.clientY);view.x+=p.x-q.x;view.y+=p.y-q.y;draw()},{passive:false});
@@ -380,39 +414,58 @@ const NODE_DEFS={
   enter:{title:'Unit enters zone',kind:'event',inp:true,h:64,props:{zone:0,who:'rig'}},
   say:{title:'Say',kind:'action',inp:true,h:96,props:{speaker:'',text:''}},
   wait:{title:'Wait',kind:'flow',inp:true,h:44,props:{sec:2}},
-  objective:{title:'Objective',kind:'action',inp:true,h:64,props:{text:''}}};
-const KIND_COL={event:['#6b4a14','#2a200f'],action:['#1d4a6b','#11222f'],flow:['#3c4a3c','#1a211a']};
+  objective:{title:'Objective',kind:'action',inp:true,h:64,props:{text:''}},
+  camera:{title:'Camera',kind:'cam',inp:true,h:64,props:{mode:'shot',shot:0,point:0,who:'rig',w:0,sec:2,ease:'inout',hold:0}},
+  cineOn:{title:'Cinematic on',kind:'cam',inp:true,h:44,props:{freeze:false}},
+  cineOff:{title:'Cinematic off',kind:'cam',inp:true,h:44,props:{}}};
+const KIND_COL={event:['#6b4a14','#2a200f'],action:['#1d4a6b','#11222f'],flow:['#3c4a3c','#1a211a'],cam:['#4e3270','#1d1429']};
+const CAM_MODES={shot:'Go to a shot',follow:'Follow a unit',point:'Go to a point marker',back:'Return to the player'};
+// the marker a node uses (lit on the map when the node is selected; listed on the marker)
+function nodeMark(t,p){if(t==='enter')return p.zone||null;if(t==='camera')return p.mode==='shot'?p.shot||null:p.mode==='point'?p.point||null:null;return null}
 const gcv=document.getElementById('gcv'),gwrap=document.getElementById('gwrap');
 let lgraph=null,lcanvas=null,gSel=null,gLoading=false,gSyncT=0;
 const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled';
 // a Say line's id: the mission (the map's name) and the node, so a recording can be attached later (the game makes it the same way)
-const lineId=id=>`mission:${slug(M.name)}:n${id}`;
+const lineId=id=>`mission:${M.mid}:n${id}`;
 function wrapText(t,n,max){const w=String(t).split(/\s+/),out=[];let l='';w.forEach(x=>{if((l+' '+x).trim().length>n){out.push(l.trim());l=x}else l+=' '+x});if(l.trim())out.push(l.trim());if(out.length>max){out.length=max;out[max-1]=out[max-1].replace(/.{0,3}$/,'…')}return out}
 function nodeLines(n){const p=n.properties;switch(n.mtype){
   case 'start':return ['When the Rig is down'];
   case 'enter':{const z=M.markers.find(m=>m.id===p.zone&&m.kind==='zone');return [(p.who==='squad'?'Any squad':'The Rig')+' enters',z?'◯ '+z.name:'(pick a zone)']}
   case 'say':return [(p.speaker||'(no speaker)')+':',...wrapText(p.text||'(no text)',27,3)];
   case 'wait':return [`${p.sec} s`];
-  case 'objective':return wrapText(p.text||'(no text)',27,2)}return []}
+  case 'objective':return wrapText(p.text||'(no text)',27,2);
+  case 'camera':{const mk=M.markers.find(m=>m.id===nodeMark('camera',p)),tm=`${p.sec} s · ${p.ease==='linear'?'linear':'eased'}${p.hold?` · hold ${p.hold} s`:''}`;
+    if(p.mode==='follow')return ['Follow '+(p.who==='squad'?'a squad':'the Rig'),tm];if(p.mode==='back')return ['Back to the player',tm];
+    return [(p.mode==='point'?'◆ ':'🎥 ')+(mk?mk.name:p.mode==='point'?'(pick a point)':'(pick a shot)'),tm]}
+  case 'cineOn':return [p.freeze?'Bars on · battle frozen':'Bars on · battle runs'];
+  case 'cineOff':return ['Bars off · control back']}return []}
 function graphInit(){if(lgraph||typeof LiteGraph==='undefined')return;
   Object.keys(NODE_DEFS).forEach(t=>{const D=NODE_DEFS[t];
     function N(){if(D.inp)this.addInput('',LiteGraph.ACTION);this.addOutput('',LiteGraph.EVENT);this.properties=JSON.parse(JSON.stringify(D.props));this.mtype=t;this.size=[220,D.h];this.color=KIND_COL[D.kind][0];this.bgcolor=KIND_COL[D.kind][1]}
     N.title=D.title;
     N.prototype.onDrawForeground=function(c){if(this.flags.collapsed)return;c.font='12px IBM Plex Mono,monospace';c.textAlign='left';
-      nodeLines(this).forEach((s,i)=>{c.fillStyle=i===0&&(t==='say'||t==='enter')?'#f2c46b':'#d7dde5';c.fillText(s,22,22+i*16)})};
+      nodeLines(this).forEach((s,i)=>{c.fillStyle=i===0&&(t==='say'||t==='enter'||t==='camera')?'#f2c46b':'#d7dde5';c.fillText(s,22,22+i*16)})};
     N.prototype.getMenuOptions=()=>[{content:'Duplicate',callback:LGraphCanvas.onMenuNodeClone},{content:'Delete',callback:LGraphCanvas.onMenuNodeRemove}];
     LiteGraph.registerNodeType('mission/'+t,N)});
   lgraph=new LGraph();lcanvas=new LGraphCanvas(gcv,lgraph);
-  lcanvas.allow_searchbox=false;lcanvas.render_canvas_border=false;lcanvas.background_image=null;lcanvas.clear_background_color='#101418';
+  lcanvas.allow_searchbox=false;lcanvas.show_info=false; // (no T/I/N/V read-out over the hint line)lcanvas.render_canvas_border=false;lcanvas.background_image=null;lcanvas.clear_background_color='#101418';
   lcanvas.getMenuOptions=()=>Object.keys(NODE_DEFS).map(t=>({content:'Add: '+NODE_DEFS[t].title,callback:(v,o,e)=>{const p=lcanvas.convertEventToCanvasOffset(e);addNode(t,p[0],p[1])}}));
   lcanvas.onNodeSelected=n=>{gSel=n;sel=null;renderProps();draw()};
   lcanvas.onNodeDeselected=()=>{gSel=lcanvas.current_node||null;renderProps();draw()};
   lgraph.onNodeAdded=lgraph.onNodeRemoved=lgraph.onConnectionChange=()=>graphChanged();
   ['pointerup','keyup'].forEach(ev=>gcv.addEventListener(ev,()=>graphChanged()));
   const bar=document.getElementById('gbar');Object.keys(NODE_DEFS).forEach(t=>{const b=document.createElement('button');b.textContent='+ '+NODE_DEFS[t].title;b.style.borderLeft=`3px solid ${KIND_COL[NODE_DEFS[t].kind][0]}`;
-    b.onclick=()=>{const r=gwrap.getBoundingClientRect(),p=lcanvas.convertCanvasToOffset([r.width/2,r.height/2]);addNode(t,p[0]-110+Math.random()*40,p[1]-30+Math.random()*40)};bar.appendChild(b)});
+    b.onclick=()=>{const p=newNodePos();addNode(t,p[0],p[1])};bar.appendChild(b)});
   const fitB=document.createElement('button');fitB.textContent='Fit';fitB.onclick=graphFit;bar.appendChild(fitB)}
+// where a new node goes: to the right of the selected node, else the middle of the view, stepped so they don't stack
+let addK=0,addAt='';
+function newNodePos(){if(gSel&&lgraph._nodes.includes(gSel))return [gSel.pos[0]+gSel.size[0]+50,gSel.pos[1]];
+  const r=gwrap.getBoundingClientRect(),c=lcanvas.convertCanvasToOffset([r.width/2,r.height/2]),key=lcanvas.ds.offset.join()+lcanvas.ds.scale;if(key!==addAt){addAt=key;addK=0}const k=addK++%8;
+  return [c[0]-110+k*36,c[1]-40+k*36]}
+function selectGraphNode(id){const n=lgraph.getNodeById(id);if(!n)return;if(viewMode==='map')setView('split');lcanvas.selectNode(n);gSel=n;sel=null;
+  const r=gwrap.getBoundingClientRect(),s=lcanvas.ds.scale;lcanvas.ds.offset=[r.width/(2*s)-(n.pos[0]+n.size[0]/2),r.height/(2*s)-(n.pos[1]+n.size[1]/2)];lcanvas.setDirty(true,true);renderProps();draw()}
 function addNode(t,x,y){const n=LiteGraph.createNode('mission/'+t);n.pos=[Math.round(x),Math.round(y)];if(t==='enter'){const z=M.markers.find(m=>m.kind==='zone');if(z)n.properties.zone=z.id}
+  if(t==='camera'){const m=M.markers.find(m=>m.kind==='shot');if(m)n.properties.shot=m.id;const q=M.markers.find(m=>m.kind==='point');if(q)n.properties.point=q.id}
   lgraph.add(n);lcanvas.selectNode(n);gSel=n;sel=null;graphChanged();renderProps();draw()}
 // LiteGraph -> our format
 function graphRead(){const nodes=lgraph._nodes.filter(n=>n.mtype).map(n=>({id:n.id,type:n.mtype,x:Math.round(n.pos[0]),y:Math.round(n.pos[1]),...n.properties}));
@@ -439,10 +492,26 @@ function renderNodeProps(el){const n=gSel,p=n.properties,D=NODE_DEFS[n.mtype];el
     h+=`<p class="note">Shown as a subtitle (and read by the browser voice when voices are on). Passes on when the line ends.</p><div class="lineid">Line id: ${esc(lineId(n.id))}</div>`}
   if(n.mtype==='wait')h+=`<div class="row"><label>Seconds</label><input type="number" id="nSec" min="0" max="600" step="0.5" value="${p.sec}"></div>`;
   if(n.mtype==='objective')h+=`<textarea id="nText" rows="2" placeholder="Objective">${esc(p.text)}</textarea><p class="note">Sets the objective line on the screen, then passes on at once.</p>`;
+  if(n.mtype==='camera'){const opts=(kind,cur)=>{const ms=M.markers.filter(m=>m.kind===kind);return (ms.length?'':`<option value="0">(place a ${kind==='shot'?'Camera shot':'Point marker'} first)</option>`)+ms.map(m=>`<option value="${m.id}" ${m.id===cur?'selected':''}>${esc(m.name)}</option>`).join('')};
+    h+=`<div class="row"><label>Mode</label><select id="nMode">${Object.keys(CAM_MODES).map(k=>`<option value="${k}" ${p.mode===k?'selected':''}>${CAM_MODES[k]}</option>`).join('')}</select></div>`;
+    if(p.mode==='shot')h+=`<div class="row"><label>Shot</label><select id="nShot">${opts('shot',p.shot)}</select></div>`;
+    if(p.mode==='point')h+=`<div class="row"><label>Point</label><select id="nPoint">${opts('point',p.point)}</select></div>`;
+    if(p.mode==='follow')h+=`<div class="row"><label>Who</label><select id="nWho"><option value="rig" ${p.who!=='squad'?'selected':''}>The Rig</option><option value="squad" ${p.who==='squad'?'selected':''}>A squad (the first one alive)</option></select></div>`;
+    if(p.mode==='follow'||p.mode==='point')h+=`<div class="row" title="How much of the map the camera shows, in map pixels across; 0 keeps the zoom as it is"><label>View width</label><input type="number" id="nW" min="0" max="20000" step="100" value="${p.w}"></div>`;
+    h+=`<div class="row"><label>Seconds</label><input type="number" id="nSec" min="0" max="60" step="0.5" value="${p.sec}"></div>`;
+    h+=`<div class="row"><label>Easing</label><select id="nEase"><option value="inout" ${p.ease!=='linear'?'selected':''}>Ease in-out</option><option value="linear" ${p.ease==='linear'?'selected':''}>Linear</option></select></div>`;
+    h+=`<div class="row"><label>Hold</label><input type="number" id="nHold" min="0" max="60" step="0.5" value="${p.hold}"> s</div>`;
+    h+=`<p class="note">Moves the game camera there over the seconds, holds, then passes on. While it runs it wins over the player's camera.${p.mode==='follow'?' Following keeps the unit in view through the hold.':''}${p.mode==='back'?' Eases back to where the player had the camera before the first Camera node, then gives control back.':''}</p>`}
+  if(n.mtype==='cineOn')h+=`<div class="row"><label style="min-width:0"><input type="checkbox" id="nFreeze" ${p.freeze?'checked':''}> Freeze the battle while it runs</label></div><p class="note">Black bars top and bottom, the HUD hides, and the player can't select, order, build or move the camera; subtitles still show. Unticked, the battle keeps going. The player can press Space to skip to the end. If the chain stops without reaching a Cinematic off, the game turns it off by itself.</p>`;
+  if(n.mtype==='cineOff')h+=`<p class="note">Takes the bars away and gives the player control back. The camera stays where it is: follow with a Camera node set to Return to the player.</p>`;
   h+=`<div class="row" style="margin-top:6px"><button id="nDel">Delete node</button></div>`;el.innerHTML=h;
   const set=(id,f,ev)=>{const e=document.getElementById(id);if(e)e[ev||'onchange']=()=>{f(e);lcanvas.setDirty(true,true);graphChanged();draw()}};
   set('nZone',e=>{p.zone=+e.value});set('nWho',e=>{p.who=e.value});set('nSpeaker',e=>{p.speaker=e.value},'oninput');set('nText',e=>{p.text=e.value},'oninput');
-  set('nSec',e=>{p.sec=Math.max(0,Math.min(600,+e.value||0))});
+  set('nSec',e=>{p.sec=Math.max(0,Math.min(n.mtype==='camera'?60:600,+e.value||0))});
+  set('nMode',e=>{p.mode=e.value;if(p.mode==='shot'&&!p.shot){const m=M.markers.find(m=>m.kind==='shot');if(m)p.shot=m.id}if(p.mode==='point'&&!p.point){const m=M.markers.find(m=>m.kind==='point');if(m)p.point=m.id}setTimeout(renderProps)});
+  set('nShot',e=>{p.shot=+e.value});set('nPoint',e=>{p.point=+e.value});set('nEase',e=>{p.ease=e.value});
+  set('nW',e=>{p.w=Math.max(0,Math.min(20000,Math.round(+e.value)||0))});set('nHold',e=>{p.hold=Math.max(0,Math.min(60,+e.value||0))});
+  set('nFreeze',e=>{p.freeze=e.checked});
   document.getElementById('nDel').onclick=()=>{lgraph.remove(n);gSel=null;graphChanged();renderProps();draw()}}
 // the two views: the map, the graph, or both side by side
 let viewMode='map';
@@ -451,10 +520,10 @@ function setView(v){viewMode=v;document.body.classList.toggle('vGraph',v==='grap
 document.querySelectorAll('#viewSeg button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
 
 // ---- the map's settings ----
-function syncForm(){document.getElementById('mName').value=M.name;document.getElementById('mBand').value=M.band;document.getElementById('mExit').value=M.exit;
+function syncForm(){document.getElementById('mName').value=M.name;document.getElementById('mMid').textContent=M.mid;document.getElementById('mBand').value=M.band;document.getElementById('mExit').value=M.exit;
   document.getElementById('mBarrier').value=M.barrierType||'';document.getElementById('mNoSprout').checked=!!M.noSprout;
   const f=M.size/MSZ,opts=[...document.getElementById('mSize').options];let best=opts[0];opts.forEach(o=>{if(Math.abs(+o.value-f)<Math.abs(+best.value-f))best=o});document.getElementById('mSize').value=best.value}
-document.getElementById('mName').oninput=e=>{M.name=e.target.value;autosave();if(gSel)renderProps()};
+document.getElementById('mName').oninput=e=>{M.name=e.target.value;autosave()};
 document.getElementById('mBand').onchange=e=>{pushUndo();M.band=e.target.value;changed()};
 document.getElementById('mExit').onchange=e=>{pushUndo();M.exit=e.target.value;changed()};
 document.getElementById('mBarrier').onchange=e=>{pushUndo();M.barrierType=e.target.value||null;changed()};
@@ -476,7 +545,7 @@ document.getElementById('exportBtn').onclick=()=>{const d=encode(),b=new Blob([J
 document.getElementById('importBtn').onclick=()=>document.getElementById('importFile').click();
 document.getElementById('importFile').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{pushUndo();decode(JSON.parse(t));sel=null;fit();syncForm();changed()}).catch(err=>alert('That file isn\'t a map: '+err.message));e.target.value=''};
 document.getElementById('undoBtn').onclick=undo;document.getElementById('redoBtn').onclick=redo;
-document.getElementById('playBtn').onclick=()=>{if(!runChecks()){alert('Before play-testing, place the landing (the Rig) and a breach vein.');return}
+document.getElementById('playBtn').onclick=()=>{if(!runChecks()){alert('Before play-testing, place the landing (the Rig) and a way out: an extraction point (or a breach vein).');return}
   try{localStorage.setItem(PLAYTEST_KEY,JSON.stringify(encode()))}catch(e){alert('Could not hand the map to the game: '+e.message);return}
   window.open('index.html?playtest=1','astroscraper_playtest')};
 // the map in the game's own look: frozen, no fog, the Rig and its crew already down (opens in the play-test tab)
@@ -487,7 +556,7 @@ document.getElementById('previewBtn').onclick=()=>{
 // ---- a new map ----
 document.getElementById('newBtn').onclick=()=>{
   const band=confirm('New map: should it be a Rim map?\n\nOK = Rim (stop 1), Cancel = Dense Field (stop 3)')?'rim':'dense';
-  const template=confirm('Start from a starter layout (a barrier across the map, the landing, a breach vein, a few veins and nests)?\n\nOK = starter layout, Cancel = blank open ground');
+  const template=confirm('Start from a starter layout (the landing, an extraction point on the exit edge, a few veins and nests)?\n\nOK = starter layout, Cancel = blank open ground');
   newMap({band,f:band==='rim'?0.64:1.15,exit:'E',template})};
 
 // ---- start ----
@@ -495,7 +564,7 @@ renderTools();renderLib();graphInit();
 try{const d=JSON.parse(localStorage.getItem(CUR_KEY)||'null');if(d)decode(d)}catch(e){M=null}
 addEventListener('resize',resizeCanvas);
 if(!M){newMap({band:'rim',f:0.64,exit:'E',template:true})}
-resizeCanvas();fit();syncForm();changed(true);
+resizeCanvas();fit();syncForm();changed(true);autosave();
 })();
 </script>
 </body></html>

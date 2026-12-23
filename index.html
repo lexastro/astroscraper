@@ -731,6 +731,16 @@ body.mission #guide{display:none!important}
 #msSub{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 150px);transform:translateX(-50%);max-width:min(720px,calc(100vw - 40px));z-index:16;pointer-events:none;text-align:center;background:rgba(6,8,10,0.82);border-radius:6px;padding:8px 16px 9px;font-size:15px;line-height:1.45;color:#eef2f6;text-shadow:0 1px 2px #000}
 #msSub b{color:var(--accent);font-weight:600;margin-right:6px}
 body.inMenu :is(#msObj,#msSub){visibility:hidden}
+/* a cinematic from the mission graph: black bars, no HUD, subtitles above the bottom bar */
+#cineBars{position:fixed;inset:0;pointer-events:none;z-index:18}
+#cineBars>div{position:absolute;left:0;right:0;height:0;background:#000;transition:height .45s ease}
+#cineBars .t{top:0}#cineBars .b{bottom:0}
+body.cine #cineBars>div{height:11vh}
+#cineBars .skip{position:absolute;right:18px;bottom:calc(5.5vh - 8px);font:500 11px var(--mono);letter-spacing:.06em;color:#8a96a3;opacity:0;transition:opacity .3s}
+body.cine #cineBars .skip{opacity:1}
+body.cine #msSub{bottom:calc(11vh + 14px);z-index:19}
+body.cine :is(.hud,#guide,#chSheet,#chDock,#sqBar,#alerts,#unitSelCtrl,#buildBar,#unitActions,#helpToggleBtn,.tlPanel,.callDock,.drillIdle,#msObj,#miniWrap){display:none!important}
+body.inMenu #cineBars{visibility:hidden}
 #guide .gk{display:flex;justify-content:space-between;align-items:center;font:600 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);padding:0 2px}
 #guide .gx{pointer-events:auto;background:none;border:0;color:var(--muted);cursor:pointer;font:11px var(--mono);padding:0 2px;letter-spacing:0;text-transform:none}#guide .gx:hover{color:var(--fg)}
 #guide .gc{background:rgba(11,14,18,0.9);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;padding:8px 11px 9px;box-shadow:0 4px 14px rgba(0,0,0,.45);animation:toastIn .22s ease;transition:opacity .3s}
@@ -6277,6 +6287,8 @@ function customBuild(M){
     for(let i=0;i<N;i++)if(mask[i]){const c=frameAB((i%TGX)*TCELL+TCELL/2,Math.floor(i/TGX)*TCELL+TCELL/2);if(Math.abs(c.b-bb)<=BREACH_GAP){sa+=c.a;na++}}
     const centre=na?sa/na:bs.a+BARRIER_HALF+60;
     S.barrier={type:btype,open:false,mask,y:bb,centre,out:frameXY(Math.min(W-150,centre+BARRIER_HALF+160),bb),exitPt:frameXY(W-190,bb)}}
+  else if(M.extract){const bb=Math.max(300,Math.min(H-300,frameAB(M.extract.x,M.extract.y).b)),exitPt=frameXY(W-190,bb),m=frameXY(W-60,bb); // (as openExit, but the map's own ground is left as drawn)
+    S.barrier={type:2,open:true,free:true,mask:new Uint8Array(N),y:bb,centre:-1e9,exitPt};clearDisk(exitPt.x,exitPt.y,160);clearDisk(m.x,m.y,100)}
   S.crackNet=genCrackNet([...S.sites,...(S.breachSite?[S.breachSite]:[])].length?[...S.sites,...(S.breachSite?[S.breachSite]:[])]:[S.contractSite]);
   rand=seededRng(mapSeed*7919+Math.round(S.base.x)*31+Math.round(S.base.y));
   {const k=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=k}
@@ -6319,22 +6331,28 @@ function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Minin
 // squad, gets inside its zone; with a wire in it only watches from when that arrives, with none from the start), say (a line
 // as a subtitle, read by the voice system, passes on when it ends), wait (seconds), objective (sets the objective line).
 // A Say line's voice id is mission:<map name>:n<node id> (as the editor shows it), so a recording can be attached later.
-const MS_TYPES=new Set(['start','enter','say','wait','objective']);
+// Step 2 nodes: camera (go to a shot / follow the Rig or a squad / go to a point / back to the player's camera; seconds, easing,
+// hold), cineOn (black bars, HUD hidden, input locked, Space skips; optionally freezes the battle) and cineOff.
+const MS_TYPES=new Set(['start','enter','say','wait','objective','camera','cineOn','cineOff']),MS_ASPECT=16/9;
 function missionInit(M){const g=M&&M.graph;if(!g||!Array.isArray(g.nodes)||!g.nodes.length)return null;
   const N={},out={},into=new Set(),zones={};
   g.nodes.forEach(n=>{if(n&&MS_TYPES.has(n.type))N[n.id]=n});
   (g.wires||[]).forEach(w=>{if(N[w.from]&&N[w.to]){(out[w.from]=out[w.from]||[]).push(w.to);into.add(w.to)}});
-  (M.markers||[]).forEach(m=>{if(m&&m.kind==='zone')zones[m.id]=m});
-  const slug=String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled';
-  return {N,out,zones,slug,started:false,run:[],armed:new Set(Object.values(N).filter(n=>n.type==='enter'&&!into.has(n.id)).map(n=>n.id)),obj:'',say:null}}
+  const marks={};(M.markers||[]).forEach(m=>{if(!m)return;marks[m.id]=m;if(m.kind==='zone')zones[m.id]=m});
+  const slug=M.mid||String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled'; // (the map's mission id, kept through renames)
+  return {N,out,zones,marks,slug,started:false,run:[],armed:new Set(Object.values(N).filter(n=>n.type==='enter'&&!into.has(n.id)).map(n=>n.id)),obj:'',say:null,camA:null,playerCam:null,cine:null}}
 function missionTick(dt){const ms=S.mission;
   if(!ms.started){if(S.landing&&!S.landing.touch)return;ms.started=true;Object.values(ms.N).filter(n=>n.type==='start').forEach(n=>msNext(ms,n))}
   ms.armed.forEach(id=>{const n=ms.N[id],z=ms.zones[n.zone];if(!z)return;const r=z.r||250;
     const who=n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):[S.base];
     if(who.some(u=>Math.hypot(u.x-z.x,u.y-z.y)<=r)){ms.armed.delete(id);msNext(ms,n)}});
-  const done=[];ms.run=ms.run.filter(a=>{a.t+=dt;if(!msDone(a))return true;done.push(a);return false});
-  done.forEach(a=>{if(a.say&&ms.say===a){ms.say=null;missionUi()}msNext(ms,ms.N[a.id])})}
-function msDone(a){if(a.t<a.dur)return false;if(!a.vid)return true;
+  const done=[];ms.run=ms.run.filter(a=>{a.t+=dt;if(a.cam)msCamApply(ms,a);if(!msDone(a))return true;done.push(a);return false});
+  done.forEach(a=>msFinish(ms,a));
+  msCineGuard(ms)}
+function msFinish(ms,a){if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}msNext(ms,ms.N[a.id])}
+// a cinematic never leaves the player locked: if nothing is running any more (its chain stopped short of a Cinematic off), it ends
+function msCineGuard(ms){if(ms.cine&&!ms.run.length){console.warn('Mission: the chain after "Cinematic on" ended without a "Cinematic off", so the cinematic was turned off.');msCine(ms,null)}}
+function msDone(a){if(a.cam)return a.t>=a.dur+a.hold;if(a.t<a.dur)return false;if(!a.vid)return true;
   const talking=(VOXQ.cur&&VOXQ.cur.id===a.vid)||VOXQ.q.some(x=>x.id===a.vid);return !talking||a.t>a.dur+20} // (the voice may run past the subtitle's time: wait for it, not forever)
 function msNext(ms,n){(ms.out[n.id]||[]).forEach(to=>msStart(ms,ms.N[to]))}
 function msStart(ms,n){if(!n)return;switch(n.type){
@@ -6342,13 +6360,48 @@ function msStart(ms,n){if(!n)return;switch(n.type){
   case 'enter':ms.armed.add(n.id);break;
   case 'wait':ms.run.push({id:n.id,t:0,dur:Math.max(0,+n.sec||0)});break;
   case 'objective':ms.obj=String(n.text||'');missionUi(true);msNext(ms,n);break;
+  case 'cineOn':msCine(ms,{freeze:!!n.freeze});msNext(ms,n);break;
+  case 'cineOff':msCine(ms,null);msNext(ms,n);break;
+  case 'camera':{const mode=['shot','follow','point','back'].includes(n.mode)?n.mode:'shot';
+    if(ms.camA)ms.run=ms.run.filter(a=>a!==ms.camA); // (a new camera move takes over from one still running, which stops there)
+    if(!ms.playerCam&&mode!=='back')ms.playerCam={x:cam.x,y:cam.y,z:cam.z}; // (where "return to the player" goes back to)
+    const a={id:n.id,t:0,cam:true,mode,n,dur:Math.max(0,+n.sec||0),hold:Math.max(0,+n.hold||0),ease:n.ease==='linear'?'linear':'inout',from:{x:cam.x,y:cam.y,z:cam.z}};
+    ms.camA=a;ms.run.push(a);msCamApply(ms,a);break}
   case 'say':{const text=String(n.text||''),vid=`mission:${ms.slug}:n${n.id}`;
     if(ms.say){ms.run=ms.run.filter(a=>a!==ms.say);const old=ms.say;ms.say=null;msNext(ms,ms.N[old.id])} // (a new line cuts off one still showing, which passes on)
     const a={id:n.id,t:0,dur:Math.min(12,Math.max(2.5,1+text.length*0.06)),say:true,speaker:String(n.speaker||''),text,vid:null};
     if(text&&VOX.on&&typeof voxQueue==='function'){a.vid=vid;voxQueue({key:'mission',p:1,id:vid,text,t:performance.now()/1000})}
     ms.say=a;ms.run.push(a);missionUi();break}}}
+// the camera: where a camera node is heading (a shot's frame, a point, the Rig or a squad, or the player's own view), eased there
+function msZoomFor(w){const r=cv.getBoundingClientRect();return Math.max(0.35,Math.min(CAM_ZMAX,Math.min(r.width/w,r.height/(w/MS_ASPECT))))}
+function msCamTarget(ms,a){const n=a.n,m=ms.marks;
+  if(a.mode==='back')return ms.playerCam||a.from;
+  if(a.mode==='shot'){const s=m[n.shot];return s&&s.kind==='shot'?{x:s.x,y:s.y,z:msZoomFor(s.w||1600)}:a.from}
+  const z=+n.w>0?msZoomFor(+n.w):null;
+  if(a.mode==='point'){const p=m[n.point];return p?{x:p.x,y:p.y,z}:a.from}
+  if(n.who==='squad'){const q=S.sqs.find(q=>S.troops.some(t=>t.sq===q.id&&t.hp>0&&!t.hidden));
+    if(q){const g=S.troops.filter(t=>t.sq===q.id&&t.hp>0&&!t.hidden);return {x:g.reduce((s,t)=>s+t.x,0)/g.length,y:g.reduce((s,t)=>s+t.y,0)/g.length,z}}}
+  return {x:S.base.x,y:S.base.y,z}}
+function msCamApply(ms,a){const T=msCamTarget(ms,a),k=a.dur>0?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+  cam.x=a.from.x+(T.x-a.from.x)*e;cam.y=a.from.y+(T.y-a.from.y)*e;if(T.z!=null)cam.z=a.from.z+(T.z-a.from.z)*e;clampCam()}
+// cinematic on (o = {freeze}) or off (null): bars, HUD hidden, the player's input locked (see the capture listeners below)
+let cineQuietT=-1e9; // (when the last cinematic ended: a Space press just then is the skip arriving late, not a tactical pause)
+function msCine(ms,o){if(ms.cine&&!o)cineQuietT=performance.now();ms.cine=o;if(o){for(const k in keys)delete keys[k];mouse.panning=false;mouse.drag=null;if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur()}cineUi()}
+function cineUi(){const on=!!(S&&S.mission&&S.mission.cine);document.body.classList.toggle('cine',on);
+  if(on&&!document.getElementById('cineBars')){const d=document.createElement('div');d.id='cineBars';d.innerHTML='<div class="t"></div><div class="b"><span class="skip">SPACE · SKIP</span></div>';document.body.appendChild(d)}}
+const cineLock=e=>!!(S&&S.mission&&S.mission.cine&&!menuOpen&&!S.over&&!S.paused&&!S.rewardChoice&&!(e&&e.target&&e.target.closest&&e.target.closest('.overlay'))); // (menus, pause and overlays still work)
+// Space skips: every running step finishes at once (camera at its end, lines cut and silenced) until the cinematic is off
+function cineSkip(){const ms=S.mission;if(!ms||!ms.cine)return;let guard=0;
+  while(ms.cine&&ms.run.length&&guard++<500){const a=ms.run.shift();
+    if(a.cam){a.t=a.dur+a.hold;msCamApply(ms,a)}
+    if(a.vid){VOXQ.q=VOXQ.q.filter(x=>x.id!==a.vid);if(VOXQ.cur&&VOXQ.cur.id===a.vid)voxHalt()}
+    msFinish(ms,a)}
+  msCineGuard(ms);missionUi()}
+addEventListener('keydown',e=>{if(e.key===' '&&performance.now()-cineQuietT<600&&!cineLock(e)){e.preventDefault();e.stopImmediatePropagation();return}
+  if(!cineLock(e)||e.key==='Escape')return;e.preventDefault();e.stopImmediatePropagation();if(e.key===' '&&!e.repeat)cineSkip()},true);
+['mousedown','pointerdown','pointerup','click','auxclick','dblclick','contextmenu','wheel','touchstart'].forEach(ev=>addEventListener(ev,e=>{if(!cineLock(e))return;e.stopImmediatePropagation();if(e.cancelable)e.preventDefault()},{capture:true,passive:false}));
 // the objective box and the subtitle (made on first use; cleared on a map without a mission)
-function missionUi(fresh){const ms=S&&S.mission;document.body.classList.toggle('mission',!!ms);
+function missionUi(fresh){const ms=S&&S.mission;document.body.classList.toggle('mission',!!ms);cineUi();
   let ob=document.getElementById('msObj'),sb=document.getElementById('msSub');
   if(!ms){if(ob)ob._hd=true;if(sb)sb._hd=true;return}
   if(!ob){ob=document.createElement('div');ob.id='msObj';ob.innerHTML='<div class="k">Objective</div><div class="v"></div>';document.body.appendChild(ob)}
@@ -26542,14 +26595,15 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   if(S.over||S.rewardChoice||S.paused)return;
   if(S.tacPause){if(!(RUN&&(RUN.preview||RUN.uiDemo))){S.tacT=(S.tacT||0)+dt;stat('time',dt)} // (the match clock runs on while you plan, though nothing in the game moves: S.t stays put)
     const ps=520/cam.z*dt;if(keys['w']||keys['arrowup'])cam.y-=ps;if(keys['s']||keys['arrowdown'])cam.y+=ps;if(keys['a']||keys['arrowleft'])cam.x-=ps;if(keys['d']||keys['arrowright'])cam.x+=ps;clampCam();return}
+  if(S.mission&&S.mission.cine&&S.mission.cine.freeze){missionTick(dt);return} // (a cinematic set to freeze the battle: only the camera and the lines move)
   S.t+=dt;stat('time',dt);
   if(S.mission)missionTick(dt);
   swarmSweep();strandSweep();
   {const h=Math.max(0,S.base.hp);if(S._statHp!=null&&h<S._statHp)stat('rigDmg',S._statHp-h);S._statHp=h}
   if(S.shoves)S.shoves=S.shoves.filter(f=>(f.t+=dt)<0.3);
   const B=S.base;
-  // camera keys
-  const ps=520/cam.z*dt; if(keys['w']||keys['arrowup'])cam.y-=ps; if(keys['s']||keys['arrowdown'])cam.y+=ps; if(keys['a']||keys['arrowleft'])cam.x-=ps; if(keys['d']||keys['arrowright'])cam.x+=ps; clampCam();
+  // camera keys (not while the mission graph has the camera)
+  const ps=S.mission&&(S.mission.camA||S.mission.cine)?0:520/cam.z*dt; if(keys['w']||keys['arrowup'])cam.y-=ps; if(keys['s']||keys['arrowdown'])cam.y+=ps; if(keys['a']||keys['arrowleft'])cam.x-=ps; if(keys['d']||keys['arrowright'])cam.x+=ps; clampCam();
 
   // drill meter: the strike sweep, then the needle drifting while it drills (may rupture the vein,
   // which unlocks the Rig — so it runs before the drilling block below, which then skips)
