@@ -2700,15 +2700,26 @@ function nrlShareTick(){S.relays.forEach(r=>{r.nrlN=0;r.nrlG=null});const seen=n
   S.troops.forEach(u=>{if(u.hp<=0)return;const a=nrlMastOf(u);if(!a)return;const k=a.x+','+a.y+'|'+(u.sq!=null?'q'+u.sq:'u'+u.id);if(seen.has(k))return;seen.add(k);a.nrlN++;(a.nrlG||(a.nrlG=[])).push(u)})}
 const nrlSanK=u=>{if(!nrl())return 1;const s=nrlStrength(u);return s>0?1+NRL_RELAY_SANITY*s:1};
 function nrlSigCol(s,tint){const full=tint||NRL_SIG_COL;return s>=0.5?mixCol('#f2b63c',full,(s-0.5)*2):mixCol('#59626c','#f2b63c',s*2)}
-// Turrets share a mast's feed (step 4): each turret is fed by the nearest Relay on the network in its ring, or the Rig. A Relay feeds
+// Turrets share a mast's feed (step 4): each turret is fed by a Relay on the network that has it in its ring, or by the Rig (the one with the most room, see nrlFeedTick). A Relay feeds
 // NRL_FEED_FULL.relay turrets at full fire rate, the Rig NRL_FEED_FULL.rig; past that every turret it feeds fires slower, by
 // NRL_FEED_STEP for 1, 2, 3 or more over. Conduits feed none, and turrets draw no power.
 const NRL_FEED_FULL={relay:2,rig:4}, NRL_FEED_STEP=[0.75,0.6,0.5];
 const nrlFeedRate=(n,full)=>n<=full?1:NRL_FEED_STEP[Math.min(NRL_FEED_STEP.length,n-full)-1];
-function nrlFeedTick(){const cnt=new Map();S.turrets.forEach(tu=>{tu.feed=null;if(!tu.built||tu.hp<=0)return;let f=null,fd=Infinity;
-    if(dist(tu,S.base)<=RIG_BUILD_R){f=S.base;fd=dist(tu,S.base)}
-    S.relays.forEach(r=>{if(isConduit(r)||!nrlOn(r))return;const d=dist(tu,r),a=r.type==='fire',b=!!f&&f.type==='fire';if(d<=BUILD_R&&(a===b?d<fd:a)){fd=d;f=r}});
-    if(f){tu.feed=f;cnt.set(f,(cnt.get(f)||0)+1)}});
+function nrlFeedTick(){const cnt=new Map(),full=m=>m===S.base?NRL_FEED_FULL.rig:m.type==='fire'?NRL_FIRE_FEED:NRL_FEED_FULL.relay,L=[];
+  // every source a turret could use: the Rig and each working Relay with the turret in its ring
+  S.turrets.forEach((tu,i)=>{tu.feed=null;if(!tu.built||tu.hp<=0)return;let c=[];
+    if(dist(tu,S.base)<=RIG_BUILD_R)c.push({m:S.base,d:dist(tu,S.base)});
+    S.relays.forEach(r=>{if(isConduit(r)||!nrlOn(r))return;const d=dist(tu,r);if(d<=BUILD_R)c.push({m:r,d})});
+    if(c.length)L.push({tu,c,i})});
+  // turrets spread themselves: each joins the source that would fire it fastest with this turret added (so a Fire Control with room
+  // comes first, and a full one loses to a Relay or the Rig with room); on a tie the one with the most room left, then the nearer.
+  // Those with the fewest sources to choose from pick first, so a turret with one choice isn't crowded out. No randomness: the same
+  // layout always gives the same split, so feeds don't flip from tick to tick.
+  const bonus=m=>m!==S.base&&m.type==='fire'?1+NRL_FIRE_RATE*nrlK():1;
+  L.sort((a,b)=>a.c.length-b.c.length||a.i-b.i).forEach(({tu,c})=>{let f=null,fr=-1,fk=Infinity,fd=Infinity;
+    c.forEach(q=>{const n=(cnt.get(q.m)||0)+1,r=nrlFeedRate(n,full(q.m))*bonus(q.m),k=n/full(q.m);
+      if(r>fr+1e-9||(Math.abs(r-fr)<1e-9&&(k<fk-1e-9||(Math.abs(k-fk)<1e-9&&q.d<fd)))){f=q.m;fr=r;fk=k;fd=q.d}});
+    tu.feed=f;cnt.set(f,(cnt.get(f)||0)+1)});
   S.base.nrlFed=cnt.get(S.base)||0;S.relays.forEach(r=>{r.nrlFed=cnt.get(r)||0});
   S.turrets.forEach(tu=>{const f=tu.feed,fc=f&&f.type==='fire';tu.feedK=f?nrlFeedRate(cnt.get(f),f===S.base?NRL_FEED_FULL.rig:fc?NRL_FIRE_FEED:NRL_FEED_FULL.relay)*(fc?1+NRL_FIRE_RATE*nrlK():1):1})}
 // how fast a turret fires for its feed (1 with New Relay off)
@@ -28946,10 +28957,11 @@ function drawTethers(){
   drawHoseBatch(bb);bs.forEach(f=>f());front.push(()=>{drawHoseBatch(fb);fs.forEach(f=>f())});
   S._frontHoses=front;
 }
-// [Debug] New Relay: the cables from each Fire Control to the turrets it feeds. They lie on the ground with some slack, and are drawn
+// [Debug] New Relay: the cables from each feed (a Relay, a Fire Control or the Rig) to the turrets it feeds. They lie on the ground with some slack, and are drawn
 // before the walls, turrets and masts, which stand on top of them.
-function drawFireCables(){if(!nrl())return;S.turrets.forEach(tu=>{const r=tu.feed;if(!tu.built||tu.hp<=0||!r||r.type!=='fire'||!r.built||!r.tetherOk)return;const m=nrlMdlOf(r);if(!m)return;
-    const kb=r._bhT,h=nrlMdlHook(r,m,tu);r._bhT=kb;const dx=tu.x-h[0],dy=tu.y-h[1],L=Math.hypot(dx,dy)||1,sd=wsHash(Math.round(tu.x),Math.round(tu.y),7),bow=(sd<0.5?-1:1)*(0.05+0.07*sd)*L,pts=[];
+function drawFireCables(){if(!nrl())return;S.turrets.forEach(tu=>{const r=tu.feed;if(!tu.built||tu.hp<=0||!r||(r!==S.base&&(!r.built||!r.tetherOk))||!inView((tu.x+r.x)/2,(tu.y+r.y)/2,dist(tu,r)/2+80))return;
+    const kb=r._bhT,h=r===S.base?[r.x+(tu.x-r.x)/(dist(tu,r)||1)*(RIG_R+2.4),r.y+(tu.y-r.y)/(dist(tu,r)||1)*(RIG_R+2.4),6]:relayHookFor(r,tu);r._bhT=kb; // (from the Rig it leaves at the foot, not from the cable hook up top)
+    const dx=tu.x-h[0],dy=tu.y-h[1],L=Math.hypot(dx,dy)||1,sd=wsHash(Math.round(tu.x),Math.round(tu.y),7),bow=(sd<0.5?-1:1)*(0.05+0.07*sd)*L,pts=[];
     for(let i=0;i<=16;i++){const f=i/16,b=Math.sin(f*Math.PI)*bow+Math.sin(f*Math.PI*3+sd*6)*Math.sin(f*Math.PI)*L*0.018;pts.push([h[0]+dx*f-dy/L*b,h[1]+dy*f+dx/L*b,0.2+h[2]*Math.pow(1-f,8)])}
     drawHoses(pts,2,sd*3)})}
 // [Debug] New Relay: a thin stripe along a unit's cable, its colour the signal it gets (bright blue full, amber half, grey none; dashed at none)
