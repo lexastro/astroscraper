@@ -6344,72 +6344,153 @@ function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Minin
 // A Say line's voice id is mission:<map name>:n<node id> (as the editor shows it), so a recording can be attached later.
 // Step 2 nodes: camera (go to a shot / follow the Rig or a squad / go to a point / back to the player's camera; seconds, easing,
 // hold), cineOn (black bars, HUD hidden, input locked, Space skips; optionally freezes the battle) and cineOff.
-const MS_TYPES=new Set(['start','enter','say','wait','objective','camera','cineOn','cineOff']),MS_ASPECT=16/9;
+// Step 3 nodes: wiped (Group wiped out: fires when every unit of a named group is dead), spawn (enemies of the game's own kinds, or
+// full squads of a kind the player can field, at a point, as a named group), order (a group walks / attack-moves to a point or the
+// Rig, or holds), flag (set on/off), counter (add a number), branch (yes / no on a flag, a counter, a group alive or a zone holding
+// someone), all (passes on once every wire in has arrived), first (passes on the first to arrive only). Event nodes (enter, wiped)
+// can fire every time instead of once. "Who" on enter / follow / branch: the Rig, any squad, the squad in a slot, a named group,
+// any enemy. A wire may come from a second output (out:1, a Branch's NO).
+// Spawned enemies belong to no wave: nothing ties them to a vein, so a vein's waves and the stop's end (extraction or breach) never
+// wait for them, and they don't use up the room nests and waves keep for their own (roamAlive, ramRoom skip them).
+const MS_TYPES=new Set(['start','enter','wiped','say','wait','objective','spawn','order','flag','counter','branch','all','first','camera','cineOn','cineOff']),MS_ASPECT=16/9,MS_FOE_R=260;
+// what a Spawn node can place, read by the map editor (see msWriteCat): [id, its balance key (the name comes from there), spawn(x,y,core)]
+let MS_FOES_C=null;
+function msFoes(){if(MS_FOES_C)return MS_FOES_C;const bn=k=>(BAL_ADV.find(a=>a[0]===k)||[])[1]||k;
+  const L=[['echo','spEcho',(x,y,c)=>spawnEnemy(x,y,'wave',{bigP:0,noSplinter:true,plain:true,hp:Math.round(34*(c?CORE_ENEMY_HP_MULT:1))})],
+    ['roam','spRoam',(x,y)=>spawnEnemy(x,y,'roam',{plain:true})],['swarm','spHorde',(x,y)=>spawnEnemy(x,y,'swarm',{horde:true,hp:HORDE_HP})],
+    ['heavy','spHeavy',spawnHeavy],['gunner','spGunner',spawnGunner],['slim','spSlim',spawnSlim],['hover','spHover',spawnHover],['infused','spInfused',(x,y)=>spawnInfused(x,y)],
+    ['orb','spOrb',(x,y)=>{spawnOrb(x,y,{x:S.base.x,y:S.base.y});S.enemies[S.enemies.length-1].vein=null}],['lancer','spLancer',(x,y)=>spawnLancer(x,y,null)],
+    ['choir','spChoir',(x,y)=>spawnChoir(x,y)],['sab','spSab',(x,y)=>spawnEnemy(x,y,'saboteur')],
+    ...Object.keys(SHARD).filter(k=>k!=='colossus').map(k=>['shard-'+k,'spShard',(x,y)=>spawnShard(x,y,k,'wave'),`${bn('spShard')}: ${k[0].toUpperCase()+k.slice(1)}`])];
+  return MS_FOES_C=L.map(([id,bk,fn,nm])=>({id,name:nm||bn(bk),fn}))}
+const msAllyKinds=()=>Object.keys(MUSTER_COST).filter(k=>FABS[k]&&!FABS[k].disabled&&SQ_SIZE[k]); // (the squad kinds the muster offers, unlocks not checked)
+function msWriteCat(){try{const c=JSON.stringify({v:1,foes:msFoes().map(f=>({id:f.id,name:f.name})),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)}))});
+  if(localStorage.getItem('astroscraper_unit_catalogue')!==c)localStorage.setItem('astroscraper_unit_catalogue',c)}catch(e){}}
+setTimeout(msWriteCat,0);
 function missionInit(M){const g=M&&M.graph;if(!g||!Array.isArray(g.nodes)||!g.nodes.length)return null;
-  const N={},out={},into=new Set(),zones={};
+  const N={},out={},inW={},zones={};
   g.nodes.forEach(n=>{if(n&&MS_TYPES.has(n.type))N[n.id]=n});
-  (g.wires||[]).forEach(w=>{if(N[w.from]&&N[w.to]){(out[w.from]=out[w.from]||[]).push(w.to);into.add(w.to)}});
+  (g.wires||[]).forEach(w=>{if(!N[w.from]||!N[w.to])return;const o=w.out|0,k=`${w.from}:${o}`;(out[w.from]=out[w.from]||[]).push({to:w.to,o,k});(inW[w.to]=inW[w.to]||new Set()).add(k)});
   const marks={};(M.markers||[]).forEach(m=>{if(!m)return;marks[m.id]=m;if(m.kind==='zone')zones[m.id]=m});
   const slug=M.mid||String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled'; // (the map's mission id, kept through renames)
-  return {N,out,zones,marks,slug,started:false,run:[],armed:new Set(Object.values(N).filter(n=>n.type==='enter'&&!into.has(n.id)).map(n=>n.id)),obj:'',say:null,camA:null,playerCam:null,cine:null}}
+  const ms={N,out,inW,zones,marks,slug,started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0};
+  Object.values(N).forEach(n=>{if((n.type==='enter'||n.type==='wiped')&&!inW[n.id])msArm(ms,n,null)});return ms}
+// an event node watching: in (enter: who was inside last look), gen (wiped: the group's spawn count when it last fired)
+function msArm(ms,n,tag){if(!ms.armed.has(n.id))ms.armed.set(n.id,{tag,in:false,gen:-1})}
+// a group's live units
+function msGroupUnits(ms,name){const g=ms.groups[name];if(!g)return [];return g.units.filter(u=>u.hp>0&&(g.side==='ally'?S.troops.includes(u)&&!u.hidden:S.enemies.includes(u)))}
+// who a node is about: the Rig, any squad, the squad in a slot (on the squad bar, from the left), a named group, any enemy
+function msWho(ms,n){switch(n.who){
+  case 'squad':return S.troops.filter(u=>u.hp>0&&!u.hidden&&u.sq!=null);
+  case 'slot':{const q=S.sqs[(n.slot|0||1)-1];return q?S.troops.filter(t=>t.sq===q.id&&t.hp>0&&!t.hidden):[]}
+  case 'group':return msGroupUnits(ms,n.group);
+  case 'enemy':return S.enemies.filter(e=>e.hp>0&&e.kind!=='nest'&&!e.burrowed);
+  default:return [S.base]}}
+const msInZone=(ms,n,zid)=>{const z=ms.zones[zid];if(!z)return false;const r=z.r||250;return msWho(ms,n).some(u=>Math.hypot(u.x-z.x,u.y-z.y)<=r)};
 function missionTick(dt){const ms=S.mission;
-  if(!ms.started){if(S.landing&&!S.landing.touch)return;ms.started=true;Object.values(ms.N).filter(n=>n.type==='start').forEach(n=>msNext(ms,n))}
-  ms.armed.forEach(id=>{const n=ms.N[id],z=ms.zones[n.zone];if(!z)return;const r=z.r||250;
-    const who=n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):[S.base];
-    if(who.some(u=>Math.hypot(u.x-z.x,u.y-z.y)<=r)){ms.armed.delete(id);msNext(ms,n)}});
+  if(!ms.started){if(S.landing&&!S.landing.touch)return;ms.started=true;Object.values(ms.N).filter(n=>n.type==='start').forEach(n=>msNext(ms,n,0,null))}
+  [...ms.armed].forEach(([id,w])=>{const n=ms.N[id];let fire=false;
+    if(n.type==='enter'){const now=msInZone(ms,n,n.zone);fire=now&&!w.in;w.in=now}
+    else{const g=ms.groups[n.group];fire=!!g&&g.gen>w.gen&&!msGroupUnits(ms,n.group).length;if(fire)w.gen=g.gen}
+    if(!fire)return;if(!n.repeat)ms.armed.delete(id);msNext(ms,n,0,w.tag)});
   const done=[];ms.run=ms.run.filter(a=>{a.t+=dt;if(a.cam)msCamApply(ms,a);if(!msDone(a))return true;done.push(a);return false});
   done.forEach(a=>msFinish(ms,a));
   msCineGuard(ms)}
-function msFinish(ms,a){if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}msNext(ms,ms.N[a.id])}
-// a cinematic never leaves the player locked: if nothing is running any more (its chain stopped short of a Cinematic off), it ends
-function msCineGuard(ms){if(ms.cine&&!ms.run.length){console.warn('Mission: the chain after "Cinematic on" ended without a "Cinematic off", so the cinematic was turned off.');msCine(ms,null)}}
+function msFinish(ms,a){if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}msNext(ms,ms.N[a.id],0,a.tag)}
+// a cinematic never leaves the player locked: once nothing of its own chain is running any more (it stopped short of a Cinematic off), it ends
+function msCineGuard(ms){if(ms.cine&&!ms.run.some(a=>a.tag===ms.cine.tag)){console.warn('Mission: the chain after "Cinematic on" ended without a "Cinematic off", so the cinematic was turned off.');msCine(ms,null)}}
 function msDone(a){if(a.cam)return a.t>=a.dur+a.hold;if(a.t<a.dur)return false;if(!a.vid)return true;
   const talking=(VOXQ.cur&&VOXQ.cur.id===a.vid)||VOXQ.q.some(x=>x.id===a.vid);return !talking||a.t>a.dur+20} // (the voice may run past the subtitle's time: wait for it, not forever)
-function msNext(ms,n){(ms.out[n.id]||[]).forEach(to=>msStart(ms,ms.N[to]))}
-function msStart(ms,n){if(!n)return;switch(n.type){
-  case 'start':msNext(ms,n);break;
-  case 'enter':ms.armed.add(n.id);break;
-  case 'wait':ms.run.push({id:n.id,t:0,dur:Math.max(0,+n.sec||0)});break;
-  case 'objective':ms.obj=String(n.text||'');missionUi(true);msNext(ms,n);break;
-  case 'cineOn':msCine(ms,{freeze:!!n.freeze});msNext(ms,n);break;
-  case 'cineOff':msCine(ms,null);msNext(ms,n);break;
+// passes on down output o; tag: the cinematic this chain is part of (null outside one), handed on to every step it starts
+function msNext(ms,n,o,tag){(ms.out[n.id]||[]).forEach(w=>{if(w.o===(o|0))msStart(ms,ms.N[w.to],tag,w.k)})}
+function msStart(ms,n,tag,via){if(!n)return;tag=tag??null;switch(n.type){
+  case 'start':msNext(ms,n,0,tag);break;
+  case 'enter':case 'wiped':msArm(ms,n,tag);break;
+  case 'wait':ms.run.push({id:n.id,t:0,dur:Math.max(0,+n.sec||0),tag});break;
+  case 'objective':ms.obj=String(n.text||'');missionUi(true);msNext(ms,n,0,tag);break;
+  case 'cineOn':{const t=++ms.cineSeq;msCine(ms,{freeze:!!n.freeze,tag:t});msNext(ms,n,0,t);break}
+  case 'cineOff':if(ms.cine&&(tag==null||ms.cine.tag===tag))msCine(ms,null);msNext(ms,n,0,null);break;
+  case 'flag':if(n.flag)ms.flags[n.flag]=!!n.on;msNext(ms,n,0,tag);break;
+  case 'counter':if(n.counter)ms.counters[n.counter]=(ms.counters[n.counter]||0)+(+n.add||0);msNext(ms,n,0,tag);break;
+  case 'branch':msNext(ms,n,msTest(ms,n)?0:1,tag);break;
+  case 'all':{const need=ms.inW[n.id]||new Set(),got=ms.allIn[n.id]||(ms.allIn[n.id]=new Set());got.add(via);
+    if([...need].every(k=>got.has(k))){ms.allIn[n.id]=new Set();msNext(ms,n,0,tag)}break}
+  case 'first':if(!ms.firstDone.has(n.id)){ms.firstDone.add(n.id);msNext(ms,n,0,tag)}break;
+  case 'spawn':msSpawn(ms,n);msNext(ms,n,0,tag);break;
+  case 'order':msOrder(ms,n);msNext(ms,n,0,tag);break;
   case 'camera':{const mode=['shot','follow','point','back'].includes(n.mode)?n.mode:'shot';
     if(ms.camA)ms.run=ms.run.filter(a=>a!==ms.camA); // (a new camera move takes over from one still running, which stops there)
     if(!ms.playerCam&&mode!=='back')ms.playerCam={x:cam.x,y:cam.y,z:cam.z}; // (where "return to the player" goes back to)
-    const a={id:n.id,t:0,cam:true,mode,n,dur:Math.max(0,+n.sec||0),hold:Math.max(0,+n.hold||0),ease:n.ease==='linear'?'linear':'inout',from:{x:cam.x,y:cam.y,z:cam.z}};
+    const a={id:n.id,t:0,cam:true,mode,n,dur:Math.max(0,+n.sec||0),hold:Math.max(0,+n.hold||0),ease:n.ease==='linear'?'linear':'inout',from:{x:cam.x,y:cam.y,z:cam.z},tag};
     ms.camA=a;ms.run.push(a);msCamApply(ms,a);break}
   case 'say':{const text=String(n.text||''),vid=`mission:${ms.slug}:n${n.id}`;
-    if(ms.say){ms.run=ms.run.filter(a=>a!==ms.say);const old=ms.say;ms.say=null;msNext(ms,ms.N[old.id])} // (a new line cuts off one still showing, which passes on)
-    const a={id:n.id,t:0,dur:Math.min(12,Math.max(2.5,1+text.length*0.06)),say:true,speaker:String(n.speaker||''),text,vid:null};
+    if(ms.say){ms.run=ms.run.filter(a=>a!==ms.say);const old=ms.say;ms.say=null;msNext(ms,ms.N[old.id],0,old.tag)} // (a new line cuts off one still showing, which passes on)
+    const a={id:n.id,t:0,dur:Math.min(12,Math.max(2.5,1+text.length*0.06)),say:true,speaker:String(n.speaker||''),text,vid:null,tag};
     if(text&&VOX.on&&typeof voxQueue==='function'){a.vid=vid;voxQueue({key:'mission',p:1,id:vid,text,t:performance.now()/1000})}
     ms.say=a;ms.run.push(a);missionUi();break}}}
-// the camera: where a camera node is heading (a shot's frame, a point, the Rig or a squad, or the player's own view), eased there
+function msTest(ms,n){switch(n.cond){
+  case 'flag':return !!ms.flags[n.flag];
+  case 'counter':{const v=ms.counters[n.counter]||0,k=+n.num||0;return n.op==='='?v===k:n.op==='<'?v<k:v>=k}
+  case 'alive':return msGroupUnits(ms,n.group).length>0;
+  case 'zone':return msInZone(ms,n,n.zone)}return false}
+// spawning: n enemies of a kind, or n full squads, round a point; they join a named group (spawning the same group again adds to it)
+function msSpawn(ms,n){const p=ms.marks[n.point];if(!p)return;const ally=n.side==='ally',cnt=Math.max(1,Math.min(ally?4:40,n.n|0||1)),made=[];
+  const at=(i,k)=>{const a=i*2.4,r=k*Math.sqrt(i);return nearestPlain(Math.max(20,Math.min(W-20,p.x+Math.cos(a)*r)),Math.max(20,Math.min(H-20,p.y+Math.sin(a)*r)))};
+  if(ally){const kind=msAllyKinds().includes(n.unit)?n.unit:'troop';let i=0;
+    for(let s=0;s<cnt;s++){const q=sqNew(kind),us=sqSpawn(q,sqSizeOf(kind));q.last=us.length;
+      us.forEach(u=>{const d=at(i++,26);u.x=d.x;u.y=d.y;u.state='idle';u.guard=null;u.following=false;u.dest=null;u.post=null;burst(u.x,u.y,C.ally,8,90,0.35);made.push(u)})}
+    sqUiSig=''}
+  else{const F=msFoes().find(f=>f.id===n.unit)||msFoes()[0];
+    for(let i=0;i<cnt;i++){const d=at(i,22),n0=S.enemies.length;F.fn(d.x,d.y,bandAt(d.x,d.y)==='core');for(let j=n0;j<S.enemies.length;j++){const e=S.enemies[j];e.msG=n.group||'';made.push(e)}}}
+  if(!n.group)return;const g=ms.groups[n.group]||(ms.groups[n.group]={side:ally?'ally':'foe',units:[],gen:0});g.units=msGroupUnits(ms,n.group).concat(made);g.gen++}
+// orders: walk or attack-move to a point or the Rig, or hold. Squads take the game's own move order (they shoot as they walk either
+// way) or plant where they stand; enemies are steered by msFoeStep until they arrive, then fight as they would
+function msOrder(ms,n){const L=msGroupUnits(ms,n.group);if(!L.length)return;const hold=n.mode==='hold',rig=n.to==='rig',p=rig?S.base:ms.marks[n.point];if(!hold&&!p)return;
+  L.forEach((u,i)=>{if(S.troops.includes(u)){u.following=false;u.guard=null;u.target=null;u.queue=null;u.pace=null;
+      if(hold){u.hold=true;u.dest=null;u.state='idle';u.post={x:u.x,y:u.y};return}
+      const a=i*2.4,r=(rig?(S.base.r||40)+40:0)+24*Math.sqrt(i+1),d=nearestPlain(Math.max(10,Math.min(W-10,p.x+Math.cos(a)*r)),Math.max(10,Math.min(H-10,p.y+Math.sin(a)*r)));
+      u.hold=false;u.post=null;u.state='move';u.dest={x:d.x,y:d.y}}
+    else{if(hold){u.msGo=null;u.msStay={x:u.x,y:u.y}}else{u.msStay=null;u.msGo={rig,x:p.x,y:p.y,mode:n.mode==='walk'?'walk':'attack'}}}})}
+const msFoeNear=e=>S.troops.some(t=>t.hp>0&&!t.hidden&&dist(t,e)<MS_FOE_R)||dist(e,S.base)<MS_FOE_R+(S.base.r||0)||S.turrets.some(u=>u.built&&u.hp>0&&dist(u,e)<MS_FOE_R);
+// an ordered enemy: true = it moved this frame (its own step is skipped), false = it fights as it would
+function msFoeStep(e,dt){const G=e.msGo;
+  if(G){const d=G.rig?S.base:G,stop=G.rig?(S.base.r||40)+140:60;
+    if(G.mode==='attack'&&msFoeNear(e))return false;
+    if(dist(e,d)<=stop){e.msGo=null;e.home={x:e.x,y:e.y};if(!G.rig)e.msStay={x:e.x,y:e.y};return false}
+    moveToward(e,waypointFor(e,d.x,d.y),e.speed,dt);e.ang=Math.atan2(d.y-e.y,d.x-e.x);return true}
+  if(msFoeNear(e))return false;const p=e.msStay;if(Math.hypot(e.x-p.x,e.y-p.y)>30)moveToward(e,waypointFor(e,p.x,p.y),e.speed*0.6,dt);return true}
+// the camera: where a camera node is heading (a shot's frame, a point, someone to follow, the player's own view or the Rig), eased there
 function msZoomFor(w){const r=cv.getBoundingClientRect();return Math.max(0.35,Math.min(CAM_ZMAX,Math.min(r.width/w,r.height/(w/MS_ASPECT))))}
 function msCamTarget(ms,a){const n=a.n,m=ms.marks;
-  if(a.mode==='back')return ms.playerCam||a.from;
+  if(a.mode==='back')return n.to==='rig'?{x:S.base.x,y:S.base.y,z:(ms.playerCam||a.from).z}:ms.playerCam||a.from;
   if(a.mode==='shot'){const s=m[n.shot];return s&&s.kind==='shot'?{x:s.x,y:s.y,z:msZoomFor(s.w||1600)}:a.from}
   const z=+n.w>0?msZoomFor(+n.w):null;
   if(a.mode==='point'){const p=m[n.point];return p?{x:p.x,y:p.y,z}:a.from}
-  if(n.who==='squad'){const q=S.sqs.find(q=>S.troops.some(t=>t.sq===q.id&&t.hp>0&&!t.hidden));
-    if(q){const g=S.troops.filter(t=>t.sq===q.id&&t.hp>0&&!t.hidden);return {x:g.reduce((s,t)=>s+t.x,0)/g.length,y:g.reduce((s,t)=>s+t.y,0)/g.length,z}}}
+  let g=n.who==='squad'?(()=>{const q=S.sqs.find(q=>S.troops.some(t=>t.sq===q.id&&t.hp>0&&!t.hidden));return q?S.troops.filter(t=>t.sq===q.id&&t.hp>0&&!t.hidden):[]})():n.who==='rig'||!n.who?[]:msWho(ms,n);
+  if(g.length)return {x:g.reduce((s,t)=>s+t.x,0)/g.length,y:g.reduce((s,t)=>s+t.y,0)/g.length,z};
+  if(n.who&&n.who!=='rig'&&a.last)return a.last; // (whoever it followed is gone: it stays where they were)
   return {x:S.base.x,y:S.base.y,z}}
-function msCamApply(ms,a){const T=msCamTarget(ms,a),k=a.dur>0?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+function msCamApply(ms,a){const T=msCamTarget(ms,a),k=a.dur>0?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;if(a.mode==='follow')a.last=T;
   cam.x=a.from.x+(T.x-a.from.x)*e;cam.y=a.from.y+(T.y-a.from.y)*e;if(T.z!=null)cam.z=a.from.z+(T.z-a.from.z)*e;clampCam()}
-// cinematic on (o = {freeze}) or off (null): bars, HUD hidden, the player's input locked (see the capture listeners below)
-let cineQuietT=-1e9; // (when the last cinematic ended: a Space press just then is the skip arriving late, not a tactical pause)
-function msCine(ms,o){if(ms.cine&&!o)cineQuietT=performance.now();ms.cine=o;if(o){for(const k in keys)delete keys[k];mouse.panning=false;mouse.drag=null;if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur()}cineUi()}
+// cinematic on (o = {freeze, tag}) or off (null): bars, HUD hidden, the player's input locked (see the capture listeners below)
+let cineQuietT=-1e9,spaceDown=false,cineSpaceHold=false; // (a Space press just as a cinematic ends, or a Space still held from the skip, is not a tactical pause)
+function msCine(ms,o){if(ms.cine&&!o){cineQuietT=performance.now();if(spaceDown)cineSpaceHold=true}ms.cine=o;if(o){for(const k in keys)delete keys[k];mouse.panning=false;mouse.drag=null;if(document.activeElement&&document.activeElement!==document.body)document.activeElement.blur()}cineUi()}
 function cineUi(){const on=!!(S&&S.mission&&S.mission.cine);document.body.classList.toggle('cine',on);
   if(on&&!document.getElementById('cineBars')){const d=document.createElement('div');d.id='cineBars';d.innerHTML='<div class="t"></div><div class="b"><span class="skip">SPACE · SKIP</span></div>';document.body.appendChild(d)}}
 const cineLock=e=>!!(S&&S.mission&&S.mission.cine&&!menuOpen&&!S.over&&!S.paused&&!S.rewardChoice&&!(e&&e.target&&e.target.closest&&e.target.closest('.overlay'))); // (menus, pause and overlays still work)
-// Space skips: every running step finishes at once (camera at its end, lines cut and silenced) until the cinematic is off
+// Space skips: every step of the cinematic's own chain finishes at once (camera at its end, lines cut and silenced) until the cinematic
+// is off. Steps of other chains running beside it (a Wait, a zone watch) carry on untouched
 function cineSkip(){const ms=S.mission;if(!ms||!ms.cine)return;let guard=0;
-  while(ms.cine&&ms.run.length&&guard++<500){const a=ms.run.shift();
+  while(ms.cine&&guard++<500){const tag=ms.cine.tag,i=ms.run.findIndex(a=>a.tag===tag);if(i<0)break;const a=ms.run.splice(i,1)[0];
     if(a.cam){a.t=a.dur+a.hold;msCamApply(ms,a)}
     if(a.vid){VOXQ.q=VOXQ.q.filter(x=>x.id!==a.vid);if(VOXQ.cur&&VOXQ.cur.id===a.vid)voxHalt()}
     msFinish(ms,a)}
   msCineGuard(ms);missionUi()}
-addEventListener('keydown',e=>{if(e.key===' '&&performance.now()-cineQuietT<600&&!cineLock(e)){e.preventDefault();e.stopImmediatePropagation();return}
+addEventListener('keydown',e=>{if(e.key===' '){spaceDown=true;
+    if(!cineLock(e)&&(cineSpaceHold||performance.now()-cineQuietT<600)){e.preventDefault();e.stopImmediatePropagation();return}}
   if(!cineLock(e)||e.key==='Escape')return;e.preventDefault();e.stopImmediatePropagation();if(e.key===' '&&!e.repeat)cineSkip()},true);
+addEventListener('keyup',e=>{if(e.key===' '){spaceDown=false;cineSpaceHold=false}},true);
+addEventListener('blur',()=>{spaceDown=false;cineSpaceHold=false});
 ['mousedown','pointerdown','pointerup','click','auxclick','dblclick','contextmenu','wheel','touchstart'].forEach(ev=>addEventListener(ev,e=>{if(!cineLock(e))return;e.stopImmediatePropagation();if(e.cancelable)e.preventDefault()},{capture:true,passive:false}));
 // the objective box and the subtitle (made on first use; cleared on a map without a mission)
 function missionUi(fresh){const ms=S&&S.mission;document.body.classList.toggle('mission',!!ms);cineUi();
@@ -14593,7 +14674,7 @@ const QUAKER_INTERVAL={rim:55,dense:40,core:38}, QUAKER_MAX={rim:1,dense:2,core:
 const HEAVY_RAMS=3;
 function heavyLvl(band){if(tutorial)return 2;if((RUN?RUN.stop:0)===0&&!(S.drained>0))return 0;return band==='rim'?1:2}
 function heavyBand(){const v=S.activeVein;return v&&v.band?v.band:bandAt(S.base.x,S.base.y)}
-function ramRoom(band){const lv=heavyLvl(band),rams=S.enemies.filter(e=>(e.kind==='ram'||e.kind==='heavy')&&e.hp>0).length;
+function ramRoom(band){const lv=heavyLvl(band),rams=S.enemies.filter(e=>(e.kind==='ram'||e.kind==='heavy')&&e.hp>0&&e.msG==null).length;
   return lv===0?false:lv===1?rams<1&&!S.enemies.some(e=>e.kind==='quaker'&&e.hp>0):rams<HEAVY_RAMS}
 function quakerRoom(v){const lv=heavyLvl(v.band),qk=S.enemies.filter(e=>e.kind==='quaker'&&e.hp>0).length;
   return lv===0?false:lv===1?qk<1&&!S.enemies.some(e=>(e.kind==='ram'||e.kind==='heavy')&&e.hp>0):qk<QUAKER_MAX[v.band]}
@@ -21998,7 +22079,7 @@ const FOE_CAP=600, ROAM_CAP=160;
 // ([Debug] Balance: Enemy limit scales both ceilings)
 const foeCap=()=>Math.round(FOE_CAP*BALV.cap),hordeCap=()=>Math.round(HORDE_CAP*BALV.cap);
 function foesAlive(){let c=0;for(const e of S.enemies)if(e.kind!=='nest'&&e.hp>0)c++;return c}
-function roamAlive(){let c=0;for(const e of S.enemies)if(e.kind==='roam'&&e.hp>0)c++;return c}
+function roamAlive(){let c=0;for(const e of S.enemies)if(e.kind==='roam'&&e.hp>0&&e.msG==null)c++;return c} // (a mission's own spawns don't take nests' room)
 // The swarm that comes with a wave of n: from the same nests (or along a wider stretch of the wave line)
 function spawnHorde(v,n,feeders,big){
   let k=Math.round(n*HORDE_MULT[v.band]*(big?HORDE_BIG_MULT:1));if(n<=0)return;
@@ -27226,6 +27307,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
       }
       return;
     }
+    if((e.msGo||e.msStay)&&msFoeStep(e,dt))return; // (a mission's order: see msOrder)
     if(e.kind==='burrower'){burrowerStep(e,dt);return}
     if(e.kind==='caller'){callerStep(e,dt);return}
     if(e.lure&&lureStep(e,dt))return;

@@ -103,6 +103,9 @@ canvas{display:block}
   <div class="row"><label>Barrier</label><select id="mBarrier"><option value="">Zone default</option><option value="rift">Rift (units wade it)</option><option value="crystal">Crystal wall</option></select></div>
   <div class="row"><label></label><label style="min-width:0"><input type="checkbox" id="mNoSprout"> No new nests sprout</label></div>
   <div class="row" title="Made once and kept when the map is renamed: voice line ids are built from it"><label>Mission id</label><span id="mMid" class="lineid"></span></div>
+  <h2>Mission names</h2>
+  <div class="note" style="margin-bottom:4px">Flags, counters and groups the mission's nodes pick from. Renaming one here renames it on every node.</div>
+  <div id="names"></div>
   <h2>Selected</h2>
   <div id="props" class="note">Nothing selected.</div>
   <h2>Checks</h2>
@@ -152,7 +155,7 @@ const newMid=()=>'m'+Math.random().toString(36).slice(2,8)+Date.now().toString(3
 function snapExit(p){const f=FAB(p.x,p.y),b=Math.max(300,Math.min(M.size-300,f.b)),q=FXY(M.size-190,b);return {x:Math.round(q.x),y:Math.round(q.y)}}
 function newMap(o){
   const size=sizeFor(o.f), W=size;
-  M={v:1,mid:newMid(),name:o.name||'',band:o.band,size,cell:TCELL,exit:o.exit,barrierType:null,land:null,veins:[],breach:null,extract:null,nests:[],enemies:[],noSprout:false,markers:[],graph:{nodes:[],wires:[]}};
+  M={v:1,mid:newMid(),name:o.name||'',band:o.band,size,cell:TCELL,exit:o.exit,barrierType:null,land:null,veins:[],breach:null,extract:null,nests:[],enemies:[],noSprout:false,markers:[],names:{flags:[],counters:[],groups:[]},graph:{nodes:[],wires:[]}};
   G=Math.ceil(size/TCELL);grid=new Uint8Array(G*G);
   if(o.template){
     M.land=FXY(420,W/2);
@@ -171,7 +174,11 @@ function decode(d){
     land:d.land||null,veins:(d.veins||[]).map(v=>({x:v.x,y:v.y,rich:v.rich,live:v.live!==false})),breach:d.breach||null,extract:d.extract?{x:d.extract.x,y:d.extract.y}:null,
     nests:(d.nests||[]).map(n=>({x:n.x,y:n.y,size:NEST_R[n.size]?n.size:'small'})),enemies:(d.enemies||[]).map(e=>({x:e.x,y:e.y,n:e.n|0||4})),noSprout:!!d.noSprout,
     markers:(d.markers||[]).filter(m=>m&&(m.kind==='zone'||m.kind==='point'||m.kind==='shot')).map(m=>({id:m.id|0,name:String(m.name||''),kind:m.kind,x:m.x,y:m.y,...(m.kind==='zone'?{r:m.r||250}:m.kind==='shot'?{w:m.w||1600}:{})})),
-    graph:{nodes:(d.graph&&Array.isArray(d.graph.nodes)?d.graph.nodes:[]),wires:(d.graph&&Array.isArray(d.graph.wires)?d.graph.wires:[])}};
+    graph:{nodes:(d.graph&&Array.isArray(d.graph.nodes)?d.graph.nodes:[]),wires:(d.graph&&Array.isArray(d.graph.wires)?d.graph.wires:[])},
+    names:{flags:[],counters:[],groups:[]}};
+  // the mission's names: the lists kept, plus any a node uses that a list is missing (an older or hand-edited file)
+  Object.keys(M.names).forEach(k=>{const L=d.names&&Array.isArray(d.names[k])?d.names[k]:[];L.forEach(x=>{x=String(x||'').trim();if(x&&!M.names[k].includes(x))M.names[k].push(x)})});
+  M.graph.nodes.forEach(n=>{if(n&&n.type)nodeNames(n.type,n).forEach(([k,x])=>{if(x&&!M.names[k].includes(x))M.names[k].push(x)})});
   G=Math.ceil(M.size/TCELL);grid=new Uint8Array(G*G);const c=d.cell||TCELL;
   for(let gy=0;gy<G;gy++)for(let gx=0;gx<G;gx++){const r=d.rows[Math.floor((gy*TCELL+TCELL/2)/c)],ch=r?r.charCodeAt(Math.floor((gx*TCELL+TCELL/2)/c))-48:0;grid[gy*G+gx]=ch>=0&&ch<=4?ch:0}
   graphLoad();
@@ -240,11 +247,25 @@ function runChecks(){const out=[],add=(c,t)=>out.push(`<div class="${c}">${c==='
   const GN=M.graph.nodes;if(GN.length){
     if(!GN.some(n=>n.type==='start'))add('warn','The mission has no "Mission starts" node, so only zone events can start it.');
     const noZone=GN.filter(n=>n.type==='enter'&&!M.markers.some(m=>m.id===n.zone&&m.kind==='zone')).length;if(noZone)add('bad',`${noZone} "Unit enters zone" node${noZone>1?'s have':' has'} no zone (or its zone was removed).`);
-    const noMark=GN.filter(n=>n.type==='camera'&&(n.mode==='shot'||n.mode==='point')&&!M.markers.some(m=>m.id===nodeMark(n.type,n)&&m.kind===n.mode)).length;if(noMark)add('bad',`${noMark} Camera node${noMark>1?'s have':' has'} no ${noMark>1?'shot or point':'shot or point'} picked (or it was removed).`);
+    const noMark=GN.filter(n=>n.type==='camera'&&(n.mode==='shot'||n.mode==='point')&&!M.markers.some(m=>m.id===nodeMark(n.type,n)&&m.kind===n.mode)).length;if(noMark)add('bad',`${noMark} Camera node${noMark>1?'s have':' has'} no shot or point picked (or it was removed).`);
+    const noPt=GN.filter(n=>(n.type==='spawn'||n.type==='order'&&n.mode!=='hold'&&n.to!=='rig')&&!M.markers.some(m=>m.id===n.point&&m.kind==='point')).length;if(noPt)add('bad',`${noPt} Spawn or Order node${noPt>1?'s have':' has'} no point picked (or it was removed).`);
+    const noBZ=GN.filter(n=>n.type==='branch'&&n.cond==='zone'&&!M.markers.some(m=>m.id===n.zone&&m.kind==='zone')).length;if(noBZ)add('bad',`${noBZ} Branch node${noBZ>1?'s have':' has'} no zone picked.`);
+    // names: picked at all, and used sensibly
+    const unnamed=GN.filter(n=>nodeNames(n.type,n).some(([k,x])=>!x)).length;if(unnamed)add('bad',`${unnamed} node${unnamed>1?'s have':' has'} no flag, counter or group picked.`);
+    const spawned=new Set(GN.filter(n=>n.type==='spawn').map(n=>n.group)),setF=new Set(GN.filter(n=>n.type==='flag').map(n=>n.flag)),addC=new Set(GN.filter(n=>n.type==='counter').map(n=>n.counter));
+    const ghost=[...new Set(GN.filter(n=>n.type!=='spawn').flatMap(n=>nodeNames(n.type,n)).filter(([k,x])=>k==='groups'&&x&&!spawned.has(x)).map(([k,x])=>x))];
+    if(ghost.length)add('warn',`Group${ghost.length>1?'s':''} ${ghost.map(x=>'"'+esc(x)+'"').join(', ')} ${ghost.length>1?'are':'is'} ordered or watched but never spawned.`);
+    const unsetF=[...new Set(GN.filter(n=>n.type==='branch'&&n.cond==='flag'&&n.flag&&!setF.has(n.flag)).map(n=>n.flag))];
+    if(unsetF.length)add('warn',`Flag${unsetF.length>1?'s':''} ${unsetF.map(x=>'"'+esc(x)+'"').join(', ')} ${unsetF.length>1?'are':'is'} read but never set, so ${unsetF.length>1?'they stay':'it stays'} off.`);
+    const unsetC=[...new Set(GN.filter(n=>n.type==='branch'&&n.cond==='counter'&&n.counter&&!addC.has(n.counter)).map(n=>n.counter))];
+    if(unsetC.length)add('warn',`Counter${unsetC.length>1?'s':''} ${unsetC.map(x=>'"'+esc(x)+'"').join(', ')} ${unsetC.length>1?'are':'is'} read but nothing adds to ${unsetC.length>1?'them':'it'}, so ${unsetC.length>1?'they stay':'it stays'} 0.`);
+    const W=M.graph.wires,outs=(id,o)=>W.some(w=>w.from===id&&(w.out|0)===o),ins=id=>W.filter(w=>w.to===id).length;
+    const halfB=GN.filter(n=>n.type==='branch'&&(!outs(n.id,0)||!outs(n.id,1))).length;if(halfB)add('warn',`${halfB} Branch node${halfB>1?'s have':' has'} a YES or NO dot with no wire: that way the chain just stops.`);
+    const thinAll=GN.filter(n=>n.type==='all'&&ins(n.id)===1).length;if(thinAll)add('warn',`${thinAll} "All of" node${thinAll>1?'s have':' has'} only one wire coming in, so it waits for nothing: wire in each chain it should wait for.`);
     if(GN.some(n=>n.type==='cineOn')&&!GN.some(n=>n.type==='cineOff'))add('warn','A Cinematic on with no Cinematic off: the game turns it off by itself when its chain ends, but say where it should end.');
     const noText=GN.filter(n=>(n.type==='say'||n.type==='objective')&&!String(n.text||'').trim()).length;if(noText)add('warn',`${noText} Say or Objective node${noText>1?'s have':' has'} no text.`);
-    const into=new Set(M.graph.wires.map(w=>w.to)),loose=GN.filter(n=>n.type!=='start'&&n.type!=='enter'&&!into.has(n.id)).length;if(loose)add('warn',`${loose} node${loose>1?'s have':' has'} no wire coming in, so ${loose>1?'they never run':'it never runs'}.`);
-    if(!noZone&&!noText&&!loose&&!noMark)add('ok',`Mission: ${GN.length} nodes, ${M.graph.wires.length} wires.`)}
+    const into=new Set(M.graph.wires.map(w=>w.to)),loose=GN.filter(n=>n.type!=='start'&&n.type!=='enter'&&n.type!=='wiped'&&!into.has(n.id)).length;if(loose)add('warn',`${loose} node${loose>1?'s have':' has'} no wire coming in, so ${loose>1?'they never run':'it never runs'}.`);
+    if(!noZone&&!noText&&!loose&&!noMark&&!noPt&&!noBZ&&!unnamed&&!ghost.length&&!unsetF.length&&!halfB&&!thinAll)add('ok',`Mission: ${GN.length} nodes, ${M.graph.wires.length} wires.`)}
   document.getElementById('checks').innerHTML=out.join('');
   return !!(M.land&&(M.breach||M.extract))}
 
@@ -295,7 +316,7 @@ function draw(){if(!M)return;const dpr=devicePixelRatio||1,w=cv.width,h=cv.heigh
   function text(s,x,y,c,px){ctx.font=`600 ${px*z}px IBM Plex Mono,monospace`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=3*z;ctx.strokeStyle='rgba(0,0,0,0.8)';ctx.strokeText(s,x,y);ctx.fillStyle=c;ctx.fillText(s,x,y)}
   document.getElementById('hud').textContent=hover?`x ${Math.round(hover.x)}  y ${Math.round(hover.y)}  ·  cell ${Math.floor(hover.x/TCELL)},${Math.floor(hover.y/TCELL)}  ·  ${G}×${G} cells, ${W}px  ·  zoom ${(view.z*100).toFixed(0)}%`:`${G}×${G} cells, ${W}px`;
 }
-function changed(noSave){gap=gapCells();rebuildGrid();runChecks();renderProps();draw();if(!noSave)autosave()}
+function changed(noSave){gap=gapCells();rebuildGrid();runChecks();renderProps();renderNames();draw();if(!noSave)autosave()}
 function autosave(){try{localStorage.setItem(CUR_KEY,JSON.stringify(encode()))}catch(e){}}
 
 // ---- picking pieces ----
@@ -341,7 +362,7 @@ function renderProps(){const el=document.getElementById('props');if(!sel&&gSel){
   if(sel.t==='marker'){h+=`<div class="row"><label>Name</label><input type="text" id="pName" value="${esc(o.name)}" style="width:150px"></div>`;
     if(o.kind==='zone')h+=`<div class="row"><label>Radius</label><input type="number" id="pR" min="60" max="2000" step="10" value="${o.r}"></div>`;
     if(o.kind==='shot')h+=`<div class="row"><label>Width</label><input type="number" id="pW" min="300" max="20000" step="50" value="${o.w}"></div><div class="row"><button id="pShotSet" title="Frame the map view the way you want the shot, then press this">Set shot from view</button><button id="pShotLook">Look through it</button></div>`;
-    h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch: "when the Rig enters here".':o.kind==='shot'?'A camera framing for Camera nodes: the outline is what the game shows (16:9). Frame the map view and press Set shot from view to change it.':'A spot the mission graph can refer to (a Camera node can go to it).'} Nothing shows in the game.</p>`;
+    h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch ("when the Rig enters here") or test with a Branch.':o.kind==='shot'?'A camera framing for Camera nodes: the outline is what the game shows (16:9). Frame the map view and press Set shot from view to change it.':'A spot the mission graph can refer to (a Camera node goes to it, a Spawn places units round it, an Order sends a group to it).'} Nothing shows in the game.</p>`;
     const users=lgraph?lgraph._nodes.filter(n=>nodeMark(n.mtype,n.properties)===o.id):[];
     h+=users.length?`<div class="note" style="margin-bottom:4px">Used by:</div>`+users.map(n=>`<button class="nodeLink" data-nid="${n.id}">${esc(NODE_DEFS[n.mtype].title)} · ${esc(nodeLines(n).join(' ').slice(0,40))}</button>`).join(''):`<p class="note">Not used by any node yet.</p>`}
   if(sel.t==='exit')h+=`<p class="note">The way out: the Rig leaves the stop by walking into this gap on the exit edge (it always sits on that edge). With no breach vein it is open from the start, as in generated stops; the game marks it on the ground and the minimap.</p>`;
@@ -406,49 +427,92 @@ function setBrush(v){brush=Math.max(1,Math.min(6,v));document.getElementById('br
 document.getElementById('brush').oninput=e=>setBrush(+e.target.value);
 
 // ---- the mission graph ----
-// Drawn with LiteGraph (lib/litegraph), but saved as our own {nodes:[{id,type,x,y,...settings}],wires:[{from,to}]}: the game's
-// runner reads that, never LiteGraph's own format. A wire means "when this finishes, start that". Settings are edited in the
-// Selected panel on the right, not on the canvas.
+// Drawn with LiteGraph (lib/litegraph), but saved as our own {nodes:[{id,type,x,y,...settings}],wires:[{from,to,out?}]}: the game's
+// runner reads that, never LiteGraph's own format. A wire means "when this finishes, start that" (out: which output, for a Branch
+// 0 = yes, 1 = no). Settings are edited in the Selected panel on the right, not on the canvas. Every node keeps one free input
+// dot, so any number of wires can come in.
 const NODE_DEFS={
   start:{title:'Mission starts',kind:'event',inp:false,h:44,props:{}},
-  enter:{title:'Unit enters zone',kind:'event',inp:true,h:64,props:{zone:0,who:'rig'}},
+  enter:{title:'Unit enters zone',kind:'event',inp:true,h:64,props:{zone:0,who:'rig',slot:1,group:'',repeat:false}},
+  wiped:{title:'Group wiped out',kind:'event',inp:true,h:44,props:{group:'',repeat:false}},
   say:{title:'Say',kind:'action',inp:true,h:96,props:{speaker:'',text:''}},
   wait:{title:'Wait',kind:'flow',inp:true,h:44,props:{sec:2}},
   objective:{title:'Objective',kind:'action',inp:true,h:64,props:{text:''}},
-  camera:{title:'Camera',kind:'cam',inp:true,h:64,props:{mode:'shot',shot:0,point:0,who:'rig',w:0,sec:2,ease:'inout',hold:0}},
+  spawn:{title:'Spawn',kind:'unit',inp:true,h:64,props:{side:'foe',unit:'echo',n:5,point:0,group:''}},
+  order:{title:'Order group',kind:'unit',inp:true,h:64,props:{group:'',mode:'attack',to:'point',point:0}},
+  flag:{title:'Set flag',kind:'state',inp:true,h:44,props:{flag:'',on:true}},
+  counter:{title:'Add to counter',kind:'state',inp:true,h:44,props:{counter:'',add:1}},
+  branch:{title:'Branch',kind:'flow',inp:true,h:64,outs:['yes','no'],props:{cond:'flag',flag:'',counter:'',op:'>=',num:1,group:'',zone:0,who:'rig',slot:1}},
+  all:{title:'All of',kind:'flow',inp:true,h:44,props:{}},
+  first:{title:'First of',kind:'flow',inp:true,h:44,props:{}},
+  camera:{title:'Camera',kind:'cam',inp:true,h:64,props:{mode:'shot',shot:0,point:0,who:'rig',slot:1,group:'',to:'player',w:0,sec:2,ease:'inout',hold:0}},
   cineOn:{title:'Cinematic on',kind:'cam',inp:true,h:44,props:{freeze:false}},
   cineOff:{title:'Cinematic off',kind:'cam',inp:true,h:44,props:{}}};
-const KIND_COL={event:['#6b4a14','#2a200f'],action:['#1d4a6b','#11222f'],flow:['#3c4a3c','#1a211a'],cam:['#4e3270','#1d1429']};
-const CAM_MODES={shot:'Go to a shot',follow:'Follow a unit',point:'Go to a point marker',back:'Return to the player'};
+const KIND_COL={event:['#6b4a14','#2a200f'],action:['#1d4a6b','#11222f'],flow:['#3c4a3c','#1a211a'],cam:['#4e3270','#1d1429'],unit:['#6b2626','#2a1212'],state:['#24585a','#102526']};
+const CAM_MODES={shot:'Go to a shot',follow:'Follow a unit',point:'Go to a point marker',back:'Return'};
+const ORDER_MODES={attack:'Attack-move',walk:'Walk (ignore enemies)',hold:'Hold where they are'};
+const OPS={'>=':'at least','=':'exactly','<':'below'};
+// the unit lists come from the game itself: every time the game page loads it writes them here (see MS_CAT_KEY in the game)
+const CAT_KEY='astroscraper_unit_catalogue';
+let catC=null;
+function unitCat(){if(catC)return catC;try{const c=JSON.parse(localStorage.getItem(CAT_KEY)||'null');if(c&&Array.isArray(c.foes)&&Array.isArray(c.allies))return catC=c}catch(e){}return null}
+// who a node is about: the Rig, any squad, the squad in a slot, a named group, any enemy
+function whoText(p){return p.who==='squad'?'Any squad':p.who==='slot'?`Squad in slot ${p.slot||1}`:p.who==='group'?`Group ${p.group||'(pick)'}`:p.who==='enemy'?'Any enemy':'The Rig'}
 // the marker a node uses (lit on the map when the node is selected; listed on the marker)
-function nodeMark(t,p){if(t==='enter')return p.zone||null;if(t==='camera')return p.mode==='shot'?p.shot||null:p.mode==='point'?p.point||null:null;return null}
+function nodeMark(t,p){if(t==='enter')return p.zone||null;if(t==='camera')return p.mode==='shot'?p.shot||null:p.mode==='point'?p.point||null:null;
+  if(t==='spawn')return p.point||null;if(t==='order')return p.to==='point'?p.point||null:null;if(t==='branch')return p.cond==='zone'?p.zone||null:null;return null}
+// the named things a node uses: [kind, name]
+function nodeNames(t,p){const o=[];if(p.who==='group'&&(t==='enter'||t==='camera'&&p.mode==='follow'||t==='branch'&&p.cond==='zone'))o.push(['groups',p.group]);
+  if(t==='wiped'||t==='spawn'||t==='order'||t==='branch'&&p.cond==='alive')o.push(['groups',p.group]);
+  if(t==='flag'||t==='branch'&&p.cond==='flag')o.push(['flags',p.flag]);if(t==='counter'||t==='branch'&&p.cond==='counter')o.push(['counters',p.counter]);return o}
+const NAME_PROP={flags:'flag',counters:'counter',groups:'group'};
 const gcv=document.getElementById('gcv'),gwrap=document.getElementById('gwrap');
 let lgraph=null,lcanvas=null,gSel=null,gLoading=false,gSyncT=0;
 const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled';
-// a Say line's id: the mission (the map's name) and the node, so a recording can be attached later (the game makes it the same way)
+// a Say line's id: the mission (the map's mission id) and the node, so a recording can be attached later (the game makes it the same way)
 const lineId=id=>`mission:${M.mid}:n${id}`;
 function wrapText(t,n,max){const w=String(t).split(/\s+/),out=[];let l='';w.forEach(x=>{if((l+' '+x).trim().length>n){out.push(l.trim());l=x}else l+=' '+x});if(l.trim())out.push(l.trim());if(out.length>max){out.length=max;out[max-1]=out[max-1].replace(/.{0,3}$/,'…')}return out}
-function nodeLines(n){const p=n.properties;switch(n.mtype){
+const mkName=id=>{const m=M.markers.find(m=>m.id===id);return m?m.name:null};
+function unitName(side,id){const c=unitCat(),L=c?c[side==='ally'?'allies':'foes']:[];const u=L.find(u=>u.id===id);return u?u.name:id}
+function condText(p){if(p.cond==='flag')return `Flag ${p.flag||'(pick)'} is on?`;if(p.cond==='counter')return `${p.counter||'(pick)'} ${OPS[p.op]||p.op} ${p.num}?`;
+  if(p.cond==='alive')return `Group ${p.group||'(pick)'} alive?`;return `${whoText(p)} in ◯ ${mkName(p.zone)||'(pick)'}?`}
+function nodeLines(n){const p=n.properties,rep=p.repeat?['↻ every time']:[];switch(n.mtype){
   case 'start':return ['When the Rig is down'];
-  case 'enter':{const z=M.markers.find(m=>m.id===p.zone&&m.kind==='zone');return [(p.who==='squad'?'Any squad':'The Rig')+' enters',z?'◯ '+z.name:'(pick a zone)']}
+  case 'enter':return [whoText(p)+' enters','◯ '+(mkName(p.zone)||'(pick a zone)'),...rep];
+  case 'wiped':return [`Group ${p.group||'(pick)'} all dead`,...rep];
   case 'say':return [(p.speaker||'(no speaker)')+':',...wrapText(p.text||'(no text)',27,3)];
   case 'wait':return [`${p.sec} s`];
   case 'objective':return wrapText(p.text||'(no text)',27,2);
-  case 'camera':{const mk=M.markers.find(m=>m.id===nodeMark('camera',p)),tm=`${p.sec} s · ${p.ease==='linear'?'linear':'eased'}${p.hold?` · hold ${p.hold} s`:''}`;
-    if(p.mode==='follow')return ['Follow '+(p.who==='squad'?'a squad':'the Rig'),tm];if(p.mode==='back')return ['Back to the player',tm];
-    return [(p.mode==='point'?'◆ ':'🎥 ')+(mk?mk.name:p.mode==='point'?'(pick a point)':'(pick a shot)'),tm]}
+  case 'spawn':return [`${p.n} × ${unitName(p.side,p.unit)}${p.side==='ally'?' (squads)':''}`,`◆ ${mkName(p.point)||'(pick a point)'} · ${p.group||'(no group)'}`];
+  case 'order':return [`${p.group||'(pick)'}: ${p.mode==='walk'?'walk':p.mode==='hold'?'hold':'attack-move'}`,p.mode==='hold'?'where they stand':p.to==='rig'?'→ the Rig':'→ ◆ '+(mkName(p.point)||'(pick a point)')];
+  case 'flag':return [`${p.flag||'(pick a flag)'} → ${p.on?'on':'off'}`];
+  case 'counter':return [`${p.counter||'(pick a counter)'} ${(+p.add)>=0?'+':''}${p.add}`];
+  case 'branch':return wrapText(condText(p),21,2);
+  case 'all':return ['When every wire in has come'];
+  case 'first':return ['On the first wire in only'];
+  case 'camera':{const tm=`${p.sec} s · ${p.ease==='linear'?'linear':'eased'}${p.hold?` · hold ${p.hold} s`:''}`;
+    if(p.mode==='follow')return ['Follow: '+whoText(p),tm];if(p.mode==='back')return [p.to==='rig'?'Back to the Rig':'Back to the player',tm];
+    return [(p.mode==='point'?'◆ ':'🎥 ')+(mkName(nodeMark('camera',p))||(p.mode==='point'?'(pick a point)':'(pick a shot)')),tm]}
   case 'cineOn':return [p.freeze?'Bars on · battle frozen':'Bars on · battle runs'];
   case 'cineOff':return ['Bars off · control back']}return []}
+// one free input dot on every node: a wire in takes it and a new one appears; spare ones at the end go
+function freeInput(n){if(!n.inputs)return;let free=n.inputs.filter(i=>i.link==null).length;
+  if(!free)n.addInput('',LiteGraph.ACTION);else while(free>1&&n.inputs[n.inputs.length-1].link==null){n.removeInput(n.inputs.length-1);free--}
+  const D=NODE_DEFS[n.mtype];n.size=[220,Math.max(D.h,8+n.inputs.length*20)]}
 function graphInit(){if(lgraph||typeof LiteGraph==='undefined')return;
   Object.keys(NODE_DEFS).forEach(t=>{const D=NODE_DEFS[t];
-    function N(){if(D.inp)this.addInput('',LiteGraph.ACTION);this.addOutput('',LiteGraph.EVENT);this.properties=JSON.parse(JSON.stringify(D.props));this.mtype=t;this.size=[220,D.h];this.color=KIND_COL[D.kind][0];this.bgcolor=KIND_COL[D.kind][1]}
+    function N(){if(D.inp)this.addInput('',LiteGraph.ACTION);(D.outs||['']).forEach((o,i)=>this.addOutput('',LiteGraph.EVENT,D.outs?{color_on:i?'#ff7a68':'#8ad35a',color_off:i?'#8a3a30':'#4d7a32'}:undefined));this.properties=JSON.parse(JSON.stringify(D.props));this.mtype=t;this.size=[220,D.h];this.color=KIND_COL[D.kind][0];this.bgcolor=KIND_COL[D.kind][1]}
     N.title=D.title;
     N.prototype.onDrawForeground=function(c){if(this.flags.collapsed)return;c.font='12px IBM Plex Mono,monospace';c.textAlign='left';
-      nodeLines(this).forEach((s,i)=>{c.fillStyle=i===0&&(t==='say'||t==='enter'||t==='camera')?'#f2c46b':'#d7dde5';c.fillText(s,22,22+i*16)})};
+      nodeLines(this).forEach((s,i)=>{c.fillStyle=i===0&&(t==='say'||t==='enter'||t==='camera')?'#f2c46b':'#d7dde5';c.fillText(s,22,22+i*16)});
+      if(D.outs){c.font='bold 11px IBM Plex Mono,monospace';c.textAlign='right';c.textBaseline='middle';D.outs.forEach((o,i)=>{const y=(i+0.7)*LiteGraph.NODE_SLOT_HEIGHT,w=c.measureText(o.toUpperCase()).width;
+        c.fillStyle='rgba(0,0,0,0.55)';c.fillRect(this.size[0]-20-w-4,y-8,w+8,16);c.fillStyle=i?'#ff9a8a':'#9ad36a';c.fillText(o.toUpperCase(),this.size[0]-20,y)});c.textBaseline='alphabetic'}};
+    N.prototype.onConnectionsChange=function(type){if(type===LiteGraph.INPUT)freeInput(this)};
     N.prototype.getMenuOptions=()=>[{content:'Duplicate',callback:LGraphCanvas.onMenuNodeClone},{content:'Delete',callback:LGraphCanvas.onMenuNodeRemove}];
     LiteGraph.registerNodeType('mission/'+t,N)});
   lgraph=new LGraph();lcanvas=new LGraphCanvas(gcv,lgraph);
-  lcanvas.allow_searchbox=false;lcanvas.show_info=false; // (no T/I/N/V read-out over the hint line)lcanvas.render_canvas_border=false;lcanvas.background_image=null;lcanvas.clear_background_color='#101418';
+  lcanvas.allow_searchbox=false;lcanvas.show_info=false; // (no T/I/N/V read-out over the hint line)
+  lcanvas.render_canvas_border=false;lcanvas.background_image=null;lcanvas.clear_background_color='#101418';
   lcanvas.getMenuOptions=()=>Object.keys(NODE_DEFS).map(t=>({content:'Add: '+NODE_DEFS[t].title,callback:(v,o,e)=>{const p=lcanvas.convertEventToCanvasOffset(e);addNode(t,p[0],p[1])}}));
   lcanvas.onNodeSelected=n=>{gSel=n;sel=null;renderProps();draw()};
   lcanvas.onNodeDeselected=()=>{gSel=lcanvas.current_node||null;renderProps();draw()};
@@ -464,55 +528,120 @@ function newNodePos(){if(gSel&&lgraph._nodes.includes(gSel))return [gSel.pos[0]+
   return [c[0]-110+k*36,c[1]-40+k*36]}
 function selectGraphNode(id){const n=lgraph.getNodeById(id);if(!n)return;if(viewMode==='map')setView('split');lcanvas.selectNode(n);gSel=n;sel=null;
   const r=gwrap.getBoundingClientRect(),s=lcanvas.ds.scale;lcanvas.ds.offset=[r.width/(2*s)-(n.pos[0]+n.size[0]/2),r.height/(2*s)-(n.pos[1]+n.size[1]/2)];lcanvas.setDirty(true,true);renderProps();draw()}
-function addNode(t,x,y){const n=LiteGraph.createNode('mission/'+t);n.pos=[Math.round(x),Math.round(y)];if(t==='enter'){const z=M.markers.find(m=>m.kind==='zone');if(z)n.properties.zone=z.id}
-  if(t==='camera'){const m=M.markers.find(m=>m.kind==='shot');if(m)n.properties.shot=m.id;const q=M.markers.find(m=>m.kind==='point');if(q)n.properties.point=q.id}
+function addNode(t,x,y){const n=LiteGraph.createNode('mission/'+t),p=n.properties,first=k=>M.markers.find(m=>m.kind===k),nm=k=>M.names[k][0]||'';n.pos=[Math.round(x),Math.round(y)];
+  if(t==='enter'||t==='branch'){const z=first('zone');if(z)p.zone=z.id}
+  if(t==='camera'){const m=first('shot');if(m)p.shot=m.id;const q=first('point');if(q)p.point=q.id}
+  if(t==='spawn'||t==='order'){const q=first('point');if(q)p.point=q.id}
+  if('group' in p)p.group=nm('groups');if('flag' in p)p.flag=nm('flags');if('counter' in p)p.counter=nm('counters');
+  if(t==='spawn'){const c=unitCat();if(c&&c.foes.length)p.unit=c.foes[0].id}
   lgraph.add(n);lcanvas.selectNode(n);gSel=n;sel=null;graphChanged();renderProps();draw()}
 // LiteGraph -> our format
 function graphRead(){const nodes=lgraph._nodes.filter(n=>n.mtype).map(n=>({id:n.id,type:n.mtype,x:Math.round(n.pos[0]),y:Math.round(n.pos[1]),...n.properties}));
-  const ids=new Set(nodes.map(n=>n.id)),wires=[];Object.values(lgraph.links||{}).forEach(l=>{if(l&&ids.has(l.origin_id)&&ids.has(l.target_id))wires.push({from:l.origin_id,to:l.target_id})});
-  wires.sort((a,b)=>a.from-b.from||a.to-b.to);return {nodes,wires}}
+  const ids=new Set(nodes.map(n=>n.id)),wires=[];Object.values(lgraph.links||{}).forEach(l=>{if(l&&ids.has(l.origin_id)&&ids.has(l.target_id))wires.push(l.origin_slot?{from:l.origin_id,to:l.target_id,out:l.origin_slot}:{from:l.origin_id,to:l.target_id})});
+  wires.sort((a,b)=>a.from-b.from||(a.out||0)-(b.out||0)||a.to-b.to);return {nodes,wires}}
 // our format -> LiteGraph (on load, undo and import)
 function graphLoad(){graphInit();if(!lgraph||!M)return;gLoading=true;lgraph.clear();gSel=null;const by={};
   (M.graph.nodes||[]).forEach(o=>{if(!NODE_DEFS[o.type])return;const n=LiteGraph.createNode('mission/'+o.type);const {id,type,x,y,...p}=o;n.id=id;n.pos=[x||0,y||0];
     Object.keys(n.properties).forEach(k=>{if(p[k]!==undefined)n.properties[k]=p[k]});lgraph.add(n);by[id]=n});
-  (M.graph.wires||[]).forEach(w=>{const a=by[w.from],b=by[w.to];if(a&&b&&b.inputs&&b.inputs.length)a.connect(0,b,0)});
+  (M.graph.wires||[]).forEach(w=>{const a=by[w.from],b=by[w.to],o=w.out|0;if(!a||!b||!b.inputs||!a.outputs||!a.outputs[o])return;const s=b.inputs.findIndex(i=>i.link==null);if(s>=0)a.connect(o,b,s)});
+  lgraph._nodes.forEach(freeInput);
   gLoading=false;M.graph=graphRead();lcanvas.setDirty(true,true)}
 function graphChanged(){if(gLoading||!lgraph)return;clearTimeout(gSyncT);gSyncT=setTimeout(()=>{const g=graphRead();if(JSON.stringify(g)===JSON.stringify(M.graph))return;
   undoS.push(snap());if(undoS.length>80)undoS.shift();redoS=[];M.graph=g;if(gSel&&!lgraph._nodes.includes(gSel))gSel=null;runChecks();renderProps();draw();autosave()},60)}
 function graphFit(){if(!lgraph._nodes.length){lcanvas.ds.offset=[0,0];lcanvas.ds.scale=1;lcanvas.setDirty(true,true);return}
   let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;lgraph._nodes.forEach(n=>{x0=Math.min(x0,n.pos[0]);y0=Math.min(y0,n.pos[1]-30);x1=Math.max(x1,n.pos[0]+n.size[0]);y1=Math.max(y1,n.pos[1]+n.size[1])});
   const r=gwrap.getBoundingClientRect(),k=Math.max(0.3,Math.min(1.2,Math.min((r.width-60)/(x1-x0),(r.height-100)/(y1-y0))));lcanvas.ds.scale=k;lcanvas.ds.offset=[(r.width/k-(x1+x0))/2,(r.height/k-(y1+y0))/2+20/k];lcanvas.setDirty(true,true)}
-function renderNodeProps(el){const n=gSel,p=n.properties,D=NODE_DEFS[n.mtype];el.className='';let h=`<div class="row"><b>${D.title}</b> <span class="note">· node ${n.id}</span></div>`;
-  if(n.mtype==='start')h+=`<p class="note">Fires once, when the map has loaded and the Rig has touched down.</p>`;
-  if(n.mtype==='enter'){const zs=M.markers.filter(m=>m.kind==='zone');
-    h+=`<div class="row"><label>Zone</label><select id="nZone">${zs.length?'':'<option value="0">(place a Zone marker first)</option>'}${zs.map(z=>`<option value="${z.id}" ${z.id===p.zone?'selected':''}>${esc(z.name)}</option>`).join('')}</select></div>`;
-    h+=`<div class="row"><label>Who</label><select id="nWho"><option value="rig" ${p.who!=='squad'?'selected':''}>The Rig</option><option value="squad" ${p.who==='squad'?'selected':''}>Any squad</option></select></div>`;
-    h+=`<p class="note">Fires once, when it gets inside the zone. With a wire coming in, it only starts watching when that wire arrives; with none, it watches from the start.</p>`}
-  if(n.mtype==='say'){h+=`<div class="row"><label>Speaker</label><input type="text" id="nSpeaker" value="${esc(p.speaker)}" style="width:150px"></div><textarea id="nText" rows="4" placeholder="The line">${esc(p.text)}</textarea>`;
+// ---- the mission's names: flags, counters and groups, typed once here and picked from lists on the nodes ----
+const NAME_KINDS={flags:['Flags','flag'],counters:['Counters','counter'],groups:['Groups','group']};
+const nameUses=(kind,nm)=>lgraph?lgraph._nodes.filter(n=>nodeNames(n.mtype,n.properties).some(([a,x])=>a===kind&&x===nm)).length:0;
+function renameName(kind,from,to){const k=NAME_PROP[kind];lgraph._nodes.forEach(n=>{if(n.properties[k]===from&&nodeNames(n.mtype,n.properties).some(([a,b])=>a===kind&&b===from))n.properties[k]=to});
+  M.graph=graphRead();lcanvas.setDirty(true,true)}
+function renderNames(){const el=document.getElementById('names');if(!el||!M)return;let h='';
+  Object.keys(NAME_KINDS).forEach(k=>{const [title,one]=NAME_KINDS[k];h+=`<div class="note" style="margin:6px 0 3px"><b>${title}</b></div>`;
+    M.names[k].forEach((nm,i)=>{h+=`<div class="row"><input type="text" class="nmIn" data-k="${k}" data-i="${i}" value="${esc(nm)}" style="width:150px"><button class="nmDel" data-k="${k}" data-i="${i}" title="Remove">×</button></div>`});
+    h+=`<div class="row"><input type="text" class="nmNew" data-k="${k}" placeholder="New ${one}" style="width:150px"><button class="nmAdd" data-k="${k}">+</button></div>`});
+  el.innerHTML=h;
+  const clean=s=>String(s||'').trim().slice(0,40);
+  el.querySelectorAll('.nmIn').forEach(e=>e.onchange=()=>{const k=e.dataset.k,i=+e.dataset.i,v=clean(e.value),old=M.names[k][i];if(!v||M.names[k].includes(v)){e.value=old;return}
+    pushUndo();M.names[k][i]=v;renameName(k,old,v);changed()});
+  el.querySelectorAll('.nmDel').forEach(b=>{const k=b.dataset.k,i=+b.dataset.i,nm=M.names[k][i],used=nameUses(k,nm);
+    if(used){b.disabled=true;b.title=`Used by ${used} node${used>1?'s':''}: pick another on ${used>1?'them':'it'} first`}
+    b.onclick=()=>{if(nameUses(k,nm))return;pushUndo();M.names[k].splice(i,1);changed()}});
+  const add=k=>{const e=el.querySelector(`.nmNew[data-k="${k}"]`),v=clean(e.value);if(!v||M.names[k].includes(v))return;pushUndo();M.names[k].push(v);
+    if(gSel){const p=gSel.properties,key=NAME_PROP[k];if(key in p&&!p[key]){p[key]=v;M.graph=graphRead();lcanvas.setDirty(true,true)}}changed()};
+  el.querySelectorAll('.nmAdd').forEach(b=>b.onclick=()=>add(b.dataset.k));el.querySelectorAll('.nmNew').forEach(e=>e.onkeydown=ev=>{if(ev.key==='Enter')add(e.dataset.k)})}
+// ---- a node's settings ----
+function renderNodeProps(el){const n=gSel,p=n.properties,D=NODE_DEFS[n.mtype],t=n.mtype;el.className='';let h=`<div class="row"><b>${D.title}</b> <span class="note">· node ${n.id}</span></div>`;
+  const mopts=(kind,cur)=>{const ms=M.markers.filter(m=>m.kind===kind);return (ms.length?'':`<option value="0">(place a ${kind==='shot'?'Camera shot':kind==='zone'?'Zone marker':'Point marker'} first)</option>`)+ms.map(m=>`<option value="${m.id}" ${m.id===cur?'selected':''}>${esc(m.name)}</option>`).join('')};
+  const nopts=(kind,cur)=>{const L=M.names[kind];return (cur&&!L.includes(cur)?`<option value="${esc(cur)}" selected>${esc(cur)} (not in the list)</option>`:'')+(L.length?(cur?'':'<option value="" selected>(pick)</option>'):`<option value="">(add one under Mission names)</option>`)+L.map(x=>`<option value="${esc(x)}" ${x===cur?'selected':''}>${esc(x)}</option>`).join('')};
+  const row=(label,inner,title)=>`<div class="row"${title?` title="${title}"`:''}><label>${label}</label>${inner}</div>`;
+  const whoRow=(enemy)=>{const o=[['rig','The Rig'],['squad','Any squad'],['slot','Squad in a slot'],['group','A named group'],...(enemy?[['enemy','Any enemy']]:[])];
+    let s=row('Who',`<select id="nWho">${o.map(([v,l])=>`<option value="${v}" ${p.who===v?'selected':''}>${l}</option>`).join('')}</select>`);
+    if(p.who==='slot')s+=row('Slot',`<input type="number" id="nSlot" min="1" max="8" value="${p.slot||1}">`,'The squad in this place on the squad bar, counting from the left');
+    if(p.who==='group')s+=row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`);return s};
+  const repRow=()=>`<div class="row"><label style="min-width:0"><input type="checkbox" id="nRepeat" ${p.repeat?'checked':''}> Fires every time (not just once)</label></div>`;
+  if(t==='start')h+=`<p class="note">Fires once, when the map has loaded and the Rig has touched down.</p>`;
+  if(t==='enter'){h+=row('Zone',`<select id="nZone">${mopts('zone',p.zone)}</select>`)+whoRow(true)+repRow();
+    h+=`<p class="note">Fires when it gets inside the zone${p.repeat?', and again each time after it has left and comes back':', once'}. With a wire coming in, it only starts watching when that wire arrives; with none, it watches from the start.</p>`}
+  if(t==='wiped'){h+=row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`)+repRow();
+    h+=`<p class="note">Fires when every unit of the group is dead (after it has been spawned).${p.repeat?' Every time: again each time it is spawned and wiped out anew.':''} Watches from the start unless a wire comes in.</p>`}
+  if(t==='say'){h+=row('Speaker',`<input type="text" id="nSpeaker" value="${esc(p.speaker)}" style="width:150px">`)+`<textarea id="nText" rows="4" placeholder="The line">${esc(p.text)}</textarea>`;
     h+=`<p class="note">Shown as a subtitle (and read by the browser voice when voices are on). Passes on when the line ends.</p><div class="lineid">Line id: ${esc(lineId(n.id))}</div>`}
-  if(n.mtype==='wait')h+=`<div class="row"><label>Seconds</label><input type="number" id="nSec" min="0" max="600" step="0.5" value="${p.sec}"></div>`;
-  if(n.mtype==='objective')h+=`<textarea id="nText" rows="2" placeholder="Objective">${esc(p.text)}</textarea><p class="note">Sets the objective line on the screen, then passes on at once.</p>`;
-  if(n.mtype==='camera'){const opts=(kind,cur)=>{const ms=M.markers.filter(m=>m.kind===kind);return (ms.length?'':`<option value="0">(place a ${kind==='shot'?'Camera shot':'Point marker'} first)</option>`)+ms.map(m=>`<option value="${m.id}" ${m.id===cur?'selected':''}>${esc(m.name)}</option>`).join('')};
-    h+=`<div class="row"><label>Mode</label><select id="nMode">${Object.keys(CAM_MODES).map(k=>`<option value="${k}" ${p.mode===k?'selected':''}>${CAM_MODES[k]}</option>`).join('')}</select></div>`;
-    if(p.mode==='shot')h+=`<div class="row"><label>Shot</label><select id="nShot">${opts('shot',p.shot)}</select></div>`;
-    if(p.mode==='point')h+=`<div class="row"><label>Point</label><select id="nPoint">${opts('point',p.point)}</select></div>`;
-    if(p.mode==='follow')h+=`<div class="row"><label>Who</label><select id="nWho"><option value="rig" ${p.who!=='squad'?'selected':''}>The Rig</option><option value="squad" ${p.who==='squad'?'selected':''}>A squad (the first one alive)</option></select></div>`;
-    if(p.mode==='follow'||p.mode==='point')h+=`<div class="row" title="How much of the map the camera shows, in map pixels across; 0 keeps the zoom as it is"><label>View width</label><input type="number" id="nW" min="0" max="20000" step="100" value="${p.w}"></div>`;
-    h+=`<div class="row"><label>Seconds</label><input type="number" id="nSec" min="0" max="60" step="0.5" value="${p.sec}"></div>`;
-    h+=`<div class="row"><label>Easing</label><select id="nEase"><option value="inout" ${p.ease!=='linear'?'selected':''}>Ease in-out</option><option value="linear" ${p.ease==='linear'?'selected':''}>Linear</option></select></div>`;
-    h+=`<div class="row"><label>Hold</label><input type="number" id="nHold" min="0" max="60" step="0.5" value="${p.hold}"> s</div>`;
-    h+=`<p class="note">Moves the game camera there over the seconds, holds, then passes on. While it runs it wins over the player's camera.${p.mode==='follow'?' Following keeps the unit in view through the hold.':''}${p.mode==='back'?' Eases back to where the player had the camera before the first Camera node, then gives control back.':''}</p>`}
-  if(n.mtype==='cineOn')h+=`<div class="row"><label style="min-width:0"><input type="checkbox" id="nFreeze" ${p.freeze?'checked':''}> Freeze the battle while it runs</label></div><p class="note">Black bars top and bottom, the HUD hides, and the player can't select, order, build or move the camera; subtitles still show. Unticked, the battle keeps going. The player can press Space to skip to the end. If the chain stops without reaching a Cinematic off, the game turns it off by itself.</p>`;
-  if(n.mtype==='cineOff')h+=`<p class="note">Takes the bars away and gives the player control back. The camera stays where it is: follow with a Camera node set to Return to the player.</p>`;
+  if(t==='wait')h+=row('Seconds',`<input type="number" id="nSec" min="0" max="600" step="0.5" value="${p.sec}">`);
+  if(t==='objective')h+=`<textarea id="nText" rows="2" placeholder="Objective">${esc(p.text)}</textarea><p class="note">Sets the objective line on the screen, then passes on at once.</p>`;
+  if(t==='spawn'){const c=unitCat(),L=c?c[p.side==='ally'?'allies':'foes']:[];
+    h+=row('Side',`<select id="nSide"><option value="foe" ${p.side!=='ally'?'selected':''}>Enemies</option><option value="ally" ${p.side==='ally'?'selected':''}>Allies (squads)</option></select>`);
+    h+=row('Unit',`<select id="nUnit">${(L.some(u=>u.id===p.unit)?'':`<option value="${esc(p.unit)}" selected>${esc(p.unit)}</option>`)+L.map(u=>`<option value="${esc(u.id)}" ${u.id===p.unit?'selected':''}>${esc(u.name)}</option>`).join('')}</select>`);
+    h+=row(p.side==='ally'?'Squads':'How many',`<input type="number" id="nN" min="1" max="${p.side==='ally'?4:40}" value="${p.n}">`);
+    h+=row('At',`<select id="nPoint">${mopts('point',p.point)}</select>`)+row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`);
+    h+=`<p class="note">${c?'':'<b>Open the game once in this browser (Back to the game, or Play-test) so the editor can read its unit lists.</b> '}${p.side==='ally'?'Full squads of a kind the player can field, standing at the point and fighting like the player\'s own; they join the squad bar.':'Enemies of the game\'s own kinds, standing at the point (roaming kinds wait there, the others come for your units at once). Give them a group name to order or watch them.'} Passes on at once.</p>`}
+  if(t==='order'){h+=row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`)+row('Order',`<select id="nOMode">${Object.keys(ORDER_MODES).map(k=>`<option value="${k}" ${p.mode===k?'selected':''}>${ORDER_MODES[k]}</option>`).join('')}</select>`);
+    if(p.mode!=='hold'){h+=row('To',`<select id="nTo"><option value="point" ${p.to!=='rig'?'selected':''}>A point marker</option><option value="rig" ${p.to==='rig'?'selected':''}>The Rig</option></select>`);if(p.to!=='rig')h+=row('Point',`<select id="nPoint">${mopts('point',p.point)}</select>`)}
+    h+=`<p class="note">${p.mode==='attack'?'They head there and fight whatever comes near on the way; there they stand and fight.':p.mode==='walk'?'They head there without stopping to fight, then stand and fight.':'They stop where they are and fight only what comes near.'} Passes on at once.</p>`}
+  if(t==='flag')h+=row('Flag',`<select id="nFlag">${nopts('flags',p.flag)}</select>`)+row('Set it',`<select id="nOn"><option value="1" ${p.on?'selected':''}>On</option><option value="0" ${!p.on?'selected':''}>Off</option></select>`)+`<p class="note">Flags start off. Passes on at once.</p>`;
+  if(t==='counter')h+=row('Counter',`<select id="nCounter">${nopts('counters',p.counter)}</select>`)+row('Add',`<input type="number" id="nAdd" step="1" value="${p.add}">`)+`<p class="note">Counters start at 0; a negative number takes away. Passes on at once.</p>`;
+  if(t==='branch'){h+=row('If',`<select id="nCond"><option value="flag" ${p.cond==='flag'?'selected':''}>A flag is on</option><option value="counter" ${p.cond==='counter'?'selected':''}>A counter compared with a number</option><option value="alive" ${p.cond==='alive'?'selected':''}>A group is alive</option><option value="zone" ${p.cond==='zone'?'selected':''}>A zone holds a unit</option></select>`);
+    if(p.cond==='flag')h+=row('Flag',`<select id="nFlag">${nopts('flags',p.flag)}</select>`);
+    if(p.cond==='counter')h+=row('Counter',`<select id="nCounter">${nopts('counters',p.counter)}</select>`)+row('Is',`<select id="nOp">${Object.keys(OPS).map(k=>`<option value="${k}" ${p.op===k?'selected':''}>${OPS[k]} (${k})</option>`).join('')}</select> <input type="number" id="nNum" step="1" value="${p.num}">`);
+    if(p.cond==='alive')h+=row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`);
+    if(p.cond==='zone')h+=row('Zone',`<select id="nZone">${mopts('zone',p.zone)}</select>`)+whoRow(true);
+    h+=`<p class="note">Checks once, when a wire arrives, and passes on by the <b style="color:#9ad36a">YES</b> or the <b style="color:#ff9a8a">NO</b> dot.</p>`}
+  if(t==='all')h+=`<p class="note">Passes on once a wire has come in on every one of its dots, then starts counting again. Wire two or more chains into it.</p>`;
+  if(t==='first')h+=`<p class="note">Passes on for the first wire that comes in and ignores every later one.</p>`;
+  if(t==='camera'){h+=row('Mode',`<select id="nMode">${Object.keys(CAM_MODES).map(k=>`<option value="${k}" ${p.mode===k?'selected':''}>${CAM_MODES[k]}</option>`).join('')}</select>`);
+    if(p.mode==='shot')h+=row('Shot',`<select id="nShot">${mopts('shot',p.shot)}</select>`);
+    if(p.mode==='point')h+=row('Point',`<select id="nPoint">${mopts('point',p.point)}</select>`);
+    if(p.mode==='follow')h+=whoRow(false);
+    if(p.mode==='back')h+=row('To',`<select id="nTo"><option value="player" ${p.to!=='rig'?'selected':''}>Where the player's camera was</option><option value="rig" ${p.to==='rig'?'selected':''}>The Rig</option></select>`);
+    if(p.mode==='follow'||p.mode==='point')h+=row('View width',`<input type="number" id="nW" min="0" max="20000" step="100" value="${p.w}">`,'How much of the map the camera shows, in map pixels across; 0 keeps the zoom as it is');
+    h+=row('Seconds',`<input type="number" id="nSec" min="0" max="60" step="0.5" value="${p.sec}">`);
+    h+=row('Easing',`<select id="nEase"><option value="inout" ${p.ease!=='linear'?'selected':''}>Ease in-out</option><option value="linear" ${p.ease==='linear'?'selected':''}>Linear</option></select>`);
+    h+=row('Hold',`<input type="number" id="nHold" min="0" max="60" step="0.5" value="${p.hold}"> s`);
+    h+=`<p class="note">Moves the game camera there over the seconds, holds, then passes on. While it runs it wins over the player's camera.${p.mode==='follow'?' Following keeps the unit in view through the hold.':''}${p.mode==='back'?' Eases back, then gives the player the camera again.':''}</p>`}
+  if(t==='cineOn')h+=`<div class="row"><label style="min-width:0"><input type="checkbox" id="nFreeze" ${p.freeze?'checked':''}> Freeze the battle while it runs</label></div><p class="note">Black bars top and bottom, the HUD hides, and the player can't select, order, build or move the camera; subtitles still show. Unticked, the battle keeps going. Space skips to the end of the steps down this chain. If the chain stops without reaching a Cinematic off, the game turns it off by itself.</p>`;
+  if(t==='cineOff')h+=`<p class="note">Takes the bars away and gives the player control back. The camera stays where it is: follow with a Camera node set to Return.</p>`;
   h+=`<div class="row" style="margin-top:6px"><button id="nDel">Delete node</button></div>`;el.innerHTML=h;
-  const set=(id,f,ev)=>{const e=document.getElementById(id);if(e)e[ev||'onchange']=()=>{f(e);lcanvas.setDirty(true,true);graphChanged();draw()}};
-  set('nZone',e=>{p.zone=+e.value});set('nWho',e=>{p.who=e.value});set('nSpeaker',e=>{p.speaker=e.value},'oninput');set('nText',e=>{p.text=e.value},'oninput');
-  set('nSec',e=>{p.sec=Math.max(0,Math.min(n.mtype==='camera'?60:600,+e.value||0))});
-  set('nMode',e=>{p.mode=e.value;if(p.mode==='shot'&&!p.shot){const m=M.markers.find(m=>m.kind==='shot');if(m)p.shot=m.id}if(p.mode==='point'&&!p.point){const m=M.markers.find(m=>m.kind==='point');if(m)p.point=m.id}setTimeout(renderProps)});
+  const set=(id,f,ev,re)=>{const e=document.getElementById(id);if(e)e[ev||'onchange']=()=>{f(e);lcanvas.setDirty(true,true);graphChanged();draw();if(re)setTimeout(renderProps)}};
+  const num=(v,a,b,d)=>Math.max(a,Math.min(b,isFinite(+v)&&v!==''?+v:d));
+  set('nZone',e=>{p.zone=+e.value});set('nWho',e=>{p.who=e.value},0,1);set('nSlot',e=>{p.slot=Math.round(num(e.value,1,8,1))});set('nGroup',e=>{p.group=e.value});
+  set('nRepeat',e=>{p.repeat=e.checked});set('nSpeaker',e=>{p.speaker=e.value},'oninput');set('nText',e=>{p.text=e.value},'oninput');
+  set('nSec',e=>{p.sec=num(e.value,0,t==='camera'?60:600,0)});
+  set('nSide',e=>{p.side=e.value;const c=unitCat(),L=c?c[p.side==='ally'?'allies':'foes']:[];if(L.length&&!L.some(u=>u.id===p.unit))p.unit=L[0].id;p.n=p.side==='ally'?1:5},0,1);
+  set('nUnit',e=>{p.unit=e.value});set('nN',e=>{p.n=Math.round(num(e.value,1,p.side==='ally'?4:40,1))});
+  set('nOMode',e=>{p.mode=e.value},0,1);set('nTo',e=>{p.to=e.value},0,1);
+  set('nFlag',e=>{p.flag=e.value});set('nOn',e=>{p.on=e.value==='1'});set('nCounter',e=>{p.counter=e.value});set('nAdd',e=>{p.add=Math.round(num(e.value,-999,999,1))});
+  set('nCond',e=>{p.cond=e.value;if(p.cond==='zone'&&!p.zone){const z=M.markers.find(m=>m.kind==='zone');if(z)p.zone=z.id}},0,1);
+  set('nOp',e=>{p.op=e.value});set('nNum',e=>{p.num=Math.round(num(e.value,-999,999,0))});
+  set('nMode',e=>{p.mode=e.value;if(p.mode==='shot'&&!p.shot){const m=M.markers.find(m=>m.kind==='shot');if(m)p.shot=m.id}if(p.mode==='point'&&!p.point){const m=M.markers.find(m=>m.kind==='point');if(m)p.point=m.id}},0,1);
   set('nShot',e=>{p.shot=+e.value});set('nPoint',e=>{p.point=+e.value});set('nEase',e=>{p.ease=e.value});
-  set('nW',e=>{p.w=Math.max(0,Math.min(20000,Math.round(+e.value)||0))});set('nHold',e=>{p.hold=Math.max(0,Math.min(60,+e.value||0))});
+  set('nW',e=>{p.w=Math.round(num(e.value,0,20000,0))});set('nHold',e=>{p.hold=num(e.value,0,60,0)});
   set('nFreeze',e=>{p.freeze=e.checked});
   document.getElementById('nDel').onclick=()=>{lgraph.remove(n);gSel=null;graphChanged();renderProps();draw()}}
+// the unit lists (Spawn): the game writes them when it loads; when it never has in this browser, load it out of sight once
+addEventListener('storage',e=>{if(e.key!==CAT_KEY)return;catC=null;const f=document.getElementById('catFrame');if(f)f.remove();if(lcanvas)lcanvas.setDirty(true,true);renderProps()});
+function fetchCat(){if(unitCat()||document.getElementById('catFrame'))return;const f=document.createElement('iframe');f.id='catFrame';f.src='index.html?catalogue=1';f.style.cssText='position:fixed;width:2px;height:2px;left:-10px;top:-10px;opacity:0;pointer-events:none';f.setAttribute('aria-hidden','true');document.body.appendChild(f);
+  setTimeout(()=>{const g=document.getElementById('catFrame');if(g)g.remove()},60000)}
+setTimeout(fetchCat,1500);
 // the two views: the map, the graph, or both side by side
 let viewMode='map';
 function setView(v){viewMode=v;document.body.classList.toggle('vGraph',v==='graph');document.body.classList.toggle('vSplit',v==='split');
