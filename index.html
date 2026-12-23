@@ -730,6 +730,11 @@ body.mission #guide{display:none!important}
 #msObj.new{animation:toastIn .22s ease}
 #msSub{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 150px);transform:translateX(-50%);max-width:min(720px,calc(100vw - 40px));z-index:16;pointer-events:none;text-align:center;background:rgba(6,8,10,0.82);border-radius:6px;padding:8px 16px 9px;font-size:15px;line-height:1.45;color:#eef2f6;text-shadow:0 1px 2px #000}
 #msSub b{color:var(--accent);font-weight:600;margin-right:6px}
+#msWatch{position:absolute;right:max(16px,var(--sar,0px));top:calc(env(safe-area-inset-top,0px) + 150px);width:270px;max-height:calc(100vh - 300px);overflow:auto;z-index:40;pointer-events:none;background:rgba(8,12,16,.86);border:1px solid rgba(255,255,255,.14);border-radius:6px;padding:8px 10px;font:11px/1.45 "IBM Plex Mono",ui-monospace,Consolas,monospace;color:#d7dde5}
+#msWatch .h{font-weight:600;color:var(--accent);margin-bottom:2px;display:flex;justify-content:space-between}#msWatch .h span{color:#7f8b98;font-weight:400}
+#msWatch .k{margin-top:6px;color:#7f8b98;text-transform:uppercase;letter-spacing:.08em;font-size:10px}
+#msWatch .r{display:flex;justify-content:space-between;gap:8px}#msWatch .r span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#msWatch .r i{color:#7f8b98;font-style:normal}
+#msWatch b{font-weight:500;white-space:nowrap}#msWatch b.on{color:#9ad36a}#msWatch b.off{color:#7f8b98}#msWatch .e{color:#5d6773}
 body.inMenu :is(#msObj,#msSub){visibility:hidden}
 /* a cinematic from the mission graph: black bars, no HUD, subtitles above the bottom bar */
 #cineBars{position:fixed;inset:0;pointer-events:none;z-index:18}
@@ -6352,7 +6357,7 @@ function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Minin
 // any enemy. A wire may come from a second output (out:1, a Branch's NO).
 // Spawned enemies belong to no wave: nothing ties them to a vein, so a vein's waves and the stop's end (extraction or breach) never
 // wait for them, and they don't use up the room nests and waves keep for their own (roamAlive, ramRoom skip them).
-const MS_TYPES=new Set(['start','enter','wiped','say','wait','objective','spawn','order','flag','counter','branch','all','first','camera','cineOn','cineOff']),MS_ASPECT=16/9,MS_FOE_R=260;
+const MS_TYPES=new Set(['timer','dies','end','start','enter','wiped','say','wait','objective','spawn','order','flag','counter','branch','all','first','camera','cineOn','cineOff']),MS_ASPECT=16/9,MS_FOE_R=260;
 // what a Spawn node can place, read by the map editor (see msWriteCat): [id, its balance key (the name comes from there), spawn(x,y,core)]
 let MS_FOES_C=null;
 function msFoes(){if(MS_FOES_C)return MS_FOES_C;const bn=k=>(BAL_ADV.find(a=>a[0]===k)||[])[1]||k;
@@ -6373,10 +6378,24 @@ function missionInit(M){const g=M&&M.graph;if(!g||!Array.isArray(g.nodes)||!g.no
   (g.wires||[]).forEach(w=>{if(!N[w.from]||!N[w.to])return;const o=w.out|0,k=`${w.from}:${o}`;(out[w.from]=out[w.from]||[]).push({to:w.to,o,k});(inW[w.to]=inW[w.to]||new Set()).add(k)});
   const marks={};(M.markers||[]).forEach(m=>{if(!m)return;marks[m.id]=m;if(m.kind==='zone')zones[m.id]=m});
   const slug=M.mid||String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled'; // (the map's mission id, kept through renames)
-  const ms={N,out,inW,zones,marks,slug,started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0};
-  Object.values(N).forEach(n=>{if((n.type==='enter'||n.type==='wiped')&&!inW[n.id])msArm(ms,n,null)});return ms}
+  const ms={N,out,inW,zones,marks,slug,mid:M.mid||'',started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0,
+    time:0,log:[],fired:[],sid:Math.random().toString(36).slice(2),from:null,ended:false};
+  // Play from here (the editor's play-test only): the mission begins at that node, flags and counters preset; an event no wire reaches
+  // isn't watching, as if it had already fired
+  const F=RUN&&RUN.custom&&!RUN.preview&&M.playFrom;
+  if(F&&N[F.node]){ms.from=F.node;Object.entries(F.flags||{}).forEach(([k,v])=>{if(v)ms.flags[k]=true});Object.entries(F.counters||{}).forEach(([k,v])=>{if(+v)ms.counters[k]=+v})}
+  else Object.values(N).forEach(n=>{if(MS_EVENTS.has(n.type)&&n.type!=='start'&&!inW[n.id])msArm(ms,n,null)});return ms}
+const MS_EVENTS=new Set(['start','enter','wiped','timer','dies']);
+const MS_TITLE={start:'Mission starts',enter:'Unit enters zone',wiped:'Group wiped out',timer:'Timer',dies:'Unit dies',say:'Say',wait:'Wait',objective:'Objective',spawn:'Spawn',order:'Order group',flag:'Set flag',counter:'Add to counter',branch:'Branch',all:'All of',first:'First of',camera:'Camera',cineOn:'Cinematic on',cineOff:'Cinematic off',end:'Mission ends'};
+// the play-test's record: events fired (the watch read-out) and every node that ran (the editor's live view)
+function msLog(ms,n,txt){ms.log.push({t:ms.time,id:n.id,txt:txt||`${MS_TITLE[n.type]||n.type} (${n.id})`});if(ms.log.length>40)ms.log.shift()}
 // an event node watching: in (enter: who was inside last look), gen (wiped: the group's spawn count when it last fired)
-function msArm(ms,n,tag){if(!ms.armed.has(n.id))ms.armed.set(n.id,{tag,in:false,gen:-1})}
+function msArm(ms,n,tag){if(ms.armed.has(n.id))return;const w={tag,in:false,gen:-1,t:0};if(n.type==='dies')w.seen=msDiesSnap(ms,n);ms.armed.set(n.id,w)}
+// Unit dies: who it watches (troops of a squad, or the squads by id); a unit counts as alive while it is on the field, hidden or not
+function msDiesUnits(ms,n,w){if(n.type!=='dies'||n.who==='rig')return [];
+  const q=n.who==='slot'?(w&&w.q!=null?S.sqs.find(s=>s.id===w.q):S.sqs[(n.slot|0||1)-1]):null;if(n.who==='slot'&&!q)return [];
+  return S.troops.filter(t=>t.hp>0&&t.sq!=null&&(!q||t.sq===q.id))}
+function msDiesSnap(ms,n,w){const q=n.who==='slot'?S.sqs[(n.slot|0||1)-1]:null;const L=msDiesUnits(ms,n,w||(q?{q:q.id}:null)),by={};L.forEach(t=>by[t.sq]=(by[t.sq]||0)+1);return {units:new Set(L),by,q:q?q.id:null}}
 // a group's live units
 function msGroupUnits(ms,name){const g=ms.groups[name];if(!g)return [];return g.units.filter(u=>u.hp>0&&(g.side==='ally'?S.troops.includes(u)&&!u.hidden:S.enemies.includes(u)))}
 // who a node is about: the Rig, any squad, the squad in a slot (on the squad bar, from the left), a named group, any enemy
@@ -6387,32 +6406,60 @@ function msWho(ms,n){switch(n.who){
   case 'enemy':return S.enemies.filter(e=>e.hp>0&&e.kind!=='nest'&&!e.burrowed);
   default:return [S.base]}}
 const msInZone=(ms,n,zid)=>{const z=ms.zones[zid];if(!z)return false;const r=z.r||250;return msWho(ms,n).some(u=>Math.hypot(u.x-z.x,u.y-z.y)<=r)};
-function missionTick(dt){const ms=S.mission;
-  if(!ms.started){if(S.landing&&!S.landing.touch)return;ms.started=true;Object.values(ms.N).filter(n=>n.type==='start').forEach(n=>msNext(ms,n,0,null))}
-  [...ms.armed].forEach(([id,w])=>{const n=ms.N[id];let fire=false;
+function missionTick(dt){const ms=S.mission;if(ms.ended)return;
+  if(!ms.started){if(S.landing&&!S.landing.touch)return;ms.started=true;
+    if(ms.from){const n=ms.N[ms.from];msLog(ms,n,`Play from here: ${MS_TITLE[n.type]} (${n.id})`);if(MS_EVENTS.has(n.type)||n.type==='all'||n.type==='first'){ms.fired.push(n.id);msNext(ms,n,0,null)}else msStart(ms,n,null,null)}
+    else Object.values(ms.N).filter(n=>n.type==='start').forEach(n=>{msLog(ms,n);ms.fired.push(n.id);msNext(ms,n,0,null)})}
+  const frozen=!!(ms.cine&&ms.cine.freeze);if(!(dt>0))dt=0;if(!frozen)ms.time+=dt;
+  [...ms.armed].forEach(([id,w])=>{const n=ms.N[id];let fire=false,times=1;if(!ms.armed.has(id)||ms.ended||ms.ending)return;
     if(n.type==='enter'){const now=msInZone(ms,n,n.zone);fire=now&&!w.in;w.in=now}
+    else if(n.type==='timer'){if(frozen)return;w.t+=dt;const sec=Math.max(1,+n.sec||1);fire=w.t>=sec;if(fire)w.t-=sec}
+    else if(n.type==='dies'){if(n.who==='rig')return;const L=msDiesUnits(ms,n,w.seen),now=new Set(L),by={};L.forEach(t=>by[t.sq]=(by[t.sq]||0)+1);
+      const dead=[...w.seen.units].filter(t=>!now.has(t)&&!(t.hp>0&&S.troops.includes(t))).length,gone=Object.keys(w.seen.by).filter(k=>w.seen.by[k]>0&&!by[k]).length;
+      const cnt=n.whole?gone:dead;fire=cnt>0;times=n.repeat?cnt:1; // (a repeating one fires once for every unit or squad lost)
+      w.seen.units=now;w.seen.by=by}
     else{const g=ms.groups[n.group];fire=!!g&&g.gen>w.gen&&!msGroupUnits(ms,n.group).length;if(fire)w.gen=g.gen}
-    if(!fire)return;if(!n.repeat)ms.armed.delete(id);msNext(ms,n,0,w.tag)});
+    if(!fire)return;for(let i=0;i<times;i++)msFire(ms,n,w)});
   const done=[];ms.run=ms.run.filter(a=>{a.t+=dt;if(a.cam)msCamApply(ms,a);if(!msDone(a))return true;done.push(a);return false});
   done.forEach(a=>msFinish(ms,a));
-  msCineGuard(ms)}
-function msFinish(ms,a){if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}msNext(ms,ms.N[a.id],0,a.tag)}
+  msCineGuard(ms);msLive(ms)}
+function msFire(ms,n,w){if(!n.repeat)ms.armed.delete(n.id);msLog(ms,n);ms.fired.push(n.id);msNext(ms,n,0,w.tag)}
+// the Rig destroyed: a Unit dies watching the Rig fires at once (the stop is lost in the same moment, so only what runs instantly happens)
+function msRigLost(){const ms=S&&S.mission;if(!ms||ms.ended)return;[...ms.armed].forEach(([id,w])=>{const n=ms.N[id];if(n.type==='dies'&&n.who==='rig')msFire(ms,n,w)});msLive(ms,true)}
+// Mission ends: win leaves the stop as the extraction point does, lose ends it as losing the Rig does; a closing line plays first
+function msEnd(ms,n,tag){if(ms.ended||ms.ending)return;ms.ending=true;msLog(ms,n,`Mission ends (${n.id}): ${n.result==='lose'?'lose':'win'}`);const text=String(n.text||'').trim();
+  if(text){if(ms.say){ms.run=ms.run.filter(a=>a!==ms.say);ms.say=null}const vid=`mission:${ms.slug}:n${n.id}`;
+    const a={id:n.id,t:0,dur:Math.min(12,Math.max(2.5,1+text.length*0.06)),say:true,speaker:String(n.speaker||''),text,vid:null,tag,endRes:n.result==='lose'?'lose':'win'};
+    if(VOX.on&&typeof voxQueue==='function'){a.vid=vid;voxQueue({key:'mission',p:1,id:vid,text,t:performance.now()/1000})}
+    ms.say=a;ms.run.push(a);missionUi();return}
+  msEndNow(ms,n.result==='lose'?'lose':'win')}
+function msEndNow(ms,res){if(ms.ended||S.over)return;ms.ended=true;ms.run=[];ms.armed.clear();if(ms.cine)msCine(ms,null);ms.say=null;missionUi();
+  msLive(ms,true);
+  if(res==='win'){ms.won=true;finishStop();if(!S.paused&&!S.over)msg('Mission won: the stop is cleared.')}
+  else{S.over='lose';sfx.lose();shakeScreen(6,0.4);showOverlay('Mission failed','The stop is lost, as if the Rig had gone down.',0.5)}
+  watchUi()}
+// live view: the editor, open in another tab, lights the running node and ticks the ones that ran (play-test only)
+let msBC=null;try{msBC=new BroadcastChannel('astroscraper-mission')}catch(e){}
+function msLive(ms,now){if(!msBC||!RUN||!RUN.custom||RUN.preview)return;const t=performance.now();if(!now&&t-(ms.liveT||0)<250)return;ms.liveT=t;
+  try{msBC.postMessage({mid:ms.mid,sid:ms.sid,t:ms.time,run:ms.run.map(a=>a.id),watch:[...ms.armed.keys()],fired:ms.fired.splice(0),end:ms.ended})}catch(e){}}
+function msFinish(ms,a){if(a.endRes){if(ms.say===a)ms.say=null;msEndNow(ms,a.endRes);return}if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}msNext(ms,ms.N[a.id],0,a.tag)}
 // a cinematic never leaves the player locked: once nothing of its own chain is running any more (it stopped short of a Cinematic off), it ends
 function msCineGuard(ms){if(ms.cine&&!ms.run.some(a=>a.tag===ms.cine.tag)){console.warn('Mission: the chain after "Cinematic on" ended without a "Cinematic off", so the cinematic was turned off.');msCine(ms,null)}}
 function msDone(a){if(a.cam)return a.t>=a.dur+a.hold;if(a.t<a.dur)return false;if(!a.vid)return true;
-  const talking=(VOXQ.cur&&VOXQ.cur.id===a.vid)||VOXQ.q.some(x=>x.id===a.vid);return !talking||a.t>a.dur+20} // (the voice may run past the subtitle's time: wait for it, not forever)
+  const talking=(VOXQ.cur&&VOXQ.cur.id===a.vid)||VOXQ.q.some(x=>x.id===a.vid);return !talking||a.t>a.dur+(a.endRes?6:20)} // (the voice may run past the subtitle's time: wait for it, not forever)
 // passes on down output o; tag: the cinematic this chain is part of (null outside one), handed on to every step it starts
 function msNext(ms,n,o,tag){(ms.out[n.id]||[]).forEach(w=>{if(w.o===(o|0))msStart(ms,ms.N[w.to],tag,w.k)})}
-function msStart(ms,n,tag,via){if(!n)return;tag=tag??null;switch(n.type){
+function msStart(ms,n,tag,via){if(!n||ms.ended||ms.ending)return;tag=tag??null;if(!MS_EVENTS.has(n.type))ms.fired.push(n.id);switch(n.type){
   case 'start':msNext(ms,n,0,tag);break;
-  case 'enter':case 'wiped':msArm(ms,n,tag);break;
+  case 'enter':case 'wiped':case 'timer':case 'dies':msArm(ms,n,tag);break;
+  case 'end':msEnd(ms,n,tag);break;
   case 'wait':ms.run.push({id:n.id,t:0,dur:Math.max(0,+n.sec||0),tag});break;
   case 'objective':ms.obj=String(n.text||'');missionUi(true);msNext(ms,n,0,tag);break;
   case 'cineOn':{const t=++ms.cineSeq;msCine(ms,{freeze:!!n.freeze,tag:t});msNext(ms,n,0,t);break}
   case 'cineOff':if(ms.cine&&(tag==null||ms.cine.tag===tag))msCine(ms,null);msNext(ms,n,0,null);break;
   case 'flag':if(n.flag)ms.flags[n.flag]=!!n.on;msNext(ms,n,0,tag);break;
   case 'counter':if(n.counter)ms.counters[n.counter]=(ms.counters[n.counter]||0)+(+n.add||0);msNext(ms,n,0,tag);break;
-  case 'branch':msNext(ms,n,msTest(ms,n)?0:1,tag);break;
+  case 'branch':{const y=msTest(ms,n);msLog(ms,n,`Branch (${n.id}): ${y?'YES':'NO'}`);msNext(ms,n,y?0:1,tag);break}
   case 'all':{const need=ms.inW[n.id]||new Set(),got=ms.allIn[n.id]||(ms.allIn[n.id]=new Set());got.add(via);
     if([...need].every(k=>got.has(k))){ms.allIn[n.id]=new Set();msNext(ms,n,0,tag)}break}
   case 'first':if(!ms.firstDone.has(n.id)){ms.firstDone.add(n.id);msNext(ms,n,0,tag)}break;
@@ -6434,14 +6481,18 @@ function msTest(ms,n){switch(n.cond){
   case 'alive':return msGroupUnits(ms,n.group).length>0;
   case 'zone':return msInZone(ms,n,n.zone)}return false}
 // spawning: n enemies of a kind, or n full squads, round a point; they join a named group (spawning the same group again adds to it)
-function msSpawn(ms,n){const p=ms.marks[n.point];if(!p)return;const ally=n.side==='ally',cnt=Math.max(1,Math.min(ally?4:40,n.n|0||1)),made=[];
-  const at=(i,k)=>{const a=i*2.4,r=k*Math.sqrt(i);return nearestPlain(Math.max(20,Math.min(W-20,p.x+Math.cos(a)*r)),Math.max(20,Math.min(H-20,p.y+Math.sin(a)*r)))};
+function msSpawn(ms,n){const p0=ms.marks[n.point];if(!p0)return;const ally=n.side==='ally',cnt=Math.max(1,Math.min(ally?4:40,n.n|0||1)),made=[];
+  // walking in: they appear on the map edge nearest the point and walk to it (enemies ready to fight on the way)
+  const edge=n.arrive==='edge',ed=[p0.x,W-p0.x,p0.y,H-p0.y],ei=ed.indexOf(Math.min(...ed)),EM=40,
+    p=edge?{x:ei===0?EM:ei===1?W-EM:p0.x,y:ei===2?EM:ei===3?H-EM:p0.y}:p0;
+  const at=(i,k,c)=>{c=c||p;const a=i*2.4,r=k*Math.sqrt(i);return nearestPlain(Math.max(20,Math.min(W-20,c.x+Math.cos(a)*r)),Math.max(20,Math.min(H-20,c.y+Math.sin(a)*r)))};
   if(ally){const kind=msAllyKinds().includes(n.unit)?n.unit:'troop';let i=0;
     for(let s=0;s<cnt;s++){const q=sqNew(kind),us=sqSpawn(q,sqSizeOf(kind));q.last=us.length;
-      us.forEach(u=>{const d=at(i++,26);u.x=d.x;u.y=d.y;u.state='idle';u.guard=null;u.following=false;u.dest=null;u.post=null;burst(u.x,u.y,C.ally,8,90,0.35);made.push(u)})}
+      us.forEach(u=>{const d=at(i,26);u.x=d.x;u.y=d.y;u.state='idle';u.guard=null;u.following=false;u.dest=null;u.post=null;
+        if(edge){const g=at(i,26,p0);u.state='move';u.dest={x:g.x,y:g.y}}else burst(u.x,u.y,C.ally,8,90,0.35);i++;made.push(u)})}
     sqUiSig=''}
   else{const F=msFoes().find(f=>f.id===n.unit)||msFoes()[0];
-    for(let i=0;i<cnt;i++){const d=at(i,22),n0=S.enemies.length;F.fn(d.x,d.y,bandAt(d.x,d.y)==='core');for(let j=n0;j<S.enemies.length;j++){const e=S.enemies[j];e.msG=n.group||'';made.push(e)}}}
+    for(let i=0;i<cnt;i++){const d=at(i,22),n0=S.enemies.length;F.fn(d.x,d.y,bandAt(d.x,d.y)==='core');for(let j=n0;j<S.enemies.length;j++){const e=S.enemies[j];e.msG=n.group||'';if(edge){const g=at(i,22,p0);e.msStay=null;e.msGo={rig:false,x:g.x,y:g.y,mode:'attack'}}made.push(e)}}}
   if(!n.group)return;const g=ms.groups[n.group]||(ms.groups[n.group]={side:ally?'ally':'foe',units:[],gen:0});g.units=msGroupUnits(ms,n.group).concat(made);g.gen++}
 // orders: walk or attack-move to a point or the Rig, or hold. Squads take the game's own move order (they shoot as they walk either
 // way) or plant where they stand; enemies are steered by msFoeStep until they arrive, then fight as they would
@@ -6488,10 +6539,30 @@ function cineSkip(){const ms=S.mission;if(!ms||!ms.cine)return;let guard=0;
   msCineGuard(ms);missionUi()}
 addEventListener('keydown',e=>{if(e.key===' '){spaceDown=true;
     if(!cineLock(e)&&(cineSpaceHold||performance.now()-cineQuietT<600)){e.preventDefault();e.stopImmediatePropagation();return}}
-  if(!cineLock(e)||e.key==='Escape')return;e.preventDefault();e.stopImmediatePropagation();if(e.key===' '&&!e.repeat)cineSkip()},true);
+  if(!cineLock(e)||e.key==='Escape'||e.key==='F7')return;e.preventDefault();e.stopImmediatePropagation();if(e.key===' '&&!e.repeat)cineSkip()},true);
 addEventListener('keyup',e=>{if(e.key===' '){spaceDown=false;cineSpaceHold=false}},true);
 addEventListener('blur',()=>{spaceDown=false;cineSpaceHold=false});
 ['mousedown','pointerdown','pointerup','click','auxclick','dblclick','contextmenu','wheel','touchstart'].forEach(ev=>addEventListener(ev,e=>{if(!cineLock(e))return;e.stopImmediatePropagation();if(e.cancelable)e.preventDefault()},{capture:true,passive:false}));
+// the watch read-out (play-test only, F7, off by default): flags, counters, groups, what is running and watching, recent events
+let watchOn=false;
+const watchAllowed=()=>!!(RUN&&RUN.custom&&!RUN.preview);
+addEventListener('keydown',e=>{if(e.key!=='F7'||!watchAllowed())return;e.preventDefault();watchOn=!watchOn;watchUi()});
+setInterval(()=>{if(watchOn)watchUi()},250); // (also while paused)
+function watchUi(){let el=document.getElementById('msWatch');const on=watchOn&&watchAllowed();
+  if(!on){if(el)el._hd=true;return}
+  if(!el){el=document.createElement('div');el.id='msWatch';document.body.appendChild(el)}el._hd=false;
+  const ms=S&&S.mission,E=x=>String(x).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]),tm=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+  if(!ms){el.innerHTML='<div class="h">Mission watch <span>F7</span></div><div class="e">This map has no mission.</div>';return}
+  const nm=id=>{const n=ms.N[id];return n?`${MS_TITLE[n.type]||n.type} (${id})`:id};
+  const F=Object.keys(ms.flags),C=Object.keys(ms.counters),G=Object.keys(ms.groups);
+  let h=`<div class="h">Mission watch · ${tm(ms.time)}${ms.ended?' · ended':''} <span>F7</span></div>`;
+  h+=`<div class="k">Flags</div>${F.length?F.map(f=>`<div class="r"><span>${E(f)}</span><b class="${ms.flags[f]?'on':'off'}">${ms.flags[f]?'on':'off'}</b></div>`).join(''):'<div class="e">none set</div>'}`;
+  h+=`<div class="k">Counters</div>${C.length?C.map(c=>`<div class="r"><span>${E(c)}</span><b>${ms.counters[c]}</b></div>`).join(''):'<div class="e">none set</div>'}`;
+  h+=`<div class="k">Groups</div>${G.length?G.map(g=>{const L=msGroupUnits(ms,g).length;return `<div class="r"><span>${E(g)} <i>${ms.groups[g].side==='ally'?'ally':'foe'}</i></span><b class="${L?'':'off'}">${L} alive</b></div>`}).join(''):'<div class="e">none yet</div>'}`;
+  h+=`<div class="k">Running now</div>${ms.run.length?ms.run.map(a=>`<div class="r"><span>${E(nm(a.id))}</span><b>${a.cam?Math.max(0,a.dur+a.hold-a.t).toFixed(1)+' s':a.dur>a.t?(a.dur-a.t).toFixed(1)+' s':'…'}</b></div>`).join(''):'<div class="e">nothing</div>'}`;
+  const A=[...ms.armed];h+=`<div class="k">Watching</div>${A.length?A.map(([id,w])=>{const n=ms.N[id];return `<div class="r"><span>${E(nm(id))}</span><b>${n.type==='timer'?Math.max(0,(+n.sec||1)-w.t).toFixed(0)+' s':''}${n.repeat?' ↻':''}</b></div>`}).join(''):'<div class="e">nothing</div>'}`;
+  h+=`<div class="k">Last events</div>${ms.log.length?ms.log.slice(-6).reverse().map(l=>`<div class="r"><span>${E(l.txt)}</span><b>${tm(l.t)}</b></div>`).join(''):'<div class="e">none yet</div>'}`;
+  el.innerHTML=h}
 // the objective box and the subtitle (made on first use; cleared on a map without a mission)
 function missionUi(fresh){const ms=S&&S.mission;document.body.classList.toggle('mission',!!ms);cineUi();
   let ob=document.getElementById('msObj'),sb=document.getElementById('msSub');
@@ -8244,7 +8315,7 @@ function drawMegaNest(m){
   if(m.hp<m.maxHp)hpbar(m.x,m.y-MEGA_SPR_R*1.25,200,m.hp/m.maxHp)}
 // walked off the east edge with the way open
 function finishStop(){
-  if(!RUN||!(S.barrier&&S.barrier.open||S.megaDone))return;
+  if(!RUN||!(S.barrier&&S.barrier.open||S.megaDone||S.mission&&S.mission.won))return;
   chrClear();RUN.carry=captureCarry();S.paused=true;
   {const C=campCfg();if(C&&C.stops&&RUN.stop+1>=C.stops){S.over='win';sfx.win();showOverlay('Run complete',`All ${C.stops} stops cleared. The Rig lifts off and everyone comes home.`);return}}
   if(RUN.sector){const go=()=>showSector(RUN.stop+1,`Stop ${RUN.stop+1} cleared`),dn=curNode();
@@ -27525,7 +27596,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
   S.nades=S.nades.filter(n=>{n.t+=dt;if(n.style==='mortar'&&!n.whistled&&n.t>=n.dur-MORTAR_WHISTLE&&n.t<n.dur-0.2){n.whistled=true;if(sfxReady('mortarWhistle',0.35))sndAt(n.tx,n.ty,()=>mortarWhistle(n.dur-n.t))}if(n.track&&n.track.hp>0&&S.enemies.includes(n.track)&&!(n.trackTo&&n.t/n.dur>n.trackTo)){n.tx=n.track.x;n.ty=n.track.y}const pt=Math.min(1,n.t/n.dur);n.x=n.x0+(n.tx-n.x0)*pt;n.y=n.y0+(n.ty-n.y0)*pt;if(pt>=1){explodeNade(n);return false}return true});
   S.nades.push(...S._nadeBirth);S._nadeBirth=null;
   debugPass();
-  if(B.hp<=0&&tutorial){if(!tutorial.over){S.over='lose';tutFail('The Rig was destroyed.')}}else if(B.hp<=0){S.over='lose';sfx.lose();shakeScreen(10,0.6);burst(B.x,B.y,C.enemy,30,160,0.9);showOverlay('Rig destroyed','The crew and the crystal are lost to the zone. Try fortifying before you push deeper.',0.5)}
+  if(B.hp<=0&&tutorial){if(!tutorial.over){S.over='lose';tutFail('The Rig was destroyed.')}}else if(B.hp<=0){msRigLost();S.over='lose';sfx.lose();shakeScreen(10,0.6);burst(B.x,B.y,C.enemy,30,160,0.9);showOverlay('Rig destroyed','The crew and the crystal are lost to the zone. Try fortifying before you push deeper.',0.5)}
 
   // juice: particles drift and fade, floating text rises and fades, screen shake decays, hit
   // flashes fade out on everything that can take damage.

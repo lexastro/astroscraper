@@ -42,6 +42,16 @@ body.vGraph #wrap{display:none} body.vGraph #gwrap,body.vSplit #gwrap{display:bl
 #gbar{position:absolute;left:8px;top:8px;z-index:2;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 16px)}
 #gbar button{font-size:12px;padding:3px 7px;background:rgba(28,36,46,.92)}
 .nodeLink{display:block;width:100%;text-align:left;margin-bottom:3px;font-size:12px}
+#liveBadge{position:absolute;right:8px;bottom:34px;z-index:2;font-family:var(--mono);font-size:11px;color:var(--muted);background:rgba(0,0,0,.6);padding:3px 8px;border-radius:3px}
+#liveBadge.on{color:#ffd34d}
+#playDlg{position:fixed;inset:0;z-index:50;background:rgba(5,8,12,.6);display:flex;align-items:center;justify-content:center}
+#playDlg[hidden]{display:none}
+#playDlg .box{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 16px;width:min(460px,92vw);max-height:80vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#playDlg h3{margin:0 0 6px;font-size:14px}
+#playDlg .pfGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:8px 0}
+#playDlg .pfGrid label{display:flex;align-items:center;gap:6px;font-size:12px}
+#playDlg .pfIssues{margin-top:8px;font-size:12px}
+#playDlg .pfIssues .warn{color:#f2b63c}#playDlg .pfIssues .bad{color:#ff5c4d}
 #ghint{position:absolute;left:8px;bottom:8px;z-index:2;font-family:var(--mono);font-size:11px;color:var(--muted);pointer-events:none;background:rgba(0,0,0,.5);padding:3px 6px;border-radius:3px}
 .seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0}.seg button.on{border-color:var(--accent);background:#2a2416}
 textarea{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:4px 8px;width:100%;resize:vertical}
@@ -92,7 +102,7 @@ canvas{display:block}
 
 <main id="center">
 <div id="wrap"><canvas id="cv"></canvas><div id="hud"></div></div>
-<div id="gwrap"><canvas id="gcv"></canvas><div id="gbar"></div><div id="ghint">Drag from a node's right dot to another's left dot to wire them · right-click for more · Del removes</div></div>
+<div id="gwrap"><canvas id="gcv"></canvas><div id="gbar"></div><div id="liveBadge" hidden title="A play-test of this map is running in another tab: the running node glows, watching ones are dashed, fired ones get a tick"></div><div id="ghint">Drag from a right dot to a left dot to wire · drag a wire off a left dot to cut it · drag on empty space to box-select · Ctrl+C / Ctrl+V copy and paste · middle-drag or Space-drag pans · right-click for more · Del removes</div></div>
 </main>
 
 <aside class="right">
@@ -112,6 +122,7 @@ canvas{display:block}
   <div id="checks"></div>
 </aside>
 
+<div id="playDlg" hidden><div class="box" role="dialog" aria-modal="true"></div></div>
 <script>
 (()=>{
 // ---- constants matching the game (datascraper.html) ----
@@ -262,10 +273,14 @@ function runChecks(){const out=[],add=(c,t)=>out.push(`<div class="${c}">${c==='
     const W=M.graph.wires,outs=(id,o)=>W.some(w=>w.from===id&&(w.out|0)===o),ins=id=>W.filter(w=>w.to===id).length;
     const halfB=GN.filter(n=>n.type==='branch'&&(!outs(n.id,0)||!outs(n.id,1))).length;if(halfB)add('warn',`${halfB} Branch node${halfB>1?'s have':' has'} a YES or NO dot with no wire: that way the chain just stops.`);
     const thinAll=GN.filter(n=>n.type==='all'&&ins(n.id)===1).length;if(thinAll)add('warn',`${thinAll} "All of" node${thinAll>1?'s have':' has'} only one wire coming in, so it waits for nothing: wire in each chain it should wait for.`);
-    if(GN.some(n=>n.type==='cineOn')&&!GN.some(n=>n.type==='cineOff'))add('warn','A Cinematic on with no Cinematic off: the game turns it off by itself when its chain ends, but say where it should end.');
+    // a Cinematic on must reach a Cinematic off somewhere down its chain
+    const outIds=id=>W.filter(w=>w.from===id).map(w=>w.to),byId={};GN.forEach(n=>byId[n.id]=n);
+    const reachesOff=id=>{const seen=new Set(),q=outIds(id);while(q.length){const k=q.shift();if(seen.has(k))continue;seen.add(k);const n=byId[k];if(!n)continue;if(n.type==='cineOff')return true;q.push(...outIds(k))}return false};
+    const openCine=GN.filter(n=>n.type==='cineOn'&&!reachesOff(n.id)).length;if(openCine)add('warn',`${openCine} Cinematic on node${openCine>1?'s have':' has'} no Cinematic off down ${openCine>1?'their':'its'} chain: the game turns it off by itself when the chain ends, but say where it should end.`);
+    const noUnits=GN.filter(n=>n.type==='spawn'&&!(n.n>=1)).length;if(noUnits)add('bad',`${noUnits} Spawn node${noUnits>1?'s spawn':' spawns'} no units.`);
     const noText=GN.filter(n=>(n.type==='say'||n.type==='objective')&&!String(n.text||'').trim()).length;if(noText)add('warn',`${noText} Say or Objective node${noText>1?'s have':' has'} no text.`);
-    const into=new Set(M.graph.wires.map(w=>w.to)),loose=GN.filter(n=>n.type!=='start'&&n.type!=='enter'&&n.type!=='wiped'&&!into.has(n.id)).length;if(loose)add('warn',`${loose} node${loose>1?'s have':' has'} no wire coming in, so ${loose>1?'they never run':'it never runs'}.`);
-    if(!noZone&&!noText&&!loose&&!noMark&&!noPt&&!noBZ&&!unnamed&&!ghost.length&&!unsetF.length&&!halfB&&!thinAll)add('ok',`Mission: ${GN.length} nodes, ${M.graph.wires.length} wires.`)}
+    const into=new Set(M.graph.wires.map(w=>w.to)),loose=GN.filter(n=>!EVENT_TYPES.has(n.type)&&!into.has(n.id)).length;if(loose)add('warn',`${loose} node${loose>1?'s have':' has'} no wire coming in, so ${loose>1?'they never run':'it never runs'}.`);
+    if(!noZone&&!noText&&!loose&&!noMark&&!noPt&&!noBZ&&!unnamed&&!ghost.length&&!unsetF.length&&!halfB&&!thinAll&&!openCine&&!noUnits)add('ok',`Mission: ${GN.length} nodes, ${M.graph.wires.length} wires.`)}
   document.getElementById('checks').innerHTML=out.join('');
   return !!(M.land&&(M.breach||M.extract))}
 
@@ -435,10 +450,13 @@ const NODE_DEFS={
   start:{title:'Mission starts',kind:'event',inp:false,h:44,props:{}},
   enter:{title:'Unit enters zone',kind:'event',inp:true,h:64,props:{zone:0,who:'rig',slot:1,group:'',repeat:false}},
   wiped:{title:'Group wiped out',kind:'event',inp:true,h:44,props:{group:'',repeat:false}},
+  timer:{title:'Timer',kind:'event',inp:true,h:44,props:{sec:30,repeat:false}},
+  dies:{title:'Unit dies',kind:'event',inp:true,h:64,props:{who:'rig',slot:1,whole:false,repeat:false}},
   say:{title:'Say',kind:'action',inp:true,h:96,props:{speaker:'',text:''}},
   wait:{title:'Wait',kind:'flow',inp:true,h:44,props:{sec:2}},
   objective:{title:'Objective',kind:'action',inp:true,h:64,props:{text:''}},
-  spawn:{title:'Spawn',kind:'unit',inp:true,h:64,props:{side:'foe',unit:'echo',n:5,point:0,group:''}},
+  end:{title:'Mission ends',kind:'action',inp:true,h:64,props:{result:'win',speaker:'',text:''}},
+  spawn:{title:'Spawn',kind:'unit',inp:true,h:64,props:{side:'foe',unit:'echo',n:5,point:0,group:'',arrive:'point'}},
   order:{title:'Order group',kind:'unit',inp:true,h:64,props:{group:'',mode:'attack',to:'point',point:0}},
   flag:{title:'Set flag',kind:'state',inp:true,h:44,props:{flag:'',on:true}},
   counter:{title:'Add to counter',kind:'state',inp:true,h:44,props:{counter:'',add:1}},
@@ -451,7 +469,7 @@ const NODE_DEFS={
 const KIND_COL={event:['#6b4a14','#2a200f'],action:['#1d4a6b','#11222f'],flow:['#3c4a3c','#1a211a'],cam:['#4e3270','#1d1429'],unit:['#6b2626','#2a1212'],state:['#24585a','#102526']};
 const CAM_MODES={shot:'Go to a shot',follow:'Follow a unit',point:'Go to a point marker',back:'Return'};
 const ORDER_MODES={attack:'Attack-move',walk:'Walk (ignore enemies)',hold:'Hold where they are'};
-const OPS={'>=':'at least','=':'exactly','<':'below'};
+const OPS={'>=':'at least','=':'exactly','<':'below'},EVENT_TYPES=new Set(['start','enter','wiped','timer','dies']);
 // the unit lists come from the game itself: every time the game page loads it writes them here (see MS_CAT_KEY in the game)
 const CAT_KEY='astroscraper_unit_catalogue';
 let catC=null;
@@ -480,10 +498,13 @@ function nodeLines(n){const p=n.properties,rep=p.repeat?['↻ every time']:[];sw
   case 'start':return ['When the Rig is down'];
   case 'enter':return [whoText(p)+' enters','◯ '+(mkName(p.zone)||'(pick a zone)'),...rep];
   case 'wiped':return [`Group ${p.group||'(pick)'} all dead`,...rep];
+  case 'timer':return [(p.repeat?`Every ${p.sec} s`:`After ${p.sec} s`)];
+  case 'dies':{const w=p.who==='slot'?`Squad in slot ${p.slot||1}`:p.who==='squad'?'Any squad':'The Rig';return [p.who==='rig'?'The Rig is destroyed':`${w}: ${p.whole?'all lost':'a unit dies'}`,...rep]}
+  case 'end':return [p.result==='lose'?'✗ Lost':'✓ Won',...(p.text?wrapText((p.speaker?p.speaker+': ':'')+p.text,27,2):[])];
   case 'say':return [(p.speaker||'(no speaker)')+':',...wrapText(p.text||'(no text)',27,3)];
   case 'wait':return [`${p.sec} s`];
   case 'objective':return wrapText(p.text||'(no text)',27,2);
-  case 'spawn':return [`${p.n} × ${unitName(p.side,p.unit)}${p.side==='ally'?' (squads)':''}`,`◆ ${mkName(p.point)||'(pick a point)'} · ${p.group||'(no group)'}`];
+  case 'spawn':return [`${p.n} × ${unitName(p.side,p.unit)}${p.side==='ally'?' (squads)':''}`,`${p.arrive==='edge'?'walk in to ':''}◆ ${mkName(p.point)||'(pick a point)'} · ${p.group||'(no group)'}`];
   case 'order':return [`${p.group||'(pick)'}: ${p.mode==='walk'?'walk':p.mode==='hold'?'hold':'attack-move'}`,p.mode==='hold'?'where they stand':p.to==='rig'?'→ the Rig':'→ ◆ '+(mkName(p.point)||'(pick a point)')];
   case 'flag':return [`${p.flag||'(pick a flag)'} → ${p.on?'on':'off'}`];
   case 'counter':return [`${p.counter||'(pick a counter)'} ${(+p.add)>=0?'+':''}${p.add}`];
@@ -505,15 +526,26 @@ function graphInit(){if(lgraph||typeof LiteGraph==='undefined')return;
     N.title=D.title;
     N.prototype.onDrawForeground=function(c){if(this.flags.collapsed)return;c.font='12px IBM Plex Mono,monospace';c.textAlign='left';
       nodeLines(this).forEach((s,i)=>{c.fillStyle=i===0&&(t==='say'||t==='enter'||t==='camera')?'#f2c46b':'#d7dde5';c.fillText(s,22,22+i*16)});
+      liveMark(this,c);
       if(D.outs){c.font='bold 11px IBM Plex Mono,monospace';c.textAlign='right';c.textBaseline='middle';D.outs.forEach((o,i)=>{const y=(i+0.7)*LiteGraph.NODE_SLOT_HEIGHT,w=c.measureText(o.toUpperCase()).width;
         c.fillStyle='rgba(0,0,0,0.55)';c.fillRect(this.size[0]-20-w-4,y-8,w+8,16);c.fillStyle=i?'#ff9a8a':'#9ad36a';c.fillText(o.toUpperCase(),this.size[0]-20,y)});c.textBaseline='alphabetic'}};
     N.prototype.onConnectionsChange=function(type){if(type===LiteGraph.INPUT)freeInput(this)};
-    N.prototype.getMenuOptions=()=>[{content:'Duplicate',callback:LGraphCanvas.onMenuNodeClone},{content:'Delete',callback:LGraphCanvas.onMenuNodeRemove}];
+    N.prototype.getMenuOptions=function(){const n=this;return [{content:'▶ Play from here',callback:()=>playFrom(n)},null,
+      {content:'Copy',callback:()=>{if(!lcanvas.selected_nodes[n.id])lcanvas.selectNode(n);lcanvas.copyToClipboard()}},
+      {content:'Duplicate',callback:LGraphCanvas.onMenuNodeClone},{content:'Delete',callback:LGraphCanvas.onMenuNodeRemove}]};
     LiteGraph.registerNodeType('mission/'+t,N)});
   lgraph=new LGraph();lcanvas=new LGraphCanvas(gcv,lgraph);
+  lgraph.onGetNodeMenuOptions=o=>{for(let i=o.length-1;i>=0;i--){const x=o[i];if(x&&(x.content==='Clone'||x.content==='Remove')||(!x&&(i===o.length-1||!o[i+1])))o.splice(i,1)}}; // (Duplicate and Delete are already on the menu)
   lcanvas.allow_searchbox=false;lcanvas.show_info=false; // (no T/I/N/V read-out over the hint line)
   lcanvas.render_canvas_border=false;lcanvas.background_image=null;lcanvas.clear_background_color='#101418';
-  lcanvas.getMenuOptions=()=>Object.keys(NODE_DEFS).map(t=>({content:'Add: '+NODE_DEFS[t].title,callback:(v,o,e)=>{const p=lcanvas.convertEventToCanvasOffset(e);addNode(t,p[0],p[1])}}));
+  lcanvas.getMenuOptions=()=>[...(localStorage.getItem('litegrapheditor_clipboard')?[{content:'Paste',callback:(v,o,e)=>{const p=lcanvas.convertEventToCanvasOffset(e);lcanvas.graph_mouse[0]=p[0];lcanvas.graph_mouse[1]=p[1];lcanvas.pasteFromClipboard()}},null]:[]),
+    ...Object.keys(NODE_DEFS).map(t=>({content:'Add: '+NODE_DEFS[t].title,callback:(v,o,e)=>{const p=lcanvas.convertEventToCanvasOffset(e);addNode(t,p[0],p[1])}}))];
+  // a left drag on empty canvas box-selects (LiteGraph wants Ctrl for that); middle-drag or Space-drag pans, as on the map
+  {let spaceDown=false;
+    addEventListener('keydown',e=>{if(e.key===' '&&document.activeElement===gcv){spaceDown=true;e.preventDefault()}});addEventListener('keyup',e=>{if(e.key===' ')spaceDown=false});addEventListener('blur',()=>{spaceDown=false});
+    const box=e=>{if(e.button!==0||e.ctrlKey||e.shiftKey||e.altKey||e.metaKey||spaceDown||lcanvas.connecting_node)return;const p=lcanvas.convertEventToCanvasOffset(e);
+      if(!lgraph.getNodeOnPos(p[0],p[1],lcanvas.visible_nodes,5)&&!lgraph.getGroupOnPos(p[0],p[1]))Object.defineProperty(e,'ctrlKey',{value:true})};
+    const box2=e=>{if(e.target===gcv)box(e)};gwrap.addEventListener('pointerdown',box2,true);gwrap.addEventListener('mousedown',box2,true)} // (capture on the parent: marked before LiteGraph's own capture listener on the canvas reads it)
   lcanvas.onNodeSelected=n=>{gSel=n;sel=null;renderProps();draw()};
   lcanvas.onNodeDeselected=()=>{gSel=lcanvas.current_node||null;renderProps();draw()};
   lgraph.onNodeAdded=lgraph.onNodeRemoved=lgraph.onConnectionChange=()=>graphChanged();
@@ -585,6 +617,15 @@ function renderNodeProps(el){const n=gSel,p=n.properties,D=NODE_DEFS[n.mtype],t=
     h+=`<p class="note">Fires when it gets inside the zone${p.repeat?', and again each time after it has left and comes back':', once'}. With a wire coming in, it only starts watching when that wire arrives; with none, it watches from the start.</p>`}
   if(t==='wiped'){h+=row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`)+repRow();
     h+=`<p class="note">Fires when every unit of the group is dead (after it has been spawned).${p.repeat?' Every time: again each time it is spawned and wiped out anew.':''} Watches from the start unless a wire comes in.</p>`}
+  if(t==='timer'){h+=row('Seconds',`<input type="number" id="nSec" min="1" max="3600" step="1" value="${p.sec}">`)+repRow();
+    h+=`<p class="note">${p.repeat?'Fires every time that many seconds pass':'Fires once, that many seconds'} after the mission starts (or after a wire arrives, if one comes in). Battle time: a pause or a frozen cinematic stops it.</p>`}
+  if(t==='dies'){h+=row('Who',`<select id="nWho">${[['rig','The Rig'],['slot','Squad in a slot'],['squad','Any squad']].map(([v,l])=>`<option value="${v}" ${p.who===v?'selected':''}>${l}</option>`).join('')}</select>`);
+    if(p.who==='slot')h+=row('Slot',`<input type="number" id="nSlot" min="1" max="8" value="${p.slot||1}">`,'The squad in this place on the squad bar when the node starts watching, counting from the left');
+    if(p.who!=='rig')h+=`<div class="row"><label style="min-width:0"><input type="checkbox" id="nWhole" ${p.whole?'checked':''}> Only when the whole squad is lost</label></div>`+repRow();
+    h+=`<p class="note">${p.who==='rig'?'Fires when the Rig is destroyed. The stop is lost at that moment, so nothing after it gets time to play: use it to record a flag or a counter.':p.whole?'Fires when the last unit of the squad dies.':'Fires when one of its units dies.'}</p>`}
+  if(t==='end'){h+=row('Result',`<select id="nResult"><option value="win" ${p.result!=='lose'?'selected':''}>Win: the stop is cleared</option><option value="lose" ${p.result==='lose'?'selected':''}>Lose: the stop is lost</option></select>`);
+    h+=row('Speaker',`<input type="text" id="nSpeaker" value="${esc(p.speaker)}" style="width:150px">`)+`<textarea id="nText" rows="2" placeholder="Closing line (optional)">${esc(p.text)}</textarea>`;
+    h+=`<p class="note">${p.result==='lose'?'Ends the stop as if the Rig were destroyed: the run is over.':'Ends the stop as if the Rig had left by the extraction point: the stop-cleared screen, then the next stop.'} A closing line plays first, as a subtitle.</p>${p.text?`<div class="lineid">Line id: ${esc(lineId(n.id))}</div>`:''}`}
   if(t==='say'){h+=row('Speaker',`<input type="text" id="nSpeaker" value="${esc(p.speaker)}" style="width:150px">`)+`<textarea id="nText" rows="4" placeholder="The line">${esc(p.text)}</textarea>`;
     h+=`<p class="note">Shown as a subtitle (and read by the browser voice when voices are on). Passes on when the line ends.</p><div class="lineid">Line id: ${esc(lineId(n.id))}</div>`}
   if(t==='wait')h+=row('Seconds',`<input type="number" id="nSec" min="0" max="600" step="0.5" value="${p.sec}">`);
@@ -593,7 +634,7 @@ function renderNodeProps(el){const n=gSel,p=n.properties,D=NODE_DEFS[n.mtype],t=
     h+=row('Side',`<select id="nSide"><option value="foe" ${p.side!=='ally'?'selected':''}>Enemies</option><option value="ally" ${p.side==='ally'?'selected':''}>Allies (squads)</option></select>`);
     h+=row('Unit',`<select id="nUnit">${(L.some(u=>u.id===p.unit)?'':`<option value="${esc(p.unit)}" selected>${esc(p.unit)}</option>`)+L.map(u=>`<option value="${esc(u.id)}" ${u.id===p.unit?'selected':''}>${esc(u.name)}</option>`).join('')}</select>`);
     h+=row(p.side==='ally'?'Squads':'How many',`<input type="number" id="nN" min="1" max="${p.side==='ally'?4:40}" value="${p.n}">`);
-    h+=row('At',`<select id="nPoint">${mopts('point',p.point)}</select>`)+row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`);
+    h+=row('At',`<select id="nPoint">${mopts('point',p.point)}</select>`)+row('Arrive',`<select id="nArrive"><option value="point" ${p.arrive!=='edge'?'selected':''}>Appear at the point</option><option value="edge" ${p.arrive==='edge'?'selected':''}>Walk in from the nearest map edge</option></select>`)+row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`);
     h+=`<p class="note">${c?'':'<b>Open the game once in this browser (Back to the game, or Play-test) so the editor can read its unit lists.</b> '}${p.side==='ally'?'Full squads of a kind the player can field, standing at the point and fighting like the player\'s own; they join the squad bar.':'Enemies of the game\'s own kinds, standing at the point (roaming kinds wait there, the others come for your units at once). Give them a group name to order or watch them.'} Passes on at once.</p>`}
   if(t==='order'){h+=row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`)+row('Order',`<select id="nOMode">${Object.keys(ORDER_MODES).map(k=>`<option value="${k}" ${p.mode===k?'selected':''}>${ORDER_MODES[k]}</option>`).join('')}</select>`);
     if(p.mode!=='hold'){h+=row('To',`<select id="nTo"><option value="point" ${p.to!=='rig'?'selected':''}>A point marker</option><option value="rig" ${p.to==='rig'?'selected':''}>The Rig</option></select>`);if(p.to!=='rig')h+=row('Point',`<select id="nPoint">${mopts('point',p.point)}</select>`)}
@@ -620,12 +661,13 @@ function renderNodeProps(el){const n=gSel,p=n.properties,D=NODE_DEFS[n.mtype],t=
     h+=`<p class="note">Moves the game camera there over the seconds, holds, then passes on. While it runs it wins over the player's camera.${p.mode==='follow'?' Following keeps the unit in view through the hold.':''}${p.mode==='back'?' Eases back, then gives the player the camera again.':''}</p>`}
   if(t==='cineOn')h+=`<div class="row"><label style="min-width:0"><input type="checkbox" id="nFreeze" ${p.freeze?'checked':''}> Freeze the battle while it runs</label></div><p class="note">Black bars top and bottom, the HUD hides, and the player can't select, order, build or move the camera; subtitles still show. Unticked, the battle keeps going. Space skips to the end of the steps down this chain. If the chain stops without reaching a Cinematic off, the game turns it off by itself.</p>`;
   if(t==='cineOff')h+=`<p class="note">Takes the bars away and gives the player control back. The camera stays where it is: follow with a Camera node set to Return.</p>`;
-  h+=`<div class="row" style="margin-top:6px"><button id="nDel">Delete node</button></div>`;el.innerHTML=h;
+  h+=`<div class="row" style="margin-top:6px"><button id="nPlay" class="primary">▶ Play from here</button> <button id="nDel">Delete node</button></div>`;el.innerHTML=h;
   const set=(id,f,ev,re)=>{const e=document.getElementById(id);if(e)e[ev||'onchange']=()=>{f(e);lcanvas.setDirty(true,true);graphChanged();draw();if(re)setTimeout(renderProps)}};
   const num=(v,a,b,d)=>Math.max(a,Math.min(b,isFinite(+v)&&v!==''?+v:d));
   set('nZone',e=>{p.zone=+e.value});set('nWho',e=>{p.who=e.value},0,1);set('nSlot',e=>{p.slot=Math.round(num(e.value,1,8,1))});set('nGroup',e=>{p.group=e.value});
-  set('nRepeat',e=>{p.repeat=e.checked});set('nSpeaker',e=>{p.speaker=e.value},'oninput');set('nText',e=>{p.text=e.value},'oninput');
-  set('nSec',e=>{p.sec=num(e.value,0,t==='camera'?60:600,0)});
+  set('nRepeat',e=>{p.repeat=e.checked});set('nSpeaker',e=>{p.speaker=e.value},'oninput');set('nText',e=>{p.text=e.value},'oninput');document.getElementById('nPlay').onclick=()=>playFrom(n);
+  set('nSec',e=>{p.sec=t==='timer'?Math.round(num(e.value,1,3600,30)):num(e.value,0,t==='camera'?60:600,0)});
+  set('nWhole',e=>{p.whole=e.checked},0,1);set('nResult',e=>{p.result=e.value},0,1);set('nArrive',e=>{p.arrive=e.value});
   set('nSide',e=>{p.side=e.value;const c=unitCat(),L=c?c[p.side==='ally'?'allies':'foes']:[];if(L.length&&!L.some(u=>u.id===p.unit))p.unit=L[0].id;p.n=p.side==='ally'?1:5},0,1);
   set('nUnit',e=>{p.unit=e.value});set('nN',e=>{p.n=Math.round(num(e.value,1,p.side==='ally'?4:40,1))});
   set('nOMode',e=>{p.mode=e.value},0,1);set('nTo',e=>{p.to=e.value},0,1);
@@ -674,9 +716,48 @@ document.getElementById('exportBtn').onclick=()=>{const d=encode(),b=new Blob([J
 document.getElementById('importBtn').onclick=()=>document.getElementById('importFile').click();
 document.getElementById('importFile').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{pushUndo();decode(JSON.parse(t));sel=null;fit();syncForm();changed()}).catch(err=>alert('That file isn\'t a map: '+err.message));e.target.value=''};
 document.getElementById('undoBtn').onclick=undo;document.getElementById('redoBtn').onclick=redo;
-document.getElementById('playBtn').onclick=()=>{if(!runChecks()){alert('Before play-testing, place the landing (the Rig) and a way out: an extraction point (or a breach vein).');return}
-  try{localStorage.setItem(PLAYTEST_KEY,JSON.stringify(encode()))}catch(e){alert('Could not hand the map to the game: '+e.message);return}
-  window.open('index.html?playtest=1','astroscraper_playtest')};
+document.getElementById('playBtn').onclick=()=>playDialog(null);
+// the mission's warnings and errors, for the dialog before play
+function missionIssues(){runChecks();const L=[...document.querySelectorAll('#checks .warn, #checks .bad')].map(d=>({bad:d.classList.contains('bad'),t:d.textContent.replace(/^[!✗]\s*/,'')}));return L}
+function launchPlay(from){if(!runChecks()){alert('Before play-testing, place the landing (the Rig) and a way out: an extraction point (or a breach vein).');return}
+  const d=encode();if(from)d.playFrom=from;
+  try{localStorage.setItem(PLAYTEST_KEY,JSON.stringify(d))}catch(e){alert('Could not hand the map to the game: '+e.message);return}
+  liveReset();window.open('index.html?playtest=1','astroscraper_playtest')}
+// Play from here: the play-test starts with the mission at this node, with the flags and counters set as the dialog says
+const PF_KEY='astroscraper_editor_playfrom';
+function pfLoad(){try{return JSON.parse(localStorage.getItem(PF_KEY)||'{}')||{}}catch(e){return {}}}
+function playFrom(n){if(!n)return;if(viewMode==='map')setView('split');playDialog(n)}
+function playDialog(n){const dlg=document.getElementById('playDlg'),all=pfLoad(),mine=(all[M.mid]||{})[n?n.id:'']||{flags:{},counters:{}},issues=missionIssues().filter(i=>!/quiet map|No nests or enemies/.test(i.t));
+  let h=`<h3>${n?`▶ Play from here: ${esc(NODE_DEFS[n.mtype].title)} <span class="note">· node ${n.id}</span>`:'▶ Play-test'}</h3>`;
+  if(n)h+=`<p class="note">The mission starts at this node${EVENT_TYPES.has(n.mtype)?' (it counts as just fired)':''}. Events that only run from the start aren't watching unless a wire reaches them.</p>`;
+  if(n&&(M.names.flags.length||M.names.counters.length)){h+=`<div class="pfGrid">`;
+    M.names.flags.forEach((f,i)=>{h+=`<label><input type="checkbox" class="pfF" data-i="${i}" ${mine.flags[f]?'checked':''}> Flag ${esc(f)}</label>`});
+    M.names.counters.forEach((c,i)=>{h+=`<label>Counter ${esc(c)} <input type="number" class="pfC" data-i="${i}" step="1" value="${+mine.counters[c]||0}" style="width:70px"></label>`});h+=`</div>`}
+  if(issues.length)h+=`<div class="pfIssues"><b>Checks</b>${issues.map(i=>`<div class="${i.bad?'bad':'warn'}">${i.bad?'✗':'!'} ${esc(i.t)}</div>`).join('')}</div>`;
+  h+=`<p class="note">In the play-test, F7 shows the mission watch (flags, counters, groups, what is running). Keep this tab open to see the running node light up here.</p>`;
+  h+=`<div class="row" style="justify-content:flex-end;margin-top:10px"><button id="pfCancel">Cancel</button> <button id="pfGo" class="primary">${issues.length?'Play anyway':'Play'}</button></div>`;
+  dlg.querySelector('.box').innerHTML=h;dlg.hidden=false;const go=document.getElementById('pfGo');go.focus();
+  document.getElementById('pfCancel').onclick=()=>{dlg.hidden=true};
+  go.onclick=()=>{let from=null;if(n){const flags={},counters={};dlg.querySelectorAll('.pfF').forEach(e=>{if(e.checked)flags[M.names.flags[+e.dataset.i]]=true});
+      dlg.querySelectorAll('.pfC').forEach(e=>{const v=Math.round(+e.value||0);if(v)counters[M.names.counters[+e.dataset.i]]=v});
+      (all[M.mid]=all[M.mid]||{})[n.id]={flags,counters};try{localStorage.setItem(PF_KEY,JSON.stringify(all))}catch(e){}
+      from={node:n.id,flags,counters}}
+    dlg.hidden=true;launchPlay(from)}}
+document.getElementById('playDlg').addEventListener('keydown',e=>{if(e.key==='Escape')document.getElementById('playDlg').hidden=true});
+// live view: the play-test tells this page what is running (BroadcastChannel); the nodes light up
+let live={sid:null,run:new Set(),watch:new Set(),fired:new Set(),t:0,at:0};
+function liveReset(){live={sid:null,run:new Set(),watch:new Set(),fired:new Set(),t:0,at:0};if(lcanvas)lcanvas.setDirty(true,false);liveBadge()}
+function liveBadge(){const b=document.getElementById('liveBadge');if(!b)return;const on=performance.now()-live.at<2500;b.hidden=!live.sid;b.classList.toggle('on',on);b.textContent=on?`● Live · ${live.t.toFixed(0)} s`:'○ Play-test ended'}
+setInterval(liveBadge,1000);
+try{const bc=new BroadcastChannel('astroscraper-mission');bc.onmessage=e=>{const d=e.data;if(!d||!M||d.mid!==M.mid)return;
+  if(d.sid!==live.sid)liveReset();live.sid=d.sid;live.run=new Set(d.run||[]);live.watch=new Set(d.watch||[]);(d.fired||[]).forEach(id=>live.fired.add(id));live.t=d.t||0;live.at=d.end?0:performance.now();
+  if(lcanvas)lcanvas.setDirty(true,false);liveBadge()}}catch(e){}
+function liveMark(n,c){if(!live.sid)return;const run=live.run.has(n.id),fired=live.fired.has(n.id),watch=live.watch.has(n.id);if(!run&&!fired&&!watch)return;
+  const th=LiteGraph.NODE_TITLE_HEIGHT,w=n.size[0],h=n.size[1];c.save();
+  if(run){c.strokeStyle='#ffd34d';c.lineWidth=3;c.shadowColor='#ffd34d';c.shadowBlur=12;c.strokeRect(-3,-th-3,w+6,h+th+6)}
+  else if(watch){c.strokeStyle='#5ec8ff';c.lineWidth=2;c.setLineDash([5,4]);c.strokeRect(-2,-th-2,w+4,h+th+4)}
+  if(fired){c.shadowBlur=0;c.setLineDash([]);c.fillStyle='#9ad36a';c.font='bold 13px IBM Plex Mono,monospace';c.textAlign='right';c.fillText('✓',w-6,-th/2+5)}
+  c.restore()}
 // the map in the game's own look: frozen, no fog, the Rig and its crew already down (opens in the play-test tab)
 document.getElementById('previewBtn').onclick=()=>{
   try{localStorage.setItem(PLAYTEST_KEY,JSON.stringify(encode()))}catch(e){alert('Could not hand the map to the game: '+e.message);return}
