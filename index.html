@@ -2656,6 +2656,11 @@ const NRL_AMP_DMG=0.3, NRL_POST_T=8, NRL_FIRE_RATE=0.3, NRL_FIRE_FEED=4, NRL_COL
 // (NRL_AMP_DMG: +30% damage at full strength; NRL_POST_T: seconds per member refilled at full strength; NRL_FIRE_RATE: fed turrets fire
 //  30% faster; NRL_FIRE_FEED: turrets it feeds at full rate; NRL_SIPHON_K: the residue, a share of what the vein gave, drawn over
 //  NRL_SIPHON_T seconds; every NRL_SIPHON_ATK_T seconds NRL_SIPHON_ATK_N enemies come for it from NRL_SIPHON_ATK_D away)
+// Fire Control and its turrets: it feeds every turret in its ring, ahead of a plain Relay or the Rig, over a cable to each, and they take
+// NRL_FIRE_HEAT times as long to overheat (at full strength). It stands still and dark until one of them fires, then spins up over
+// NRL_FIRE_UP seconds, faster the more of them are firing (from NRL_FIRE_SPIN[0] to [1] of its model's speed), and runs down over
+// NRL_FIRE_DOWN. A turret counts as firing for NRL_FIRE_HOLD seconds after each shot.
+const NRL_FIRE_HEAT=3, NRL_FIRE_UP=2.4, NRL_FIRE_DOWN=4, NRL_FIRE_SPIN=[0.6,1.6], NRL_FIRE_HOLD=1.2;
 let nrlSp=[null,null];try{nrlSp=[localStorage.getItem('dbgNrlForce1')||null,localStorage.getItem('dbgNrlForce2')||null]}catch(e){}
 // the specials this run can build, one per special place (null for an empty place): the Rig's Relay slots, or what a debug picker forces (nrlSp)
 function nrlSpecials(){const R=S&&S.mods?rigOf(S.mods):{};return ['relay','relay2'].map((k,i)=>{if(NRL_SPEC[nrlSp[i]])return nrlSp[i];const P=RIG_GEAR[R[k]];return P&&NRL_SPEC[P.nrl]?P.nrl:null})}
@@ -2691,12 +2696,17 @@ const NRL_FEED_FULL={relay:2,rig:4}, NRL_FEED_STEP=[0.75,0.6,0.5];
 const nrlFeedRate=(n,full)=>n<=full?1:NRL_FEED_STEP[Math.min(NRL_FEED_STEP.length,n-full)-1];
 function nrlFeedTick(){const cnt=new Map();S.turrets.forEach(tu=>{tu.feed=null;if(!tu.built||tu.hp<=0)return;let f=null,fd=Infinity;
     if(dist(tu,S.base)<=RIG_BUILD_R){f=S.base;fd=dist(tu,S.base)}
-    S.relays.forEach(r=>{if(isConduit(r)||!nrlOn(r))return;const d=dist(tu,r);if(d<=BUILD_R&&d<fd){fd=d;f=r}});
+    S.relays.forEach(r=>{if(isConduit(r)||!nrlOn(r))return;const d=dist(tu,r),a=r.type==='fire',b=!!f&&f.type==='fire';if(d<=BUILD_R&&(a===b?d<fd:a)){fd=d;f=r}});
     if(f){tu.feed=f;cnt.set(f,(cnt.get(f)||0)+1)}});
   S.base.nrlFed=cnt.get(S.base)||0;S.relays.forEach(r=>{r.nrlFed=cnt.get(r)||0});
   S.turrets.forEach(tu=>{const f=tu.feed,fc=f&&f.type==='fire';tu.feedK=f?nrlFeedRate(cnt.get(f),f===S.base?NRL_FEED_FULL.rig:fc?NRL_FIRE_FEED:NRL_FEED_FULL.relay)*(fc?1+NRL_FIRE_RATE*nrlK():1):1})}
 // how fast a turret fires for its feed (1 with New Relay off)
 const nrlFeedK=tu=>nrl()&&tu.feedK!=null?tu.feedK:1;
+// how much slower a turret heats up for its feed (1 unless a Fire Control feeds it)
+const nrlHeatK=tu=>nrl()&&tu.feed&&tu.feed.type==='fire'?1+(NRL_FIRE_HEAT-1)*nrlK():1;
+// how fast a Fire Control turns: r.spinK, 0 stopped to 1 flat out
+function nrlFireSpin(r,dt){let n=0,all=0;if(nrlOn(r))S.turrets.forEach(tu=>{if(tu.feed!==r||tu.kind==='shieldturret')return;all++;if(S.t-Math.max(tu.shotT??-99,tu.podShotT??-99)<NRL_FIRE_HOLD)n++});
+  const lo=NRL_FIRE_SPIN[0]/NRL_FIRE_SPIN[1],to=n?lo+(1-lo)*n/all:0,v=r.spinK||0;r.spinK=v<to?Math.min(to,v+dt/NRL_FIRE_UP):Math.max(to,v-dt/NRL_FIRE_DOWN)}
 const nrlOn=r=>r.tetherOk&&!r.taking&&nrlLive(r); // (on the network and working: a mast being taken back gives its power back at once)
 function nrlPowerCalc(){let cap=NRL_RIG_POWER,used=0;S.relays.forEach(r=>{if(!nrlOn(r))return;if(isConduit(r))cap+=NRL_CONDUIT_POWER;else used+=nrlDraw(r)});
   S.nrlPow={cap,used,k:used>cap?cap/used:1};return S.nrlPow}
@@ -2755,7 +2765,7 @@ const nrlAmpK=u=>{if(!nrl())return 1;const a=nrlMastOf(u);return a&&a.type==='am
 // a drained vein a Siphon at w would sit on, or null
 function nrlSiphonVein(w){let b=null,bd=NRL_SIPHON_R;S.veins.forEach(v=>{if(!v.done)return;const d=dist(v,w);if(d<bd){bd=d;b=v}});return b}
 function nrlSpecTick(){const dt=Math.max(0,Math.min(0.1,S.t-(S._nrlST??S.t)));S._nrlST=S.t;if(!dt)return;const k=nrlK();
-  S.relays.forEach(r=>{if(!NRL_SPEC[r.type]||!nrlOn(r))return;
+  S.relays.forEach(r=>{if(r.type==='fire')nrlFireSpin(r,dt);if(!NRL_SPEC[r.type]||!nrlOn(r))return;
     // Forward post: a squad on it that is short of members and out of the fight gets one back every NRL_POST_T (slower on a long cable),
     // paid as reinforcements are at the Rig; it walks out of the post
     if(r.type==='post'&&r.nrlG){const done=new Set();r.nrlG.forEach(u=>{const q=sqOf(u);if(!q||done.has(q)||q.echo)return;done.add(q);const m=sqMembers(q);
@@ -3787,7 +3797,7 @@ const RIG_GEAR={
   rRepair:{slot:'relay',nrl:'repair',name:'Repair Cradle',tier:'Epic',col:'#7fd88a',get solo(){return relTxt('Every Relay carries a repair cradle that mends what stands near it.',nrlTxt('repair','Its repair drone mends what stands near it.'))},...rigRelay('def','repair')},
   rAmp:{slot:'relay',nrl:'amp',nrlOnly:true,name:'Amplifier',tier:'Epic',col:NRL_SPEC.amp.col,get solo(){return relTxt(null,nrlTxt('amp',`Squads plugged into it do up to ${Math.round(NRL_AMP_DMG*100)}% more damage: the most on a short cable, less when squads share it.`))},on(){},off(){}},
   rPost:{slot:'relay',nrl:'post',nrlOnly:true,name:'Forward Post',tier:'Epic',col:NRL_SPEC.post.col,get solo(){return relTxt(null,nrlTxt('post',`A squad plugged into it that is out of the fight gets lost members back, one every ${NRL_POST_T} seconds at best, for the same Dat as at the Rig.`))},on(){},off(){}},
-  rFire:{slot:'relay',nrl:'fire',nrlOnly:true,name:'Fire Control',tier:'Epic',col:NRL_SPEC.fire.col,get solo(){return relTxt(null,nrlTxt('fire',`It feeds ${NRL_FIRE_FEED} turrets at full rate instead of ${NRL_FEED_FULL.relay}, and the turrets it feeds fire ${Math.round(NRL_FIRE_RATE*100)}% faster.`))},on(){},off(){}},
+  rFire:{slot:'relay',nrl:'fire',nrlOnly:true,name:'Fire Control',tier:'Epic',col:NRL_SPEC.fire.col,get solo(){return relTxt(null,nrlTxt('fire',`It feeds ${NRL_FIRE_FEED} turrets at full rate instead of ${NRL_FEED_FULL.relay}, and the turrets it feeds fire ${Math.round(NRL_FIRE_RATE*100)}% faster and take ${NRL_FIRE_HEAT} times as long to overheat.`))},on(){},off(){}},
   rCollect:{slot:'relay',nrl:'collector',nrlOnly:true,name:'Collector',tier:'Rare',col:NRL_SPEC.collector.col,get solo(){return relTxt(null,nrlTxt('collector','Dat Crystal lying near it drifts in and goes down the line to the Rig.'))},on(){},off(){}},
   rSiphon:{slot:'relay',nrl:'siphon',nrlOnly:true,name:'Siphon',tier:'Rare',col:NRL_SPEC.siphon.col,get solo(){return relTxt(null,nrlTxt('siphon',`Built on a vein the Rig has drained, it slowly draws out what is left: ${Math.round(NRL_SIPHON_K*100)}% of the Dat the vein gave. Small attacks come for it while it works.`))},on(){},off(){}},
   anchorPod:{slot:'aux',name:'Anchor Pod',tier:'Rare',col:'#a36bff',solo:'E fires a pod at any vein you have found, anywhere on the map. It lands beside it and fires the Stabilizers itself.',...rigFlag('anchorPod')},
@@ -13930,7 +13940,7 @@ function turretStep(tu,dt){const dA=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b
   else if(tg&&(off<TUR_FIRE_ARC||sp>=TUR_KEEP))fire=true;
   tu.spin=fire?Math.min(1,sp+dt/TUR_SPIN_UP):Math.max(0,sp-dt/TUR_SPIN_DOWN);tu.firing=fire;
   if(!fire){if(tu.cd<0)tu.cd=0;if(!(tu.vent>0))tu.heat=Math.max(0,(tu.heat||0)-dt/TUR_COOL_T);return}
-  tu.heat=(tu.heat||0)+dt/TUR_HEAT_T;const D=Math.max(40,dist(tg,tu));
+  tu.heat=(tu.heat||0)+dt/(TUR_HEAT_T*nrlHeatK(tu));const D=Math.max(40,dist(tg,tu));
   for(let n=0;n<3&&tu.cd<=0;n++){const a=tu.ang+rnd(-TUR_SPREAD,TUR_SPREAD),sd=tu.side?3:-3,from={x:tu.x+Math.cos(tu.ang)*13-Math.sin(tu.ang)*sd,y:tu.y+Math.sin(tu.ang)*13+Math.cos(tu.ang)*sd-9};
     fireBulletAng(from,Math.atan2(tu.y+Math.sin(a)*D-from.y,tu.x+Math.cos(a)*D-from.x),{src:tu,range:TURRET_RANGE*1.2,dmg:TUR_DMG,tg}); // (the muzzle sits above the ground: the shot is laid on the ground at the target's distance)
     tu.cd+=1/(TUR_RATE[0]+(TUR_RATE[1]-TUR_RATE[0])*tu.spin);tu.shotT=S.t;tu.side=!tu.side}
@@ -28714,10 +28724,10 @@ function nrlMdlHurt(r,m){const sev=1-(r.hp/r.maxHp)/NRL_MDL_HURT;if(!(sev>0))ret
   ctx.restore();const tick=Math.floor(t*11);if(wsHash(tick,1,sd)<0.16+0.3*sev){const h=m.h[Math.floor(wsHash(tick,2,sd)*m.h.length)],p=[r.x+h[0]*0.7+(wsHash(tick,4,sd)-0.5)*8,r.y+Math.abs(h[1])*0.5,m.hi[2]*(0.2+0.6*wsHash(tick,5,sd))],[sx,sy]=[p[0],p[1]-p[2]*SK_TILT];
     skGlow(p,5,'#ffd27a',0.75);skGlow(p,1.6,'#ffffff',0.9);ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle='#fff1b8';ctx.lineWidth=0.5;ctx.beginPath();for(let k=0;k<3;k++){const a=wsHash(tick,6+k,sd)*Math.PI*2,L=2+wsHash(tick,9+k,sd)*4;ctx.moveTo(sx,sy);ctx.lineTo(sx+Math.cos(a)*L,sy+Math.sin(a)*L*0.7+1)}ctx.stroke();ctx.restore()}}
 function drawModelMast(r,m){const since=r.landT!=null?S.t-r.landT:99,built=m.n*NRL_MDL_GAP+SK_POP_T,up=since>=built,on=up&&r.tetherOk,dt=Math.max(0,Math.min(0.1,S.t-(r._mt??S.t)));r._mt=S.t;
-  // Fire Control turns and runs hot while it feeds a turret, and runs down to a stop when it has none or is cut off; the Collector works whenever it is on the network
-  const work=on&&(r.type!=='fire'||r.nrlFed>0),ease=(v,to,T)=>{v=v??to;const d=dt/T;return v<to?Math.min(to,v+d):Math.max(to,v-d)};
-  r._lit=ease(r._lit,on?1:0,0.35);r._wk=ease(r._wk,work?1:0,NRL_MDL_SPIN_T);if(m.w)r._sa=((r._sa||0)+m.w*Math.PI/180*r._wk*dt)%(Math.PI*2);
-  const still=up&&!(m.w&&r._wk>0.001),sc=Math.min(4,Math.ceil(cam.z*gDpr()*4)/4),K=Math.min(9,sc*(still?2.5:2)),flash=r.flashT>0,lit=Math.round(r._lit*8)/8;
+  // Fire Control turns, glows and runs hot as its turrets fire (r.spinK, see nrlFireSpin), and is dark when it stands still; the Collector works whenever it is on the network
+  const fc=r.type==='fire',ease=(v,to,T)=>{v=v??to;const d=dt/T;return v<to?Math.min(to,v+d):Math.max(to,v-d)};
+  r._lit=ease(r._lit,on?1:0,0.35);r._wk=fc?(up?r.spinK||0:0):ease(r._wk,on?1:0,NRL_MDL_SPIN_T);const glow=fc?Math.min(1,r._wk):r._lit;if(m.w)r._sa=((r._sa||0)+m.w*Math.PI/180*r._wk*(fc?NRL_FIRE_SPIN[1]:1)*dt)%(Math.PI*2);
+  const still=up&&!(m.w&&r._wk>0.001),sc=Math.min(4,Math.ceil(cam.z*gDpr()*4)/4),K=Math.min(9,sc*(still?2.5:2)),flash=r.flashT>0,lit=fc?Math.round(glow*32)/32:Math.round(glow*8)/8;
   if(!r._mc)r._mc=document.createElement('canvas');const key=still?[K,flash,lit,(r._sa||0).toFixed(3),SK_TILT].join('|'):S.t+'|'+K;
   if(r._mk!==key||!r._mb){const P=nrlMdlPose(m,r._sa||0,up?null:since);r._mb=nrlMdlBake(m,r._mc,P.V,K,P.hid,lit,flash);r._mk=key}const B=r._mb;
   if(B.sh){ctx.fillStyle='rgba(0,0,0,0.38)';ctx.beginPath();B.sh.forEach((q,i)=>i?ctx.lineTo(r.x+q[0],r.y+q[1]):ctx.moveTo(r.x+q[0],r.y+q[1]));ctx.closePath();ctx.fill()}
@@ -28726,8 +28736,8 @@ function drawModelMast(r,m){const since=r.landT!=null?S.t-r.landT:99,built=m.n*N
   if(!up){if(since<0.25){const q=since/0.25;ctx.save();ctx.globalAlpha=(1-q)*0.6;ctx.strokeStyle='#cfd8e0';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(r.x,r.y,8+q*18,(8+q*18)*0.9,0,0,Math.PI*2);ctx.stroke();ctx.restore()}return}
   const col=r.tetherOk?NRL_SPEC[r.type].col:C.enemy,lon=since-built;
   if(lon<0.6){const q=lon/0.6;ctx.save();ctx.globalAlpha=(1-q)*0.7;ctx.strokeStyle=col;ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(r.x,r.y,12+q*40,(12+q*40)*0.9,0,0,Math.PI*2);ctx.stroke();ctx.restore()}
-  if(m.gl&&r._lit>0.02){const G=m.gl,gc=m.c[m.g[0]],h=Math.max(8,G[3]-G[2]),c3=[r.x+G[0],r.y+G[1],(G[2]+G[3])/2],pulse=0.5+0.5*Math.sin(S.t*2.1),stab=S.t-(r.gnawT??-9)<0.12?0.2:1;
-    skGlow(c3,h*1.2,gc,(0.13+0.07*pulse)*r._lit*stab);skGlow(c3,h*0.56,gc,(0.10+0.06*pulse)*r._lit*stab);
+  if(m.gl&&glow>0.02){const G=m.gl,gc=m.c[m.g[0]],h=Math.max(8,G[3]-G[2]),c3=[r.x+G[0],r.y+G[1],(G[2]+G[3])/2],pulse=0.5+0.5*Math.sin(S.t*2.1),stab=S.t-(r.gnawT??-9)<0.12?0.2:1;
+    skGlow(c3,h*1.2,gc,(0.13+0.07*pulse)*glow*stab);skGlow(c3,h*0.56,gc,(0.10+0.06*pulse)*glow*stab);
     if(r._wk>0.05){nrlMdlShimmer(r,m,r._wk);nrlMdlWisps(r,m,m.rgb[m.g[0]],r._wk)}}
   if(r.type==='collector'){nrlMdlSuction(r,1,r._wk);const p=0.5+0.5*Math.sin(S.t*2.1);skGlow([r.x,r.y,5],13,C.dat,(0.10+0.06*p)*r._lit)}
   if(r.nrlG&&r.tetherOk)r.nrlG.forEach(u=>{const h=nrlMdlHook(r,m,u);skGlow(h,4.2,NRL_SPEC[r.type].col,0.95);skGlow(h,1.4,'#ffffff',0.8)}); // a lit hook for each squad sharing it
@@ -28881,6 +28891,12 @@ function drawTethers(){
   drawHoseBatch(bb);bs.forEach(f=>f());front.push(()=>{drawHoseBatch(fb);fs.forEach(f=>f())});
   S._frontHoses=front;
 }
+// [Debug] New Relay: the cables from each Fire Control to the turrets it feeds. They lie on the ground with some slack, and are drawn
+// before the walls, turrets and masts, which stand on top of them.
+function drawFireCables(){if(!nrl())return;S.turrets.forEach(tu=>{const r=tu.feed;if(!tu.built||tu.hp<=0||!r||r.type!=='fire'||!r.built||!r.tetherOk)return;const m=nrlMdlOf(r);if(!m)return;
+    const kb=r._bhT,h=nrlMdlHook(r,m,tu);r._bhT=kb;const dx=tu.x-h[0],dy=tu.y-h[1],L=Math.hypot(dx,dy)||1,sd=wsHash(Math.round(tu.x),Math.round(tu.y),7),bow=(sd<0.5?-1:1)*(0.05+0.07*sd)*L,pts=[];
+    for(let i=0;i<=16;i++){const f=i/16,b=Math.sin(f*Math.PI)*bow+Math.sin(f*Math.PI*3+sd*6)*Math.sin(f*Math.PI)*L*0.018;pts.push([h[0]+dx*f-dy/L*b,h[1]+dy*f+dx/L*b,0.2+h[2]*Math.pow(1-f,8)])}
+    drawHoses(pts,2,sd*3)})}
 // [Debug] New Relay: a thin stripe along a unit's cable, its colour the signal it gets (bright blue full, amber half, grey none; dashed at none)
 function nrlStripe(pts,s){if(!inView(pts[pts.length-1][0],pts[pts.length-1][1],500))return;SKO.x=0;SKO.y=0;SKO.s=1;SKO.lean=[0,0];SKO.shk=[0,0];const P=resample3(pts,36).map(skPJ);
   ctx.save();ctx.lineCap='round';ctx.strokeStyle=nrlSigCol(s);ctx.globalAlpha=0.35+0.6*Math.max(s,0.25);ctx.lineWidth=0.85;ctx.setLineDash(s>0.02?[]:[2,3]);
@@ -29086,6 +29102,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
   if(!B.lance&&(S.sel.base||S.sel.troops.size)){ctx.save();ctx.setLineDash([3,9]);ctx.strokeStyle='rgba(127,216,138,0.28)';ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(B.x,B.y,UNIT_REGEN_R,0,Math.PI*2);ctx.stroke();ctx.restore()}
   if((buildMode||ovOn)&&!(nrl()&&nrlMastMode(buildMode)))S.relays.forEach(r=>{if(!r.built||isConduit(r))return;ctx.setLineDash([6,10]);ctx.strokeStyle='rgba(242,182,60,0.35)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,BUILD_R,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])});
   drawGateWall();drawSubDome(); // (New art: the gate wall and the abandoned depot on a Substations stop)
+  drawFireCables();
   // walls
   drawManHover();
   drawLanceScars();
