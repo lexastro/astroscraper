@@ -723,6 +723,14 @@ body.uiDemo #game{visibility:hidden}body.uiDemo :is(#chDock,#chSheet,#alerts,#ba
 #guide{position:absolute;left:max(16px,var(--sal));top:calc(env(safe-area-inset-top,0px) + 150px);width:290px;max-width:calc(calc(100vw / var(--uiz,1)) - 32px);
   display:flex;flex-direction:column;gap:6px;z-index:15;font-size:12.5px;line-height:1.45;color:var(--fg);pointer-events:none}
 #guide[hidden]{display:none}
+/* a mission from the map editor: its objective takes the guide's place, its lines show as subtitles */
+body.mission #guide{display:none!important}
+#msObj{position:absolute;left:max(16px,var(--sal));top:calc(env(safe-area-inset-top,0px) + 150px);width:290px;z-index:15;pointer-events:none;background:rgba(11,14,18,0.9);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;padding:7px 11px 8px;font-size:12.5px;line-height:1.4;color:var(--fg);box-shadow:0 4px 14px rgba(0,0,0,.45)}
+#msObj .k{font:600 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:3px}
+#msObj.new{animation:toastIn .22s ease}
+#msSub{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 150px);transform:translateX(-50%);max-width:min(720px,calc(100vw - 40px));z-index:16;pointer-events:none;text-align:center;background:rgba(6,8,10,0.82);border-radius:6px;padding:8px 16px 9px;font-size:15px;line-height:1.45;color:#eef2f6;text-shadow:0 1px 2px #000}
+#msSub b{color:var(--accent);font-weight:600;margin-right:6px}
+body.inMenu :is(#msObj,#msSub){visibility:hidden}
 #guide .gk{display:flex;justify-content:space-between;align-items:center;font:600 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);padding:0 2px}
 #guide .gx{pointer-events:auto;background:none;border:0;color:var(--muted);cursor:pointer;font:11px var(--mono);padding:0 2px;letter-spacing:0;text-transform:none}#guide .gx:hover{color:var(--fg)}
 #guide .gc{background:rgba(11,14,18,0.9);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;padding:8px 11px 9px;box-shadow:0 4px 14px rgba(0,0,0,.45);animation:toastIn .22s ease;transition:opacity .3s}
@@ -5993,6 +6001,7 @@ function reset(landing){
   resetTail();
 }
 function resetTail(){
+  missionUi();
   rand=Math.random; // map built — live gameplay goes back to unseeded randomness
   cam={x:S.base.x,y:S.base.y,z:1};
   fogX.globalCompositeOperation='source-over'; fogX.fillStyle='#000'; fogX.fillRect(0,0,fogC.width,fogC.height);
@@ -6269,6 +6278,7 @@ function customBuild(M){
   (M.nests||[]).forEach(n=>{let p={x:n.x,y:n.y};if(terrainAt(p.x,p.y)===2)p=nearestPlain(p.x,p.y);makeNest(p.x,p.y,NEST[n.size]&&['small','medium','large'].includes(n.size)?n.size:'small')});
   (M.enemies||[]).forEach(e=>{for(let k=0;k<Math.max(1,Math.min(30,e.n|0));k++){const a=rnd(0,Math.PI*2),r=rnd(0,70),p=nearestPlain(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r);spawnEnemy(p.x,p.y,'roam')}});
   if(M.noSprout)S.nestSproutT=1e9;
+  S.mission=missionInit(M); // (the map editor's mission graph, when the map has one)
   if(M.mineTest)mineTestSetup();
   startTerrainPaint(true);
 }
@@ -6291,6 +6301,49 @@ function mineTestReset(site){if(!S||!S.mineTest||!site)return;const old=site.vei
   const v=emergeVein(site,{ripeT:rnd(0,ripeStart(2)*0.8),haze:rollHaze(),guards:false});if(mine){v.mine.x=mine.x;v.mine.y=mine.y} // (the mining point stays where it was: the Rig may be standing on it)
   mineTestVein(v);updateMeterUI(true);burst(v.x,v.y,'#dfe8f2',16,120,0.5);sfx.click();note('Vein reset')}
 function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Mining test map: the Rig stands on a vein. Press F to lock on, fire Stabilizers at the three hotspots (they stand still), then strike. Four veins, no enemies, 50,000 Dat. Restart stop in the debug bar gives a fresh map.'),400)}
+// ---------- missions: the map editor's graph ----------
+// A map from the editor can carry markers (named zones and points) and a graph: nodes wired "when this finishes, start that".
+// The runner below plays it while the stop plays. A map without a graph plays exactly as before (S.mission stays null).
+// Step 1 nodes: start (Mission starts: fires once the Rig is down), enter (Unit enters zone: fires once when the Rig, or any
+// squad, gets inside its zone; with a wire in it only watches from when that arrives, with none from the start), say (a line
+// as a subtitle, read by the voice system, passes on when it ends), wait (seconds), objective (sets the objective line).
+// A Say line's voice id is mission:<map name>:n<node id> (as the editor shows it), so a recording can be attached later.
+const MS_TYPES=new Set(['start','enter','say','wait','objective']);
+function missionInit(M){const g=M&&M.graph;if(!g||!Array.isArray(g.nodes)||!g.nodes.length)return null;
+  const N={},out={},into=new Set(),zones={};
+  g.nodes.forEach(n=>{if(n&&MS_TYPES.has(n.type))N[n.id]=n});
+  (g.wires||[]).forEach(w=>{if(N[w.from]&&N[w.to]){(out[w.from]=out[w.from]||[]).push(w.to);into.add(w.to)}});
+  (M.markers||[]).forEach(m=>{if(m&&m.kind==='zone')zones[m.id]=m});
+  const slug=String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled';
+  return {N,out,zones,slug,started:false,run:[],armed:new Set(Object.values(N).filter(n=>n.type==='enter'&&!into.has(n.id)).map(n=>n.id)),obj:'',say:null}}
+function missionTick(dt){const ms=S.mission;
+  if(!ms.started){if(S.landing&&!S.landing.touch)return;ms.started=true;Object.values(ms.N).filter(n=>n.type==='start').forEach(n=>msNext(ms,n))}
+  ms.armed.forEach(id=>{const n=ms.N[id],z=ms.zones[n.zone];if(!z)return;const r=z.r||250;
+    const who=n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):[S.base];
+    if(who.some(u=>Math.hypot(u.x-z.x,u.y-z.y)<=r)){ms.armed.delete(id);msNext(ms,n)}});
+  const done=[];ms.run=ms.run.filter(a=>{a.t+=dt;if(!msDone(a))return true;done.push(a);return false});
+  done.forEach(a=>{if(a.say&&ms.say===a){ms.say=null;missionUi()}msNext(ms,ms.N[a.id])})}
+function msDone(a){if(a.t<a.dur)return false;if(!a.vid)return true;
+  const talking=(VOXQ.cur&&VOXQ.cur.id===a.vid)||VOXQ.q.some(x=>x.id===a.vid);return !talking||a.t>a.dur+20} // (the voice may run past the subtitle's time: wait for it, not forever)
+function msNext(ms,n){(ms.out[n.id]||[]).forEach(to=>msStart(ms,ms.N[to]))}
+function msStart(ms,n){if(!n)return;switch(n.type){
+  case 'start':msNext(ms,n);break;
+  case 'enter':ms.armed.add(n.id);break;
+  case 'wait':ms.run.push({id:n.id,t:0,dur:Math.max(0,+n.sec||0)});break;
+  case 'objective':ms.obj=String(n.text||'');missionUi(true);msNext(ms,n);break;
+  case 'say':{const text=String(n.text||''),vid=`mission:${ms.slug}:n${n.id}`;
+    if(ms.say){ms.run=ms.run.filter(a=>a!==ms.say);const old=ms.say;ms.say=null;msNext(ms,ms.N[old.id])} // (a new line cuts off one still showing, which passes on)
+    const a={id:n.id,t:0,dur:Math.min(12,Math.max(2.5,1+text.length*0.06)),say:true,speaker:String(n.speaker||''),text,vid:null};
+    if(text&&VOX.on&&typeof voxQueue==='function'){a.vid=vid;voxQueue({key:'mission',p:1,id:vid,text,t:performance.now()/1000})}
+    ms.say=a;ms.run.push(a);missionUi();break}}}
+// the objective box and the subtitle (made on first use; cleared on a map without a mission)
+function missionUi(fresh){const ms=S&&S.mission;document.body.classList.toggle('mission',!!ms);
+  let ob=document.getElementById('msObj'),sb=document.getElementById('msSub');
+  if(!ms){if(ob)ob._hd=true;if(sb)sb._hd=true;return}
+  if(!ob){ob=document.createElement('div');ob.id='msObj';ob.innerHTML='<div class="k">Objective</div><div class="v"></div>';document.body.appendChild(ob)}
+  if(!sb){sb=document.createElement('div');sb.id='msSub';document.body.appendChild(sb)}
+  ob._hd=!ms.obj;ob.querySelector('.v').textContent=ms.obj;if(fresh){ob.classList.remove('new');void ob.offsetWidth;ob.classList.add('new')}
+  const a=ms.say;sb._hd=!a||!a.text;if(a){sb.innerHTML='';if(a.speaker){const b=document.createElement('b');b.textContent=a.speaker;sb.appendChild(b)}sb.appendChild(document.createTextNode(a.text))}}
 // the editor's Play-test: a run whose stop on the map's zone is the map
 // preview: the editor's Preview button. The map as the game draws it, frozen (a tactical pause that can't be lifted), with no fog and
 // no landing, to look round with the camera
@@ -26479,6 +26532,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   if(S.tacPause){if(!(RUN&&(RUN.preview||RUN.uiDemo))){S.tacT=(S.tacT||0)+dt;stat('time',dt)} // (the match clock runs on while you plan, though nothing in the game moves: S.t stays put)
     const ps=520/cam.z*dt;if(keys['w']||keys['arrowup'])cam.y-=ps;if(keys['s']||keys['arrowdown'])cam.y+=ps;if(keys['a']||keys['arrowleft'])cam.x-=ps;if(keys['d']||keys['arrowright'])cam.x+=ps;clampCam();return}
   S.t+=dt;stat('time',dt);
+  if(S.mission)missionTick(dt);
   swarmSweep();strandSweep();
   {const h=Math.max(0,S.base.hp);if(S._statHp!=null&&h<S._statHp)stat('rigDmg',S._statHp-h);S._statHp=h}
   if(S.shoves)S.shoves=S.shoves.filter(f=>(f.t+=dt)<0.3);

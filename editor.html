@@ -3,6 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Astroscraper · Map editor</title>
+<!-- the mission graph's node canvas: LiteGraph.js (MIT), a fixed copy in lib/litegraph; the game never loads it -->
+<link rel="stylesheet" href="lib/litegraph/litegraph.css">
+<script src="lib/litegraph/litegraph.core.js"></script>
 <style>
 :root{
   --bg:#0b0e12; --panel:#141a21; --panel2:#1c242e; --fg:#d7dde5; --muted:#7f8b98;
@@ -32,7 +35,16 @@ input[type=number]{width:70px}
 .tool .sw{width:14px;height:14px;border-radius:3px;flex:none;border:1px solid rgba(255,255,255,.15)}
 .tool kbd{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--muted)}
 .tool.on{border-color:var(--accent);background:#2a2416}
-#wrap{position:relative;overflow:hidden;background:#06080a}
+#center{display:flex;min-width:0;min-height:0}
+#wrap{position:relative;overflow:hidden;background:#06080a;flex:1;min-width:0}
+#gwrap{position:relative;overflow:hidden;flex:1;min-width:0;display:none;background:#101418;border-left:1px solid var(--line)}
+body.vGraph #wrap{display:none} body.vGraph #gwrap,body.vSplit #gwrap{display:block}
+#gbar{position:absolute;left:8px;top:8px;z-index:2;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 16px)}
+#gbar button{font-size:12px;padding:3px 7px;background:rgba(28,36,46,.92)}
+#ghint{position:absolute;left:8px;bottom:8px;z-index:2;font-family:var(--mono);font-size:11px;color:var(--muted);pointer-events:none;background:rgba(0,0,0,.5);padding:3px 6px;border-radius:3px}
+.seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0}.seg button.on{border-color:var(--accent);background:#2a2416}
+textarea{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:4px 8px;width:100%;resize:vertical}
+.lineid{font-family:var(--mono);font-size:10.5px;color:var(--muted);word-break:break-all}
 canvas{display:block}
 #hud{position:absolute;left:8px;bottom:8px;font-family:var(--mono);font-size:11px;color:var(--muted);pointer-events:none;background:rgba(0,0,0,.5);padding:3px 6px;border-radius:3px}
 .row{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
@@ -57,6 +69,8 @@ canvas{display:block}
   <button id="exportBtn">Export JSON</button>
   <button id="importBtn">Import JSON</button><input type="file" id="importFile" accept=".json,application/json" hidden>
   <span class="sep"></span>
+  <span class="seg" id="viewSeg"><button data-v="map" class="on">Map</button><button data-v="split">Split</button><button data-v="graph">Graph</button></span>
+  <span class="sep"></span>
   <button id="undoBtn" title="Ctrl+Z">Undo</button><button id="redoBtn" title="Ctrl+Y">Redo</button>
   <span class="sep"></span>
   <button id="previewBtn" title="See the map drawn as the game draws it: no fog, nothing moving">👁 Preview</button>
@@ -74,7 +88,10 @@ canvas{display:block}
   <p class="note">Left-click paints or places; with a ground brush, right-click erases back to open ground. With <b>Select</b>, drag pieces to move them; <kbd>Del</kbd> removes the selected one.<br>Middle-drag or Space-drag pans (right-drag too, with a piece tool); the wheel zooms. <kbd>[</kbd> <kbd>]</kbd> change the brush.</p>
 </aside>
 
+<main id="center">
 <div id="wrap"><canvas id="cv"></canvas><div id="hud"></div></div>
+<div id="gwrap"><canvas id="gcv"></canvas><div id="gbar"></div><div id="ghint">Drag from a node's right dot to another's left dot to wire them · right-click for more · Del removes</div></div>
+</main>
 
 <aside class="right">
   <h2>Map</h2>
@@ -108,7 +125,9 @@ const PIECES=[
   {k:'vein',name:'Vein',col:'#9ad36a',key:'N'},
   {k:'breach',name:'Breach vein',col:'#f2b63c',key:'B'},
   {k:'nest',name:'Nest',col:'#ff6fd8',key:'E'},
-  {k:'enemy',name:'Enemy group',col:'#ff5c4d',key:'G'}];
+  {k:'enemy',name:'Enemy group',col:'#ff5c4d',key:'G'},
+  {k:'zone',name:'Zone marker',col:'#6ff0ff',key:'Z'},
+  {k:'point',name:'Point marker',col:'#ffe27a',key:'P'}];
 
 // ---- the map ----
 let M=null, grid=null, G=0; // grid: Uint8Array G*G, one digit per cell
@@ -124,7 +143,7 @@ const defRich=band=>Math.round((STOP_RICH[band][0]+STOP_RICH[band][1])/2);
 // a starting layout like a generated stop: a barrier across the way on, the landing at the back, the breach vein and a few veins and nests
 function newMap(o){
   const size=sizeFor(o.f), W=size;
-  M={v:1,name:o.name||'',band:o.band,size,cell:TCELL,exit:o.exit,barrierType:null,land:null,veins:[],breach:null,nests:[],enemies:[],noSprout:false};
+  M={v:1,name:o.name||'',band:o.band,size,cell:TCELL,exit:o.exit,barrierType:null,land:null,veins:[],breach:null,nests:[],enemies:[],noSprout:false,markers:[],graph:{nodes:[],wires:[]}};
   G=Math.ceil(size/TCELL);grid=new Uint8Array(G*G);
   if(o.template){
     const bx=W*0.64,p1=Math.random()*6,p2=Math.random()*6,centre=b=>bx+Math.sin(b/TCELL*0.045+p1)*70+Math.sin(b/TCELL*0.13+p2)*30;
@@ -137,20 +156,23 @@ function newMap(o){
     // a few rocks and a mud patch so it isn't bare
     for(let i=0;i<7;i++){const a=W*(0.15+Math.random()*0.4),b=W*(0.1+Math.random()*0.8);paintDisk(FXY(a,b),1+Math.floor(Math.random()*2),i<5?2:1,true)}
   }
-  sel=null;undoS=[];redoS=[];fit();syncForm();changed(true);
+  sel=null;undoS=[];redoS=[];graphLoad();fit();syncForm();changed(true);
 }
 function encode(){const rows=[];for(let gy=0;gy<G;gy++){let s='';for(let gx=0;gx<G;gx++)s+=grid[gy*G+gx];rows.push(s)}return {...M,rows}}
 function decode(d){
   if(!d||!Array.isArray(d.rows)||!(d.size>0))throw new Error('not a map');
   M={v:1,name:d.name||'',band:d.band==='dense'?'dense':'rim',size:d.size,cell:TCELL,exit:'NESW'.includes(d.exit)&&d.exit.length===1?d.exit:'E',barrierType:d.barrierType||null,
     land:d.land||null,veins:(d.veins||[]).map(v=>({x:v.x,y:v.y,rich:v.rich,live:v.live!==false})),breach:d.breach||null,
-    nests:(d.nests||[]).map(n=>({x:n.x,y:n.y,size:NEST_R[n.size]?n.size:'small'})),enemies:(d.enemies||[]).map(e=>({x:e.x,y:e.y,n:e.n|0||4})),noSprout:!!d.noSprout};
+    nests:(d.nests||[]).map(n=>({x:n.x,y:n.y,size:NEST_R[n.size]?n.size:'small'})),enemies:(d.enemies||[]).map(e=>({x:e.x,y:e.y,n:e.n|0||4})),noSprout:!!d.noSprout,
+    markers:(d.markers||[]).filter(m=>m&&(m.kind==='zone'||m.kind==='point')).map(m=>({id:m.id|0,name:String(m.name||''),kind:m.kind,x:m.x,y:m.y,...(m.kind==='zone'?{r:m.r||250}:{})})),
+    graph:{nodes:(d.graph&&Array.isArray(d.graph.nodes)?d.graph.nodes:[]),wires:(d.graph&&Array.isArray(d.graph.wires)?d.graph.wires:[])}};
   G=Math.ceil(M.size/TCELL);grid=new Uint8Array(G*G);const c=d.cell||TCELL;
   for(let gy=0;gy<G;gy++)for(let gx=0;gx<G;gx++){const r=d.rows[Math.floor((gy*TCELL+TCELL/2)/c)],ch=r?r.charCodeAt(Math.floor((gx*TCELL+TCELL/2)/c))-48:0;grid[gy*G+gx]=ch>=0&&ch<=4?ch:0}
+  graphLoad();
 }
 // a new size: the ground is stretched to fit, and every piece moves with it
 function resize(f){const d=encode(),k=sizeFor(f)/M.size;if(k===1)return;pushUndo();
-  const mv=p=>{if(p){p.x*=k;p.y*=k}};mv(d.land);mv(d.breach);d.veins.forEach(mv);d.nests.forEach(mv);d.enemies.forEach(mv);
+  const mv=p=>{if(p){p.x*=k;p.y*=k}};mv(d.land);mv(d.breach);d.veins.forEach(mv);d.nests.forEach(mv);d.enemies.forEach(mv);d.markers.forEach(m=>{mv(m);if(m.r)m.r=Math.round(m.r*k)});
   d.cell=TCELL*k;d.size=sizeFor(f);decode(d);fit();changed()}
 
 // ---- painting ----
@@ -162,13 +184,14 @@ function paintLine(a,b,r,k){const d=Math.hypot(b.x-a.x,b.y-a.y),n=Math.max(1,Mat
 let undoS=[],redoS=[];
 function snap(){return JSON.stringify(encode())}
 function pushUndo(){undoS.push(snap());if(undoS.length>80)undoS.shift();redoS=[]}
-function undo(){if(!undoS.length)return;redoS.push(snap());decode(JSON.parse(undoS.pop()));sel=null;syncForm();changed()}
-function redo(){if(!redoS.length)return;undoS.push(snap());decode(JSON.parse(redoS.pop()));sel=null;syncForm();changed()}
+function undo(){if(!undoS.length)return;redoS.push(snap());decode(JSON.parse(undoS.pop()));sel=null;gSel=null;syncForm();changed()}
+function redo(){if(!redoS.length)return;undoS.push(snap());decode(JSON.parse(redoS.pop()));sel=null;gSel=null;syncForm();changed()}
 
 // ---- view ----
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),wrap=document.getElementById('wrap');
 let gridCv=document.createElement('canvas');
-function resizeCanvas(){const r=wrap.getBoundingClientRect(),dpr=devicePixelRatio||1;cv.width=r.width*dpr;cv.height=r.height*dpr;cv.style.width=r.width+'px';cv.style.height=r.height+'px';draw()}
+function resizeCanvas(){const r=wrap.getBoundingClientRect(),dpr=devicePixelRatio||1;cv.width=Math.max(1,r.width*dpr);cv.height=Math.max(1,r.height*dpr);cv.style.width=r.width+'px';cv.style.height=r.height+'px';
+  if(lcanvas&&gwrap.offsetWidth){const g=gwrap.getBoundingClientRect();lcanvas.resize(Math.floor(g.width),Math.floor(g.height))}draw()}
 function fit(){const r=wrap.getBoundingClientRect();view.z=Math.min(r.width,r.height)*0.92/M.size;view.x=M.size/2;view.y=M.size/2}
 function toWorld(sx,sy){const r=cv.getBoundingClientRect();return {x:view.x+(sx-r.left-r.width/2)/view.z,y:view.y+(sy-r.top-r.height/2)/view.z}}
 
@@ -204,6 +227,13 @@ function runChecks(){const out=[],add=(c,t)=>out.push(`<div class="${c}">${c==='
       add(edge?'ok':'bad',edge?'Once the breach is open the Rig can reach the exit edge.':'Even with the breach open, the Rig can\'t reach the exit edge.')}
   }
   if(!M.nests.length&&!M.enemies.length)add('warn','No nests or enemies: a quiet map (veins still bring their own guards).');
+  // the mission graph
+  const GN=M.graph.nodes;if(GN.length){
+    if(!GN.some(n=>n.type==='start'))add('warn','The mission has no "Mission starts" node, so only zone events can start it.');
+    const noZone=GN.filter(n=>n.type==='enter'&&!M.markers.some(m=>m.id===n.zone&&m.kind==='zone')).length;if(noZone)add('bad',`${noZone} "Unit enters zone" node${noZone>1?'s have':' has'} no zone (or its zone was removed).`);
+    const noText=GN.filter(n=>(n.type==='say'||n.type==='objective')&&!String(n.text||'').trim()).length;if(noText)add('warn',`${noText} Say or Objective node${noText>1?'s have':' has'} no text.`);
+    const into=new Set(M.graph.wires.map(w=>w.to)),loose=GN.filter(n=>n.type!=='start'&&n.type!=='enter'&&!into.has(n.id)).length;if(loose)add('warn',`${loose} node${loose>1?'s have':' has'} no wire coming in, so ${loose>1?'they never run':'it never runs'}.`);
+    if(!noZone&&!noText&&!loose)add('ok',`Mission: ${GN.length} nodes, ${M.graph.wires.length} wires.`)}
   document.getElementById('checks').innerHTML=out.join('');
   return !!(M.land&&M.breach)}
 
@@ -225,13 +255,18 @@ function draw(){if(!M)return;const dpr=devicePixelRatio||1,w=cv.width,h=cv.heigh
     const m=FXY(a+EXIT_TRIG/2,W/2);label&&text(label,m.x,m.y,'#fff',12)};
   edge(M.exit,'rgba(242,182,60,0.25)','EXIT');
   {const p0=FXY(0,0),p1=FXY(EXIT_TRIG,W);ctx.fillStyle='rgba(94,200,255,0.12)';ctx.fillRect(Math.min(p0.x,p1.x),Math.min(p0.y,p1.y),Math.abs(p1.x-p0.x),Math.abs(p1.y-p0.y));const m=FXY(EXIT_TRIG/2,W/2);text('ENTRY',m.x,m.y,'#cfefff',12)}
+  // markers
+  const lit=gSel&&gSel.properties&&gSel.properties.zone;
+  M.markers.forEach(m=>{const on=m.id===lit;
+    if(m.kind==='zone'){ctx.save();ctx.fillStyle=on?'rgba(255,226,122,0.22)':'rgba(111,240,255,0.08)';circ(m.x,m.y,m.r);ctx.fill();ctx.restore();ring(m.x,m.y,m.r,on?'#ffe27a':'#6ff0ff',on?1:0.75,!on);if(on){ctx.save();ctx.strokeStyle='#ffe27a';ctx.lineWidth=5*z;ctx.globalAlpha=0.35;circ(m.x,m.y,m.r+8*z);ctx.stroke();ctx.restore()}text(m.name||'(zone)',m.x,m.y,on?'#ffe27a':'#bff8ff',12)}
+    else{const r=Math.max(10,4*z);ctx.fillStyle=on?'#ffe27a':'#ffd24a';ctx.beginPath();ctx.moveTo(m.x,m.y);ctx.lineTo(m.x-r,m.y-r*2.2);ctx.lineTo(m.x+r,m.y-r*2.2);ctx.closePath();ctx.fill();circ(m.x,m.y-r*2.4,r*0.9);ctx.fill();text(m.name||'(point)',m.x,m.y-r*4,'#ffefb3',11)}});
   // pieces
   M.veins.forEach(v=>{ring(v.x,v.y,ZONE_R,'#9ad36a',v.live?0.8:0.35,true);diamond(v.x,v.y,22*Math.max(1,z*0.6),'#9ad36a',v.live);text(`${v.rich}${v.live?'':' · later'}`,v.x,v.y+ZONE_R*0.35,'#cfeebb',11)});
   if(M.breach){const b=M.breach;ring(b.x,b.y,ZONE_R,'#f2b63c',0.9,true);hex(b.x,b.y,26*Math.max(1,z*0.6),'#f2b63c');text(`BREACH ${b.rich}`,b.x,b.y+ZONE_R*0.35,'#ffe3a6',11)}
   M.nests.forEach(n=>{const r=Math.max(NEST_R[n.size]*1.6,10*z);ctx.fillStyle='#ff6fd8';circ(n.x,n.y,r);ctx.fill();ring(n.x,n.y,r+8*z,'#ff6fd8',0.6);text(n.size.toUpperCase()+' NEST',n.x,n.y-r-10*z,'#ffc4f0',10)});
   M.enemies.forEach(e=>{ctx.fillStyle='#ff5c4d';for(let k=0;k<Math.min(e.n,12);k++){const a=k*2.4,r=8+k*5;circ(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r,Math.max(6,3*z));ctx.fill()}text(`${e.n} ENEMIES`,e.x,e.y-60,'#ffb3ab',10)});
   if(M.land){const l=M.land;ring(l.x,l.y,150,'#5ec8ff',0.5,true);ctx.fillStyle='#5ec8ff';circ(l.x,l.y,Math.max(30,9*z));ctx.fill();ctx.fillStyle='#06121a';circ(l.x,l.y,Math.max(12,4*z));ctx.fill();text('RIG',l.x,l.y-Math.max(30,9*z)-10*z,'#cfefff',11)}
-  if(sel){const p=sel.o;ctx.strokeStyle='#fff';ctx.lineWidth=2*z;ctx.setLineDash([6*z,4*z]);circ(p.x,p.y,(sel.t==='vein'||sel.t==='breach'?ZONE_R*0.4:60));ctx.stroke();ctx.setLineDash([])}
+  if(sel){const p=sel.o;ctx.strokeStyle='#fff';ctx.lineWidth=2*z;ctx.setLineDash([6*z,4*z]);circ(p.x,p.y,(sel.t==='vein'||sel.t==='breach'?ZONE_R*0.4:sel.t==='marker'&&p.kind==='zone'?p.r+10*z:60));ctx.stroke();ctx.setLineDash([])}
   // brush outline
   if(hover&&typeof tool==='number'){ctx.strokeStyle='rgba(255,255,255,0.7)';ctx.lineWidth=1.5*z;circ(Math.floor(hover.x/TCELL)*TCELL+TCELL/2,Math.floor(hover.y/TCELL)*TCELL+TCELL/2,(brush-0.5)*TCELL);ctx.stroke()}
   function circ(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2)}
@@ -251,10 +286,11 @@ function pieceAt(p){const z=1/view.z,cands=[];
   M.nests.forEach(o=>cands.push({t:'nest',o,r:Math.max(NEST_R[o.size]*1.6+10,14*z)}));
   if(M.breach)cands.push({t:'breach',o:M.breach,r:Math.max(70,16*z)});
   M.veins.forEach(o=>cands.push({t:'vein',o,r:Math.max(70,16*z)}));
+  M.markers.forEach(o=>cands.push({t:'marker',o,r:o.kind==='zone'?Math.max(60,Math.min(o.r*0.35,140)):Math.max(40,12*z)}));
   let best=null,bd=1e9;cands.forEach(c=>{const d=Math.hypot(c.o.x-p.x,c.o.y-p.y);if(d<c.r&&d<bd){bd=d;best=c}});return best}
 function removeSel(){if(!sel)return;pushUndo();const o=sel.o;
   if(sel.t==='land')M.land=null;else if(sel.t==='breach')M.breach=null;
-  else{const arr=sel.t==='vein'?M.veins:sel.t==='nest'?M.nests:M.enemies;arr.splice(arr.indexOf(o),1)}
+  else{const arr=sel.t==='vein'?M.veins:sel.t==='nest'?M.nests:sel.t==='marker'?M.markers:M.enemies;arr.splice(arr.indexOf(o),1)}
   sel=null;changed()}
 function place(p){pushUndo();const c={x:Math.round(p.x),y:Math.round(p.y)};let o;
   if(tool==='land'){M.land=c;o=M.land}
@@ -262,18 +298,23 @@ function place(p){pushUndo();const c={x:Math.round(p.x),y:Math.round(p.y)};let o
   else if(tool==='vein'){o={...c,rich:defRich(M.band),live:true};M.veins.push(o)}
   else if(tool==='nest'){o={...c,size:lastNest};M.nests.push(o)}
   else if(tool==='enemy'){o={...c,n:lastEnemyN};M.enemies.push(o)}
+  else if(tool==='zone'||tool==='point'){o={id:1+Math.max(0,...M.markers.map(m=>m.id)),name:markerName(tool),kind:tool,...c,...(tool==='zone'?{r:250}:{})};M.markers.push(o);sel={t:'marker',o};changed();return}
   sel={t:tool,o};changed()}
+function markerName(k){const base=k==='zone'?'Zone':'Point';let i=1;while(M.markers.some(m=>m.name===base+' '+i))i++;return base+' '+i}
 let lastNest='small',lastEnemyN=5;
 
 // ---- properties of the selected piece ----
-function renderProps(){const el=document.getElementById('props');if(!sel){el.innerHTML='Nothing selected.';el.className='note';return}el.className='';const o=sel.o;let h='';
-  const name={land:'Landing',vein:'Vein',breach:'Breach vein',nest:'Nest',enemy:'Enemy group'}[sel.t];
+function renderProps(){const el=document.getElementById('props');if(!sel&&gSel){renderNodeProps(el);return}if(!sel){el.innerHTML='Nothing selected.';el.className='note';return}el.className='';const o=sel.o;let h='';
+  const name={land:'Landing',vein:'Vein',breach:'Breach vein',nest:'Nest',enemy:'Enemy group',marker:o.kind==='zone'?'Zone marker':'Point marker'}[sel.t];
   h+=`<div class="row"><b>${name}</b></div>`;
   if(sel.t==='vein'||sel.t==='breach'){const r=STOP_RICH[M.band];h+=`<div class="row"><label>Richness</label><input type="number" id="pRich" min="1" max="400" value="${o.rich}"></div><p class="note">How much the vein holds. Generated ${M.band==='rim'?'Rim':'Dense Field'} veins hold ${r[0]} to ${r[1]}${sel.t==='breach'?'; a breach vein about a third more':''}. Its reward bands come from the zone.</p>`}
   if(sel.t==='vein')h+=`<div class="row"><label></label><label style="min-width:0"><input type="checkbox" id="pLive" ${o.live?'checked':''}> Live from the start</label></div><p class="note">Unticked, it's an empty site where a vein comes up later in the stop.</p>`;
   if(sel.t==='nest')h+=`<div class="row"><label>Size</label><select id="pSize">${['small','medium','large'].map(s=>`<option ${o.size===s?'selected':''}>${s}</option>`).join('')}</select></div>`;
   if(sel.t==='enemy')h+=`<div class="row"><label>How many</label><input type="number" id="pN" min="1" max="30" value="${o.n}"></div><p class="note">Roaming enemies of the zone, there from the start.</p>`;
   if(sel.t==='land')h+=`<p class="note">Where the Rig touches down. Ground within the ring is cleared for it in the game.</p>`;
+  if(sel.t==='marker'){h+=`<div class="row"><label>Name</label><input type="text" id="pName" value="${esc(o.name)}" style="width:150px"></div>`;
+    if(o.kind==='zone')h+=`<div class="row"><label>Radius</label><input type="number" id="pR" min="60" max="2000" step="10" value="${o.r}"></div>`;
+    const uses=M.graph.nodes.filter(n=>n.zone===o.id).length;h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch: "when the Rig enters here".':'A spot the mission graph can refer to (used by later node types).'} Nothing shows in the game. ${uses?`Used by ${uses} node${uses>1?'s':''}.`:'Not used by any node yet.'}</p>`}
   h+=`<div class="row" style="margin-top:6px"><button id="pDel">Remove</button></div>`;
   el.innerHTML=h;
   const on=(id,f)=>{const e=document.getElementById(id);if(e)e.onchange=()=>{pushUndo();f(e);changed()}};
@@ -281,6 +322,8 @@ function renderProps(){const el=document.getElementById('props');if(!sel){el.inn
   on('pLive',e=>{o.live=e.checked});
   on('pSize',e=>{o.size=e.value;lastNest=e.value});
   on('pN',e=>{o.n=Math.max(1,Math.min(30,Math.round(+e.value)||1));lastEnemyN=o.n});
+  on('pName',e=>{o.name=e.value.trim()||o.name;if(lcanvas)lcanvas.setDirty(true,true)});
+  on('pR',e=>{o.r=Math.max(60,Math.min(2000,Math.round(+e.value)||250))});
   document.getElementById('pDel').onclick=removeSel}
 
 // ---- tools palette ----
@@ -289,6 +332,7 @@ function renderTools(){
     b.innerHTML=`<span class="sw" style="background:${t.col}"></span>${t.name}<kbd>${t.key}</kbd>`;b.onclick=()=>{setTool(t.k)};host.appendChild(b)})};
   mk(document.getElementById('paintTools'),GROUND);mk(document.getElementById('pieceTools'),PIECES)}
 function setTool(k){tool=k;if(typeof k==='number')sel=null;renderTools();renderProps();draw()}
+function pickMap(hit){sel=hit;if(hit&&gSel&&lcanvas){lcanvas.deselectAllNodes();gSel=null}}
 
 // ---- mouse ----
 let drag=null,hover=null,space=false;
@@ -300,8 +344,8 @@ cv.addEventListener('mousedown',e=>{const p=toWorld(e.clientX,e.clientY);
   if(e.button!==0)return;
   if(typeof tool==='number'){pushUndo();paintDisk(p,brush,tool);drag={paint:true,last:p,k:tool};changed(true);return}
   const hit=pieceAt(p);
-  if(tool==='select'||(hit&&hit.t===tool&&tool!=='vein'&&tool!=='nest'&&tool!=='enemy')){sel=hit;if(hit){pushUndo();drag={move:true,dx:hit.o.x-p.x,dy:hit.o.y-p.y,moved:false}}renderProps();draw();return}
-  if(hit&&tool!=='land'&&tool!=='breach'){sel=hit;pushUndo();drag={move:true,dx:hit.o.x-p.x,dy:hit.o.y-p.y,moved:false};renderProps();draw();return}
+  if(tool==='select'||(hit&&hit.t===tool&&tool!=='vein'&&tool!=='nest'&&tool!=='enemy')){pickMap(hit);if(hit){pushUndo();drag={move:true,dx:hit.o.x-p.x,dy:hit.o.y-p.y,moved:false}}renderProps();draw();return}
+  if(hit&&tool!=='land'&&tool!=='breach'){pickMap(hit);pushUndo();drag={move:true,dx:hit.o.x-p.x,dy:hit.o.y-p.y,moved:false};renderProps();draw();return}
   place(p)});
 addEventListener('mousemove',e=>{const p=toWorld(e.clientX,e.clientY);const r=cv.getBoundingClientRect();hover=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom?p:null;
   if(!drag){draw();return}
@@ -313,7 +357,8 @@ cv.addEventListener('wheel',e=>{e.preventDefault();const p=toWorld(e.clientX,e.c
   const q=toWorld(e.clientX,e.clientY);view.x+=p.x-q.x;view.y+=p.y-q.y;draw()},{passive:false});
 
 // ---- keys ----
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'||e.target.tagName==='TEXTAREA')return;
+  if(e.target===gcv){if((e.ctrlKey||e.metaKey)&&'zy'.includes(e.key.toLowerCase())){e.preventDefault();e.key.toLowerCase()==='z'&&!e.shiftKey?undo():redo()}return} // (the graph canvas handles its own Delete, copy and paste)
   if(e.code==='Space'){space=true;e.preventDefault();return}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}
@@ -326,11 +371,90 @@ addEventListener('keyup',e=>{if(e.code==='Space')space=false});
 function setBrush(v){brush=Math.max(1,Math.min(6,v));document.getElementById('brush').value=brush;document.getElementById('brushV').textContent=brush;draw()}
 document.getElementById('brush').oninput=e=>setBrush(+e.target.value);
 
+// ---- the mission graph ----
+// Drawn with LiteGraph (lib/litegraph), but saved as our own {nodes:[{id,type,x,y,...settings}],wires:[{from,to}]}: the game's
+// runner reads that, never LiteGraph's own format. A wire means "when this finishes, start that". Settings are edited in the
+// Selected panel on the right, not on the canvas.
+const NODE_DEFS={
+  start:{title:'Mission starts',kind:'event',inp:false,h:44,props:{}},
+  enter:{title:'Unit enters zone',kind:'event',inp:true,h:64,props:{zone:0,who:'rig'}},
+  say:{title:'Say',kind:'action',inp:true,h:96,props:{speaker:'',text:''}},
+  wait:{title:'Wait',kind:'flow',inp:true,h:44,props:{sec:2}},
+  objective:{title:'Objective',kind:'action',inp:true,h:64,props:{text:''}}};
+const KIND_COL={event:['#6b4a14','#2a200f'],action:['#1d4a6b','#11222f'],flow:['#3c4a3c','#1a211a']};
+const gcv=document.getElementById('gcv'),gwrap=document.getElementById('gwrap');
+let lgraph=null,lcanvas=null,gSel=null,gLoading=false,gSyncT=0;
+const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled';
+// a Say line's id: the mission (the map's name) and the node, so a recording can be attached later (the game makes it the same way)
+const lineId=id=>`mission:${slug(M.name)}:n${id}`;
+function wrapText(t,n,max){const w=String(t).split(/\s+/),out=[];let l='';w.forEach(x=>{if((l+' '+x).trim().length>n){out.push(l.trim());l=x}else l+=' '+x});if(l.trim())out.push(l.trim());if(out.length>max){out.length=max;out[max-1]=out[max-1].replace(/.{0,3}$/,'…')}return out}
+function nodeLines(n){const p=n.properties;switch(n.mtype){
+  case 'start':return ['When the Rig is down'];
+  case 'enter':{const z=M.markers.find(m=>m.id===p.zone&&m.kind==='zone');return [(p.who==='squad'?'Any squad':'The Rig')+' enters',z?'◯ '+z.name:'(pick a zone)']}
+  case 'say':return [(p.speaker||'(no speaker)')+':',...wrapText(p.text||'(no text)',27,3)];
+  case 'wait':return [`${p.sec} s`];
+  case 'objective':return wrapText(p.text||'(no text)',27,2)}return []}
+function graphInit(){if(lgraph||typeof LiteGraph==='undefined')return;
+  Object.keys(NODE_DEFS).forEach(t=>{const D=NODE_DEFS[t];
+    function N(){if(D.inp)this.addInput('',LiteGraph.ACTION);this.addOutput('',LiteGraph.EVENT);this.properties=JSON.parse(JSON.stringify(D.props));this.mtype=t;this.size=[220,D.h];this.color=KIND_COL[D.kind][0];this.bgcolor=KIND_COL[D.kind][1]}
+    N.title=D.title;
+    N.prototype.onDrawForeground=function(c){if(this.flags.collapsed)return;c.font='12px IBM Plex Mono,monospace';c.textAlign='left';
+      nodeLines(this).forEach((s,i)=>{c.fillStyle=i===0&&(t==='say'||t==='enter')?'#f2c46b':'#d7dde5';c.fillText(s,22,22+i*16)})};
+    N.prototype.getMenuOptions=()=>[{content:'Duplicate',callback:LGraphCanvas.onMenuNodeClone},{content:'Delete',callback:LGraphCanvas.onMenuNodeRemove}];
+    LiteGraph.registerNodeType('mission/'+t,N)});
+  lgraph=new LGraph();lcanvas=new LGraphCanvas(gcv,lgraph);
+  lcanvas.allow_searchbox=false;lcanvas.render_canvas_border=false;lcanvas.background_image=null;lcanvas.clear_background_color='#101418';
+  lcanvas.getMenuOptions=()=>Object.keys(NODE_DEFS).map(t=>({content:'Add: '+NODE_DEFS[t].title,callback:(v,o,e)=>{const p=lcanvas.convertEventToCanvasOffset(e);addNode(t,p[0],p[1])}}));
+  lcanvas.onNodeSelected=n=>{gSel=n;sel=null;renderProps();draw()};
+  lcanvas.onNodeDeselected=()=>{gSel=lcanvas.current_node||null;renderProps();draw()};
+  lgraph.onNodeAdded=lgraph.onNodeRemoved=lgraph.onConnectionChange=()=>graphChanged();
+  ['pointerup','keyup'].forEach(ev=>gcv.addEventListener(ev,()=>graphChanged()));
+  const bar=document.getElementById('gbar');Object.keys(NODE_DEFS).forEach(t=>{const b=document.createElement('button');b.textContent='+ '+NODE_DEFS[t].title;b.style.borderLeft=`3px solid ${KIND_COL[NODE_DEFS[t].kind][0]}`;
+    b.onclick=()=>{const r=gwrap.getBoundingClientRect(),p=lcanvas.convertCanvasToOffset([r.width/2,r.height/2]);addNode(t,p[0]-110+Math.random()*40,p[1]-30+Math.random()*40)};bar.appendChild(b)});
+  const fitB=document.createElement('button');fitB.textContent='Fit';fitB.onclick=graphFit;bar.appendChild(fitB)}
+function addNode(t,x,y){const n=LiteGraph.createNode('mission/'+t);n.pos=[Math.round(x),Math.round(y)];if(t==='enter'){const z=M.markers.find(m=>m.kind==='zone');if(z)n.properties.zone=z.id}
+  lgraph.add(n);lcanvas.selectNode(n);gSel=n;sel=null;graphChanged();renderProps();draw()}
+// LiteGraph -> our format
+function graphRead(){const nodes=lgraph._nodes.filter(n=>n.mtype).map(n=>({id:n.id,type:n.mtype,x:Math.round(n.pos[0]),y:Math.round(n.pos[1]),...n.properties}));
+  const ids=new Set(nodes.map(n=>n.id)),wires=[];Object.values(lgraph.links||{}).forEach(l=>{if(l&&ids.has(l.origin_id)&&ids.has(l.target_id))wires.push({from:l.origin_id,to:l.target_id})});
+  wires.sort((a,b)=>a.from-b.from||a.to-b.to);return {nodes,wires}}
+// our format -> LiteGraph (on load, undo and import)
+function graphLoad(){graphInit();if(!lgraph||!M)return;gLoading=true;lgraph.clear();gSel=null;const by={};
+  (M.graph.nodes||[]).forEach(o=>{if(!NODE_DEFS[o.type])return;const n=LiteGraph.createNode('mission/'+o.type);const {id,type,x,y,...p}=o;n.id=id;n.pos=[x||0,y||0];
+    Object.keys(n.properties).forEach(k=>{if(p[k]!==undefined)n.properties[k]=p[k]});lgraph.add(n);by[id]=n});
+  (M.graph.wires||[]).forEach(w=>{const a=by[w.from],b=by[w.to];if(a&&b&&b.inputs&&b.inputs.length)a.connect(0,b,0)});
+  gLoading=false;M.graph=graphRead();lcanvas.setDirty(true,true)}
+function graphChanged(){if(gLoading||!lgraph)return;clearTimeout(gSyncT);gSyncT=setTimeout(()=>{const g=graphRead();if(JSON.stringify(g)===JSON.stringify(M.graph))return;
+  undoS.push(snap());if(undoS.length>80)undoS.shift();redoS=[];M.graph=g;if(gSel&&!lgraph._nodes.includes(gSel))gSel=null;runChecks();renderProps();draw();autosave()},60)}
+function graphFit(){if(!lgraph._nodes.length){lcanvas.ds.offset=[0,0];lcanvas.ds.scale=1;lcanvas.setDirty(true,true);return}
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;lgraph._nodes.forEach(n=>{x0=Math.min(x0,n.pos[0]);y0=Math.min(y0,n.pos[1]-30);x1=Math.max(x1,n.pos[0]+n.size[0]);y1=Math.max(y1,n.pos[1]+n.size[1])});
+  const r=gwrap.getBoundingClientRect(),k=Math.max(0.3,Math.min(1.2,Math.min((r.width-60)/(x1-x0),(r.height-100)/(y1-y0))));lcanvas.ds.scale=k;lcanvas.ds.offset=[(r.width/k-(x1+x0))/2,(r.height/k-(y1+y0))/2+20/k];lcanvas.setDirty(true,true)}
+function renderNodeProps(el){const n=gSel,p=n.properties,D=NODE_DEFS[n.mtype];el.className='';let h=`<div class="row"><b>${D.title}</b> <span class="note">· node ${n.id}</span></div>`;
+  if(n.mtype==='start')h+=`<p class="note">Fires once, when the map has loaded and the Rig has touched down.</p>`;
+  if(n.mtype==='enter'){const zs=M.markers.filter(m=>m.kind==='zone');
+    h+=`<div class="row"><label>Zone</label><select id="nZone">${zs.length?'':'<option value="0">(place a Zone marker first)</option>'}${zs.map(z=>`<option value="${z.id}" ${z.id===p.zone?'selected':''}>${esc(z.name)}</option>`).join('')}</select></div>`;
+    h+=`<div class="row"><label>Who</label><select id="nWho"><option value="rig" ${p.who!=='squad'?'selected':''}>The Rig</option><option value="squad" ${p.who==='squad'?'selected':''}>Any squad</option></select></div>`;
+    h+=`<p class="note">Fires once, when it gets inside the zone. With a wire coming in, it only starts watching when that wire arrives; with none, it watches from the start.</p>`}
+  if(n.mtype==='say'){h+=`<div class="row"><label>Speaker</label><input type="text" id="nSpeaker" value="${esc(p.speaker)}" style="width:150px"></div><textarea id="nText" rows="4" placeholder="The line">${esc(p.text)}</textarea>`;
+    h+=`<p class="note">Shown as a subtitle (and read by the browser voice when voices are on). Passes on when the line ends.</p><div class="lineid">Line id: ${esc(lineId(n.id))}</div>`}
+  if(n.mtype==='wait')h+=`<div class="row"><label>Seconds</label><input type="number" id="nSec" min="0" max="600" step="0.5" value="${p.sec}"></div>`;
+  if(n.mtype==='objective')h+=`<textarea id="nText" rows="2" placeholder="Objective">${esc(p.text)}</textarea><p class="note">Sets the objective line on the screen, then passes on at once.</p>`;
+  h+=`<div class="row" style="margin-top:6px"><button id="nDel">Delete node</button></div>`;el.innerHTML=h;
+  const set=(id,f,ev)=>{const e=document.getElementById(id);if(e)e[ev||'onchange']=()=>{f(e);lcanvas.setDirty(true,true);graphChanged();draw()}};
+  set('nZone',e=>{p.zone=+e.value});set('nWho',e=>{p.who=e.value});set('nSpeaker',e=>{p.speaker=e.value},'oninput');set('nText',e=>{p.text=e.value},'oninput');
+  set('nSec',e=>{p.sec=Math.max(0,Math.min(600,+e.value||0))});
+  document.getElementById('nDel').onclick=()=>{lgraph.remove(n);gSel=null;graphChanged();renderProps();draw()}}
+// the two views: the map, the graph, or both side by side
+let viewMode='map';
+function setView(v){viewMode=v;document.body.classList.toggle('vGraph',v==='graph');document.body.classList.toggle('vSplit',v==='split');
+  document.querySelectorAll('#viewSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));resizeCanvas();if(v!=='map'&&lgraph&&lgraph._nodes.length&&!gwrap._fitted){gwrap._fitted=true;graphFit()}}
+document.querySelectorAll('#viewSeg button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
+
 // ---- the map's settings ----
 function syncForm(){document.getElementById('mName').value=M.name;document.getElementById('mBand').value=M.band;document.getElementById('mExit').value=M.exit;
   document.getElementById('mBarrier').value=M.barrierType||'';document.getElementById('mNoSprout').checked=!!M.noSprout;
   const f=M.size/MSZ,opts=[...document.getElementById('mSize').options];let best=opts[0];opts.forEach(o=>{if(Math.abs(+o.value-f)<Math.abs(+best.value-f))best=o});document.getElementById('mSize').value=best.value}
-document.getElementById('mName').oninput=e=>{M.name=e.target.value;autosave()};
+document.getElementById('mName').oninput=e=>{M.name=e.target.value;autosave();if(gSel)renderProps()};
 document.getElementById('mBand').onchange=e=>{pushUndo();M.band=e.target.value;changed()};
 document.getElementById('mExit').onchange=e=>{pushUndo();M.exit=e.target.value;changed()};
 document.getElementById('mBarrier').onchange=e=>{pushUndo();M.barrierType=e.target.value||null;changed()};
@@ -367,7 +491,7 @@ document.getElementById('newBtn').onclick=()=>{
   newMap({band,f:band==='rim'?0.64:1.15,exit:'E',template})};
 
 // ---- start ----
-renderTools();renderLib();
+renderTools();renderLib();graphInit();
 try{const d=JSON.parse(localStorage.getItem(CUR_KEY)||'null');if(d)decode(d)}catch(e){M=null}
 addEventListener('resize',resizeCanvas);
 if(!M){newMap({band:'rim',f:0.64,exit:'E',template:true})}
