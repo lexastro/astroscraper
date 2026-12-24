@@ -3259,7 +3259,7 @@ function strandLabel(units){const c={};units.forEach(u=>{const n=u.kind==='troop
 // out differently each time the same seed was built: a resumed save got different ground under its saved glass.
 function makeStrand(){const keep=rand;rand=seededRng((Math.imul(mapSeed|0,40503)+977)>>>0);try{makeStrand0()}finally{rand=keep}}
 function makeStrand0(){
-  S.strand=null;if(tutorialMap||rand()>STRAND_CHANCE)return;
+  S.strand=null;if(tutorialMap||wrOff('strand')||rand()>STRAND_CHANCE)return;
   const xmax=W*BARRIER_X-BARRIER_HALF-250,m=NEST_DENSE_EDGE*0.6;let at=null;
   for(let k=0;k<60&&!at;k++){const a=rnd(0,Math.PI*2),d=rnd(900,2100),x=S.base.x+Math.cos(a)*d,y=S.base.y+Math.sin(a)*d;
     if(x<m||y<m||x>W-m||y>H-m||frameAB(x,y).a>xmax||terrainAt(x,y)===2||glassHit(x,y,90))continue;
@@ -3782,6 +3782,7 @@ const patVein=v=>!!(BOARD_FDRAIN&&S.sqm&&v&&v.site&&v.site.pattern&&!v.contract&
 const patPieces=v=>(v.offer||[]).filter(b=>b.k==='pat').length;
 function patShare(v){const D=v.meter&&v.meter.zd,n=patPieces(v);if(!D||!D.drain||!n)return null;let t=0;D.zs.forEach(z=>{const b=!z.q.red&&z.q.slot!=null?v.offer[z.q.slot]:null;if(b&&b.k==='pat')t+=z.d||0});return t/n}
 function veinOffer(v){if(v.offer&&patVein(v)&&!v.meter&&!patPieces(v))v.offer=null; /* (its pieces were rolled before the pattern was placed) */if(v.offer)return v.offer;
+  if(wrOff('rewards')&&!patVein(v))return v.offer=wrDatOffer(v);
   return v.offer=scanTake(v)||offerRoll(v,patVein(v)?v.site.pattern:null)}
 // (pat: the blueprint it holds, if any)
 function offerRoll(v,pat,C){const skip=new Set(),L=bandLadder(v),top=L[L.length-1],o=[];
@@ -5604,7 +5605,7 @@ function emergeVein(site,o){
   v.reach=o.hive||o.breach||o.rig?HIVE_PULSE_REACH:PULSE_REACH;
   {const src={x:v.mine.x,y:v.mine.y};indexPulse(src,o.contract?VEIN_GLOW_R:Math.max(v.reach,VEIN_GLOW_R));v.pd=src.pd;v.pi=src.pi}
   // a guard cluster camps every vein, sized by how deep it sits
-  if(o.guards!==false){
+  if(o.guards!==false&&!wrOff('guards')){
     const n=botCount(v.x,v.y,v.band==='core'?rnd(14,20):v.band==='dense'?rnd(10,15):rnd(6,10));
     for(let i=0;i<n;i++){const a=rnd(0,Math.PI*2),rr=rnd(0,v.r*0.85);
       const p=nearestPlain(v.x+Math.cos(a)*rr,v.y+Math.sin(a)*rr);spawnEnemy(p.x,p.y,'roam')}
@@ -5656,7 +5657,7 @@ function updateVeinLife(dt){
     v.site.vein=null;
     return false;
   });
-  S.respawnQ=S.respawnQ.filter(q=>{q.t-=dt;if(q.t>0)return true;const st=pickSite(q.band);if(st){emergeVein(st);return false}q.t=4;return true}); // no allowed site right now: try again shortly
+  if(!wrOff('newveins'))S.respawnQ=S.respawnQ.filter(q=>{q.t-=dt;if(q.t>0)return true;const st=pickSite(q.band);if(st){emergeVein(st);return false}q.t=4;return true}); // no allowed site right now: try again shortly
 }
 
 // ---- strays & bearings ----
@@ -6032,8 +6033,8 @@ function corruptUnit(u,type,label,reason){
     return;
   }
   // (in the tutorial a turned unit is a demonstration, not a threat: a fraction of the health and damage, so the Sanity lesson can't be lost)
-  const st0=CORRUPT_STATS[type],st=tutorial?{...st0,hp:Math.max(1,Math.round(st0.hp*TUT_COR_HP)),dmg:st0.dmg*TUT_COR_DMG}:st0;
-  S.enemies.push({x:u.x,y:u.y,r:st.r,hp:st.hp,maxHp:st.hp,speed:st.speed,dmg:st.dmg,cd:TURN_GUN[type]?1:0,meek:!!tutorial,kind:'corrupted',unit:type,seed:Math.floor(Math.random()*9999),
+  const st0=CORRUPT_STATS[type],weak=!!tutorial||wrOff('strong'),st=weak?{...st0,hp:Math.max(1,Math.round(st0.hp*TUT_COR_HP)),dmg:st0.dmg*TUT_COR_DMG}:st0;
+  S.enemies.push({x:u.x,y:u.y,r:st.r,hp:st.hp,maxHp:st.hp,speed:st.speed,dmg:st.dmg,cd:TURN_GUN[type]?1:0,meek:weak,kind:'corrupted',unit:type,seed:Math.floor(Math.random()*9999),
     target:null,aggro:1e9,home:{x:u.x,y:u.y},ang:rnd(0,Math.PI*2),faceT:rnd(1,3),stunT:0,turned:true});
   bannerAt(u,fallen?`${label} rose again — hostile!`:`${label} turned hostile!`,'danger');
   burst(u.x,u.y,C.zone,16,130,0.5);sndAt(u.x,u.y,()=>sfx.sever());shakeScreen(5,0.25);
@@ -6050,6 +6051,7 @@ function unitLabel(u,type){
 const deadLook=(u,type)=>{try{return UNIT3D_N[type]?unit3D(u):null}catch(e){return null}}; // (what it was wearing: see drawReanimating)
 function queueReanimation(u,type){
   /*VOX*/if(S.troops.includes(u)||SQUAD_CLS[type])squadDown(u);
+  if(wrOff('rise'))return; // (a mission without the fallen rising)
   S.reanim.push({x:u.x,y:u.y,r:u.r,ang:u.ang||0,type,label:unitLabel(u,type),t:REANIMATE_T,look:deadLook(u,type)});
 }
 function updateReanimation(dt){
@@ -6508,7 +6510,9 @@ function resumeRun(){const d=loadRunSave();if(!d)return;campAlign(d.run.camp??nu
 // Restart (pause menu): a fresh run with the same Pressure (already paid for, so not charged again)
 function restartRun(){const p=RUN&&RUN.pressure,mu=RUN&&RUN.muster||null;document.getElementById('pauseOverlay')._hd=true;
   if(tutorial||tutorialMap){startTutorial();return}
-  if(!RUN)return;clearRunSave();RUN={stop:0,carry:null,pressure:p||{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,muster:mu,mats:RUN.mats?{}:null,perk:RUN.mats?settlePerks():null,camp:RUN.camp??null};mineModeFor(true);RUN.sector=genSector();RUN.path=[];RUN.ch=chrDeal();showSector(0,'Sector map')}
+  if(!RUN)return;
+  if(RUN.custom){const cf=RUN.cf;if(cf&&cf.one)cfOneScreen();else if(cf)cfStart();else startCustomRun(RUN.custom.map,RUN.preview);return} // (an editor map starts again; the player's own saved run is left alone)
+  clearRunSave();RUN={stop:0,carry:null,pressure:p||{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,muster:mu,mats:RUN.mats?{}:null,perk:RUN.mats?settlePerks():null,camp:RUN.camp??null};mineModeFor(true);RUN.sector=genSector();RUN.path=[];RUN.ch=chrDeal();showSector(0,'Sector map')}
 // ---------- hand-made stops (the map editor, editor.html) ----------
 // A map made in the editor stands in for one stop of a run: its ground (open, mud, rock, rift and the barrier, painted
 // cell by cell), the landing, its veins, the breach vein, nests and enemy groups are laid out as drawn instead of rolled
@@ -6616,7 +6620,25 @@ function customLand(M){const p=M.land||{x:W*0.1,y:H/2};return {x:Math.max(80,Mat
 function customGrid(M){const g=new Uint8Array(TGX*TGY),rows=M.rows||[],c=M.cell||TCELL;
   for(let gy=0;gy<TGY;gy++)for(let gx=0;gx<TGX;gx++){const r=rows[Math.floor((gy*TCELL+TCELL/2)/c)],ch=r?r.charCodeAt(Math.floor((gx*TCELL+TCELL/2)/c))-48:0;g[gy*TGX+gx]=ch>=0&&ch<=4?ch:0}
   return g}
-function customBuild(M){
+// The run's own events: what a stop does by itself (waves, saboteurs, patrols, stranded squads, challenges...), each of which an editor
+// mission can switch off, at the start (M.world={off:[keys],drain:'off'|'half'}) or part-way (the Run events node). S.wr is only there while
+// something is off, so nothing is looked up on any other stop. The lessons keep their own rules (tutCalm and the like).
+const WR_KEYS=['waves','sabs','big','patrol','guards','nestpat','nestdef','nestgrow','sprout','newveins','strand','strays','rise','turn','strong','chal','guide','vox','rewards','bp'],
+  WR_ONCE=new Set(['strand','bp']), WR_DRAIN={off:0,half:0.5,normal:1}; // (WR_ONCE: decided as the map is laid out, so a node can't switch them)
+const wrOff=k=>!!(S&&S.wr&&S.wr.off.has(k));
+function wrInit(M){const q=M.world;if(!q)return null;const off=new Set((Array.isArray(q.off)?q.off:[]).filter(k=>WR_KEYS.includes(k))),drain=WR_DRAIN[q.drain]??1;return off.size||drain!==1?{off,drain}:null}
+function wrDo(n){const W=S.wr||{off:new Set(),drain:1},was=new Set(W.off),L=WR_KEYS.filter(k=>!WR_ONCE.has(k));
+  if(n.do==='lesson'){L.forEach(k=>W.off.add(k));W.drain=WR_DRAIN.half}else if(n.do==='run'){L.forEach(k=>W.off.delete(k));W.drain=1}
+  else if(n.do==='drain')W.drain=WR_DRAIN[n.drain]??1;else if(L.includes(n.what)){if(n.do==='on')W.off.delete(n.what);else W.off.add(n.what)}
+  S.wr=W.off.size||W.drain!==1?W:null;const ch=k=>was.has(k)!==wrOff(k);
+  if(ch('strays'))straysSet(!wrOff('strays'));
+  if(ch('sprout')&&!wrOff('sprout')&&S.nestSproutT>1e8)S.nestSproutT=NEST_SPROUT_T; // (a map set to sprout none, told to after all)
+  if(ch('rewards'))S.veins.forEach(v=>{if(!v.meter&&!patVein(v)){v.offer=null;v._zdPre=null}}); // (what a vein holds is rolled again, unless its drill has bitten)
+  if(ch('waves')&&wrOff('waves')){S.waveWarn=null;S.veins.forEach(v=>{v.calmTo=0})}}
+function straysSet(on){S.strays=[];S.bearings=[];if(on)for(let i=0;i<STRAY_COUNT;i++){const st={x:0,y:0,live:true,t:0};S.strays.push(st);placeStray(st)}}
+// a vein with its rewards switched off: as many spots as ever, all of them Dat
+const wrDatOffer=v=>{const L=bandLadder(v);return (BOARD_FDRAIN?L.flatMap(t=>[t,t]):L).map(t=>({tier:t,k:'dat',id:t,shown:false}))};
+function customBuild(M){S.wr=wrInit(M);
   const N=TGX*TGY,g=customGrid(M),btype=M.barrierType==='crystal'?2:M.barrierType==='rift'?RIFT:STOP_BAND==='rim'?RIFT:2,mask=new Uint8Array(N);
   terrain=new Uint8Array(N);riftPockets=[];
   for(let i=0;i<N;i++){if(g[i]===4){terrain[i]=btype;mask[i]=1}else terrain[i]=g[i]}
@@ -6647,7 +6669,7 @@ function customBuild(M){
   S.sites.forEach((st,i)=>{if(M.veins[i].live!==false)emergeVein(st,{ripeT:rnd(0,ripeStart(2)*0.8),haze:rollHaze()})});
   S.breachVein=S.breachSite?emergeVein(S.breachSite,{breach:true,ripeT:ripeStart(2)}):null;
   makeStrand();
-  for(let i=0;i<STRAY_COUNT;i++){const st={x:0,y:0,live:true,t:0};S.strays.push(st);placeStray(st)}
+  if(!wrOff('strays'))for(let i=0;i<STRAY_COUNT;i++){const st={x:0,y:0,live:true,t:0};S.strays.push(st);placeStray(st)}
   (M.nests||[]).forEach((n,i)=>{let p={x:n.x,y:n.y};if(terrainAt(p.x,p.y)===2)p=nearestPlain(p.x,p.y);const e=makeNest(p.x,p.y,NEST[n.size]&&['small','medium','large'].includes(n.size)?n.size:'small');if(e){e.cmi=i;if(n.sleep)e.msSleep=true;if(n.group){e.msPg=n.group;((S.msPre||={})[n.group]||=[]).push(e)}}});
   (M.enemies||[]).forEach(e=>{const n0=S.enemies.length;for(let k=0;k<Math.max(1,Math.min(30,e.n|0));k++){const a=rnd(0,Math.PI*2),r=rnd(0,70),p=nearestPlain(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r);spawnEnemy(p.x,p.y,'roam')}const L=S.enemies.slice(n0);L.forEach(u=>{u.byHand=true;if(e.str==='run')u.asRun=true});if(e.group){L.forEach(u=>u.msPg=e.group);((S.msPre||={})[e.group]||=[]).push(...L)}});
   if(M.noSprout)S.nestSproutT=1e9;
@@ -6775,7 +6797,7 @@ function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Minin
 // any enemy. A wire may come from a second output (out:1, a Branch's NO).
 // Spawned enemies belong to no wave: nothing ties them to a vein, so a vein's waves and the stop's end (extraction or breach) never
 // wait for them, and they don't use up the room nests and waves keep for their own (roamAlive, ramRoom skip them).
-const MS_TYPES=new Set(['hud','hudp','step','steptext','mark','keep','light','rules','when','until','abready','fog','gate','nest','vein','remove','lock','give','banner','seq','timer','dies','end','start','enter','wiped','say','wait','objective','spawn','order','flag','cflag','counter','branch','all','first','camera','cineOn','cineOff']),MS_ASPECT=16/9,MS_FOE_R=260;
+const MS_TYPES=new Set(['hud','hudp','world','step','steptext','mark','keep','light','rules','when','until','abready','fog','gate','nest','vein','remove','lock','give','banner','seq','timer','dies','end','start','enter','wiped','say','wait','objective','spawn','order','flag','cflag','counter','branch','all','first','camera','cineOn','cineOff']),MS_ASPECT=16/9,MS_FOE_R=260;
 // what a Spawn node can place, read by the map editor (see msWriteCat): [id, its balance key (the name comes from there), spawn(x,y,core)]
 let MS_FOES_C=null;
 function msFoes(){if(MS_FOES_C)return MS_FOES_C;const bn=k=>(BAL_ADV.find(a=>a[0]===k)||[])[1]||k;
@@ -6827,7 +6849,7 @@ function missionInit(M){const g=M&&M.graph;if(!(M&&((M.startLocked||[]).length||
 // a node's checks: its own, and a Step's further ones (all of them have to be so)
 const msChecks=n=>n.type==='step'&&Array.isArray(n.more)?[n,...n.more.filter(c=>c&&c.cond)]:[n];
 const MS_EVENTS=new Set(['start','enter','wiped','timer','dies','when']);
-const MS_TITLE={hud:'HUD parts',hudp:'HUD pointer',step:'Step',steptext:'Change step text',mark:'Ground marker',keep:'Hold enemies',light:'Light up',rules:'Player rules',start:'Mission starts',enter:'Unit enters zone',wiped:'Group wiped out',timer:'Timer',dies:'Unit dies',say:'Say',wait:'Wait',objective:'Objective',spawn:'Spawn',order:'Order group',flag:'Set flag',cflag:'Set campaign flag',counter:'Add to counter',branch:'Branch',all:'All of',first:'First of',camera:'Camera',cineOn:'Cinematic on',cineOff:'Cinematic off',end:'Mission ends',seq:'Sequence',fog:'Reveal fog',gate:'Gate',nest:'Nest',vein:'Vein',remove:'Remove group',lock:'Lock / unlock',give:'Give',banner:'Banner',when:'When',until:'Wait until',abready:'Ability ready'};
+const MS_TITLE={world:'Run events',hud:'HUD parts',hudp:'HUD pointer',step:'Step',steptext:'Change step text',mark:'Ground marker',keep:'Hold enemies',light:'Light up',rules:'Player rules',start:'Mission starts',enter:'Unit enters zone',wiped:'Group wiped out',timer:'Timer',dies:'Unit dies',say:'Say',wait:'Wait',objective:'Objective',spawn:'Spawn',order:'Order group',flag:'Set flag',cflag:'Set campaign flag',counter:'Add to counter',branch:'Branch',all:'All of',first:'First of',camera:'Camera',cineOn:'Cinematic on',cineOff:'Cinematic off',end:'Mission ends',seq:'Sequence',fog:'Reveal fog',gate:'Gate',nest:'Nest',vein:'Vein',remove:'Remove group',lock:'Lock / unlock',give:'Give',banner:'Banner',when:'When',until:'Wait until',abready:'Ability ready'};
 // the play-test's record: events fired (the watch read-out) and every node that ran (the editor's live view)
 function msLog(ms,n,txt){ms.log.push({t:ms.time,id:n.id,txt:txt||`${MS_TITLE[n.type]||n.type} (${n.id})`});if(ms.log.length>40)ms.log.shift()}
 // an event node watching: in (enter: who was inside last look), gen (wiped: the group's spawn count when it last fired)
@@ -6898,6 +6920,7 @@ function msAct(ms,n){const P=id=>ms.marks[id];
   case 'mark':msMarkSet(ms,n);break;
   case 'hud':msHudDo(ms,n);break;
   case 'hudp':msPtrSet(ms,n);break;
+  case 'world':wrDo(n);break;
   case 'keep':msKeep(ms,n);break;
   case 'light':msLight(ms,n);break;
   case 'rules':{const R=ms.rule;if(n.rig)R.rig=n.rig==='hold';if(n.sel)R.sel=n.sel==='off';if(n.ord)R.ord=n.ord==='any'?null:{k:n.ord,z:n.zone};break}
@@ -6992,7 +7015,7 @@ function msEnd(ms,n,tag){if(ms.ended||ms.ending)return;if(n.result!=='lose'&&n.r
 function msEndNow(ms,res){if(ms.ended||S.over)return;ms.ended=true;ms.run=[];ms.armed.clear();if(ms.cine)msCine(ms,null);ms.say=null;missionUi();msGoalsUi(ms);
   msLive(ms,true);
   if(res==='win'){ms.won=true;finishStop();if(!S.paused&&!S.over)msg('Mission won: the stop is cleared.')}
-  else if(res==='retreat'){chrClear();RUN.carry=captureCarry();S.over='recall';sfx.win();showOverlay('Retreated',`The mission calls the Rig home: it lifts off from stop ${RUN.stop+1} of ${RUN_STOPS.length} and everyone comes home with their gear. Leaving early banks ${Math.round(RECALL_PAY*100)}% of the Condensed Crystal.`,RECALL_PAY)}
+  else if(res==='retreat'){chrClear();RUN.carry=captureCarry();S.over='recall';sfx.win();showOverlay('Retreated',`The mission calls the Rig home: it lifts off from stop ${RUN.stop+1} of ${RUN_STOPS.length} and everyone gets away.`,RECALL_PAY)}
   else{S.over='lose';sfx.lose();shakeScreen(6,0.4);showOverlay('Mission failed','The stop is lost, as if the Rig had gone down.',0.5)}
   watchUi()}
 // ---- the lesson-style ending (Mission settings): a closing screen with medals in place of the run's own screens
@@ -7019,7 +7042,7 @@ function msLessonEnd(res){const ms=S&&S.mission,E=ms&&ms.end;if(!E||!RUN||!RUN.c
     if(win){next=ed?'Back to the editor':'Back to the menu';retry='Play again'}else retry='Try again';msEndDo={next:back,retry:()=>startCustomRun(map),menu:()=>openMainMenu()}}
   el('Kick')._tc=E.kick||'Mission';el('Title')._tc=win?E.title||`${map.name||'Mission'}: complete`:res==='lose'?'Mission failed':'Retreated';
   el('Story')._tc=win?E.text||ms.endTxt||'':ms.endTxt||(res==='lose'&&S.base.hp<=0?'The Rig was destroyed.':'');
-  el('Medals')._ih=win?ms.goals.map(q=>`<div class="tutMedalRow${q.won?' won':''}"><span class="s">${q.won?'★':'☆'}</span><b>${cfEsc(q.g.name||'Medal')}</b><span>${cfEsc(q.g.desc)}</span></div>`).join(''):'';el('Pay')._ih='';
+  el('Medals')._ih=win?ms.goals.map(q=>`<div class="tutMedalRow${q.won?' won':''}"><span class="s">${q.won?'★':'☆'}</span><b>${cfEsc(q.g.name||'Medal')}</b><span>${cfEsc(q.g.desc)}</span></div>`).join(''):'';el('Pay')._ih=cf&&!cf.one?'<span>Campaign progress is saved. Nothing else is banked from an editor mission.</span>':'<span>Nothing is banked from an editor mission.</span>';
   el('Next')._hd=!next;el('Next')._tc=next;el('Next').onclick=()=>msEndGo('next');el('Retry')._hd=!retry;el('Retry')._tc=retry;el('Menu')._tc='Exit';el('Menu')._hd=!cf&&win;el('Menu').classList.add('secondary');el('Overlay')._hd=false;return true}
 function msEndGo(k){const f=msEndDo&&msEndDo[k];if(!f)return false;msEndDo=null;document.getElementById('tutEndOverlay')._hd=true;sfx.click&&sfx.click();f();return true}
 // live view: the editor, open in another tab, lights the running node and ticks the ones that ran (play-test only)
@@ -7038,7 +7061,7 @@ function msStart(ms,n,tag,via){if(!n||ms.ended||ms.ending)return;tag=tag??null;i
   case 'enter':case 'wiped':case 'timer':case 'dies':case 'when':msArm(ms,n,tag);break;
   case 'until':{const w={};msLook(ms,n,w);ms.run.push({id:n.id,unt:true,n,w,t:0,dur:Math.max(0,+n.max||0),tag});break}
   case 'end':msEnd(ms,n,tag);break;
-  case 'fog':case 'gate':case 'nest':case 'vein':case 'remove':case 'lock':case 'give':case 'banner':case 'abready':case 'mark':case 'hud':case 'hudp':case 'keep':case 'light':case 'rules':case 'steptext':if(!msOff(ms,n.id,n))msAct(ms,n);msNext(ms,n,0,tag);break;
+  case 'fog':case 'gate':case 'nest':case 'vein':case 'remove':case 'lock':case 'give':case 'banner':case 'abready':case 'mark':case 'hud':case 'hudp':case 'world':case 'keep':case 'light':case 'rules':case 'steptext':if(!msOff(ms,n.id,n))msAct(ms,n);msNext(ms,n,0,tag);break;
   case 'step':msStep(ms,n,tag);break;
   case 'seq':msSeqStart(ms,n,tag,0);break;
   case 'wait':ms.run.push({id:n.id,t:0,dur:Math.max(0,+n.sec||0),tag});break;
@@ -9476,7 +9499,7 @@ function secMapJob(sc,rv){const K=SEC_K,OX=SEC_OX,OY=SEC_OY,TC=SEC_TC,W=2580*K,H
 function secMapSc(m,cv){const M=SEC_MAPS[m];return {cols:M.L.map(c=>c.map(nx=>({next:nx.slice()}))),h:M.h,zs:M.zs,m,cv:cv==null?null:cv}}
 // which of the ten a new run gets: the next of a shuffled round kept in the browser, so runs go through all ten before any comes again
 function secMapDeal(){let bag=[];try{bag=JSON.parse(localStorage.getItem('astroSecMapBag')||'[]').filter(i=>i>=0&&i<SEC_MAPS.length)}catch(e){}
-  if(!bag.length)bag=shuffled(SEC_MAPS.map((_,i)=>i));const m=bag.shift();try{localStorage.setItem('astroSecMapBag',JSON.stringify(bag))}catch(e){}return m}
+  if(!bag.length)bag=shuffled(SEC_MAPS.map((_,i)=>i));const m=bag.shift();if(!(RUN&&RUN.custom))try{localStorage.setItem('astroSecMapBag',JSON.stringify(bag))}catch(e){}return m}
 const SECP={key:'',done:false,busy:false,tok:0,ws:new Set()},SECB={db:null,mem:new Map()};
 function secPaintStop(){if(SECP.done)return;SECP.tok++;SECP.ws.forEach(w=>w.terminate());SECP.ws.clear();SECP.busy=false;SECP.key=''}
 // run one painter job in its own worker; resolves with its picture, shrunk by S
@@ -11464,7 +11487,7 @@ const cardTier=id=>{for(const t in UPGRADES)if(UPGRADES[t].some(u=>u.id===id))re
 const cardSlots=()=>CARD_SLOTS+(meta.cardSlot3?1:0);
 const cardOwned=id=>meta.cardOwn.includes(id);
 function cardLoadout(){const L=[];meta.cardLoadout.forEach(id=>{if(cardOwned(id)&&cardById(id)&&!(cardById(id).retired&&cardById(id).retired())&&!L.includes(id)&&L.length<cardSlots())L.push(id)});return L}
-function seeCard(c){if(!c||!c.id||tutorialMap||c.tier==='Hive'||!cardById(c.id)||meta.cardSeen.includes(c.id))return;meta.cardSeen.push(c.id);saveMeta();
+function seeCard(c){if(!c||!c.id||tutorialMap||RUN&&RUN.custom||c.tier==='Hive'||!cardById(c.id)||meta.cardSeen.includes(c.id))return;meta.cardSeen.push(c.id);saveMeta();
   setTimeout(()=>logMsg(`New card unlocked: ${cardById(c.id).name} can now be bought in the Shop → Cards.`),400)}
 // The Rig's class, picked before a run (meta.rigClass): it fixes the kind of wall and Relay the Rig builds, by giving the run the
 // cards for them at the start (runRigStart, after the starting cards, so the class wins over a wall or Relay card in the loadout).
@@ -11669,16 +11692,17 @@ function musterRecover(){musterLost=0;musterRec={n:0,br:0,reach:true};const p=RU
 // else one from the bank), brings everyone and everything out, and banks RECALL_PAY of the run's Condensed Crystal.
 const RECALL_COST=1, RECALL_PAY=0.75; // (a recall banks this share of the run's Condensed Crystal: a destroyed Rig banks half, a win all of it)
 const recallCan=()=>!!(RUN&&RUN.carry&&S&&!S.over&&secCol>0&&!tutorial&&!tutorialMap&&!(campCfg()&&!campCfg().recall));
-const recallPays=()=>{const C=RUN.carry;return (C.living|0)>=RECALL_COST?'run':meta.livingBank>=RECALL_COST?'bank':null};
+const recallPays=()=>{const C=RUN.carry;if(RUN.custom)return 'free';return (C.living|0)>=RECALL_COST?'run':meta.livingBank>=RECALL_COST?'bank':null};
 function recallBtn(armed){const b=document.getElementById('secRecallBtn');if(!b)return;if(!recallCan()){b._hd=true;return}const pay=recallPays();
   b._hd=false;b.disabled=!pay;b.dataset.armed=armed&&pay?'1':'';
   // (short on the button; what it does in full is its tooltip)
+  if(pay==='free'){b._tc=armed?'End the run?':'Recall';b.title='End the play-test here. '+NO_BANK;return}
   b._tc=!pay?`Recall: needs ${RECALL_COST} ❖`:armed?`End the run? ${RECALL_COST} ❖`+(pay==='bank'?' from the bank':''):`Recall · ${RECALL_COST} ❖`;
   b.title=`Go home now with your gear and ${Math.round(RECALL_PAY*100)}% of your Condensed Crystal. Costs ${RECALL_COST} Living Crystal.`}
 function recallRun(){if(!recallCan())return;const C=RUN.carry,pay=recallPays();if(!pay)return;
-  if(pay==='run')C.living=(C.living|0)-RECALL_COST;else meta.livingBank-=RECALL_COST;
+  if(pay==='run')C.living=(C.living|0)-RECALL_COST;else if(pay==='bank')meta.livingBank-=RECALL_COST;
   S.condensed=C.condensed|0;S.living=C.living|0;S.over='recall';document.getElementById('sectorOverlay')._hd=true;sfx.win();
-  showOverlay('Recalled',`The Rig lifts off after stop ${RUN.stop+1} of ${RUN_STOPS.length} and everyone comes home. The recall cost ${RECALL_COST} Living Crystal${pay==='bank'?' from the bank':''}, and leaving early banks ${Math.round(RECALL_PAY*100)}% of the Condensed Crystal.`,RECALL_PAY)}
+  showOverlay('Recalled',`The Rig lifts off after stop ${RUN.stop+1} of ${RUN_STOPS.length} and everyone comes home.${pay==='free'?'':` The recall cost ${RECALL_COST} Living Crystal${pay==='bank'?' from the bank':''}, and leaving early banks ${Math.round(RECALL_PAY*100)}% of the Condensed Crystal.`}`,RECALL_PAY)}
 document.getElementById('secRecallBtn').onclick=()=>{const b=document.getElementById('secRecallBtn');if(b.dataset.armed){recallRun();return}sfx.click();recallBtn(true)};
 document.getElementById('musterGoBtn').onclick=()=>{const cc=musterCC(musterCost(musterGet()));if(cc>(meta.condensedBank|0)){renderMuster();return}meta.condensedBank-=cc; // (an army past the allowance is paid for in Condensed Crystal)
   const m=musterSnap();document.getElementById('musterOverlay')._hd=true;startRun(m);if(RUN){meta.hold=meta.hold.filter(x=>x.at==null);saveMeta()}}; // what goes down with the Rig leaves the storage for good
@@ -15963,7 +15987,7 @@ function makeNest(x,y,size){
   if(!botLesson()&&size!=='mega'&&size!=='crystal'&&!megaRing&&(band==='rim'||(NEST_SIZES.includes(size)&&rand()<BOT_NEST_P))){n.bot=true;n.look=BOT_LOOKS[Math.floor(rand()*BOT_LOOKS.length)];botPic(n.look,botSz(n.r)+0);
     if(S.nestWrecks)S.nestWrecks=S.nestWrecks.filter(w=>dist(w,n)>60)}
   S.enemies.push(n);
-  nestSpawn(n,botGuards(n,balCnt(nestScaled(n,N.guards),'spRoam')),'roam').forEach(e=>e.nest=n);
+  if(!wrOff('guards'))nestSpawn(n,botGuards(n,balCnt(nestScaled(n,N.guards),'spRoam')),'roam').forEach(e=>e.nest=n);
   return n;
 }
 // A spot in the band clear of the Rig, vein sites and other nests (and, for one sprouting
@@ -16016,14 +16040,14 @@ function updateNests(dt){
     if(!n.seen&&visible(n)){n.seen=true;msg(`${nestName(n)} spotted — its patrols roam this area. Destroy it for Dat${n.size==='small'?'':' and fabricator charges'}.`)}
     // struck: rally defenders (on a cooldown, and not past a ceiling on its living brood)
     if(n.hp<n.lastHp){n.hitT=S.t;
-      if(n.defendCd<=0&&nestBrood(n)<(nestScaled(n,N.brood)+nestScaled(n,N.defend)*2)*swarmMult()){
+      if(n.defendCd<=0&&!wrOff('nestdef')&&nestBrood(n)<(nestScaled(n,N.brood)+nestScaled(n,N.defend)*2)*swarmMult()){
         nestSpawn(n,botGuards(n,balCnt(nestScaled(n,N.defend),'spRoam')),'roam').forEach(e=>{e.nest=n;e.aggro=480});
         n.defendCd=NEST_DEFEND_CD;
       }}
     n.defendCd-=dt; n.lastHp=n.hp;
     if(n.mega&&S.megaPhase==='lull')n.patrolT+=dt; // (the Mega Nest holds its patrols in a lull)
     // patrols: a pack walks out to a point and back, for as long as it lives
-    n.patrolT-=dt;
+    if(wrOff('nestpat'))n.patrolT=Math.max(n.patrolT,5);else n.patrolT-=dt;
     if(n.patrolT<=0){const PT=PATROL_TUNE[n.band]&&STOP_BAND===n.band?PATROL_TUNE[n.band]:null;
       n.patrolT=N.patrolT*rnd(0.8,1.2)*(PT?PT.every:1);
       const b=patrolPoint(n,PT), room=Math.min(nestScaled(n,N.brood)*swarmMult()-nestBrood(n),ROAM_CAP-roamAlive());
@@ -16036,14 +16060,14 @@ function updateNests(dt){
         if(pack){pack.patrol.b=b;pack.patrol.dir=1;S.enemies.forEach(e=>{if(e.patrol===pack.patrol)e.aggro=Math.max(e.aggro,PT.aggro)})}
       }}
     // growth: left alone (not hit lately) a nest grows a size
-    if(N.growT&&S.t-n.hitT>NEST_GROW_QUIET){n.growT-=dt;
+    if(N.growT&&S.t-n.hitT>NEST_GROW_QUIET&&!wrOff('nestgrow')){n.growT-=dt;
       if(n.growT<=0){
         const ns=NEST_SIZES[NEST_SIZES.indexOf(n.size)+1], M=NEST[ns], f=n.hp/n.maxHp;
         n.size=ns;n.r=M.r;n.maxHp=Math.round(M.hp*stopHpMult());n.hp=Math.round(n.maxHp*f);n.lastHp=n.hp;n.growT=M.growT||0;
       }}
   });
   // new Small nests sprout in the fog
-  S.nestSproutT-=dt;
+  if(!wrOff('sprout'))S.nestSproutT-=dt;
   if(S.nestSproutT<=0){S.nestSproutT=NEST_SPROUT_T*rnd(0.8,1.2);
     if(liveNests().length<NEST_CAP){const r=rand();placeNest('small',STOP_SPLIT?(r<0.5?'rim':'dense'):STOP_BAND||(r<0.4?'rim':r<0.75?'dense':'core'),true)}}
 }
@@ -17999,7 +18023,7 @@ function tetherPass(units,speed,dt){
       const maxLen=(MAX_CABLE_LEN+S.mods.cableLenAdd)*spoolK(u);
       if(nd<=tol||nd<=maxLen){u.severed=false;u.tetherOk=true;u.trail=null;return}
       u.tetherOk=false;
-      if(!wardAt(u))u.sanity=Math.max(0,u.sanity-(u.sq!=null&&!u.holo&&hasKit(u,'holo')?HOLO_SANITY:1)*SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*(tutorial?TUT_SANITY_K:1)*dt); // (a Ward Generator's field holds it)
+      if(!wardAt(u))u.sanity=Math.max(0,u.sanity-(u.sq!=null&&!u.holo&&hasKit(u,'holo')?HOLO_SANITY:1)*SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*(tutorial?TUT_SANITY_K:S.wr?S.wr.drain:1)*dt); // (a Ward Generator's field holds it)
       return;
     }
     if(u.sanity<SANITY_MAX)u.sanity=Math.min(SANITY_MAX,u.sanity+SANITY_REGEN*nrlSanK(u)*dt); // ([Debug] New Relay: faster on a short cable to a Relay)
@@ -18695,7 +18719,7 @@ function updateTouchCtrls(){
 document.getElementById('selTroopsBtn2').onclick=()=>selectAllUnitsOfKind('troops');
 document.getElementById('drillCancelBtn').onclick=()=>closeDrillSelect();
 document.getElementById('helpClose').onclick=()=>{const h=document.getElementById('help');h._hd=true;h.classList.remove('open')};
-document.getElementById('ovBtn').onclick=()=>{document.getElementById('overlay')._hd=true;openMainMenu(CAMP_ON);if(SETTLE_ON)openSettle(true)};
+document.getElementById('ovBtn').onclick=()=>{const ed=RUN&&RUN.custom;document.getElementById('overlay')._hd=true;if(ed){openMainMenu();return}openMainMenu(CAMP_ON);if(SETTLE_ON)openSettle(true)}; // (from an editor map: the menu, no Rig comes home)
 document.getElementById('pauseResumeBtn').onclick=togglePause;
 const miniWrap=document.getElementById('miniWrap'), miniToggle=document.getElementById('miniToggle');
 function setMiniExpanded(v){
@@ -19183,7 +19207,7 @@ const GFAB_ROOM=170, GFAB_NEST_CLEAR=420;
 function gfabRoom(q){let n=0,o=0;for(let dy=-GFAB_ROOM;dy<=GFAB_ROOM;dy+=30)for(let dx=-GFAB_ROOM;dx<=GFAB_ROOM;dx+=30){if(dx*dx+dy*dy>GFAB_ROOM*GFAB_ROOM)continue;n++;const x=q.x+dx,y=q.y+dy;
   if(inMap(x,y,0)&&terrainAt(x,y)<2&&!glassHit(x,y,4))o++}return o/n}
 function gearMapInit(){S.gearInit=true;S.patterns=S.patterns||[];
-  if(!RUN||tutorial||tutorialMap||!STOP_BAND||megaStop()||(stopInfo()&&stopInfo().final))return;
+  if(!RUN||tutorial||tutorialMap||!STOP_BAND||megaStop()||(stopInfo()&&stopInfo().final)||wrOff('bp')||wrOff('rewards'))return;
   const R=seededRng((Math.imul(mapSeed|0,69069)+4241)>>>0),vs=scanBand(S.veins.filter(v=>!v.contract&&!v.breach&&!v.hive&&!v.done&&v.site)),sites=vs.length?vs.map(v=>v.site):S.sites.filter(t=>!t.spent);
   if(!sites.length)return;const site=sites[Math.floor(R()*sites.length)];
   const E=scanPat(),pat=E?E.pat:patPick(R,S.sqs.map(q=>q.kind),S.mods,S.patterns);if(!pat)return;site.pattern=pat;
@@ -19852,7 +19876,7 @@ function gfabTick(dt){if(!S.gearInit)gearMapInit();const F=S.gfab;if(!F||F.done)
   const v=S.activeVein;F.busy=!!(v&&v.site&&v.site.pattern&&S.base.locked&&!v.done);F.prog=Math.min(1,(F.tot||0)/GFAB_PRINT_T);
   if(!F.busy)return;F.tot+=dt;if(F.linked)F.on+=dt;if(F.tot>=GFAB_PRINT_T){gfabFinish(v.site.pattern);return} // (the print is done)
   if(!F.started){F.started=true;msg(F.linked?'The gear fabricator is printing. Hold the link: the steadier it holds, the better the piece.':'You are mining the blueprint, but the gear fabricator has no link to the Rig. Run Relays to it.',F.linked?'success':'warning')}
-  if(F.linked&&relay&&(F.sabT-=dt)<=0){F.sabT=GFAB_SAB_T;const c=arriveAt(relay,SUB_SPAWN_D,rnd(0,Math.PI*2)),k=balCnt(2+(RUN?RUN.stop:0),'spSab');
+  if(F.linked&&relay&&!wrOff('sabs')&&(F.sabT-=dt)<=0){F.sabT=GFAB_SAB_T;const c=arriveAt(relay,SUB_SPAWN_D,rnd(0,Math.PI*2)),k=balCnt(2+(RUN?RUN.stop:0),'spSab');
     for(let i=0;i<k;i++){const q=arriveSpread(c,rnd(-60,60),rnd(-60,60));spawnEnemy(q.x,q.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=relay}
     if(k>0){bannerAt(relay,`Saboteurs heading for the Relay that links the gear fabricator, from the ${compassName(c.a)||'dark'}.`,'danger');sfx.saboteurs()}}}
 function patternMined(v){const pat=v.site.pattern,sh=patShare(v);v.site.pattern=null;if(!S.sqm||!patP(pat))return;const rig=patRig(pat),id=patId(pat),nm=patP(pat).name,F=S.gfab,P=S.patterns||(S.patterns=[]);
@@ -23540,11 +23564,11 @@ function spawnHulks(v,n,src){if(!(n>0))return;src=arriveFrom(v,src||waveSources(
     spawnEnemy(p.x,p.y,'brute');const e=S.enemies[S.enemies.length-1];e.waveHulk=true;e.aggro=340}}
 // a seam opening draws Split Hulks of its own: a small pack that musters and comes for the Rig
 const HULK_SEAM_D=950;
-function seamHulks(v){const n=balAdv?balCnt(HULK_SEAM[v.band]||0,'spHulk'):HULK_SEAM[v.band]||0;if(!n)return;const s0=waveSources(v)[0],dd=Math.hypot(s0.x-v.x,s0.y-v.y)||1,k=Math.min(1,HULK_SEAM_D/dd),
+function seamHulks(v){if(wrOff('waves'))return;const n=balAdv?balCnt(HULK_SEAM[v.band]||0,'spHulk'):HULK_SEAM[v.band]||0;if(!n)return;const s0=waveSources(v)[0],dd=Math.hypot(s0.x-v.x,s0.y-v.y)||1,k=Math.min(1,HULK_SEAM_D/dd),
     src=arriveFrom(v,{x:v.x+(s0.x-v.x)*k,y:v.y+(s0.y-v.y)*k}),from=S.enemies.length;
   spawnHulks(v,n,src);formPacks(v,from,[src],false);S.packs.slice(-1).forEach(P=>{if(P.m.some(e=>e.kind==='brute'))P.end=S.t+2});
   logAt(src,`${n>1?n+' Split Hulks are':'A Split Hulk is'} coming for the groove from the ${compassName(Math.atan2(src.y-v.y,src.x-v.x))||'dark'}.`)}
-function spawnVeinWave(v,o){if(S.noFoes)return; // (the mining test map)
+function spawnVeinWave(v,o){if(S.noFoes||wrOff('waves'))return; // (the mining test map)
   if(!feedingNests(v).length)waveLineNow(v,(v.waveNo||0)+1);
   const th=veinThreat(v),packFrom=S.enemies.length,packSrc=waveSources(v);
   if(o&&o.hulks)spawnHulks(v,Math.round(o.hulks*balSp('spHulk')),packSrc[0]);
@@ -27941,7 +27965,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
       // The first wave sets off FIRST_WAVE_LEAD before the warm-up ends, so it's arriving just as
       // the drill bites in. Launching it only once drilling had started meant it spent most of a
       // short drill still walking in — a Rim vein on Fast could drain before it ever got there.
-      if(!v.firstWarn&&v.prepT<=FIRST_WAVE_LEAD+WAVE_WARN_T){v.firstWarn=true;startWaveWarn(v,v.prepT-FIRST_WAVE_LEAD)}
+      if(!v.firstWarn&&!wrOff('waves')&&v.prepT<=FIRST_WAVE_LEAD+WAVE_WARN_T){v.firstWarn=true;startWaveWarn(v,v.prepT-FIRST_WAVE_LEAD)}
       if(!v.firstWaveSent&&v.prepT<=FIRST_WAVE_LEAD){v.firstWaveSent=true;spawnVeinWave(v)}
       if(v.prepT<=0){
         v.startT=S.t;
@@ -27963,7 +27987,11 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
     if(S.mods.lanternHeart&&!S.base.hfire&&v.richness>0&&v.drillProg>hp0)heartAdd((v.drillProg-hp0)/v.richness*HEART_MINE); /* drilling feeds the Lantern Heart */
     }
     if(tutCalm(v)||tutWait(v)||S.noFoes){v.waveT=Math.max(v.waveT,12);v.warnSent=true;v.saboteurT=Math.max(v.saboteurT,20);v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30)} // (scripted: nothing comes on its own yet)
-    if(v.meter&&v.meter.zd&&v.meter.zd.drain&&v.meter.phase==='strike'&&!v.fdWave&&!tutCalm(v)){v.waveT=FIRST_WAVE_DELAY;v.calmTo=S.t+FIRST_WAVE_DELAY;v.warnSent=false} // (FIELD DRAIN: the first wave's countdown waits for the strike, so the quiet is not spent aiming)
+    if(S.wr){ // (a mission that has some of these off: each clock waits, far enough out that switching it on again brings the usual warning)
+      if(wrOff('waves')){v.waveT=Math.max(v.waveT,WAVE_WARN_BIG_T+4);v.warnSent=false;v.calmTo=0}
+      if(wrOff('sabs'))v.saboteurT=Math.max(v.saboteurT,20);
+      if(wrOff('big')){v.quakerT=Math.max(v.quakerT??0,30);v.callerT=Math.max(v.callerT??0,30);v.colT=Math.max(v.colT??0,30)}}
+    if(v.meter&&v.meter.zd&&v.meter.zd.drain&&v.meter.phase==='strike'&&!v.fdWave&&!tutCalm(v)&&!wrOff('waves')){v.waveT=FIRST_WAVE_DELAY;v.calmTo=S.t+FIRST_WAVE_DELAY;v.warnSent=false} // (FIELD DRAIN: the first wave's countdown waits for the strike, so the quiet is not spent aiming)
     else if(v.meter&&v.meter.zd&&v.meter.zd.drain)v.fdWave=true;
     v.waveT-=dt*BALV.spawn;
     if(!v.warnSent&&v.waveT<=Math.min(nextWaveBig(v)?WAVE_WARN_BIG_T:WAVE_WARN_T,veinWaveInterval(v)*0.8)){v.warnSent=true;startWaveWarn(v,v.waveT)}
@@ -28041,8 +28069,9 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
         if(v.hive)tail=' The hive is broken.'+tail;
         logAt(v,`${v.hive?'Hive vein':'Vein'} drained at ${tierName(tier)} grade — +${datEarned} Dat Crystal and +${condensedEarned} Condensed Crystal.${tail}`);
         if(v.meter&&v.meter.strip&&v.meter.strip.bands){shakeScreen(4,0.3);if(v.meter.dial)dialPay(v,v.meter);else if(v.meter.board&&v.meter.board.drain)drainPay(v,v.meter);else if(v.meter.zd&&v.meter.zd.drain)zdDrainPay(v,v.meter);else bandPay(v,v.meter);hubVeinDone(v,v.meter)}else{
+        if(wrOff('rewards'))shakeScreen(4,0.3);else{
         if(S.bonusPick){S.bonusPick=false;v.bonus=(v.bonus||0)+1;msg('The supply cache adds an extra card.')}
-        shakeScreen(4,0.3);S.rewardQueue=[];for(let i=0;i<(v.bonus||0);i++)S.rewardQueue.push({tier:rewardTierFor(tier,v.band),band:v.band});showRewardChoice(rewardTierFor(tier,v.band),v.band)}
+        shakeScreen(4,0.3);S.rewardQueue=[];for(let i=0;i<(v.bonus||0);i++)S.rewardQueue.push({tier:rewardTierFor(tier,v.band),band:v.band});showRewardChoice(rewardTierFor(tier,v.band),v.band)}}
       }
     }
     }
@@ -28052,7 +28081,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   if(S.offZonePatrolCd>0)S.offZonePatrolCd-=dt;
   S.minedWindowT+=dt;
   if(S.minedWindowT>=OFFZONE_MINE_WINDOW){
-    if(!B.locked&&S.minedWindowAmt>=OFFZONE_MINE_THRESHOLD&&S.offZonePatrolCd<=0){
+    if(!B.locked&&!wrOff('patrol')&&S.minedWindowAmt>=OFFZONE_MINE_THRESHOLD&&S.offZonePatrolCd<=0){
       spawnOffZonePatrol();
       S.offZonePatrolCd=OFFZONE_PATROL_COOLDOWN/patrolPressure();
     }
@@ -28109,6 +28138,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
   debugPass();
   // Sanity hit 0 — the unit snaps and defects to the enemy side
   const _uc0=S.troops.length+S.harvesters.length+S.builders.length;
+  if(wrOff('turn'))[S.troops,S.harvesters,S.builders].forEach(L=>L.forEach(u=>{if(u.sanity<=0)u.sanity=0.01})); // (a mission whose units don't turn: they stay at the edge)
   S.troops=S.troops.filter(t=>{if(t.sanity<=0){sndAt(t.x,t.y,()=>sfx.death(t.kind||'troop'));corruptUnit(t,t.kind,t.kind==='grenadier'?'A Grenadier':t.kind==='artillery'?'An Artillery Piece':t.kind==='mech'?'A Mech':t.kind==='rocket'?'A Rocketeer':t.kind==='brawler'?'A Paladin':t.kind==='marksman'?'A Marksman':'A Trooper');S.sel.troops.delete(t.id);return false}return true});
   S.harvesters=S.harvesters.filter(h=>{if(h.sanity<=0){corruptUnit(h,'harvester','A Harvester');S.sel.harv.delete(h.id);return false}return true});
   S.builders=S.builders.filter(bu=>{if(bu.sanity<=0){releaseBuilderClaim(bu);corruptUnit(bu,'builder','A Builder');S.sel.bu.delete(bu.id);return false}return true});
@@ -28841,10 +28871,14 @@ function softenFogLayers(){
 // Called exactly once per run, right as it ends (win or lose) — banks whatever Condensed and
 // Living Crystal were collected into the persistent save, same as a roguelite "you keep what you
 // earned" payout. Living Crystal is what Unlocks actually spends; Condensed just keeps accruing.
+// a run on an editor map (a play-test, or the stops after its first): it pays nothing and writes nothing, and the run the player has waiting for Resume stays
+const NO_BANK='Nothing is banked from an editor mission: your crystal, your gear and any run you have saved are as they were.';
+function ovNoBank(t,s){document.getElementById('ovTitle')._tc=t;document.getElementById('ovText')._tc=`${s} ${NO_BANK}`;['ovCh','ovMats'].forEach(id=>{document.getElementById(id)._hd=true});renderRunStats(0,0);document.getElementById('overlay')._hd=false}
 function showOverlay(t,s,payoutMult){
   if(msLessonEnd(S.over==='lose'?'lose':S.over==='recall'?'retreat':'win'))return;
   if(S&&S.mission&&!S.mission.ended)msClose(S.mission); // (no step card or subtitle left behind the end screen)
   if(RUN&&RUN.cf){cfEnd(S.over==='lose'?'lose':S.over==='recall'?'retreat':'win');return} // (nothing is banked from a campaign file's mission)
+  if(RUN&&RUN.custom){ovNoBank(t,s);return}
   if(RUN)clearRunSave(); // v4: the run's over — nothing left to resume
   const pb=RUN&&RUN.pressure?1+RUN.pressure.bonus:1; // v4: Pressure raises what you bank
   const paidOut=Math.round(S.condensed*(payoutMult===undefined?1:payoutMult)*pb), livingPaid=Math.round(S.living*pb);
@@ -30964,7 +30998,7 @@ const $cache={}, $=id=>$cache[id]||($cache[id]=document.getElementById(id));
 // what to do next, read from the game's state, so someone who skipped the tutorial and How to play isn't
 // lost. Its Hide button turns it off for good (meta.guideOff).
 const GUIDE_RUNS=2;
-function guideOn(){return !!(RUN&&S&&!tutorial&&!tutorialMap&&!meta.guideOff&&(meta.guideForce||(meta.guideRuns||0)>=1&&(meta.guideRuns||0)<=GUIDE_RUNS))} // (meta.guideForce: switched back on from the ? menu)
+function guideOn(){return !!(RUN&&S&&!tutorial&&!tutorialMap&&!wrOff('guide')&&!meta.guideOff&&(meta.guideForce||(meta.guideRuns||0)>=1&&(meta.guideRuns||0)<=GUIDE_RUNS))} // (meta.guideForce: switched back on from the ? menu)
 function guideStep(){const B=S.base,v=S.activeVein;
   if(sgOn())return !S.sgN?['Run a line of <b>Relays</b> to the mountain: one inside the dashed ring, linked back to the Rig, charges its siege gun.','The ring shows while you place a Relay. Then hold the line.']
     :['<b>Hold the line</b>: while the Relay by the mountain stands, the Rig charges a siege shot.',`${megaShelled()?'Each shot destroys a nest on its slopes, then the shots hit the Mega Nest.':'Each shot tears into the Mega Nest now.'} Half of every attack goes for the Relays. A second tap, a quarter of the way round, charges faster.`];
@@ -31136,7 +31170,7 @@ function chRoll(){const C=S.ch,used=new Set(C.list.map(c=>c.type));
 function chFill(){const C=S.ch;while(C.list.length<CH_SHOWN&&C.rolled<CH_PER_STOP){const c=chRoll();if(!c)break;C.list.push(c)}}
 function chInit(){S.ch={list:[],rolled:0};chFill()}
 // progress: stat() feeds every counted event in; nests, drains and big nests are told directly
-function chEv(k,n,tier){chrEv(k,n,tier);const C=S&&S.ch;if(!C||S.over)return;
+function chEv(k,n,tier){chrEv(k,n,tier);const C=S&&S.ch;if(!C||S.over||wrOff('chal'))return;
   C.list.forEach(c=>{if(c.doneT!=null||CH_TYPES[c.type].ev!==k)return;
     if(c.type==='grade'&&tierRank(tier)<tierRank(chGradeTier()))return;
     c.got=Math.min(c.n,c.got+(n||1));if(c.got>=c.n)chDone(c)})}
@@ -31160,7 +31194,7 @@ function chSetOpen(on){chOpen=!!on;const el=document.getElementById('chSheet');e
 document.getElementById('chHead').onclick=()=>{chSetOpen(false);sfx.click()};
 function updateChallenges(){const el=document.getElementById('chSheet');if(!el)return;
   if(tutorial&&S&&!tutorial.over&&!menuOpen){tutChallenges(el);return}
-  const live=RUN&&S&&!tutorial&&!tutorialMap&&!S.over&&!(S.landing&&!S.landing.touch);
+  const live=RUN&&S&&!tutorial&&!tutorialMap&&!S.over&&!wrOff('chal')&&!(S.landing&&!S.landing.touch);
   if(RUN&&RUN.ch){chrSheet(el,live);return}
   if(live&&!S.ch)chInit();
   const show=live&&!menuOpen&&!S.rewardChoice;
@@ -31439,6 +31473,7 @@ function voxHear(s){if(!VOX.on||menuOpen)return;s=String(s);
 // dir: the fill-in for the line's {dir}, {tier} or {side} (lower case), or null
 function voxSay(key,dir,force){const E=VOX_EV[key];if(!E||!VOX.on)return;
   if(tutorial&&!force&&key!=='win'&&key!=='lose'&&!tutVoxFree())return; // the tutorial is scripted: only its own lines, until the fight is the lesson
+  if(!force&&key!=='win'&&key!=='lose'&&wrOff('vox'))return; // (a mission with only its own voices)
   // the yield dipping while you chase a seam (and until you're back on your band) is expected
   if(!force&&(key==='drift'||key==='slip'||(key==='climb'&&voxSeamChase()))&&voxSeamBusy())return;
   const slot=(E.l[0].match(/\{(tier|side)\}/)||[])[1];if(slot&&dir&&!VOX_VARS[slot].includes(dir))dir=null;

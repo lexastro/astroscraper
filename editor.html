@@ -170,7 +170,7 @@ body.vGraph #namesCard,body.vSplit #namesCard{display:block}
 input[type=color]{width:34px;height:34px;padding:6px;flex:none;cursor:pointer}
 #gateList .row.note{margin:0 0 9px 11px!important;gap:12px}#gateList .row label{color:var(--quiet);font-size:13.5px}
 #gateList .gtPaint:not(.primary),#lkAllB,#lkAdd,#spAdd,#gtAdd,.nmAdd{background:var(--field)}
-#endSet .enG{border-top:1px solid #3B4243;padding-top:12px;margin-top:4px}#hudSet .huD{width:108px!important;flex:none}#lockList .row>span,#hudSet .row>span{font-size:14px!important;padding-left:2px}
+#endSet .enG{border-top:1px solid #3B4243;padding-top:12px;margin-top:4px}#hudSet .huD{width:108px!important;flex:none}#wrSet .wrG{margin:12px 0 5px!important}#wrSet label{min-width:0}#lockList .row>span,#hudSet .row>span{font-size:14px!important;padding-left:2px}
 .spDel,.gtDel,.lkDel{padding:8px;color:var(--quiet)}
 #names .note{margin:14px 0 5px!important}
 #names .note b{color:var(--text);font-weight:550}
@@ -358,6 +358,7 @@ body.mouse #scv{outline:none}
     <details id="namesCard" class="sheet"><summary><span>Mission settings</span></summary><div class="in">
       <h3>Starting force</h3><div id="forceSet"></div>
       <h3>HUD at the start</h3><div id="hudSet"></div>
+      <h3>The run's own events</h3><div id="wrSet"></div>
       <h3>How it ends</h3><div id="endSet"></div>
       <h3>Speakers</h3><p class="note">Who says the lines, and the colour of their subtitles.</p><div id="spkList"></div>
       <h3>Flags, counters and groups</h3><p class="note">Names the steps pick from. Rename one here and every step follows.</p><div id="names"></div>
@@ -534,7 +535,7 @@ function tieLabels(root){root.querySelectorAll('.row').forEach(r=>{const l=r.que
 
 // the mission graph's bar: eight kinds of step, each opening its list
 const KINDS={event:'Events',action:'Story',cam:'Camera',unit:'Units',map:'World',rule:'Rules',state:'Memory',flow:'Flow'};
-const HINT={step:'A card: what to do, until it is done',steptext:'New words on the card that is up',mark:'A pulsing ring or line, with a label',hud:'Hide, dim or show buttons and panels',hudp:'A label pointing at a button or panel',keep:"Can't be killed yet, or stand still",light:'See a group or a place through fog',rules:'Rig held still, limits on orders',start:'When the Rig has landed',enter:'Someone walks into a zone',wiped:'The last of a group is gone',when:'What the player does, or how things stand',timer:'After some seconds',dies:'A unit, a squad or the Rig',
+const HINT={step:'A card: what to do, until it is done',steptext:'New words on the card that is up',mark:'A pulsing ring or line, with a label',hud:'Hide, dim or show buttons and panels',hudp:'A label pointing at a button or panel',keep:"Can't be killed yet, or stand still",light:'See a group or a place through fog',rules:'Rig held still, limits on orders',world:'Waves, patrols, challenges on or off',start:'When the Rig has landed',enter:'Someone walks into a zone',wiped:'The last of a group is gone',when:'What the player does, or how things stand',timer:'After some seconds',dies:'A unit, a squad or the Rig',
   say:'A spoken line, as a subtitle',objective:'What the player should do',end:'Win, lose or retreat',banner:'A message or a warning',
   seq:'A timed cutscene on a timeline',camera:'Move the view',cineOn:'Black bars, no player control',cineOff:'Give control back',
   spawn:'Enemies or allies at a point',order:'Send a group somewhere',remove:'Take a group off the map',
@@ -701,6 +702,7 @@ function decode(d){
     ground:d.ground&&d.ground.s>0?{s:Math.min(99999,d.ground.s|0),v:Math.max(0,Math.min(2,d.ground.v|0))}:undefined,
     ending:d.ending&&typeof d.ending==='object'?{on:!!d.ending.on,kick:String(d.ending.kick||''),title:String(d.ending.title||''),text:String(d.ending.text||''),goals:(Array.isArray(d.ending.goals)?d.ending.goals:[]).filter(g=>g&&g.cond).slice(0,6).map(g=>({...g}))}:undefined,
     hud:d.hud&&typeof d.hud==='object'?{les:!!d.hud.les,parts:Object.fromEntries(Object.entries(d.hud.parts||{}).filter(([,v])=>v==='hide'||v==='dim'||v==='show'))}:undefined,
+    world:d.world&&typeof d.world==='object'&&((d.world.off||[]).length||d.world.drain==='half'||d.world.drain==='off')?{off:(Array.isArray(d.world.off)?d.world.off:[]).filter(k=>typeof k==='string'),drain:['half','off'].includes(d.world.drain)?d.world.drain:'normal'}:undefined,
     names:{flags:[],counters:[],groups:[]},
     gates:(d.gates||[]).filter(g=>g&&g.name).map(g=>({name:String(g.name).slice(0,40),cells:(g.cells||[]).filter(Number.isInteger),open:!!g.open})),
     startLocked:(d.startLocked||[]).filter(k=>typeof k==='string'),speakers:(d.speakers||[]).filter(x=>x&&x.name).map(x=>({name:String(x.name).slice(0,40),col:/^#[0-9a-f]{6}$/i.test(x.col)?x.col:'#ffd34d'}))};
@@ -1089,6 +1091,25 @@ function endDraw(){const el=document.getElementById('endSet'),E=M.ending,on=!!(E
   el.querySelectorAll('.cC').forEach(e=>e.onchange=()=>put(()=>condSet('',mi(e),e.value)));
   el.querySelectorAll('.cF').forEach(e=>e.onchange=()=>put(()=>fieldSet(mi(e),e.dataset.k,e)));
   const a=document.getElementById('enA');if(a)a.onclick=()=>put(()=>{const g={name:'',desc:'',when:'never',cond:'lostU'};condSet('',g,'lostU');M.ending.goals.push(g)})}
+// what the run does by itself on this map (waves, patrols, challenges...), each of it on or off. M.world is only there while something is off;
+// new nests are the map's own setting (M.noSprout), shown here too. once: settled as the map is laid out, so no node can change it
+const WR=[['At a drill',[['waves','Waves'],['sabs','Saboteurs'],['big','Quakers and Callers'],['rewards','Gear and upgrades in veins','off: every spot holds Dat'],['bp','A blueprint and its fabricator','',1],['newveins','A new vein when one is used up','it opens at a vein that isn\'t live from the start']]],
+  ['Enemies',[['guards','Guards round veins and nests'],['nestpat','Patrols from nests'],['nestdef','Nests send defenders when hit'],['nestgrow','Nests grow'],['sprout','New nests appear'],['patrol','A patrol when a lot of Dat is gathered']]],
+  ['Your units',[['rise','Units killed by enemies rise as enemies'],['turn','Units at 0 Sanity turn'],['strong','Risen and turned units at full strength','off: weak and up close only']]],
+  ['Everything else',[['strand','Stranded squads','',1],['strays','Stray energy'],['chal','Challenges'],['guide','The Basics guide'],['vox','The crew\'s own voice lines','your Say lines always play']]]];
+const WR_L=WR.flatMap(g=>g[1]),WR_N=Object.fromEntries(WR_L.map(q=>[q[0],q[1]])),WR_D=[['normal','As usual'],['half','Half as fast'],['off','None']];
+let wrOpen=false;
+function wrDraw(){const el=document.getElementById('wrSet'),Q=M.world||{},off=new Set(Q.off||[]),dr=Q.drain||'normal';if(M.noSprout)off.add('sprout');document.getElementById('mNoSprout').checked=!!M.noSprout;
+  const any=off.size||dr!=='normal',les=WR_L.every(q=>off.has(q[0]))&&dr==='half',mode=les?'les':any||wrOpen?'pick':'';
+  let h=`<div class="row"><select id="wrM" aria-label="The run's own events">${op('','As a normal run',mode)}${op('les','As in a lesson: all off',mode)}${op('pick','One by one',mode)}</select></div>`;
+  if(mode){WR.forEach(([t,L])=>{h+=`<p class="note wrG"><b>${t}</b></p>`+L.map(([k,n,x])=>`<div class="row"${x?` title="${esc(x[0].toUpperCase()+x.slice(1))}"`:''}><label><input type="checkbox" class="wrK" data-k="${k}" ${off.has(k)?'':'checked'}> ${n}</label></div>`).join('');
+      if(t==='Your units')h+=`<div class="row"><label for="wrD">Sanity lost off the cable</label><select id="wrD">${WR_D.map(([v,l])=>op(v,l,dr)).join('')}</select></div>`});
+    h+='<p class="note">Ticked: it happens as in a normal run. A Run events node changes these during the mission. What you place yourself (enemies, nests, places, wrecks) always does its own thing.</p>'}
+  el.innerHTML=h;
+  const put=(o,d)=>{pushUndo();M.noSprout=o.has('sprout');const L=WR_L.map(q=>q[0]).filter(k=>k!=='sprout'&&o.has(k));if(L.length||d!=='normal')M.world={off:L,drain:d};else delete M.world;changed()};
+  document.getElementById('wrM').onchange=e=>{const v=e.target.value;wrOpen=v==='pick';if(v==='pick'){wrDraw();return}put(v==='les'?new Set(WR_L.map(q=>q[0])):new Set(),v==='les'?'half':'normal')};
+  el.querySelectorAll('.wrK').forEach(c=>c.onchange=()=>{wrOpen=true;const o=new Set(off);if(c.checked)o.delete(c.dataset.k);else o.add(c.dataset.k);put(o,dr)});
+  const d=document.getElementById('wrD');if(d)d.onchange=()=>{wrOpen=true;put(off,d.value)}}
 // what of the HUD is hidden or dimmed as the mission starts
 function hudDraw(){const el=document.getElementById('hudSet'),H=M.hud||{},P=H.parts||{};let h=`<div class="row"><label style="min-width:0"><input type="checkbox" id="huL" ${H.les?'checked':''}> Lesson HUD</label></div><p class="note">${H.les?HUD_LES:'Everything as usual, but for the parts listed here.'}</p>`;
   Object.keys(P).forEach(k=>{h+=`<div class="row"><span style="flex:1;min-width:0">${esc(hudName(k))}</span><select class="huD" data-k="${esc(k)}" aria-label="${esc(hudName(k))}">${[['hide','Hidden'],['dim','Dimmed'],['show','As usual']].map(([v,l])=>op(v,l,P[k])).join('')}</select><button class="huX" data-k="${esc(k)}" title="Take off the list" style="flex:none">${ICO.x}</button></div>`});
@@ -1098,7 +1119,7 @@ function hudDraw(){const el=document.getElementById('hudSet'),H=M.hud||{},P=H.pa
   document.getElementById('huA').onclick=()=>{const k=document.getElementById('huP').value;if(k&&!P[k])put(n=>{n.parts[k]='hide'})};
   el.querySelectorAll('.huD').forEach(e=>e.onchange=()=>put(n=>{n.parts[e.dataset.k]=e.value}));el.querySelectorAll('.huX').forEach(b=>b.onclick=()=>put(n=>{delete n.parts[b.dataset.k]}))}
 function mapListsDraw(){const clean=v=>String(v||'').trim().slice(0,40);
-  forceDraw();hudDraw();endDraw();
+  forceDraw();hudDraw();wrDraw();endDraw();
   {const el=document.getElementById('spkList');let h=camp&&campOpen!=null?`<div class="note" style="color:var(--accent)">Shared by every mission of "${esc(camp.name)}".</div>`:'';const L=lineHolders();
     M.speakers.forEach((x,i)=>{const u=L.filter(q=>q.speaker===x.name).length+(camp&&campOpen!=null?campSpkUses(x.name,campOpen):0);h+=`<div class="row"><input type="color" class="spCol" data-i="${i}" value="${x.col}" aria-label="Subtitle colour of ${esc(x.name)}"><input type="text" class="spIn" aria-label="Speaker" data-i="${i}" value="${esc(x.name)}" style="width:120px"><button class="spDel" aria-label="Remove ${esc(x.name)}" data-i="${i}" ${u?`disabled title="Used by ${u} line${u>1?'s':''}"`:'title="Remove"'}>${ICO.x}</button></div>`});
     h+=`<div class="row"><input type="text" id="spNew" aria-label="New speaker" placeholder="New speaker" style="width:150px"><button id="spAdd">Add</button></div>`;el.innerHTML=h;
@@ -1220,6 +1241,7 @@ const NODE_DEFS={
   light:{title:'Light up',kind:'map',inp:true,h:44,props:{mode:'on',at:'group',group:'',point:0,zone:0,r:120,sec:0}},
   keep:{title:'Hold enemies',kind:'unit',inp:true,h:64,props:{group:'',mode:'hold',floor:50,near:0,park:'none',dist:0,point:0,r:80,wind:false}},
   rules:{title:'Player rules',kind:'rule',inp:true,h:64,props:{rig:'',sel:'',ord:'',zone:0}},
+  world:{title:'Run events',kind:'rule',inp:true,h:64,props:{do:'off',what:'waves',drain:'half'}},
   wait:{title:'Wait',kind:'flow',inp:true,h:44,props:{sec:2}},
   objective:{title:'Objective',kind:'action',inp:true,h:64,props:{text:''}},
   end:{title:'Mission ends',kind:'action',inp:true,h:64,props:{result:'win',speaker:'',text:'',lid:''}},
@@ -1399,6 +1421,7 @@ function nodeLines(n){const p=n.properties,rep=p.repeat?['Every time']:[];switch
   case 'steptext':return wrapText([p.title,p.text].filter(Boolean).join(': ')||'(no text)',27,2);
   case 'mark':return p.mode==='clear'?['Hide every marker']:p.mode==='hide'?[`Hide ${p.nm||'(which?)'}`]:[`${p.no>0?p.no+' ':''}${p.label||'(no label)'}`,`${p.at==='line'?`${mkName(p.point)||'(pick)'} to ${mkName(p.point2)||'(pick)'}`:p.at==='group'?'on '+(p.group||'(pick)'):'at '+(mkName(p.at==='zone'?p.zone:p.point)||'(pick)')}${TILL_T[p.till]||''}`];
   case 'hud':return p.do==='lesson'?['Lesson HUD: dimmed until','a step points at it']:p.do==='reset'?['All as usual again']:wrapText(`${{hide:'Hide',dim:'Dim',show:'Show'}[p.do]||''} ${hudName(p.part)}`,27,2);
+  case 'world':return p.do==='lesson'?['As in a lesson:','all of them off']:p.do==='run'?['As a normal run:','all of them on']:p.do==='drain'?['Sanity lost off the cable:',(WR_D.find(q=>q[0]===p.drain)||WR_D[0])[1]]:wrapText((p.do==='on'?'On: ':'Off: ')+(WR_N[p.what]||'(pick one)'),27,2);
   case 'hudp':return p.mode==='clear'?['Hide every HUD pointer']:p.mode==='hide'?wrapText('Hide the one at '+hudName(p.part),27,2):[...wrapText(p.label||hudName(p.part),27,1),...wrapText((p.label?hudName(p.part):'')+(TILL_T[p.till]||''),27,1)];
   case 'light':{const w=p.at==='group'?p.group||'(pick a group)':mkName(p.at==='zone'?p.zone:p.point)||'(pick)';return [p.mode==='off'?`Light off: ${w}`:`${w} ${p.sec>0?`for ${p.sec} s`:'until off'}`]}
   case 'keep':return p.mode==='free'?[`Let ${p.group||'(pick)'} go`]:[`${p.group||'(pick)'}${p.floor>0?`: not below ${p.floor}%`:''}`,{none:'free to move',now:'stand still at once',near:'stop near your units',point:'stop at '+(mkName(p.point)||'(pick)')}[p.park]||''];
@@ -1636,6 +1659,10 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
     h+=`<p class="note">${p.mode==='show'?'Several can be up at once. One that is off the screen gets an arrow at the edge. Showing one with the same name replaces it.':''} Passes on at once.</p>`}
   if(t==='hud'){h+=row('Do',pick('do',[['hide','Hide a part'],['dim','Dim a part'],['show','Show a part as usual'],['lesson','Lesson HUD'],['reset','Everything as usual']]));if(p.do!=='lesson'&&p.do!=='reset')h+=row('Part',cs('part',hudOpts(p.part)));
     h+=`<p class="note">${p.do==='lesson'?HUD_LES:p.do==='dim'?'Greyed, but it still works: to stop its use as well, add Lock / unlock.':p.do==='hide'?'Its key still works: to stop its use as well, add Lock / unlock.':''} Stays until another HUD parts node changes it, or the mission ends. Passes on at once.</p>`}
+  if(t==='world'){h+=row('Do',pick('do',[['off','Switch one off'],['on','Switch one on'],['drain','Set the Sanity loss'],['lesson','As in a lesson: all off'],['run','As a normal run: all on']]));
+    if(p.do==='off'||p.do==='on')h+=row('Which',cs('what',WR.map(([g,L])=>{const Q=L.filter(q=>!q[3]);return Q.length?`<optgroup label="${g}">${Q.map(q=>op(q[0],q[1],p.what)).join('')}</optgroup>`:''}).join('')));
+    if(p.do==='drain')h+=row('Off the cable',pick('drain',WR_D));
+    h+='<p class="note">Stranded squads and blueprints are settled as the map is laid out: switch those in Mission settings.</p>'}
   if(t==='hudp'){h+=row('Do',pick('mode',[['show','Point at a part'],['hide','Hide one'],['clear','Hide them all']]));if(p.mode!=='clear')h+=row('Part',cs('part',hudOpts(p.part)));
     if(p.mode==='show')h+=row('Label',`<input type="text" id="nLabel" maxlength="40" value="${esc(p.label)}" placeholder="Empty: the part's name">`)+tillRow(p);
     h+=`<p class="note">${p.mode==='show'?'Several can be up at once, one to a part. Pointing at a dimmed or hidden part shows it again. While the part is not on the screen there is no pointer; a wall or turret type points at Wall or Turret until its list is open.':''} Passes on at once.</p>`}
@@ -1739,7 +1766,7 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
 // long the line shows), or an instant action (d 0, a marker). Blocks on one track never overlap: dragging one stops at its neighbours,
 // and instant actions keep at least 0.1 s apart.
 const SEQ_TRACKS=[['cam','Camera'],['line','Lines'],['act','Actions']],SEQ_ORDER={cam:0,line:1,act:2};
-const SEQ_ACTS=['flag','counter','objective','spawn','order','cineOn','cineOff','fog','gate','nest','vein','remove','lock','give','abready','banner','mark','light','keep','rules','steptext','hud','hudp'],SEQ_CHAIN=new Set(['camera','say','wait',...SEQ_ACTS]);
+const SEQ_ACTS=['flag','counter','objective','spawn','order','cineOn','cineOff','fog','gate','nest','vein','remove','lock','give','abready','banner','mark','light','keep','rules','steptext','hud','hudp','world'],SEQ_CHAIN=new Set(['camera','say','wait',...SEQ_ACTS]);
 const scv=document.getElementById('scv'),sctx=scv.getContext('2d'),strip=document.getElementById('seqStrip');
 let seqSel=null,seqFor=null,seqLook=false,sdrag=null;const seqHead={};
 const sq=()=>gSel&&gSel.mtype==='seq'&&lgraph&&lgraph._nodes.includes(gSel)?gSel:null;
@@ -2296,7 +2323,7 @@ function artSpawns(){const GN=M.graph.nodes||[],W=M.graph.wires||[],byId={},STOP
   const all=GN.flatMap(n=>n.type==='spawn'?[n]:n.type==='seq'?(n.blocks||[]).filter(b=>b.kind==='spawn'):[]);return {now,later:all.filter(b=>!now.includes(b))}}
 // what the game's picture depends on: change anything else (a zone, a line, a node's place on the graph) and it isn't rebuilt
 function artSig(){const d=encode(),sp=artSpawns().now.map(b=>{const m=MK().find(m=>m.id===b.point);return [b.side,b.unit,b.n,b.arrive,m?[m.x,m.y]:null]});
-  return JSON.stringify([d.rows,d.size,d.h,d.band,d.exit,d.barrierType,d.noSprout,d.land,d.veins,d.breach,d.extract,d.nests,d.enemies,d.assets,d.city,(d.gates||[]).map(g=>[g.cells,g.open]),sp,M.band==='rim'?artGround():0,artSeed()])}
+  return JSON.stringify([d.rows,d.size,d.h,d.band,d.exit,d.barrierType,d.noSprout,d.land,d.veins,d.breach,d.extract,d.nests,d.enemies,d.assets,d.city,(d.gates||[]).map(g=>[g.cells,g.open]),sp,M.band==='rim'?artGround():0,artSeed(),d.world||0])}
 function artSchedule(){if(!M||!artShown())return;AR.sig=artSig();if(AR.sig===AR.sentSig){artOverlay();return}
   clearTimeout(AR.t);artStat('Change seen: updating in a moment…','busy');AR.t=setTimeout(artSend,ARTDELAY);artOverlay()}
 function artSend(full){clearTimeout(AR.t);if(!artShown())return;if(!AR.frame){artOpen();return}if(!AR.ready){AR.pend=true;return}
