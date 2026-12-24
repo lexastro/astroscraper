@@ -170,7 +170,7 @@ body.vGraph #namesCard,body.vSplit #namesCard{display:block}
 input[type=color]{width:34px;height:34px;padding:6px;flex:none;cursor:pointer}
 #gateList .row.note{margin:0 0 9px 11px!important;gap:12px}#gateList .row label{color:var(--quiet);font-size:13.5px}
 #gateList .gtPaint:not(.primary),#lkAllB,#lkAdd,#spAdd,#gtAdd,.nmAdd{background:var(--field)}
-#hudSet .huD{width:108px!important;flex:none}#lockList .row>span,#hudSet .row>span{font-size:14px!important;padding-left:2px}
+#endSet .enG{border-top:1px solid #3B4243;padding-top:12px;margin-top:4px}#hudSet .huD{width:108px!important;flex:none}#lockList .row>span,#hudSet .row>span{font-size:14px!important;padding-left:2px}
 .spDel,.gtDel,.lkDel{padding:8px;color:var(--quiet)}
 #names .note{margin:14px 0 5px!important}
 #names .note b{color:var(--text);font-weight:550}
@@ -358,6 +358,7 @@ body.mouse #scv{outline:none}
     <details id="namesCard" class="sheet"><summary><span>Mission settings</span></summary><div class="in">
       <h3>Starting force</h3><div id="forceSet"></div>
       <h3>HUD at the start</h3><div id="hudSet"></div>
+      <h3>How it ends</h3><div id="endSet"></div>
       <h3>Speakers</h3><p class="note">Who says the lines, and the colour of their subtitles.</p><div id="spkList"></div>
       <h3>Flags, counters and groups</h3><p class="note">Names the steps pick from. Rename one here and every step follows.</p><div id="names"></div>
       <h3>Locked at the start</h3><p class="note">Lock / unlock steps change these during the mission.</p><div id="lockList"></div>
@@ -697,6 +698,7 @@ function decode(d){
     graph:{nodes:(d.graph&&Array.isArray(d.graph.nodes)?d.graph.nodes:[]),wires:(d.graph&&Array.isArray(d.graph.wires)?d.graph.wires:[])},
     force:d.force&&(d.force.mode==='pick'||d.force.mode==='none')?{mode:d.force.mode,sqs:(Array.isArray(d.force.sqs)?d.force.sqs:[]).filter(q=>q&&q.k).slice(0,6).map(q=>({k:String(q.k),r:Math.max(0,Math.min(3,q.r|0)),g:q.g||'',u:q.u||''})),cap:Math.max(-1,Math.min(3,d.force.cap|0)),dat:d.force.dat!=null&&d.force.dat!==''&&isFinite(d.force.dat)?Math.max(0,Math.round(+d.force.dat)):''}:undefined,
     ground:d.ground&&d.ground.s>0?{s:Math.min(99999,d.ground.s|0),v:Math.max(0,Math.min(2,d.ground.v|0))}:undefined,
+    ending:d.ending&&typeof d.ending==='object'?{on:!!d.ending.on,kick:String(d.ending.kick||''),title:String(d.ending.title||''),text:String(d.ending.text||''),goals:(Array.isArray(d.ending.goals)?d.ending.goals:[]).filter(g=>g&&g.cond).slice(0,6).map(g=>({...g}))}:undefined,
     hud:d.hud&&typeof d.hud==='object'?{les:!!d.hud.les,parts:Object.fromEntries(Object.entries(d.hud.parts||{}).filter(([,v])=>v==='hide'||v==='dim'||v==='show'))}:undefined,
     names:{flags:[],counters:[],groups:[]},
     gates:(d.gates||[]).filter(g=>g&&g.name).map(g=>({name:String(g.name).slice(0,40),cells:(g.cells||[]).filter(Number.isInteger),open:!!g.open})),
@@ -705,6 +707,7 @@ function decode(d){
   // the mission's names: the lists kept, plus any a node uses that a list is missing (an older or hand-edited file)
   Object.keys(M.names).forEach(k=>{const L=d.names&&Array.isArray(d.names[k])?d.names[k]:[];L.forEach(x=>{x=String(x||'').trim();if(x&&!M.names[k].includes(x))M.names[k].push(x)})});
   M.graph.nodes.forEach(n=>{if(n&&n.type)nodeNames(n.type,n).forEach(([k,x])=>{if(x&&!M.names[k].includes(x))M.names[k].push(x)})});
+  goalNames().forEach(([k,x])=>{if(x&&!M.names[k].includes(x))M.names[k].push(x)});
   [...M.nests,...M.enemies].forEach(o=>{if(o.group&&!M.names.groups.includes(o.group))M.names.groups.push(o.group)});
   GX=Math.ceil(M.size/TCELL);GY=Math.ceil(M.h/TCELL);grid=new Uint8Array(GX*GY);const c=d.cell||TCELL;
   for(let gy=0;gy<GY;gy++)for(let gx=0;gx<GX;gx++){const r=d.rows[Math.floor((gy*TCELL+TCELL/2)/c)],ch=r?r.charCodeAt(Math.floor((gx*TCELL+TCELL/2)/c))-48:0;grid[gy*GX+gx]=ch>=0&&ch<=4?ch:0}
@@ -813,6 +816,8 @@ function runChecks(){const out=[],bad0=new Set();goL=[];const add=(c,t,what)=>{l
     if(tMkL.length)add('bad',`${tMkL.length} Ground marker, Light up, Hold enemies or Player rules node${tMkL.length>1?'s have':' has'} no zone or point picked, or a line from a point to itself.`,tMkL);
     const shown=new Set(GA.filter(n=>n.type==='mark'&&n.mode==='show').map(n=>String(n.nm||'').trim())),hidL=GA.filter(n=>n.type==='mark'&&n.mode==='hide'&&(!String(n.nm||'').trim()||!shown.has(String(n.nm).trim())));if(hidL.length)add('bad',`${hidL.length} Ground marker node${hidL.length>1?'s hide':' hides'} a name no marker is shown under.`,hidL);
     const freed=new Set(GA.filter(n=>n.type==='keep'&&n.mode==='free').map(n=>n.group)),heldL=GA.filter(n=>n.type==='keep'&&n.mode==='hold'&&(n.floor>0&&!(n.near>0)||n.park!=='none')&&n.group&&!freed.has(n.group));if(heldL.length)add('warn',`${heldL.length} group${heldL.length>1?'s are':' is'} held and never let go, so ${heldL.length>1?'they':'it'} may never be beaten.`,heldL);
+    if(M.ending&&M.ending.on){const G=goalsOf(),bad=G.filter(g=>!CD[g.cond]||nodeNames('when',g).some(([k,x])=>!x)||condF(g,'when').some(([y,k,l,o,any])=>y==='mark'?!mkOk(g[k],o):y==='mark0'?g[k]&&!mkOk(g[k],o):y==='at'?(g.at==='zone'||g.at==='point')&&!mkOk(g[g.at],g.at):y==='cat'&&(!g[k]?!any:catList(o).length&&!catList(o).some(x=>x.id===g[k])))||condHas(g,'vein')&&(g.vein|0)>=0&&!M.veins[g.vein|0]);
+      if(bad.length)add('bad',`${bad.length} medal${bad.length>1?'s check':' checks'} something that isn't picked, or was removed (Mission settings).`);const nn=G.filter(g=>!g.name).length;if(nn)add('warn',`${nn} medal${nn>1?'s have':' has'} no name.`)}
     {const L=catList('hud'),bad=L.length?GA.filter(n=>(n.type==='hud'&&n.do!=='lesson'&&n.do!=='reset'||n.type==='hudp'&&n.mode!=='clear')&&!L.some(x=>x.id===n.part)):[];if(bad.length)add('bad',`${bad.length} HUD node${bad.length>1?'s have':' has'} no part picked that the game knows.`,bad)}
     const blankL=GA.filter(n=>(n.type==='step'||n.type==='steptext')&&!String(n.title||'').trim()&&!String(n.text||'').trim());if(blankL.length)add('warn',`${blankL.length} Step or Change step text node${blankL.length>1?'s have':' has'} no words.`,blankL);
     const idleL=GA.filter(n=>n.type==='rules'&&!n.rig&&!n.sel&&!n.ord);if(idleL.length)add('warn',`${idleL.length} Player rules node${idleL.length>1?'s change':' changes'} nothing.`,idleL);const tchBad=out.length>tch;
@@ -1065,6 +1070,22 @@ function forceDraw(){const el=document.getElementById('forceSet'),F=M.force,mode
   if(!F)return;const was=()=>pushUndo();
   if(mode==='pick'){const C=F.sqs.map(q=>({...q}));sqRowsBind(el,C,allies,gear,()=>{was();M.force.sqs=C;changed()});document.getElementById('fcC').onchange=e=>{was();M.force.cap=+e.target.value;changed()}}
   document.getElementById('fcD').onchange=e=>{was();M.force.dat=e.target.value===''?'':Math.round(numIn(e.target.value,0,99999,0));changed()}}
+// a lesson's ending in place of a run stop's: closing words and medals, each one check of the shared list
+function endDraw(){const el=document.getElementById('endSet'),E=M.ending,on=!!(E&&E.on),G=on?E.goals:[];
+  let h=`<div class="row"><select id="enM" aria-label="How it ends">${op('','As a stop of a run',on?'1':'')}${op('1','As a lesson, with medals',on?'1':'')}</select></div>`;
+  if(on){h+=row('Small line on top',`<input type="text" class="enF" id="enK" data-k="kick" maxlength="60" value="${esc(E.kick)}" placeholder="Mission">`)+row('Title when won',`<input type="text" class="enF" id="enT" data-k="title" maxlength="80" value="${esc(E.title)}" placeholder="${esc(M.name||'Mission')}: complete">`)+row('Closing words',`<textarea class="enF" id="enX" data-k="text" rows="3" placeholder="Empty: the line of the Mission ends node">${esc(E.text)}</textarea>`);
+    G.forEach((g,i)=>{h+=`<div class="enG"><div class="row"><label for="enN${i}">Medal ${i+1}</label><input type="text" class="enN" id="enN${i}" data-i="${i}" data-k="name" maxlength="40" value="${esc(g.name||'')}" placeholder="Its name"></div><div class="row"><input type="text" class="enN" id="enD${i}" data-i="${i}" data-k="desc" aria-label="What medal ${i+1} is for" maxlength="90" value="${esc(g.desc||'')}" placeholder="What the player has to do"></div>`
+      +`<div class="row"><select class="enW" id="enW${i}" data-i="${i}" aria-label="When medal ${i+1} is won">${op('never','Lost if this ever happens',g.when)}${op('end','Won if this is so at the end',g.when)}</select></div>${condRows(g,'when','Check',i)}<div class="row"><button class="enR" data-i="${i}">Remove medal ${i+1}</button></div></div>`});CI='';
+    if(G.length<6)h+=`<div class="row"><button id="enA">Add a medal</button></div>`;h+=`<p class="note">The medals show during play, and one that is missed says so. Nothing is paid for them yet.</p>`}
+  el.innerHTML=h;const put=f=>{pushUndo();f();changed()},mi=e=>M.ending.goals[+e.dataset.mi];
+  document.getElementById('enM').onchange=e=>{const v=!!e.target.value;put(()=>{M.ending={kick:'',title:'',text:'',goals:[],...(M.ending||{}),on:v}})};
+  el.querySelectorAll('.enF').forEach(e=>e.onchange=()=>put(()=>{M.ending[e.dataset.k]=e.value.trim()}));
+  el.querySelectorAll('.enN').forEach(e=>e.onchange=()=>put(()=>{M.ending.goals[+e.dataset.i][e.dataset.k]=e.value.trim()}));
+  el.querySelectorAll('.enW').forEach(e=>e.onchange=()=>put(()=>{M.ending.goals[+e.dataset.i].when=e.value}));
+  el.querySelectorAll('.enR').forEach(b=>b.onclick=()=>put(()=>{M.ending.goals.splice(+b.dataset.i,1)}));
+  el.querySelectorAll('.cC').forEach(e=>e.onchange=()=>put(()=>condSet('',mi(e),e.value)));
+  el.querySelectorAll('.cF').forEach(e=>e.onchange=()=>put(()=>fieldSet(mi(e),e.dataset.k,e)));
+  const a=document.getElementById('enA');if(a)a.onclick=()=>put(()=>{const g={name:'',desc:'',when:'never',cond:'lostU'};condSet('',g,'lostU');M.ending.goals.push(g)})}
 // what of the HUD is hidden or dimmed as the mission starts
 function hudDraw(){const el=document.getElementById('hudSet'),H=M.hud||{},P=H.parts||{};let h=`<div class="row"><label style="min-width:0"><input type="checkbox" id="huL" ${H.les?'checked':''}> Lesson HUD</label></div><p class="note">${H.les?HUD_LES:'Everything as usual, but for the parts listed here.'}</p>`;
   Object.keys(P).forEach(k=>{h+=`<div class="row"><span style="flex:1;min-width:0">${esc(hudName(k))}</span><select class="huD" data-k="${esc(k)}" aria-label="${esc(hudName(k))}">${[['hide','Hidden'],['dim','Dimmed'],['show','As usual']].map(([v,l])=>op(v,l,P[k])).join('')}</select><button class="huX" data-k="${esc(k)}" title="Take off the list" style="flex:none">${ICO.x}</button></div>`});
@@ -1074,7 +1095,7 @@ function hudDraw(){const el=document.getElementById('hudSet'),H=M.hud||{},P=H.pa
   document.getElementById('huA').onclick=()=>{const k=document.getElementById('huP').value;if(k&&!P[k])put(n=>{n.parts[k]='hide'})};
   el.querySelectorAll('.huD').forEach(e=>e.onchange=()=>put(n=>{n.parts[e.dataset.k]=e.value}));el.querySelectorAll('.huX').forEach(b=>b.onclick=()=>put(n=>{delete n.parts[b.dataset.k]}))}
 function mapListsDraw(){const clean=v=>String(v||'').trim().slice(0,40);
-  forceDraw();hudDraw();
+  forceDraw();hudDraw();endDraw();
   {const el=document.getElementById('spkList');let h=camp&&campOpen!=null?`<div class="note" style="color:var(--accent)">Shared by every mission of "${esc(camp.name)}".</div>`:'';const L=lineHolders();
     M.speakers.forEach((x,i)=>{const u=L.filter(q=>q.speaker===x.name).length+(camp&&campOpen!=null?campSpkUses(x.name,campOpen):0);h+=`<div class="row"><input type="color" class="spCol" data-i="${i}" value="${x.col}" aria-label="Subtitle colour of ${esc(x.name)}"><input type="text" class="spIn" aria-label="Speaker" data-i="${i}" value="${esc(x.name)}" style="width:120px"><button class="spDel" aria-label="Remove ${esc(x.name)}" data-i="${i}" ${u?`disabled title="Used by ${u} line${u>1?'s':''}"`:'title="Remove"'}>${ICO.x}</button></div>`});
     h+=`<div class="row"><input type="text" id="spNew" aria-label="New speaker" placeholder="New speaker" style="width:150px"><button id="spAdd">Add</button></div>`;el.innerHTML=h;
@@ -1490,9 +1511,10 @@ function graphFit(whole){const qr=cardsWidth();if(!lgraph._nodes.length){lcanvas
   const r=gwrap.getBoundingClientRect(),k=Math.max(whole?0.12:0.3,Math.min(1.2,Math.min((r.width-60-qr)/(x1-x0),(r.height-150)/(y1-y0))));lcanvas.ds.scale=k;lcanvas.ds.offset=[((r.width-qr)/k-(x1+x0))/2,(r.height/k-(y1+y0))/2+20/k];if(r.width-qr<900&&!whole&&k<0.82){const n=gSel||lgraph._nodes.slice().sort((a,b)=>a.pos[0]-b.pos[0]||a.pos[1]-b.pos[1])[0];lcanvas.ds.scale=0.82;lcanvas.ds.offset=[20/0.82-n.pos[0],r.height*(gSel?0.5:0.24)/0.82-n.pos[1]]}lastFit=graphAt();lcanvas.setDirty(true,true)}
 // ---- the mission's names: flags, counters and groups, typed once here and picked from lists on the nodes ----
 const NAME_KINDS={flags:['Flags','flag'],counters:['Counters','counter'],groups:['Groups','group']};
-const nameUses=(kind,nm)=>lgraph?lgraph._nodes.filter(n=>nodeNames(n.mtype,n.properties).some(([a,x])=>a===kind&&x===nm)).length+(kind==='groups'&&M?[...M.nests,...M.enemies].filter(o=>o.group===nm).length:0):0;
+const goalsOf=()=>M&&M.ending&&M.ending.goals||[],goalNames=()=>goalsOf().flatMap(g=>nodeNames('when',g));
+const nameUses=(kind,nm)=>lgraph?goalNames().filter(([a,x])=>a===kind&&x===nm).length+lgraph._nodes.filter(n=>nodeNames(n.mtype,n.properties).some(([a,x])=>a===kind&&x===nm)).length+(kind==='groups'&&M?[...M.nests,...M.enemies].filter(o=>o.group===nm).length:0):0;
 function renameName(kind,from,to){const k=NAME_PROP[kind],one=(t,q)=>{if(q[k]===from&&nodeNames(t,q).some(([a,b])=>a===kind&&b===from))q[k]=to;if(kind==='groups'&&q.foe===from)q.foe=to;if(t==='step')(q.more||[]).forEach(c=>one('when',c));if(kind==='counters'&&(t==='step'||t==='steptext'))['title','text','text2'].forEach(f=>{if(q[f])q[f]=String(q[f]).split('{'+from+'}').join('{'+to+'}')})};
-  if(kind==='groups')[...M.nests,...M.enemies].forEach(o=>{if(o.group===from)o.group=to});
+  if(kind==='groups')[...M.nests,...M.enemies].forEach(o=>{if(o.group===from)o.group=to});goalsOf().forEach(g=>one('when',g));
   lgraph._nodes.forEach(n=>{if(n.mtype==='seq')(n.properties.blocks||[]).forEach(b=>one(b.kind,b));else one(n.mtype,n.properties)});
   M.graph=graphRead();lcanvas.setDirty(true,true)}
 function renderNames(){if(waits(renderNames))return;keepFocus($('cards'),namesDraw)}
@@ -1512,11 +1534,11 @@ function namesDraw(){const el=document.getElementById('names');if(!el||!M)return
   el.querySelectorAll('.nmAdd').forEach(b=>b.onclick=()=>add(b.dataset.k));el.querySelectorAll('.nmNew').forEach(e=>e.onkeydown=ev=>{if(ev.key==='Enter')add(e.dataset.k)})}
 // "New group..." at the foot of a list of names (flags and counters too): the list turns into a box to type the name in, right there
 const newOpt=kind=>`<option value="+new" data-kind="${kind}">New ${NAME_KINDS[kind][1]}…</option>`;
-$('props').addEventListener('change',e=>{const s=e.target;if(s.tagName!=='SELECT'||s.value!=='+new')return;e.stopPropagation();const kind=s.selectedOptions[0].dataset.kind,was=[...s.options].find(o=>o.defaultSelected),i=document.createElement('input');let done=false;
+['props','cards'].forEach(root=>$(root).addEventListener('change',e=>{const s=e.target;if(s.tagName!=='SELECT'||s.value!=='+new')return;e.stopPropagation();const kind=s.selectedOptions[0].dataset.kind,was=[...s.options].find(o=>o.defaultSelected),i=document.createElement('input');let done=false;
   i.type='text';i.maxLength=40;i.placeholder=`New ${NAME_KINDS[kind][1]}`;i.setAttribute('aria-label',i.placeholder);i.style.width='150px';s.hidden=true;s.after(i);i.focus();
   const end=ok=>{if(done)return;done=true;const v=i.value.trim();i.remove();s.hidden=false;if(!ok||!v){s.value=was?was.value:'';return}
     if(!M.names[kind].includes(v)){M.names[kind].push(v);renderNames();autosave()}if(![...s.options].some(o=>o.value===v))s.add(new Option(v,v));s.value=v;s.dispatchEvent(new Event('change',{bubbles:true}))};
-  i.onkeydown=ev=>{ev.stopPropagation();if(ev.key==='Enter')end(true);if(ev.key==='Escape')end(false)};i.onblur=()=>end(true)},true);
+  i.onkeydown=ev=>{ev.stopPropagation();if(ev.key==='Enter')end(true);if(ev.key==='Escape')end(false)};i.onblur=()=>end(true)},true));
 // the HUD's parts, as the game lists them; grouped by what comes before the colon in their names
 const HUD_LES='Greys the counters, the Rig hub\'s buttons, storage, repair drones and the unit commands, as the lessons do. A part lights up for good once a HUD pointer points at it or a Step names its key, such as [[Q]].';
 const TILL_T={step:' · this step',ok:' · until done',p1:' · until the first check'},hudName=id=>catName('hud',id);
