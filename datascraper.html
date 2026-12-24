@@ -6819,7 +6819,7 @@ const msAllyKinds=()=>Object.keys(MUSTER_COST).filter(k=>FABS[k]&&!FABS[k].disab
 function msWriteCat(){try{const bn=b=>(b.querySelector('.nm,.lbl,b')||b).textContent.trim().split('\n')[0]||b.title,BN={wall:'Wall',relay:'Relay',conduit:'Conduit',sp1:'Special Relay 1',sp2:'Special Relay 2',stabilizer:'Stabilizer'};
   const builds=[...new Set([...document.querySelectorAll('#fold_build button[data-mode],#buildBar button[data-mode]')].map(b=>b.dataset.mode).concat('stabilizer'))].map(id=>({id,name:(FABS[id]&&FABS[id].name)||BN[id]||id})); // (the stabilizer has no bar button of its own: the Rig hub has it)
   const units=[...document.querySelectorAll('#buildBar button[data-unit]')].map(b=>({id:b.dataset.unit,name:(FABS[b.dataset.unit]&&FABS[b.dataset.unit].name)||b.dataset.unit}));
-  const c=JSON.stringify({v:7,hud:msHudParts().map(p=>({id:p.id,name:p.name})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
+  const c=JSON.stringify({v:8,stocks:msStocks().map(([id,name])=>({id,name})),hud:msHudParts().map(p=>({id:p.id,name:p.name})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
     abilities:[...Object.entries(SQ_AB).map(([id,a])=>({id,name:a.name})),...Object.entries(SQ_GAB).map(([id,a])=>({id,name:a.name}))],
     gear:Object.entries(KITS).filter(([,g])=>!g.shelved).map(([id,g])=>({id,name:g.name,slot:g.kind?'gear':'uni',kind:g.kind||''})),rig:Object.entries(RIG_GEAR).map(([id,g])=>({id,name:g.name})),mats:Object.entries(SETTLE_RES).map(([id,m])=>({id,name:m.name})),
     structs:[['tur','Any turret'],['tur:turret','Turret'],...Object.keys(GTUR).map(k=>['tur:'+k,(FABS[k]&&FABS[k].name)||GTUR[k].n+' Turret']),['tur:podturret',(FABS.podturret&&FABS.podturret.name)||'Pod Turret'],['mast','Any Relay or Conduit'],['mast:relay','Relay'],['mast:conduit','Conduit'],...Object.entries(NRL_SPEC).map(([k,q])=>['mast:'+k,q.n+' (special Relay)']),['stab','Stabilizer']].map(([id,name])=>({id,name})),
@@ -6912,9 +6912,10 @@ function msAct(ms,n){const P=id=>ms.marks[id];
     else{S.enemies=S.enemies.filter(e=>!L.includes(e));if(S.burrows)S.burrows=S.burrows.filter(b=>!L.includes(b))}g.units=[];break}
   case 'lock':{const k=msLockKey(n);if(!k)break;if(n.on!==false)ms.locks.add(k);else ms.locks.delete(k);if(k==='pause'&&n.on!==false&&S.tacPause)toggleTacPause();msLockUi(true);break}
   case 'give':{const at={x:S.base.x,y:S.base.y-30},q=Math.max(1,Math.round(+n.n||1));
-    if(n.what==='dat'){const k=n.upto?Math.max(0,Math.ceil(q-S.dat)):q;if(k){S.dat+=k;floatText(at.x,at.y,'+'+k+' Dat',C.dat);updateBuildBar()}}
+    if(n.what==='dat'){if(n.set){S.dat=Math.max(0,Math.round(+n.n||0));updateBuildBar();break}const k=n.upto?Math.max(0,Math.ceil(q-S.dat)):q;if(k){S.dat+=k;floatText(at.x,at.y,'+'+k+' Dat',C.dat);updateBuildBar()}}
+    else if(n.what==='stock')msStock(n.item,n.set?Math.max(0,Math.round(+n.n||0)):q,!!n.set);
     else if(n.what==='gear'&&KITS[n.item]){if(storeFull())gearDrop(n.item,at.x,at.y+70,'mission',0);else{(S.stash||(S.stash=[])).push({id:n.item,ql:0});S.mods.kitGot=true;logAt(at,`${KITS[n.item].name}: gear, in storage.`)}sqUiSig=''}
-    else if(n.what==='rig'&&RIG_GEAR[n.item])rigGain(n.item);
+    else if(n.what==='rig'&&RIG_GEAR[n.item]){if(n.fit==='now')msRigFit(n.item);else if(n.fit==='off')msRigOff(n.item);else rigGain(n.item)}
     else if(n.what==='mat'&&SETTLE_RES[n.item]){if(!matAdd(n.item,q,at))note(`${SETTLE_RES[n.item].name}: no hold on this run to put it in.`)}
     break}
   case 'mark':msMarkSet(ms,n);break;
@@ -6928,6 +6929,18 @@ function msAct(ms,n){const P=id=>ms.marks[id];
   case 'abready':S.sqs.forEach(q=>{if(!msSqIs(n,q))return;q.abCd=0;q.gCd=0;q.g2Cd=0;if(q.abT>0&&sqAbOf(q)==='suppress'){q.abT=0;q.abLane=null}});sqUiSig='';break; // (as the lessons do after a miss)
   case 'banner':{const z=n.at==='point'||n.at==='zone'?P(n.at==='zone'?n.zone:n.point):null,t=String(n.text||'').trim();if(!t)break;
     if(n.style==='danger'||n.style==='warning')bannerAt(z,t,n.style);else logAt(z,t);if(n.speak)msg(t);if(z)floatText(z.x,z.y-30,t,'#ffd34d');break}}}
+// what a mission can stock the Rig with: every turret type, Relays, Conduits, Stabilizers and Probes
+const msStocks=()=>[...Object.keys(FABS).filter(k=>FABS[k].kind==='structure').map(k=>[k,FABS[k].name]),['conduit','Conduit'],['stabilizer','Stabilizer'],['probe','Probe']];
+function msStock(k,q,set){const to=v=>Math.min(99,set?q:v+q);
+  if(k==='stabilizer')S.stabCharges=Math.min(9,to(S.stabCharges));else if(k==='probe')S.probeCharges=Math.min(9,to(S.probeCharges));else if(k==='conduit')S.nrlStock=to(nrlStock());
+  else if(!FABS[k]||FABS[k].kind!=='structure')return;
+  else if(tcOn()&&isTurKind(k)){const L=tcStock(k);if(set)L.length=0;for(let i=0;i<Math.min(99,q);i++)L.push({h:1,rt:0});tcSync()}
+  else S.fab[k].n=to(S.fab[k].n);
+  updateBuildBar()}
+// a piece of Rig gear goes straight on: into the first empty slot of its kind, else in place of the last one's (that piece goes to storage)
+function msRigFit(id){const P=RIG_GEAR[id],R=rigOf(S.mods);if(rigWorn(S.mods).includes(id))return;const L=rigSlots().filter(sl=>rigGoes(P,sl[2])&&!rigSlotShut(sl[0]));if(!L.length){rigGain(id);return}
+  const key=(L.find(sl=>!R[sl[0]])||L[L.length-1])[0];if(R[key])rigStashOf(S.mods).push(R[key]);R[key]=id;rigApply();logAt(S.base,`${P.name}: fitted to the Rig.`)}
+function msRigOff(id){const R=rigOf(S.mods),sl=RIG_SLOTS_ALL.find(s=>R[s[0]]===id);if(sl){R[sl[0]]=null;rigApply()}}
 // locks: build buttons, unit kinds, squad abilities, the drill and the tactical pause; a locked button stays, shown locked
 const msLockKey=n=>n.what==='drill'||n.what==='pause'?n.what:n.item?n.what+':'+n.item:'';
 const msLocked=k=>!!(S&&S.mission&&S.mission.locks&&S.mission.locks.has(k));
@@ -7029,21 +7042,24 @@ function msGoalsUi(ms){let el=document.getElementById('msGoals');const on=!!ms&&
   el._hd=false;el.innerHTML=ms.goals.map(q=>tutMedalHtml({name:cfEsc(q.g.name||'Medal'),desc:cfEsc(q.g.desc)},false,q.lost)).join('');const b=el.offsetTop+el.offsetHeight+8;document.body.style.setProperty('--msTop',Math.max(150,b)+'px')}
 // res: win, lose or retreat. False: the ending is the usual one. Nothing is paid or saved here, apart from a campaign file's own progress
 let msEndDo=null;
+// a play-test goes back to the editor: its own tab closes if the editor's is still open, else (they share one tab) the page changes to it
+const ED_TEST=/[?&]playtest(=|&|$)/.test(location.search),msFromEd=()=>ED_TEST||!!(window.opener&&!window.opener.closed);
+function msToEd(){const go=()=>{if(ED_TEST)location.href='editor.html';else openMainMenu()};if(window.opener&&!window.opener.closed){window.close();setTimeout(go,300)}else go()}
 function msClose(ms){ms.ended=true;ms.run=[];ms.armed.clear();ms.say=null;if(ms.cine)msCine(ms,null);missionUi();msGoalsUi(ms)}
 function msLessonEnd(res){const ms=S&&S.mission,E=ms&&ms.end;if(!E||!RUN||!RUN.custom||RUN.preview||res==='retreat'&&RUN.cf)return false;if(ms.closed)return true;ms.closed=true;
   if(res==='win')msGoalsJudge(ms);msClose(ms);S.paused=true;S.over=S.over||'recall';if(res==='win')sfx.veinDone();
   // (rewards would go here: ms.goals.filter(q=>q.won) are the medals won, ms.mid the mission; pay each medal once, as tutComplete does)
   const el=id=>document.getElementById('tutEnd'+id),win=res==='win',map=RUN.custom.map,cf=RUN.cf,C=cf&&cfFile(),nx=C&&!cf.one&&C.missions[cf.i+1];
-  let next='',retry='',back=()=>openMainMenu();
+  let next='',retry='',exit='Exit',back=()=>openMainMenu();
   if(cf){cfEnd(res);cfHide();const go=document.getElementById('cfGo');back=()=>{cfEl._hd=false}; // (progress is saved now; its own screen waits behind this one)
     if(win)next=nx?`Next: ${nx.title||'Mission '+(cf.i+2)}`:'Continue';else if(go)retry='Try again';else next='Continue';
     msEndDo={next:back,retry:()=>go.click(),menu:()=>openMainMenu()}}
-  else{const ed=window.opener&&!window.opener.closed;if(ed)back=()=>{window.close();setTimeout(openMainMenu,300)}; // (opened by the map editor: back to it)
-    if(win){next=ed?'Back to the editor':'Back to the menu';retry='Play again'}else retry='Try again';msEndDo={next:back,retry:()=>startCustomRun(map),menu:()=>openMainMenu()}}
+  else{const ed=msFromEd();if(ed)back=msToEd; // (opened by the map editor: back to it)
+    if(win){next=ed?'Back to the editor':'Back to the menu';retry='Play again'}else retry='Try again';msEndDo={next:back,retry:()=>startCustomRun(map),menu:ed?back:()=>openMainMenu()};if(ed)exit='Back to the editor'}
   el('Kick')._tc=E.kick||'Mission';el('Title')._tc=win?E.title||`${map.name||'Mission'}: complete`:res==='lose'?'Mission failed':'Retreated';
   el('Story')._tc=win?E.text||ms.endTxt||'':ms.endTxt||(res==='lose'&&S.base.hp<=0?'The Rig was destroyed.':'');
   el('Medals')._ih=win?ms.goals.map(q=>`<div class="tutMedalRow${q.won?' won':''}"><span class="s">${q.won?'★':'☆'}</span><b>${cfEsc(q.g.name||'Medal')}</b><span>${cfEsc(q.g.desc)}</span></div>`).join(''):'';el('Pay')._ih=cf&&!cf.one?'<span>Campaign progress is saved. Nothing else is banked from an editor mission.</span>':'<span>Nothing is banked from an editor mission.</span>';
-  el('Next')._hd=!next;el('Next')._tc=next;el('Next').onclick=()=>msEndGo('next');el('Retry')._hd=!retry;el('Retry')._tc=retry;el('Menu')._tc='Exit';el('Menu')._hd=!cf&&win;el('Menu').classList.add('secondary');el('Overlay')._hd=false;return true}
+  el('Next')._hd=!next;el('Next')._tc=next;el('Next').onclick=()=>msEndGo('next');el('Retry')._hd=!retry;el('Retry')._tc=retry;el('Menu')._tc=exit;el('Menu')._hd=!cf&&win;el('Menu').classList.add('secondary');el('Overlay')._hd=false;return true}
 function msEndGo(k){const f=msEndDo&&msEndDo[k];if(!f)return false;msEndDo=null;document.getElementById('tutEndOverlay')._hd=true;sfx.click&&sfx.click();f();return true}
 // live view: the editor, open in another tab, lights the running node and ticks the ones that ran (play-test only)
 let msBC=null;try{msBC=new BroadcastChannel('astroscraper-mission')}catch(e){}
@@ -7105,7 +7121,7 @@ const MS_CD=(()=>{const CNT=(ms,n)=>Math.max(1,Math.round(+n.num||1)),PCT=n=>(+n
   selRig:{t:()=>!!S.sel.base},
   selOne:{t:(ms,n)=>S.sqs.some(q=>msSqIs(n,q)&&whole(q)&&S.sel.troops.size===sqMembers(q).length)},
   selN:{t:(ms,n)=>n.all?S.troops.length>0&&S.sel.troops.size>=S.troops.length-1:S.sqs.filter(whole).length>=CNT(ms,n)},
-  order:{ev:'order',m:(ms,n,e)=>msEvWho(ms,n,e)&&(n.how==='dbl'?e.dbl:n.how==='queue'?e.queue:n.how==='form'?e.form:true)&&(!n.zone||msIn(ms,n.zone,e))},
+  order:{ev:'order',m:(ms,n,e)=>msEvWho(ms,n,e)&&(n.how==='dbl'?e.dbl:n.how==='queue'?e.queue:n.how==='form'?e.form:true)&&(!n.zone||(n.whole&&n.how==='form'&&e.pts?e.pts.every(p=>msIn(ms,n.zone,p)):msIn(ms,n.zone,e)))&&(!n.point||msAtPt(ms,n,e))},
   target:{ev:'target',m:(ms,n,e)=>(n.who==='tur'?e.tur:msEvWho(ms,n,e))&&(!n.foe||!!ms.groups[n.foe]&&ms.groups[n.foe].units.includes(e.foe))},
   hold:{t:(ms,n)=>{const L=msWho(ms,n);return L.length>0&&L.filter(t=>t.hold).length>=L.length*PCT(n)}},
   zShare:{t:(ms,n)=>{let L=msWho(ms,n),k;if(n.of==='squads'){const Q=S.sqs.filter(q=>L.some(t=>t.sq===q.id));k=Q.filter(q=>{const m=L.filter(t=>t.sq===q.id);return m.filter(t=>msIn(ms,n.zone,t)).length>=m.length*0.6}).length;L=Q}
@@ -7175,6 +7191,8 @@ const msIn=(ms,zid,p)=>{const z=ms.zones[zid];return !!z&&Math.hypot(p.x-z.x,p.y
 // where: anywhere, in a zone, or within n.r of a point; a wall (it has two ends) by its nearest spot
 function msAt(ms,n,o){if(n.at!=='zone'&&n.at!=='point')return true;const m=ms.marks[n.at==='zone'?n.zone:n.point];if(!m)return false;const r=n.at==='zone'?m.r||250:+n.r||200;
   return (o.x0!=null&&o.x1!=null?pointSegDist(m,{x:o.x0,y:o.y0},{x:o.x1,y:o.y1}):Math.hypot(o.x-m.x,o.y-m.y))<=r}
+// an order near a point: where it ends, or any place of a drawn line
+const msAtPt=(ms,n,e)=>{const m=ms.marks[n.point],r=+n.r||200;return !!m&&(e.pts||[e]).some(p=>Math.hypot(p.x-m.x,p.y-m.y)<=r)};
 // structures by kind: 'tur' any turret, 'tur:<kind>', 'mast' any Relay or Conduit, 'mast:relay|conduit|<special>', 'stab'
 const msKindOf=o=>o.kind==='stabilizer'?'stab':o.kind==='relay'?'mast:'+(o.type||'relay'):'tur:'+o.kind;
 const msKindOk=(o,k)=>{const q=msKindOf(o);return !k||q===k||q.startsWith(k+':')};
@@ -7390,10 +7408,16 @@ const msHudSync=ms=>{if(msHudOn?!ms||ms.ended||ms.hudNew:ms&&ms.hudNew)msHudCss(
 // HUD pointer: a label and a stem at a part, as the lessons point; several at once, each kept as long as a Ground marker would be
 function msPtrSet(ms,n){if(n.mode==='clear'){ms.ptr.clear();return}if(n.mode==='hide'){ms.ptr.delete(n.part);return}const p=msHudParts().by.get(n.part);if(!p)return;msMarkNew(ms,ms.ptr,n,n.part);(p.of?p.of.map(k=>msHudParts().by.get(k)):[p]).forEach(q=>msHudLit(ms,q))}
 let msPtrUp=false;
-function msPtrTick(){const ms=S&&S.mission;msHudSync(ms);const on=!!ms&&!ms.ended&&!ms.cine&&!menuOpen&&!tutorial&&ms.ptr.size>0;if(!on&&!msPtrUp)return;msPtrUp=on;const Q=[];
+function msPtrTick(){const ms=S&&S.mission;msHudSync(ms);const on=!!ms&&!ms.ended&&!ms.cine&&!menuOpen&&!S.paused&&!tutorial&&ms.ptr.size>0;if(!on&&!msPtrUp)return;msPtrUp=on;const Q=[];
   if(on)ms.ptr.forEach((m,k)=>{const P=msHudParts().by,seen=p=>{for(const q of p.of?p.of.map(k=>P.get(k)):[p])for(const e of document.querySelectorAll(q.sel))if(tutVis(e))return e;return null};
     const p=P.get(k),e=p&&(seen(p)||p.fb&&seen(P.get(p.fb)));if(e)Q.push(tutUiEl(e,String(m.lb||m.n.label||'').trim()||p.name.replace(/^[^:]*: /,'').toUpperCase(),/^dm/.test(e.id)?{over:'drillMeter'}:null))});
-  uiMarks(Q)}
+  msPtrClear(Q);uiMarks(Q)}
+// a label never sits on the subtitle or on a banner: the subtitle moves up over it, a label under the top bar moves down past the banners
+let msSubUp=0;
+function msPtrClear(Q){Q=Q.filter(Boolean);const z=uiZ(),box=q=>{const w=(String(q.label||'').length*8+16)*z/2,t=q.top??q.y;return q.up?[q.x-w,t,q.x+w,t+22*z]:[q.x-w,t-22*z,q.x+w,t]},hit=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
+  const bn=Q.some(q=>q.up)?[...document.querySelectorAll('#banners>*,#alerts .alPop')]:[];if(bn.length)Q.forEach(q=>{if(!q.up)return;bn.forEach(c=>{const r=c.getBoundingClientRect();if(r.height&&hit(box(q),[r.left,r.top-4,r.right,r.bottom+4]))q.top=r.bottom+6})});
+  const sb=document.getElementById('msSub');let up=0;if(sb&&!sb.hidden){const r=sb.getBoundingClientRect(),b=[r.left,r.top+msSubUp,r.right,r.bottom+msSubUp];if(r.height)Q.forEach(q=>{const t=box(q);if(!q.up&&hit(t,b))up=Math.max(up,b[3]-t[1]+8)})}
+  if(up!==msSubUp){msSubUp=up;if(sb)sb.style.marginBottom=up?up/z+'px':''}}
 function msArrows(vw,vh){msPtrTick();const L=S&&S.mission&&!menuOpen?msMarkList():[];let k=0;
   L.forEach(t=>{const sx=(t.x-cam.x)*cam.z+vw/2,sy=(t.y-cam.y)*cam.z+vh/2,m=50;if(sx>m&&sy>m&&sx<vw-m&&sy<vh-m)return;
     let E=msArrowEls[k];if(!E){E=['tutOffA','tutOffL'].map(c=>{const d=document.createElement('div');d.className=c;document.body.appendChild(d);return d});msArrowEls.push(E)}k++;
@@ -7406,7 +7430,7 @@ function msFree(es){tutKin(es).concat(es).forEach(e=>{if(e)e.tutHold=false});tut
 function msKeep(ms,n){const L=msGroupUnits(ms,n.group);
   ms.keeps=ms.keeps.filter(k=>{if(k.n.group!==n.group)return true;msFree(k.es);return false});if(n.mode==='free'||!L.length||ms.groups[n.group].side==='ally')return;
   if(n.wind)L.forEach(e=>{if(e.kind==='ram')e.tutHold=true}); // (a Ram winds up and stays so until it is suppressed: see ramStep)
-  tutKeep(L,Math.max(0,Math.min(100,+n.floor||0))/100);const k={n,es:L,st:ms.card?ms.card.id:null};ms.keeps.push(k);if(n.park==='now')tutKin(L).forEach(tutPark)}
+  tutKeep(L,Math.max(0,Math.min(100,+n.floor||0))/100);const k={n,es:L,st:ms.card?ms.card.id:null,t0:ms.time};ms.keeps.push(k);if(n.park==='now')tutKin(L).forEach(tutPark)}
 const msLightKey=n=>n.at+':'+(n.at==='group'?n.group:n.at==='zone'?n.zone:n.point);
 function msLightOff(ms,k){const l=ms.lits.get(k);if(l){l.g.t=Math.min(l.g.t,2.5);ms.lits.delete(k)}}
 function msLight(ms,n){const k=msLightKey(n),old=ms.lits.get(k);if(old){old.g.t=Math.min(old.g.t,n.mode==='off'?2.5:0);ms.lits.delete(k)}if(n.mode==='off')return;
@@ -7416,7 +7440,7 @@ function msLitAt(ms,l){const L=msGroupUnits(ms,l.n.group),g=l.g;if(!L.length)ret
 // once a frame, after everything has moved
 function msTeachTick(){const ms=S.mission;if(ms.ended)return;const R=ms.rule;
   if(R.rig){S.base.dest=null;S.base.queue=null}if(R.sel&&S.sel.troops.size)S.sel.troops.clear();
-  if(ms.keeps.length){ms.keeps=ms.keeps.filter(k=>{const n=k.n,L=tutKin(k.es);if(!L.length)return !!S.burrows&&k.es.some(e=>S.burrows.includes(e));
+  if(ms.keeps.length){ms.keeps=ms.keeps.filter(k=>{const n=k.n,L=tutKin(k.es);if(+n.max>0&&ms.time-k.t0>=+n.max){msFree(k.es);return false}if(!L.length)return !!S.burrows&&k.es.some(e=>S.burrows.includes(e));
       if(+n.near>0)L.forEach(e=>{if(e.tutKeep&&tutNearU(e,+n.near))e.tutKeep=0});
       if(n.park==='near'){if(L.some(e=>tutNearU(e,+n.dist||TUT_STANDOFF)))L.forEach(tutPark)}
       else if(n.park==='point'){const m=ms.marks[n.point];if(m)L.forEach(e=>{if(Math.hypot(e.x-m.x,e.y-m.y)<=(+n.r||80))tutPark(e)})}return true});tutParkTick()}
@@ -18739,7 +18763,7 @@ function closeProdMenu(){prodMenuOpen=false}
 // ---------- fabricators (v2) ----------
 function unitAlive(k){return S.troops.filter(t=>(t.kind||'troop')===k&&t.hp>0&&!t.fr).length}
 function fabUnlocked(k){const f=FABS[k];if(f.disabled)return false;if(f.gear)return !!(S&&S.mods&&rigWorn(S.mods).some(id=>RIG_GEAR[id].fab===k))||(dbgGod&&Object.values(RIG_GEAR).some(g=>g.fab===k));return dbgGod||!f.unlock||!!meta[f.unlock]}
-function fabPips(k){const f=FABS[k],st=S.fab[k];if(tcOn()){if(isTurKind(k))return tcText(k);if(k==='relay'&&st.n>f.charges)return '●'.repeat(f.charges)+` +${st.n-f.charges}`}const n=Math.max(0,Math.min(f.charges,st.n));return '●'.repeat(n)+'○'.repeat(f.charges-n)+(st.n<=0?` ◆${FAB_DAT[k]}`:'')+(f.cap?` · ${unitAlive(k)} / ${unitLimit(k)}`:'')}
+function fabPips(k){const f=FABS[k],st=S.fab[k];if(tcOn()){if(isTurKind(k))return tcText(k);if(k==='relay'&&st.n>f.charges)return '●'.repeat(f.charges)+` +${st.n-f.charges}`}if(S.mission&&st.n>f.charges)return '●'.repeat(f.charges)+` +${st.n-f.charges}`;const n=Math.max(0,Math.min(f.charges,st.n));return '●'.repeat(n)+'○'.repeat(f.charges-n)+(st.n<=0?` ◆${FAB_DAT[k]}`:'')+(f.cap?` · ${unitAlive(k)} / ${unitLimit(k)}`:'')}
 // Squads: how many more squads there is room for (the squad limit is the only limit), and the button's line
 const SQ_MAX_TOP=12, sqMax=()=>S.sqMax||SQ_MAX; // (v4: the run's squad limit: SQ_MAX to start, +1 from some Challenges, sqTop at most)
 // (a settlement run: the Barracks' level raises both where the limit starts and its top, BAR_LIMIT; elsewhere the army perk adds one to the start)
@@ -20603,7 +20627,7 @@ function updateBuildBar(){
     pgb._ds=S.probeCharges<=0&&!probeMode;pgb.classList.remove('dry');
     pgb.classList.toggle('on',probeMode);
     document.getElementById('bPingLabel')._tc=probeMode?'Aim…':'Probe';
-    document.getElementById('cProbe')._tc='●'.repeat(S.probeCharges)+'○'.repeat(PROBE_CHARGES-S.probeCharges)+(S.probeCharges<PROBE_CHARGES?` ${Math.ceil(S.probeRechargeT)}s`:'')}
+    document.getElementById('cProbe')._tc='●'.repeat(S.probeCharges)+'○'.repeat(Math.max(0,PROBE_CHARGES-S.probeCharges))+(S.probeCharges<PROBE_CHARGES?` ${Math.ceil(S.probeRechargeT)}s`:'')}
   }
   const selCount=S.sel.troops.size+S.sel.harv.size+S.sel.bu.size;
   const fb=document.getElementById('bFollow');
@@ -21241,7 +21265,7 @@ function orderFormation(f,manLine){
   });
   // the whole formation keeps to its slowest unit, so it arrives together
   const sp=units.map(troopBaseSpeed),lo=Math.min(...sp);if(units.length>1&&lo<Math.max(...sp))units.forEach(t=>{t.pace=lo});
-  S.formFx={slots:slots.map(s=>({x:s.t.dest.x,y:s.t.dest.y})),face,t:S.t};S.formDragged=true;msEv('order',{units:units.slice(),form:true,queue:!!f.queue,x:slots.reduce((a,s)=>a+s.t.dest.x,0)/slots.length,y:slots.reduce((a,s)=>a+s.t.dest.y,0)/slots.length});
+  S.formFx={slots:slots.map(s=>({x:s.t.dest.x,y:s.t.dest.y})),face,t:S.t};S.formDragged=true;msEv('order',{units:units.slice(),form:true,pts:slots.map(s=>({x:s.t.dest.x,y:s.t.dest.y})),queue:!!f.queue,x:slots.reduce((a,s)=>a+s.t.dest.x,0)/slots.length,y:slots.reduce((a,s)=>a+s.t.dest.y,0)/slots.length});
   queueLegs(qSave);
   sfx.click();
 }
