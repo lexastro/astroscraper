@@ -6489,6 +6489,7 @@ function customBuild(M){
   else if(M.extract){const bb=Math.max(300,Math.min(FB()-300,frameAB(M.extract.x,M.extract.y).b)),exitPt=frameXY(FA()-190,bb),m=frameXY(FA()-60,bb); // (as openExit, but the map's own ground is left as drawn)
     S.barrier={type:2,open:true,free:true,mask:new Uint8Array(N),y:bb,centre:-1e9,exitPt};clearDisk(exitPt.x,exitPt.y,160);clearDisk(m.x,m.y,100)}
   msGates(M); // (the mission's gates, at their starting state)
+  customCity(M); // (a generated ruined city, when the map asks for one, round the pieces placed by hand)
   S.crackNet=genCrackNet([...S.sites,...(S.breachSite?[S.breachSite]:[])].length?[...S.sites,...(S.breachSite?[S.breachSite]:[])]:[S.contractSite]);
   rand=seededRng(mapSeed*7919+Math.round(S.base.x)*31+Math.round(S.base.y));
   {const k=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=k}
@@ -6548,6 +6549,8 @@ setTimeout(assetWriteCat,0);
 // S.assets keeps where each one ended up (by its index in M.assets), for the mission graph.
 function customAssets(M){const A=Array.isArray(M.assets)?M.assets:[];S.places=[];S.assets=[];if(!A.length)return;
   const N=TGX*TGY,cell=new Uint16Array(N),B=[],R=seededRng(mapSeed*613+71),inG=(gx,gy)=>gx>=0&&gy>=0&&gx<TGX&&gy<TGY,cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+  // (a named piece is a zone in the mission graph: round its cells, a little past them, as the map editor draws it)
+  const zr=(x,y,ids)=>Math.round(Math.max(60,...ids.map(id=>Math.hypot((id%TGX)*TCELL+TCELL/2-x,Math.floor(id/TGX)*TCELL+TCELL/2-y)+30))+90);
   A.forEach((q,i)=>{let rec=null;try{const x=+q.x||0,y=+q.y||0,v=Math.abs(q.v|0),sd=ASSET_SD[v%ASSET_SD.length];
     if(q.t==='b'){let b=null;
       if(ASSET_B[q.k]){const D=ASSET_B[q.k],wc=cl(q.w|0||D[1],1,6),dc=cl(q.d|0||D[2],1,6),w=wc*TCELL-6,d=dc*TCELL-6,a=cl(+q.a||0,-0.3,0.3),hr=assetHR(q.k);
@@ -6557,17 +6560,36 @@ function customAssets(M){const A=Array.isArray(M.assets)?M.assets:[];S.places=[]
       else if(q.k==='car'||q.k==='bus'){const bus=q.k==='bus',a=+q.a||0,hz=Math.abs(Math.cos(a))>=Math.abs(Math.sin(a)),gx=Math.floor((bus&&hz?x-TCELL/2:x)/TCELL),gy=Math.floor((bus&&!hz?y-TCELL/2:y)/TCELL);
         if(inG(gx,gy)&&(!bus||inG(gx+(hz?1:0),gy+(hz?0:1)))){const ids=[gy*TGX+gx];let X=gx*TCELL+TCELL/2,Y=gy*TCELL+TCELL/2;if(bus){ids.push(hz?ids[0]+1:ids[0]+TGX);if(hz)X+=TCELL/2;else Y+=TCELL/2}
           b={k:'wreck',x:X,y:Y,w:bus?124:52,d:bus?30:21,h:bus?28:17,a:+a.toFixed(3),sd:assetCarSd(bus,v),dm:0.5,c:ids}}}
-      if(b){b.c=b.c.filter(id=>!cell[id]);if(b.c.length){B.push(b);b.c.forEach(id=>{cell[id]=B.length;terrain[id]=2});rec={x:b.x,y:b.y,r:Math.max(b.w,b.d)/2,b}}}}
+      if(b){b.c=b.c.filter(id=>!cell[id]);if(b.c.length){B.push(b);b.c.forEach(id=>{cell[id]=B.length;terrain[id]=2});rec={x:b.x,y:b.y,r:Math.max(b.w,b.d)/2,b,cz:b.c,zr:zr(b.x,b.y,b.c)}}}}
     else if(q.t==='p'&&PLACE[q.k]){const P=PLACE[q.k],cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL),rot=P.lane&&q.rot?1:0,o=placeOffs(q.k),sw=p=>rot?[p[1],p[0]]:p,
         ids=L=>L.map(sw).map(([dx,dy])=>[cx+dx,cy+dy]).filter(p=>inG(...p)).map(([gx,gy])=>gy*TGX+gx),cs=ids(o.cs).filter(id=>!cell[id]);
-      ids(o.ln).forEach(id=>{if(!cell[id])terrain[id]=0});
+      const lane=ids(o.ln),all=ids(o.cs);lane.forEach(id=>{if(!cell[id])terrain[id]=0});
       let cells=cs;if(P.walk){cs.forEach(id=>terrain[id]=0);cells=[]}else cs.forEach(id=>{terrain[id]=2;cell[id]=65535}); // (65535: a place's, not a building's; cleared below)
-      const pl=placeNew(q.k,(cx+0.5)*TCELL,(cy+0.5)*TCELL,R,cells,rot);if(!q.work)pl.still=1;S.places.push(pl);rec={x:pl.x,y:pl.y,r:Math.max(P.block,P.w/2,60),pl}}
+      const pl=placeNew(q.k,(cx+0.5)*TCELL,(cy+0.5)*TCELL,R,cells,rot);if(!q.work)pl.still=1;S.places.push(pl);rec={x:pl.x,y:pl.y,r:Math.max(P.block,P.w/2,60),pl,cz:all.concat(lane),zr:zr(pl.x,pl.y,all)}}
     else if(q.t==='w'){const k=q.k,vs=WRECK_VESSELS.includes(q.vs)?q.vs:'hauler';if(WRECK_KINDS.includes(k)){
-      const w={x,y,band:STOP_BAND||'rim',r:WRECK_R,prog:0,done:false,ambushed:false,seen:false,ang:+q.a||0,blink:R()*6,kind:k,vessel:vs,seed:sd,asset:1};if(!q.work)w.still=1;S.wrecks.push(w);rec={x,y,r:WRECK_R+20,w}}}
+      const w={x,y,band:STOP_BAND||'rim',r:WRECK_R,prog:0,done:false,ambushed:false,seen:false,ang:+q.a||0,blink:R()*6,kind:k,vessel:vs,seed:sd,asset:1};if(!q.work)w.still=1;S.wrecks.push(w);rec={x,y,r:WRECK_R+20,w,cz:[],zr:WRECK_R+110}}}
     }catch(e){console.error('map asset',i,e)}S.assets[i]=rec});
   for(let id=0;id<N;id++)if(cell[id]===65535)cell[id]=0;
   if(B.length)S.city={b:B,roads:[],cell,peak:0}}
+// A generated ruined city on a map from the editor (M.city {k: how built-up, seed}): the run's own city builder, with one heart in
+// the middle of the map, kept off everything the map's maker put down: the pieces placed by hand (and a little round them), the
+// rock and rift as painted, the veins, the landing, the way out, nests, enemy groups, markers and gates. New art only, as a run's city.
+// The seed is the map's, so the play-test, the campaign and the editor's Art pane all build the same city.
+const CITY_GEN={light:0.45,city:0.85,heart:1.25};let CITY_PIN=null;
+function customCity(M){const k=M.city&&CITY_GEN[M.city.k];if(!k||!NEWART)return;
+  const N=TGX*TGY,pin=new Uint8Array(N),P=S.city||null;
+  for(let i=0;i<N;i++)if(terrain[i]===2||terrain[i]===RIFT)pin[i]=1;
+  const disk=(x,y,r)=>{for(let gy=Math.max(0,Math.floor((y-r)/TCELL));gy<=Math.min(TGY-1,Math.floor((y+r)/TCELL));gy++)for(let gx=Math.max(0,Math.floor((x-r)/TCELL));gx<=Math.min(TGX-1,Math.floor((x+r)/TCELL));gx++)if(Math.hypot(gx*TCELL+TCELL/2-x,gy*TCELL+TCELL/2-y)<=r)pin[gy*TGX+gx]=1};
+  (S.assets||[]).forEach(r=>{if(!r)return;(r.cz||[]).forEach(id=>pin[id]=1);disk(r.x,r.y,(r.zr||r.r+90)-50)});
+  (M.nests||[]).forEach(n=>disk(n.x,n.y,140));(M.enemies||[]).forEach(e=>disk(e.x,e.y,110));
+  (M.markers||[]).forEach(m=>{if(m&&m.kind!=='shot')disk(m.x,m.y,m.kind==='zone'?Math.min(m.r||250,200):90)});
+  Object.values(S.gates||{}).forEach(g=>g.ids.forEach(id=>pin[id]=1));
+  const C={c:[{s:RUN.stop+0.5,v:0.5,r:0.75*Math.hypot(W,H),k}],tr:[]},ms=mapSeed;let ok=false;
+  CITY_PIN=pin;mapSeed=(M.city.seed|0)||1;
+  try{ok=placeCity([...S.sites,...(S.breachSite?[S.breachSite]:[])],C)}catch(e){console.error('map city',e)}finally{CITY_PIN=null;mapSeed=ms}
+  const G=ok?S.city:null,B=[...(G?G.b:[]),...(P?P.b:[])];if(!B.length){S.city=P;return}
+  const cell=new Uint16Array(N);B.forEach((b,i)=>b.c.forEach(id=>cell[id]=i+1));
+  S.city={b:B,roads:G?G.roads:[],cell,peak:G?G.peak:0}}
 // The mining test map (debug: a button on the Loadout screen): a small open square with four veins and nothing that fights.
 // The Rig starts standing on the first vein's mining point, unlocked, with no Stabilizers out; every vein is found already
 // and its hotspots stand still, spread wide (hotLock). It is a play-test map (startCustomRun), so it is never saved for Resume.
@@ -6630,6 +6652,7 @@ function missionInit(M){const g=M&&M.graph;if(!(M&&(M.startLocked||[]).length)&&
   g.nodes.forEach(n=>{if(n&&MS_TYPES.has(n.type))N[n.id]=n});
   (g.wires||[]).forEach(w=>{if(!N[w.from]||!N[w.to])return;const o=w.out|0,k=`${w.from}:${o}`;(out[w.from]=out[w.from]||[]).push({to:w.to,o,k});(inW[w.to]=inW[w.to]||new Set()).add(k)});
   const marks={};(M.markers||[]).forEach(m=>{if(!m)return;marks[m.id]=m;if(m.kind==='zone')zones[m.id]=m});
+  (M.assets||[]).forEach((q,i)=>{const r=S.assets&&S.assets[i];if(!q||!q.nm||!(q.id>0)||!r||marks[q.id])return;const m={id:q.id,name:q.nm,kind:'zone',x:r.x,y:r.y,r:r.zr||r.r+90,asset:1};marks[q.id]=m;zones[q.id]=m}); // (a named piece placed by hand)
   const slug=M.mid||String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled'; // (the map's mission id, kept through renames)
   const ms={N,out,inW,zones,marks,slug,mid:M.mid||'',started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},cflags:RUN&&RUN.cf&&RUN.cf.flags||{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0,
     time:0,log:[],fired:[],sid:Math.random().toString(36).slice(2),from:null,ended:false,locks:new Set((M.startLocked||[]).filter(k=>typeof k==='string')),
@@ -16777,9 +16800,9 @@ function cityUnnote(b){const c=b.ci!=null&&RUN.city&&RUN.city.c[b.ci];if(c&&c.pz
 function cityFixKind(b){if(CITY_SET.has(b.k))return;if(b.h<56){b.k='stub';b.h=Math.max(b.h,40)}else if(b.h<130&&CITY_BIG.includes(b.k))b.k=b.h<90?'stack':'pods'}
 // Lay this stop's city out (called once the sites, the landing, the barrier and the connecting corridors are in, before the
 // wrecks, nests and glass, which then keep off it). Returns true if there is one.
-function placeCity(allSites){S.city=null;
-  if(!CITY_ON||!NEWART||!STOP_BAND||tutorialMap||customStop()||megaStop())return false;
-  const C=cityRun();if(!C||(!C.c.length&&!C.tr.length))return false;
+function placeCity(allSites,Cov){S.city=null;
+  if(Cov?!NEWART:(!CITY_ON||!NEWART||!STOP_BAND||tutorialMap||customStop()||megaStop()))return false;
+  const C=Cov||cityRun(),PIN=CITY_PIN; // (Cov: a city made up for a map from the editor; PIN: its cells to leave as they are, see customCity)if(!C||(!C.c.length&&!C.tr.length))return false;
   let peak=0;for(let a=0;a<=W;a+=W/16)for(let b=0;b<=H;b+=H/16)peak=Math.max(peak,cityDensAB(C,a,b));
   if(peak<0.03)return false;
   const rng=seededRng(mapSeed*977+4243+RUN.stop*31),R=(a,b)=>a+(b-a)*rng(),N=TGX*TGY,B=S.barrier,bx=B?B.centre:-1e9,mask=B?B.mask:null;
@@ -16809,7 +16832,7 @@ function placeCity(allSites){S.city=null;
       if(x<r+150||y<r+150||x>W-r-150||y>H-r-150)continue;const f=frameAB(x,y);if(f.a>EXIT_X-100-r||Math.abs(f.a-bx)<BARRIER_HALF+60+r)continue;
       if(keep.some(q=>Math.hypot(x-q.x,y-q.y)<q.r+r+60)||SET.some(q=>Math.hypot(x-q.x,y-q.y)<q.r+r+60))continue;
       if(cityCapH({x,y,w:0.9*r,d:2*r,h},capP)<h)continue;
-      let ok=true;for(let j=gy-4;j<=gy+4&&ok;j++)for(let i=gx-4;i<=gx+4;i++){if(Math.hypot(i-gx,j-gy)*TCELL>r)continue;const id=j*TGX+i;if(terrain[id]===RIFT||(mask&&mask[id])){ok=false;break}}
+      let ok=true;for(let j=gy-4;j<=gy+4&&ok;j++)for(let i=gx-4;i<=gx+4;i++){if(Math.hypot(i-gx,j-gy)*TCELL>r)continue;const id=j*TGX+i;if(terrain[id]===RIFT||(mask&&mask[id])||(PIN&&PIN[id])){ok=false;break}}
       if(ok){best={x,y};bs=sc}}
     if(best){SET.push({k,x:best.x,y:best.y,r,h,ci:C.c.indexOf(c0)});c0.pz[k]=RUN.stop}}
   if(SET.length){const R2=[];roads.forEach(rd=>{let run=[];const fl=()=>{if(run.length>=2)R2.push({p:run,w:rd.w});run=[]};
@@ -16820,7 +16843,7 @@ function placeCity(allSites){S.city=null;
     for(let gy=Math.max(0,Math.floor((Math.min(ay,ey)-m)/TCELL));gy<=Math.min(TGY-1,Math.floor((Math.max(ay,ey)+m)/TCELL));gy++)
       for(let gx=Math.max(0,Math.floor((Math.min(ax,ex)-m)/TCELL));gx<=Math.min(TGX-1,Math.floor((Math.max(ax,ex)+m)/TCELL));gx++){
         const id=gy*TGX+gx,x=gx*TCELL+TCELL/2,y=gy*TCELL+TCELL/2,d=segD(x,y,ax,ay,ex,ey);
-        if(d<w-6)road[id]=1;if(d<w+8&&terrain[id]===2&&!(mask&&mask[id])&&cityDens(C,x,y)>0.35){terrain[id]=0;opened[id]=1}}}});
+        if(d<w-6)road[id]=1;if(d<w+8&&terrain[id]===2&&!(mask&&mask[id])&&!(PIN&&PIN[id])&&cityDens(C,x,y)>0.35){terrain[id]=0;opened[id]=1}}}});
   // what the Rig can reach now (from the landing, and from the far side of the barrier): the buildings mustn't take any of it away
   const rigPass=id=>!(mask&&mask[id])&&(terrain[id]===0||terrain[id]===1)&&!rigEdge(id%TGX,Math.floor(id/TGX));
   const flood=s=>{const r=new Uint8Array(N),q=[s];if(!rigPass(s))return r;r[s]=1;while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;
@@ -16838,7 +16861,7 @@ function placeCity(allSites){S.city=null;
     for(let gy=Math.floor((y-ey)/TCELL);gy<=Math.floor((y+ey)/TCELL);gy++)for(let gx=Math.floor((x-ex)/TCELL);gx<=Math.floor((x+ex)/TCELL);gx++){
       const cx=gx*TCELL+TCELL/2,cy=gy*TCELL+TCELL/2,px=cx-x,py=cy-y;if(Math.abs(px*ca+py*sa)>hw||Math.abs(-px*sa+py*ca)>hd)continue;
       if(gx<2||gy<2||gx>=TGX-2||gy>=TGY-2)return;const id=gy*TGX+gx;
-      if(cell[id]||road[id]||terrain[id]===RIFT||(mask&&mask[id]))return;
+      if(cell[id]||road[id]||terrain[id]===RIFT||(mask&&mask[id])||(PIN&&PIN[id]))return;
       const f=frameAB(cx,cy);if(f.a>EXIT_X-100||Math.abs(f.a-bx)<BARRIER_HALF+60)return;
       for(const k of keep)if(Math.abs(cx-k.x)<k.r&&Math.abs(cy-k.y)<k.r&&Math.hypot(cx-k.x,cy-k.y)<k.r)return;
       ids.push(id)}
@@ -16862,14 +16885,14 @@ function placeCity(allSites){S.city=null;
     if(STOP_BAND!=='rim'&&!(STOP_SPLIT&&splitRim(mx,my)))continue; // (Rim ground only: in the Dense Field and the Core they would choke the nests' ways)
     const gx=Math.floor(mx/TCELL),gy=Math.floor(my/TCELL);if(gx<2||gy<2||gx>=TGX-3||gy>=TGY-3)continue;const ids=[gy*TGX+gx];let x=gx*TCELL+30,y=gy*TCELL+30;
     if(bus){ids.push(hz?ids[0]+1:ids[0]+TGX);if(hz)x+=30;else y+=30}
-    if(ids.some(id=>{const cx=(id%TGX)*TCELL+30,cy=Math.floor(id/TGX)*TCELL+30,f=frameAB(cx,cy);return cell[id]||terrain[id]===2||terrain[id]===RIFT||(mask&&mask[id])||f.a>EXIT_X-100||Math.abs(f.a-bx)<BARRIER_HALF+60||keep.some(k=>Math.hypot(cx-k.x,cy-k.y)<k.r)}))continue;
+    if(ids.some(id=>{const cx=(id%TGX)*TCELL+30,cy=Math.floor(id/TGX)*TCELL+30,f=frameAB(cx,cy);return cell[id]||(PIN&&PIN[id])||terrain[id]===2||terrain[id]===RIFT||(mask&&mask[id])||f.a>EXIT_X-100||Math.abs(f.a-bx)<BARRIER_HALF+60||keep.some(k=>Math.hypot(cx-k.x,cy-k.y)<k.r)}))continue;
     if(!ids.some(id=>[1,-1,TGX,-TGX].some(o=>{const c=cell[id+o];return c&&L[c-1].k!=='wreck'})))continue; // (tucked against a building's front, so the street stays as open as it was)
     const sd=Math.floor(rng()*2e5)*5+(bus?0:1+Math.floor(rng()*4));
     L.push({k:'wreck',x,y,w:bus?124:52,d:bus?30:21,h:bus?28:17,a:+(bus?an:an+(rng()-0.5)*0.9).toFixed(3),sd,dm:0.5,c:ids});ids.forEach(id=>cell[id]=L.length)}});
   L.forEach(b=>b.c.forEach(id=>terrain[id]=2));
   // the solid ground mustn't balloon: in the thick of the city the buildings stand in for rock, so rock there is cleared back
   // (thickest first) until no more of the ground is solid than before
-  {let s1=solid();if(s1>share0){const cand=[];for(let id=0;id<N;id++){if(terrain[id]!==2||cell[id]||(mask&&mask[id]))continue;const x=(id%TGX)*TCELL+30,y=Math.floor(id/TGX)*TCELL+30,d=cityDens(C,x,y);if(d>0.5)cand.push([d,id])}
+  {let s1=solid();if(s1>share0){const cand=[];for(let id=0;id<N;id++){if(terrain[id]!==2||cell[id]||(mask&&mask[id])||(PIN&&PIN[id]))continue;const x=(id%TGX)*TCELL+30,y=Math.floor(id/TGX)*TCELL+30,d=cityDens(C,x,y);if(d>0.5)cand.push([d,id])}
     cand.sort((p,q)=>q[0]-p[0]);let m=0;for(let id=0;id<N;id++){const x=(id%TGX)*TCELL+30,y=Math.floor(id/TGX)*TCELL+30;if(cityDens(C,x,y)>=0.3)m++}
     let over=Math.round((s1-share0)*m);for(const [,id] of cand){if(over<=0)break;terrain[id]=0;opened[id]=1;over--}}}
   // and nothing the Rig could reach before may be cut off now: for each, the cheapest way back through the buildings, which come down
@@ -16885,7 +16908,7 @@ function placeCity(allSites){S.city=null;
   // (only small pockets: a big stretch cut off means something else is wrong, and is left open)
   {const T1=open0(),seen=new Uint8Array(N);for(let s=0;s<N;s++){if(seen[s]||!tPass(s)||T1[s]||!(T0[s]||opened[s]))continue;
     const comp=[s],q=[s];seen[s]=1;while(q.length){const id=q.pop(),x=id%TGX,y=(id-x)/TGX;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=TGX||ny>=TGY)continue;const n=ny*TGX+nx;if(!seen[n]&&tPass(n)&&!T1[n]){seen[n]=1;q.push(n);comp.push(n)}}}
-    if(comp.length<=40)comp.forEach(id=>{if(T0[id]||opened[id])terrain[id]=2})}}
+    if(comp.length<=40)comp.forEach(id=>{if((T0[id]||opened[id])&&!(PIN&&PIN[id]))terrain[id]=2})}}
   const keepL=L.filter(b=>!b.gone);cell.fill(0);keepL.forEach((b,i)=>b.c.forEach(id=>cell[id]=i+1));
   S.city={b:keepL,roads,cell,peak:+peak.toFixed(2)};
   console.info('city: stop',RUN.stop+1,'peak',peak.toFixed(2),cityLevel(peak),'Â·',keepL.length,'buildings Â·',roads.length,'streets Â· solid share',share0.toFixed(3),'â†’',solid().toFixed(3));

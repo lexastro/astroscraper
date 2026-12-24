@@ -346,6 +346,9 @@ body.mouse #scv{outline:none}
       <div class="row"><label for="mExit">Exit edge</label><select id="mExit"><option value="E">East</option><option value="N">North</option><option value="S">South</option><option value="W">West</option></select></div>
       <div class="row"><label for="mBarrier">Barrier</label><select id="mBarrier"><option value="">Zone default</option><option value="rift">Rift (units wade it)</option><option value="crystal">Crystal wall</option></select></div>
       <div class="row"><label><input type="checkbox" id="mNoSprout"> No new nests sprout</label></div>
+      <div class="row"><label for="mCity">Ruined city</label><select id="mCity"><option value="">Only the pieces I place</option><option value="light">Generated: light ruins</option><option value="city">Generated: a city</option><option value="heart">Generated: a city's heart</option></select></div>
+      <div class="row" id="mCityMore"><button id="mCityNew" data-tip="Build the city again another way">New layout</button></div>
+      <p class="note" id="mCityNote"></p>
       <h3>Gates</h3><p class="note">Patches of ground that a Gate step opens or shuts.</p><div id="gateList"></div>
     </div></details>
     <details id="namesCard" class="sheet"><summary><span>Mission settings</span></summary><div class="in">
@@ -666,7 +669,8 @@ function decode(d){
     land:d.land||null,veins:(d.veins||[]).map(v=>({x:v.x,y:v.y,rich:v.rich,live:v.live!==false})),breach:d.breach||null,extract:d.extract?{x:d.extract.x,y:d.extract.y}:null,
     nests:(d.nests||[]).map(n=>({x:n.x,y:n.y,size:NEST_R[n.size]?n.size:'small',...(n.sleep?{sleep:true}:{})})),enemies:(d.enemies||[]).map(e=>({x:e.x,y:e.y,n:e.n|0||4})),noSprout:!!d.noSprout,
     markers:(d.markers||[]).filter(m=>m&&(m.kind==='zone'||m.kind==='point'||m.kind==='shot')).map(m=>({id:m.id|0,name:String(m.name||''),kind:m.kind,x:m.x,y:m.y,...(m.kind==='zone'?{r:m.r||250}:m.kind==='shot'?{w:m.w||1600}:{})})),
-    assets:(d.assets||[]).map(q=>{const o={t:q.t,k:q.k,v:Math.max(0,q.v|0),x:q.x,y:q.y};['a','h','dm'].forEach(k=>{if(Number.isFinite(q[k]))o[k]=+q[k]});if(typeof q.vs==='string')o.vs=q.vs.slice(0,20);['w','d'].forEach(k=>{if(Number.isInteger(q[k])&&q[k]>0)o[k]=Math.min(6,q[k])});if(q.rot)o.rot=1;if(q.nm)o.nm=String(q.nm).slice(0,40);if(q.work)o.work=true;return o}),
+    assets:(d.assets||[]).map(q=>{const o={t:q.t,k:q.k,v:Math.max(0,q.v|0),x:q.x,y:q.y};['a','h','dm'].forEach(k=>{if(Number.isFinite(q[k]))o[k]=+q[k]});if(typeof q.vs==='string')o.vs=q.vs.slice(0,20);['w','d'].forEach(k=>{if(Number.isInteger(q[k])&&q[k]>0)o[k]=Math.min(6,q[k])});if(q.rot)o.rot=1;if(q.nm)o.nm=String(q.nm).slice(0,40);if(Number.isInteger(q.id)&&q.id>0)o.id=q.id;if(q.work)o.work=true;return o}),
+    city:d.city&&['light','city','heart'].includes(d.city.k)?{k:d.city.k,seed:(d.city.seed|0)||1}:undefined,
     graph:{nodes:(d.graph&&Array.isArray(d.graph.nodes)?d.graph.nodes:[]),wires:(d.graph&&Array.isArray(d.graph.wires)?d.graph.wires:[])},
     names:{flags:[],counters:[],groups:[]},
     gates:(d.gates||[]).filter(g=>g&&g.name).map(g=>({name:String(g.name).slice(0,40),cells:(g.cells||[]).filter(Number.isInteger),open:!!g.open})),
@@ -768,10 +772,10 @@ function runChecks(){const out=[],bad0=new Set();goL=[];const add=(c,t,what)=>{l
   // the mission graph
   const GN=M.graph.nodes,GA=GN.concat(GN.flatMap(n=>n.type==='seq'?(n.blocks||[]).map(b=>({...b,type:b.kind,id:n.id,bid:b.id,inSeq:true})):[]));if(GN.length){
     if(!GN.some(n=>n.type==='start'))add('warn','The mission has no "Mission starts" node, so only zone events can start it.');
-    const noZoneL=GN.filter(n=>n.type==='enter'&&!M.markers.some(m=>m.id===n.zone&&m.kind==='zone')),noZone=noZoneL.length;if(noZone)add('bad',`${noZone} "Unit enters zone" node${noZone>1?'s have':' has'} no zone (or its zone was removed).`,noZoneL);
-    const noMarkL=GN.filter(n=>n.type==='camera'&&(n.mode==='shot'||n.mode==='point')&&!M.markers.some(m=>m.id===nodeMark(n.type,n)&&m.kind===n.mode)),noMark=noMarkL.length;if(noMark)add('bad',`${noMark} Camera node${noMark>1?'s have':' has'} no shot or point picked (or it was removed).`,noMarkL);
-    const noPtL=GA.filter(n=>(n.type==='spawn'||n.type==='order'&&n.mode!=='hold'&&n.to!=='rig')&&!M.markers.some(m=>m.id===n.point&&m.kind==='point')),noPt=noPtL.length;if(noPt)add('bad',`${noPt} Spawn or Order node${noPt>1?'s have':' has'} no point picked (or it was removed).`,noPtL);
-    const noBZL=GN.filter(n=>n.type==='branch'&&n.cond==='zone'&&!M.markers.some(m=>m.id===n.zone&&m.kind==='zone')),noBZ=noBZL.length;if(noBZ)add('bad',`${noBZ} Branch node${noBZ>1?'s have':' has'} no zone picked.`,noBZL);
+    const noZoneL=GN.filter(n=>n.type==='enter'&&!MK().some(m=>m.id===n.zone&&m.kind==='zone')),noZone=noZoneL.length;if(noZone)add('bad',`${noZone} "Unit enters zone" node${noZone>1?'s have':' has'} no zone (or its zone was removed).`,noZoneL);
+    const noMarkL=GN.filter(n=>n.type==='camera'&&(n.mode==='shot'||n.mode==='point')&&!MK().some(m=>m.id===nodeMark(n.type,n)&&m.kind===n.mode)),noMark=noMarkL.length;if(noMark)add('bad',`${noMark} Camera node${noMark>1?'s have':' has'} no shot or point picked (or it was removed).`,noMarkL);
+    const noPtL=GA.filter(n=>(n.type==='spawn'||n.type==='order'&&n.mode!=='hold'&&n.to!=='rig')&&!MK().some(m=>m.id===n.point&&m.kind==='point')),noPt=noPtL.length;if(noPt)add('bad',`${noPt} Spawn or Order node${noPt>1?'s have':' has'} no point picked (or it was removed).`,noPtL);
+    const noBZL=GN.filter(n=>n.type==='branch'&&n.cond==='zone'&&!MK().some(m=>m.id===n.zone&&m.kind==='zone')),noBZ=noBZL.length;if(noBZ)add('bad',`${noBZ} Branch node${noBZ>1?'s have':' has'} no zone picked.`,noBZL);
     // names: picked at all, and used sensibly
     const unnamedL=GA.filter(n=>nodeNames(n.type,n).some(([k,x])=>!x)),unnamed=unnamedL.length;if(unnamed)add('bad',`${unnamed} node${unnamed>1?'s have':' has'} no flag, counter or group picked.`,unnamedL);
     const spawned=new Set(GA.filter(n=>n.type==='spawn').map(n=>n.group)),setF=new Set(GA.filter(n=>n.type==='flag').map(n=>n.flag)),addC=new Set(GA.filter(n=>n.type==='counter').map(n=>n.counter));
@@ -792,7 +796,7 @@ function runChecks(){const out=[],bad0=new Set();goL=[];const add=(c,t,what)=>{l
     const noUnitsL=GA.filter(n=>n.type==='spawn'&&!(n.n>=1)),noUnits=noUnitsL.length;if(noUnits)add('bad',`${noUnits} Spawn node${noUnits>1?'s spawn':' spawns'} no units.`,noUnitsL);
     const noTextL=GA.filter(n=>(n.type==='say'||n.type==='objective')&&!String(n.text||'').trim()),noText=noTextL.length;if(noText)add('warn',`${noText} Say or Objective node${noText>1?'s have':' has'} no text.`,noTextL);
     const SQ=GN.filter(n=>n.type==='seq'),seqPastL=SQ.filter(n=>(n.blocks||[]).some(b=>b.t+blkLen(b)>n.len+1e-6)),seqPast=seqPastL.length,seqEmptyL=SQ.filter(n=>!(n.blocks||[]).length),seqEmpty=seqEmptyL.length;
-    const seqCamL=GA.filter(n=>n.inSeq&&n.type==='camera'&&(n.mode==='shot'||n.mode==='point')&&!M.markers.some(m=>m.id===nodeMark('camera',n)&&m.kind===n.mode)),seqCam=seqCamL.length;
+    const seqCamL=GA.filter(n=>n.inSeq&&n.type==='camera'&&(n.mode==='shot'||n.mode==='point')&&!MK().some(m=>m.id===nodeMark('camera',n)&&m.kind===n.mode)),seqCam=seqCamL.length;
     const GATES=new Map((M.gates||[]).map(g=>[g.name,g])),gBad=[...new Set(GA.filter(n=>n.type==='gate').map(n=>n.gate||'(none)').filter(nm=>!GATES.has(nm)||!GATES.get(nm).cells.length))];
     if(gBad.length)add('bad',`A Gate node switches ${gBad.map(x=>'"'+esc(x)+'"').join(', ')}, which ${gBad.length>1?'have':'has'} no painted cells (paint ${gBad.length>1?'them':'it'} in Map settings).`,GA.filter(n=>n.type==='gate'&&gBad.includes(n.gate||'(none)')));
     const cat=unitCat(),known=(w,id)=>{const L=lockIds(w);return !L.length||L.some(x=>x.id===id)};
@@ -841,7 +845,7 @@ function draw(){if(!M)return;const dpr=devicePixelRatio||1,w=cv.width,h=cv.heigh
     text('Gate: '+g.name+(g.open?' (open)':''),sx/g.cells.length+TCELL/2,sy/g.cells.length+TCELL/2,on?'#ffffff':`rgb(${col})`,11)});
   if(gatePaint&&hover){ctx.save();ctx.strokeStyle='#F0A468';ctx.lineWidth=1.5*z;circ(Math.floor(hover.x/TCELL)*TCELL+TCELL/2,Math.floor(hover.y/TCELL)*TCELL+TCELL/2,(brush-0.5)*TCELL);ctx.stroke();ctx.restore()}
   // assets: the cells they take (red where they clash), a wreck's spot, the gun's barrel; the one being placed follows the pointer
-  {const own=aOwners();M.assets.forEach(q=>aPaint(q,own,sel&&sel.o===q,false));if(tool==='asset'&&AS.pick&&hover&&!drag)aPaint(aNew(AS.pick,hover),own,false,true)}
+  {const own=aOwners(),litA=gSel&&gSel.properties?nodeMark(gSel.mtype,gSel.properties):null;M.assets.forEach(q=>aPaint(q,own,sel&&sel.o===q||q.id&&q.id===litA&&q.nm,false));if(tool==='asset'&&AS.pick&&hover&&!drag)aPaint(aNew(AS.pick,hover),own,false,true)}
   function aPaint(q,own,on,ghost){const cs=aCells(q),e=aEntry(q),bad=aClash(q,cs,own).length>0,col=bad?'242,149,138':q.t==='p'?(e&&e.walk?'125,182,242':'163,196,108'):q.t==='w'?'214,170,120':'216,180,138';
     ctx.save();ctx.fillStyle=`rgba(${col},${ghost?0.32:on?0.72:0.5})`;cs.forEach(i=>ctx.fillRect((i%GX)*TCELL+1,Math.floor(i/GX)*TCELL+1,TCELL-2,TCELL-2));
     ctx.strokeStyle=`rgb(${col})`;ctx.lineWidth=2*z;
@@ -940,13 +944,13 @@ function place(p){if(tool!=='exit'&&(p.x<0||p.y<0||p.x>MW()||p.y>MH())){toast('T
   else if(tool==='nest'){o={...c,size:lastNest};M.nests.push(o)}
   else if(tool==='enemy'){o={...c,n:lastEnemyN};M.enemies.push(o)}
   else if(tool==='asset'){if(!AS.pick){undoS.pop();paneNeed('assets');toast('Pick something in the Assets drawer first.',true);return}o=aNew(AS.pick,c);M.assets.push(o);sel={t:'asset',o};changed();const k=aClash(o);if(k.length)toast(`It overlaps ${k.join(', ')}.`,true);return}
-  else if(tool==='zone'||tool==='point'||tool==='shot'){o={id:1+Math.max(0,...M.markers.map(m=>m.id)),name:markerName(tool),kind:tool,...c,...(tool==='zone'?{r:250}:tool==='shot'?{w:Math.min(1600,viewShotW())}:{})};M.markers.push(o);sel={t:'marker',o};changed();return}
+  else if(tool==='zone'||tool==='point'||tool==='shot'){o={id:aNextId(),name:markerName(tool),kind:tool,...c,...(tool==='zone'?{r:250}:tool==='shot'?{w:Math.min(1600,viewShotW())}:{})};M.markers.push(o);sel={t:'marker',o};changed();return}
   sel={t:tool,o};changed()}
 // a camera shot: what the map view shows now, at the game's aspect (16:9), with a little margin
 function viewShotW(){const r=wrap.getBoundingClientRect();if(!r.width)return Math.round(M.size*0.4);return Math.round(Math.min(r.width/view.z,r.height/view.z*SHOT_ASPECT)*0.94)}
 function shotFromView(m){m.x=Math.round(Math.max(0,Math.min(MW(),view.x)));m.y=Math.round(Math.max(0,Math.min(MH(),view.y)));m.w=viewShotW()}
 function lookThrough(m){const r=wrap.getBoundingClientRect();if(!r.width)return;view.auto=false;view.x=m.x;view.y=m.y;view.z=Math.min(r.width/m.w,r.height/(m.w/SHOT_ASPECT))*0.94;draw()}
-document.getElementById('shotViewBtn').onclick=()=>{paneNeed('map');pushUndo();const o={id:1+Math.max(0,...M.markers.map(m=>m.id)),name:markerName('shot'),kind:'shot',x:0,y:0,w:0};shotFromView(o);M.markers.push(o);pickMap({t:'marker',o});changed()};
+document.getElementById('shotViewBtn').onclick=()=>{paneNeed('map');pushUndo();const o={id:aNextId(),name:markerName('shot'),kind:'shot',x:0,y:0,w:0};shotFromView(o);M.markers.push(o);pickMap({t:'marker',o});changed()};
 function markerName(k){const base=k==='zone'?'Zone':k==='shot'?'Shot':'Point';let i=1;while(M.markers.some(m=>m.name===base+' '+i))i++;return base+' '+i}
 let lastNest='small',lastEnemyN=5;
 
@@ -1161,7 +1165,7 @@ function ensureLids(){if(!lgraph)return false;const seen=new Set();let ch=false;
   lgraph._nodes.filter(n=>n.mtype).sort((a,b)=>a.id-b.id).forEach(n=>{if(n.mtype==='say'||n.mtype==='end')one(n.properties);else if(n.mtype==='seq')(n.properties.blocks||[]).slice().sort((a,b)=>a.id-b.id).forEach(b=>{if(b.kind==='say')one(b)})});
   return ch}
 function wrapText(t,n,max){const w=String(t).split(/\s+/),out=[];let l='';w.forEach(x=>{if((l+' '+x).trim().length>n){out.push(l.trim());l=x}else l+=' '+x});if(l.trim())out.push(l.trim());if(out.length>max){out.length=max;out[max-1]=out[max-1].replace(/.{0,3}$/,'…')}return out}
-const mkName=id=>{const m=M.markers.find(m=>m.id===id);return m?m.name:null};
+const mkName=id=>{const m=MK().find(m=>m.id===id);return m?m.name:null};
 function unitName(side,id){const c=unitCat(),L=c?c[side==='ally'?'allies':'foes']:[];const u=L.find(u=>u.id===id);return u?u.name:id}
 function condText(p){if(p.cond==='flag')return `Flag ${p.flag||'(pick)'} is on?`;if(p.cond==='cflag')return `Campaign flag ${p.cflag||'(pick)'} on?`;if(p.cond==='counter')return `${p.counter||'(pick)'} ${OPS[p.op]||p.op} ${p.num}?`;
   if(p.cond==='alive')return `Group ${p.group||'(pick)'} alive?`;return `${whoText(p)} in ${mkName(p.zone)||'(pick)'}?`}
@@ -1248,7 +1252,7 @@ function nodeSpot(){if(gSel&&lgraph._nodes.includes(gSel))return [gSel.pos[0]+gS
   return [c[0]-110+k*36,c[1]-40+k*36]}
 function selectGraphNode(id){const n=lgraph.getNodeById(id);if(!n)return;paneNeed('graph');lcanvas.selectNode(n);gSel=n;sel=null;
   const r=gwrap.getBoundingClientRect(),s=lcanvas.ds.scale;lcanvas.ds.offset=[r.width/(2*s)-(n.pos[0]+n.size[0]/2),r.height/(2*s)-(n.pos[1]+n.size[1]/2)];lcanvas.setDirty(true,true);renderProps();draw()}
-function fillDefaults(t,p){const first=k=>M.markers.find(m=>m.kind===k),nm=k=>M.names[k][0]||'';
+function fillDefaults(t,p){const first=k=>MK().find(m=>m.kind===k),nm=k=>M.names[k][0]||'';
   if(t==='enter'||t==='branch'){const z=first('zone');if(z)p.zone=z.id}
   if(t==='camera'){const m=first('shot');if(m)p.shot=m.id;const q=first('point');if(q)p.point=q.id}
   if(t==='spawn'||t==='order'){const q=first('point');if(q)p.point=q.id}
@@ -1306,7 +1310,7 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
   const h0=n.mtype==='seq'?seqPanel(n):'';
   let h=blk?`<div class="blkFields"><h3>${D.title}</h3><div class="row"><label>Starts at, seconds</label><input type="number" id="bT" min="0" max="600" step="0.1" value="${blk.t}"></div>${t==='say'?`<div class="row"><label>Length, seconds</label><input type="number" id="bLen" min="0.5" max="120" step="0.1" value="${blk.d}"></div>`:''}`
     :n.mtype==='seq'?'':`<h2>${D.title}</h2>`;
-  const mopts=(kind,cur)=>{const ms=M.markers.filter(m=>m.kind===kind);return (ms.length?'':`<option value="0">(place a ${kind==='shot'?'Camera shot':kind==='zone'?'Zone marker':'Point marker'} first)</option>`)+ms.map(m=>`<option value="${m.id}" ${m.id===cur?'selected':''}>${esc(m.name)}</option>`).join('')};
+  const mopts=(kind,cur)=>{const ms=MK().filter(m=>m.kind===kind);return (ms.length?'':`<option value="0">(place a ${kind==='shot'?'Camera shot':kind==='zone'?'Zone marker':'Point marker'} first)</option>`)+ms.map(m=>`<option value="${m.id}" ${m.id===cur?'selected':''}>${esc(m.name)}</option>`).join('')};
   const cfopts=cur=>{const L=camp&&camp.flags||[];return (cur&&!L.includes(cur)?`<option value="${esc(cur)}" selected>${esc(cur)} (not in the campaign's list)</option>`:'')+(L.length?(cur?'':'<option value="" selected>(pick)</option>'):`<option value="">(name them on the Campaign page)</option>`)+L.map(x=>`<option value="${esc(x)}" ${x===cur?'selected':''}>${esc(x)}</option>`).join('')};
   const cfNote=()=>camp?`Named on the Campaign page of "${esc(camp.name)}".`:'Campaign flags are named on the Campaign page; open a campaign to pick one. In a plain play-test they start off.';
   const nopts=(kind,cur)=>{const L=M.names[kind];return (cur&&!L.includes(cur)?`<option value="${esc(cur)}" selected>${esc(cur)} (not in the list)</option>`:'')+(L.length?(cur?'':'<option value="" selected>(pick)</option>'):`<option value="">(add one under Mission names)</option>`)+L.map(x=>`<option value="${esc(x)}" ${x===cur?'selected':''}>${esc(x)}</option>`).join('')};
@@ -1406,17 +1410,17 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
   set('nUnit',e=>{p.unit=e.value});set('nN',e=>{p.n=t==='give'?Math.round(num(e.value,1,99999,1)):Math.round(num(e.value,1,p.side==='ally'?4:40,1))});
   set('nOMode',e=>{p.mode=e.value},0,1);set('nTo',e=>{p.to=e.value},0,1);
   set('nFlag',e=>{p.flag=e.value});set('nCFlag',e=>{p.cflag=e.value});set('nOn',e=>{p.on=e.value==='1'});set('nCounter',e=>{p.counter=e.value});set('nAdd',e=>{p.add=Math.round(num(e.value,-999,999,1))});
-  set('nCond',e=>{p.cond=e.value;if(p.cond==='zone'&&!p.zone){const z=M.markers.find(m=>m.kind==='zone');if(z)p.zone=z.id}},0,1);
+  set('nCond',e=>{p.cond=e.value;if(p.cond==='zone'&&!p.zone){const z=MK().find(m=>m.kind==='zone');if(z)p.zone=z.id}},0,1);
   set('nOp',e=>{p.op=e.value});set('nNum',e=>{p.num=Math.round(num(e.value,-999,999,0))});
-  set('nMode',e=>{p.mode=e.value;if(p.mode==='shot'&&!p.shot){const m=M.markers.find(m=>m.kind==='shot');if(m)p.shot=m.id}if(p.mode==='point'&&!p.point){const m=M.markers.find(m=>m.kind==='point');if(m)p.point=m.id}},0,1);
+  set('nMode',e=>{p.mode=e.value;if(p.mode==='shot'&&!p.shot){const m=MK().find(m=>m.kind==='shot');if(m)p.shot=m.id}if(p.mode==='point'&&!p.point){const m=MK().find(m=>m.kind==='point');if(m)p.point=m.id}},0,1);
   set('nShot',e=>{p.shot=+e.value});set('nPoint',e=>{p.point=+e.value});set('nEase',e=>{p.ease=e.value});
   set('nW',e=>{p.w=Math.round(num(e.value,0,20000,0))});set('nHold',e=>{p.hold=num(e.value,0,60,0)});
   set('nFreeze',e=>{p.freeze=e.checked});set('nReveal',e=>{p.reveal=e.checked});
-  set('nArea',e=>{p.area=e.value;const k=p.area==='zone'?'zone':'point';if(!p[k]){const m=M.markers.find(m=>m.kind===k);if(m)p[k]=m.id}},0,1);set('nR',e=>{p.r=Math.round(num(e.value,40,5000,400))});
+  set('nArea',e=>{p.area=e.value;const k=p.area==='zone'?'zone':'point';if(!p[k]){const m=MK().find(m=>m.kind===k);if(m)p[k]=m.id}},0,1);set('nR',e=>{p.r=Math.round(num(e.value,40,5000,400))});
   set('nGate',e=>{p.gate=e.value});set('nGTo',e=>{p.to=e.value});set('nNest',e=>{p.nest=+e.value});set('nVein',e=>{p.vein=+e.value});set('nAct',e=>{p.act=e.value});
   set('nLWhat',e=>{p.what=e.value;const L=lockIds(p.what);p.item=L.length?L[0].id:''},0,1);set('nLId',e=>{p.item=e.value});
   set('nGWhat',e=>{p.what=e.value;p.item='';if(p.what==='dat')p.n=200;else if(p.what==='mat')p.n=1},0,1);set('nGId',e=>{p.item=e.value});
-  set('nStyle',e=>{p.style=e.value});set('nAt',e=>{p.at=e.value;const k=p.at==='zone'?'zone':'point';if(p.at!=='none'&&!p[k]){const m=M.markers.find(m=>m.kind===k);if(m)p[k]=m.id}},0,1);set('nSpeak',e=>{p.speak=e.checked});
+  set('nStyle',e=>{p.style=e.value});set('nAt',e=>{p.at=e.value;const k=p.at==='zone'?'zone':'point';if(p.at!=='none'&&!p[k]){const m=MK().find(m=>m.kind===k);if(m)p[k]=m.id}},0,1);set('nSpeak',e=>{p.speak=e.checked});
   {const b=document.getElementById('nDel');if(b)b.onclick=()=>{lgraph.remove(n);gSel=null;graphChanged();renderProps();draw()}}}
 // ---- the Sequence strip: one node holding a short timeline (camera moves, lines, instant actions) played by time ----
 // A block is {id,kind,t,d,...the settings of the node of that kind}: kind 'camera' (length = move + hold), 'say' (length = how
@@ -1485,7 +1489,7 @@ function setHead(n,t){seqHead[n.id]=t;seqDraw();if(seqLook)seqLookNow(n)}
 function seqCamAt(n,T){const land=M.land||{x:MW()/2,y:MH()/2},start={x:land.x,y:land.y,w:Math.round(M.size*0.4)};let cur={...start};
   (n.properties.blocks||[]).filter(b=>b.kind==='camera'&&b.t<=T).sort(blkSort).forEach(b=>{const tg=seqCamTarget(b,cur,start),k=(+b.sec||0)>0?Math.min(1,(T-b.t)/b.sec):1,e=b.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
     cur={x:cur.x+(tg.x-cur.x)*e,y:cur.y+(tg.y-cur.y)*e,w:cur.w+(tg.w-cur.w)*e}});return cur}
-function seqCamTarget(b,cur,start){const m=id=>M.markers.find(x=>x.id===id);
+function seqCamTarget(b,cur,start){const m=id=>MK().find(x=>x.id===id);
   if(b.mode==='shot'){const s=m(b.shot);return s&&s.kind==='shot'?{x:s.x,y:s.y,w:s.w}:cur}
   if(b.mode==='point'){const s=m(b.point);return s?{x:s.x,y:s.y,w:b.w>0?b.w:cur.w}:cur}
   if(b.mode==='back')return b.to==='rig'?{x:start.x,y:start.y,w:cur.w}:start; // (the player's own view isn't known here: the Rig stands in)
@@ -1702,6 +1706,8 @@ function paneBoot(){let d=null;try{d=JSON.parse(localStorage.getItem(PANE_KEY)||
 // ---- the map's settings ----
 function syncForm(){document.getElementById('mName').value=M.name;nameSize();document.getElementById('mMid').textContent=M.mid;document.getElementById('mBand').value=M.band;document.getElementById('mExit').value=M.exit;
   document.getElementById('mBarrier').value=M.barrierType||'';document.getElementById('mNoSprout').checked=!!M.noSprout;
+  {const k=M.city?M.city.k:'';document.getElementById('mCity').value=k;document.getElementById('mCityMore').style.display=k?'':'none';
+   document.getElementById('mCityNote').textContent=k?'The game builds it round your pieces and keeps off them, your rock and rift, the veins, the landing, the way out, nests, enemy groups, markers and gates. It shows in the Art pane and the play-test (New art only), the same each time until New layout. The map pane shows only your own pieces.':''}
   document.getElementById('mW').value=GX;document.getElementById('mH').value=GY;document.getElementById('mSize').value='';
   document.getElementById('mSizeNote').textContent=`${MIN_C} to ${MAX_C} cells a side, ${MAX_A} in all at most. You can also drag the map's edge.`;ancDraw()}
 function ancDraw(){const el=document.getElementById('mAnc');if(!el.children.length)for(let j=0;j<3;j++)for(let i=0;i<3;i++){const b=document.createElement('button');b.dataset.a=i/2+','+j/2;b.onclick=()=>{ANC=[i/2,j/2];ancDraw()};el.appendChild(b)}
@@ -1712,6 +1718,8 @@ document.getElementById('mExit').onchange=e=>{pushUndo();const k=M.extract?FAB(M
   if(M.extract){Object.assign(M.extract,snapExit(FXY(FA(),k*FB())));toast('The extraction point moved to the new exit edge.',true)}changed()};
 document.getElementById('mBarrier').onchange=e=>{pushUndo();M.barrierType=e.target.value||null;changed()};
 document.getElementById('mNoSprout').onchange=e=>{pushUndo();M.noSprout=e.target.checked;changed()};
+document.getElementById('mCity').onchange=e=>{pushUndo();const k=e.target.value;if(k)M.city={k,seed:M.city&&M.city.seed||1+Math.floor(Math.random()*1e6)};else delete M.city;syncForm();changed()};
+document.getElementById('mCityNew').onclick=()=>{if(!M.city)return;pushUndo();M.city={k:M.city.k,seed:1+Math.floor(Math.random()*1e6)};changed();if(!AR.on)toast('Open the Art pane to see the new layout.',true)};
 document.getElementById('mSize').onchange=async e=>{const c=+e.target.value;if(c&&await resizeTo(c,c)){fit();draw()}else syncForm()};
 ['mW','mH'].forEach(id=>document.getElementById(id).onchange=async()=>{if(await resizeTo(+document.getElementById('mW').value,+document.getElementById('mH').value)){fit();draw()}});
 
@@ -1962,8 +1970,8 @@ function artSpawns(){const GN=M.graph.nodes||[],W=M.graph.wires||[],byId={},STOP
     if(n.type==='spawn')now.push(n);if(n.type==='seq')(n.blocks||[]).forEach(b=>{if(b.kind==='spawn')now.push(b)});W.forEach(w=>{if(w.from===id)q.push(w.to)})}
   const all=GN.flatMap(n=>n.type==='spawn'?[n]:n.type==='seq'?(n.blocks||[]).filter(b=>b.kind==='spawn'):[]);return {now,later:all.filter(b=>!now.includes(b))}}
 // what the game's picture depends on: change anything else (a zone, a line, a node's place on the graph) and it isn't rebuilt
-function artSig(){const d=encode(),sp=artSpawns().now.map(b=>{const m=M.markers.find(m=>m.id===b.point);return [b.side,b.unit,b.n,b.arrive,m?[m.x,m.y]:null]});
-  return JSON.stringify([d.rows,d.size,d.h,d.band,d.exit,d.barrierType,d.noSprout,d.land,d.veins,d.breach,d.extract,d.nests,d.enemies,d.assets,(d.gates||[]).map(g=>[g.cells,g.open]),sp,M.band==='rim'?AR.ground:0,artSeed()])}
+function artSig(){const d=encode(),sp=artSpawns().now.map(b=>{const m=MK().find(m=>m.id===b.point);return [b.side,b.unit,b.n,b.arrive,m?[m.x,m.y]:null]});
+  return JSON.stringify([d.rows,d.size,d.h,d.band,d.exit,d.barrierType,d.noSprout,d.land,d.veins,d.breach,d.extract,d.nests,d.enemies,d.assets,d.city,(d.gates||[]).map(g=>[g.cells,g.open]),sp,M.band==='rim'?AR.ground:0,artSeed()])}
 function artSchedule(){if(!M||!artShown())return;AR.sig=artSig();if(AR.sig===AR.sentSig){artOverlay();return}
   clearTimeout(AR.t);artStat('Change seen: updating in a moment…','busy');AR.t=setTimeout(artSend,ARTDELAY);artOverlay()}
 function artSend(full){clearTimeout(AR.t);if(!artShown())return;if(!AR.frame){artOpen();return}if(!AR.ready){AR.pend=true;return}
@@ -1996,7 +2004,7 @@ function artOverlay(){if(!artShown())return;const dpr=devicePixelRatio||1,g=aOx;
       else if(m.kind==='shot'){const w=m.w*z,h=w/SHOT_ASPECT;g.setLineDash([6,5]);g.strokeRect(p.x-w/2,p.y-h/2,w,h)}
       else{g.beginPath();g.moveTo(p.x,p.y);g.lineTo(p.x-5,p.y-11);g.lineTo(p.x+5,p.y-11);g.closePath();g.fillStyle=col;g.fill()}
       g.restore();lab((m.name||m.kind),p.x,m.kind==='point'?p.y-20:m.kind==='shot'?p.y-m.w*z/SHOT_ASPECT/2+10:p.y,col)});
-    const S=artSpawns(),stack={},one=(b,later)=>{const m=M.markers.find(m=>m.id===b.point&&m.kind==='point');if(!m)return;const p=artToScr(m.x,m.y),col=b.side==='ally'?'#8fd8ff':'#ff9a8f',row=(stack[m.id+(later?'L':'')]=(stack[m.id+(later?'L':'')]|0)+1)-1;p.y+=row*13;
+    const S=artSpawns(),stack={},one=(b,later)=>{const m=MK().find(m=>m.id===b.point&&m.kind==='point');if(!m)return;const p=artToScr(m.x,m.y),col=b.side==='ally'?'#8fd8ff':'#ff9a8f',row=(stack[m.id+(later?'L':'')]=(stack[m.id+(later?'L':'')]|0)+1)-1;p.y+=row*13;
       if(later&&!row){g.save();g.globalAlpha=0.7;g.strokeStyle=col;g.setLineDash([3,4]);g.lineWidth=1.25;g.beginPath();g.arc(p.x,p.y,Math.max(14,70*z),0,7);g.stroke();g.restore()}
       lab(`${later?'later: ':''}${b.n||1} ${b.unit||'?'}${b.group?', '+b.group:''}${b.arrive==='edge'?' (walk in)':''}`,p.x,p.y+(later?Math.max(14,70*z)+10:18),col)};
     S.now.forEach(b=>one(b,false));S.later.forEach(b=>one(b,true))}
@@ -2060,7 +2068,11 @@ function aClash(q,cs,own){cs=cs||aCells(q);own=own||aOwners();const L=[],mine=M.
   if(M.nests.some(n=>near(n,50)))L.push('a nest');
   if(M.extract&&!M.breach){const f=FAB(M.extract.x,M.extract.y);if(pts.some(c=>{const g=FAB(c.x,c.y);return g.a>FA()-EXIT_TRIG-120&&Math.abs(g.b-f.b)<EXIT_GAP+pad}))L.push('the way out')}
   return L}
-function aDup(o){pushUndo();const q=JSON.parse(JSON.stringify(o));delete q.nm;const s=(aPlain(q)?(q.w||1):q.t==='w'?3:q.k==='bus'?2:1)*TCELL+(q.t==='p'||A_SET[q.k]?240:0);q.x+=s;if(q.x>MW()-TCELL){q.x=o.x;q.y+=s}aSnap(q);M.assets.push(q);sel={t:'asset',o:q};changed()}
+// a named piece is a zone and a point in the mission graph, under an id from the markers' own numbers (MK: the markers and those)
+function aNextId(){return 1+Math.max(0,...M.markers.map(m=>m.id),...M.assets.map(q=>q.id|0))}
+function aMarkR(q){if(q.t==='w')return WRECK_R+110;let r=60;aCells(q).forEach(i=>{r=Math.max(r,Math.hypot((i%GX)*TCELL+TCELL/2-q.x,Math.floor(i/GX)*TCELL+TCELL/2-q.y)+30)});return Math.round(r+90)}
+function MK(){const L=M.markers.slice();M.assets.forEach(q=>{if(!q.nm||!q.id)return;const b={id:q.id,name:q.nm+' (asset)',x:q.x,y:q.y,asset:q};L.push({...b,kind:'zone',r:aMarkR(q)},{...b,kind:'point'})});return L}
+function aDup(o){pushUndo();const q=JSON.parse(JSON.stringify(o));delete q.nm;delete q.id;const s=(aPlain(q)?(q.w||1):q.t==='w'?3:q.k==='bus'?2:1)*TCELL+(q.t==='p'||A_SET[q.k]?240:0);q.x+=s;if(q.x>MW()-TCELL){q.x=o.x;q.y+=s}aSnap(q);M.assets.push(q);sel={t:'asset',o:q};changed()}
 // R: a building turns a quarter (its width and depth swap), the gun's barrel swings on, a car turns, the bus lies the other way, the canopy hangs the other way
 function aTurn(o){const was=JSON.stringify(o);
   if(aPlain(o)){[o.w,o.d]=[o.d,o.w]}else if(o.k==='gun'){let a=(o.a==null?-1.6:o.a)+0.4;if(a>-0.35)a=-2.8;o.a=+a.toFixed(2)}else if(o.k==='car')o.a=+(((+o.a||0)+Math.PI/4)%(Math.PI*2)).toFixed(3);
@@ -2078,11 +2090,14 @@ function assetProps(el,o){const e=aEntry(o),looks=assetCatL().filter(x=>x.t===o.
   if(o.k==='car')h+=`<div class="row aRg"><label for="aA">Facing</label><div><input id="aA" type="range" min="0" max="359" value="${(deg(o.a||0)+360)%360}"><output>${(deg(o.a||0)+360)%360}°</output></div></div>`;
   if(o.k==='bus')h+=`<div class="row"><label for="aBus">Lies</label><select id="aBus"><option value="0" ${aHz(o)?'selected':''}>Across</option><option value="1" ${aHz(o)?'':'selected'}>Up and down</option></select></div>`;
   if(o.k==='canopy')h+=`<div class="row"><label for="aRot">Hangs</label><select id="aRot"><option value="0" ${o.rot?'':'selected'}>Across, cliffs left and right</option><option value="1" ${o.rot?'selected':''}>Turned, cliffs above and below</option></select></div>`;
+  if(e&&e.work)h+=`<div class="row"><label><input type="checkbox" id="aWork" ${o.work?'checked':''}> Working</label></div>`;
   const clash=aClash(o);if(clash.length)h+=`<p class="note" style="color:var(--bad)">It overlaps ${esc(clash.join(', '))}.</p>`;
-  h+=`<p class="note">${o.t==='b'?'Solid like rock, as a ruined city\'s buildings are: it blocks units, shots and sight. The game paints it with the ground.':o.t==='p'?(e&&e.walk?'Scenery only: open water that units walk into. It does nothing in the game.':'Scenery only: it stands there, solid like rock, and does nothing in the game.'):'Scenery only: it can\'t be salvaged. Wrecks don\'t block anything.'}${aPlain(o)||o.k==='gun'||o.k==='car'||o.k==='bus'||o.k==='canopy'?' R turns it.':''}</p>`;
+  h+=`<p class="note">${o.t==='b'?'Solid like rock, as a ruined city\'s buildings are: it blocks units, shots and sight. The game paints it with the ground.':o.t==='p'?(o.work?'Working: it does what it does in a run, but materials only drop in settlement runs, so on this map it gives none.':e&&e.walk?'Scenery only: open water that units walk into. It does nothing in the game.':'Scenery only: it stands there, solid like rock, and does nothing in the game.'):o.work?'Working: units or the Rig can salvage it, as in a normal run. Wrecks don\'t block anything.':'Scenery only: it can\'t be salvaged. Wrecks don\'t block anything.'}${o.nm?' Its name is a zone and a point for the mission\'s steps.':' Name it to use it in the mission\'s steps.'}${aPlain(o)||o.k==='gun'||o.k==='car'||o.k==='bus'||o.k==='canopy'?' R turns it.':''}</p>`;
   h+=`<div class="row" style="margin-top:6px"><button id="aDupB" data-tip="Ctrl+D">Duplicate</button><button id="pDel">Remove</button></div>`;el.innerHTML=h;
   const on=(id,f,live)=>{const x=$(id);if(!x)return;x.onchange=()=>{pushUndo();f(x);aSnap(o);changed()};if(live)x.oninput=()=>{const out=x.nextElementSibling;if(out)out.textContent=live(x)}};
-  on('aNm',x=>{const v=x.value.trim().slice(0,40);if(v)o.nm=v;else delete o.nm});
+  $('aNm').onchange=()=>{const x=$('aNm'),v=x.value.trim().slice(0,40);if(v===(o.nm||''))return;if(v&&nameTaken(v,MK().filter(m=>m.asset!==o).map(m=>m.asset?m.asset.nm:m.name),o.nm)){x.value=o.nm||'';return}
+    pushUndo();if(v){o.nm=v;if(!o.id)o.id=aNextId()}else delete o.nm;changed()};
+  on('aWork',x=>{if(x.checked)o.work=true;else delete o.work});
   on('aLook',x=>{o.v=+x.value});on('aVs',x=>{if(x.value==='hauler')delete o.vs;else o.vs=x.value});
   on('aW',x=>{o.w=Math.max(1,Math.min(6,Math.round(+x.value)||1))});on('aD',x=>{o.d=Math.max(1,Math.min(6,Math.round(+x.value)||1))});
   on('aH',x=>{o.h=+x.value},x=>x.value);on('aDm',x=>{o.dm=+x.value/100},x=>x.value+'%');
