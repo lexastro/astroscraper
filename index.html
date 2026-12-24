@@ -6768,7 +6768,7 @@ function missionInit(M){const g=M&&M.graph;if(!(M&&(M.startLocked||[]).length)&&
   (M.assets||[]).forEach((q,i)=>{const r=S.assets&&S.assets[i];if(!q||!q.nm||!(q.id>0)||!r||marks[q.id])return;const m={id:q.id,name:q.nm,kind:'zone',x:r.x,y:r.y,r:r.zr||r.r+90,asset:1};marks[q.id]=m;zones[q.id]=m}); // (a named piece placed by hand)
   const slug=M.mid||String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled'; // (the map's mission id, kept through renames)
   const ms={names:new Set((M.names&&M.names.counters)||[]),N,out,inW,zones,marks,slug,mid:M.mid||'',started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},cflags:RUN&&RUN.cf&&RUN.cf.flags||{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0,
-    time:0,log:[],fired:[],sid:Math.random().toString(36).slice(2),from:null,ended:false,evs:[],seq:0,tm:new Map(),keeps:[],lits:new Map(),rule:{},card:null,past:[],seenSteps:new Set(),stepN:Object.values(N).filter(n=>n.type==='step').length,uses:new Set(Object.values(N).filter(n=>n.type==='when'||n.type==='until'||n.type==='branch'||n.type==='step').flatMap(n=>{const D=MS_CD[n.cond];return D?D.ev||n.cond:[]})),locks:new Set((M.startLocked||[]).filter(k=>typeof k==='string')),
+    time:0,log:[],fired:[],sid:Math.random().toString(36).slice(2),from:null,ended:false,evs:[],seq:0,tm:new Map(),keeps:[],lits:new Map(),rule:{},card:null,past:[],seenSteps:new Set(),off:new Set(),uses:new Set(Object.values(N).filter(n=>n.type==='when'||n.type==='until'||n.type==='branch'||n.type==='step').flatMap(n=>{const D=MS_CD[n.cond];return D?D.ev||n.cond:[]})),locks:new Set((M.startLocked||[]).filter(k=>typeof k==='string')),
     spk:Object.fromEntries((M.speakers||[]).filter(x=>x&&x.name).map(x=>[x.name,x.col||'']))};
   // nests and enemies placed on the map can carry a group name, watched like a spawned group
   Object.entries(S.msPre||{}).forEach(([k,u])=>{ms.groups[k]={side:'foe',units:u,gen:1}});S.msPre=null;
@@ -6906,7 +6906,7 @@ function msSeqTo(ms,a,T,all){
       a.sub=a.sub.filter(x=>{if(x.cam){msSubEnd(ms,x);return false}return true});ms.camA=s;if(!all)msCamReveal(ms,s);
       if(all||el>=s.dur+s.hold){s.t=s.dur+s.hold;msCamApply(ms,s);msSubEnd(ms,s)}else{s.t=el;a.sub.push(s);msCamApply(ms,s)}}
     else if(b.kind==='say'){if(all||el>=(+b.d||0))continue;const text=String(b.text||'');
-      if(ms.say&&!ms.say.blk){const old=ms.say;ms.run=ms.run.filter(x=>x!==old);ms.say=null;msNext(ms,ms.N[old.id],0,old.tag)} // (a line from a node still showing is cut and passes on)
+      if(ms.say&&!ms.say.blk)msSayCut(ms); // (a line from a node still showing is cut and passes on)
       a.sub=a.sub.filter(x=>{if(x.say){msSubEnd(ms,x);return false}return true});
       const v={say:true,blk:true,speaker:String(b.speaker||''),text,vid:null,end:b.t+(+b.d||0)};
       if(text&&VOX.on&&typeof voxQueue==='function'){v.vid=`mission:${ms.mid||ms.slug}:${b.lid||'n'+a.id+'b'+b.id}`;voxQueue({key:'mission',p:1,id:v.vid,text,t:performance.now()/1000})}
@@ -6924,7 +6924,7 @@ function msBlkDo(ms,a,b){switch(b.kind){
   case 'order':msOrder(ms,b);break;
   case 'cineOn':{if(ms.cine&&ms.cine.tag===a.tag)break;const t=++ms.cineSeq;msCine(ms,{freeze:!!b.freeze,tag:t});a.tag=t;break}
   case 'cineOff':if(ms.cine&&(a.tag==null||ms.cine.tag===a.tag))msCine(ms,null);a.tag=a.outTag;break;
-  default:msAct(ms,b)}}
+  default:if(!msOff(ms,a.id,b))msAct(ms,b)}}
 function msSeqSkip(ms,a){a.skipped=true;msLog(ms,a.n,`Sequence (${a.id}) skipped at ${a.t.toFixed(1)} s`);a.sub.forEach(v=>{if(v.vid){VOXQ.q=VOXQ.q.filter(x=>x.id!==v.vid);if(VOXQ.cur&&VOXQ.cur.id===v.vid)voxHalt()}});msSeqTo(ms,a,a.dur,true)}
 // the end of the strip: a camera move still going finishes on its own (skipped: it lands at once), lines stop, its cinematic ends
 function msSeqEnd(ms,a){a.sub.forEach(v=>{if(v.cam&&!a.skipped){v.detached=true;v.id=null;ms.run.push(v)}else{if(v.cam){v.t=v.dur+v.hold;msCamApply(ms,v)}msSubEnd(ms,v)}});a.sub=[];
@@ -6948,7 +6948,7 @@ function msEndNow(ms,res){if(ms.ended||S.over)return;ms.ended=true;ms.run=[];ms.
 let msBC=null;try{msBC=new BroadcastChannel('astroscraper-mission')}catch(e){}
 function msLive(ms,now){if(!msBC||!RUN||!RUN.custom||RUN.preview)return;const t=performance.now();if(!now&&t-(ms.liveT||0)<250)return;ms.liveT=t;
   try{msBC.postMessage({mid:ms.mid,sid:ms.sid,t:ms.time,run:ms.run.map(a=>a.id),watch:[...ms.armed.keys()],fired:ms.fired.splice(0),end:ms.ended})}catch(e){}}
-function msFinish(ms,a){if(a.step){msStepEnd(ms,a);return}if(a.seq){msSeqEnd(ms,a);return}if(a.unt){const o=a.late&&!a.ok?1:0;msLog(ms,a.n,`Wait until (${a.id}): ${o?'timed out':a.ok?'came true':'skipped'}`);msNext(ms,a.n,o,a.tag);return}if(a.detached){if(ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}return}if(a.endRes){if(ms.say===a)ms.say=null;msEndNow(ms,a.endRes);return}if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}msNext(ms,ms.N[a.id],0,a.tag)}
+function msFinish(ms,a){if(a.step){msStepEnd(ms,a);return}if(a.seq){msSeqEnd(ms,a);return}if(a.unt){const o=a.late&&!a.ok?1:0;msLog(ms,a.n,`Wait until (${a.id}): ${o?'timed out':a.ok?'came true':'skipped'}`);msNext(ms,a.n,o,a.tag);return}if(a.detached){if(ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}return}if(a.endRes){if(ms.say===a)ms.say=null;msEndNow(ms,a.endRes);return}if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}if(!a.own)msNext(ms,ms.N[a.id],0,a.tag)}
 // a cinematic never leaves the player locked: once nothing of its own chain is running any more (it stopped short of a Cinematic off), it ends
 function msCineGuard(ms){if(ms.cine&&!ms.run.some(a=>a.tag===ms.cine.tag)){console.warn('Mission: the chain after "Cinematic on" ended without a "Cinematic off", so the cinematic was turned off.');msCine(ms,null)}}
 function msDone(a){if(a.step)return a.over;if(a.unt)return a.ok||(a.late=a.dur>0&&a.t>=a.dur);if(a.seq)return a.t>=a.dur-1e-9;if(a.cam)return a.t>=a.dur+a.hold;if(a.t<a.dur)return false;if(!a.vid)return true;
@@ -6960,7 +6960,7 @@ function msStart(ms,n,tag,via){if(!n||ms.ended||ms.ending)return;tag=tag??null;i
   case 'enter':case 'wiped':case 'timer':case 'dies':case 'when':msArm(ms,n,tag);break;
   case 'until':{const w={};msLook(ms,n,w);ms.run.push({id:n.id,unt:true,n,w,t:0,dur:Math.max(0,+n.max||0),tag});break}
   case 'end':msEnd(ms,n,tag);break;
-  case 'fog':case 'gate':case 'nest':case 'vein':case 'remove':case 'lock':case 'give':case 'banner':case 'abready':case 'mark':case 'keep':case 'light':case 'rules':case 'steptext':msAct(ms,n);msNext(ms,n,0,tag);break;
+  case 'fog':case 'gate':case 'nest':case 'vein':case 'remove':case 'lock':case 'give':case 'banner':case 'abready':case 'mark':case 'keep':case 'light':case 'rules':case 'steptext':if(!msOff(ms,n.id,n))msAct(ms,n);msNext(ms,n,0,tag);break;
   case 'step':msStep(ms,n,tag);break;
   case 'seq':msSeqStart(ms,n,tag,0);break;
   case 'wait':ms.run.push({id:n.id,t:0,dur:Math.max(0,+n.sec||0),tag});break;
@@ -6981,11 +6981,13 @@ function msStart(ms,n,tag,via){if(!n||ms.ended||ms.ending)return;tag=tag??null;i
     if(!ms.playerCam&&mode!=='back')ms.playerCam={x:cam.x,y:cam.y,z:cam.z}; // (where "return to the player" goes back to)
     const a={id:n.id,t:0,cam:true,mode,n,dur:Math.max(0,+n.sec||0),hold:Math.max(0,+n.hold||0),ease:n.ease==='linear'?'linear':'inout',from:{x:cam.x,y:cam.y,z:cam.z},tag};
     ms.camA=a;ms.run.push(a);msCamApply(ms,a);msCamReveal(ms,a);break}
-  case 'say':{const text=String(n.text||''),vid=`mission:${ms.mid||ms.slug}:${n.lid||'n'+n.id}`;
-    if(ms.say){ms.run=ms.run.filter(a=>a!==ms.say);const old=ms.say;ms.say=null;msNext(ms,ms.N[old.id],0,old.tag)} // (a new line cuts off one still showing, which passes on)
-    const a={id:n.id,t:0,dur:Math.min(12,Math.max(2.5,1+text.length*0.06)),say:true,speaker:String(n.speaker||''),text,vid:null,tag};
-    if(text&&VOX.on&&typeof voxQueue==='function'){a.vid=vid;voxQueue({key:'mission',p:1,id:vid,text,t:performance.now()/1000})}
-    ms.say=a;ms.run.push(a);missionUi();break}}}
+  case 'say':msSay(ms,n,String(n.text||''),tag);break}}
+// a line comes up as a subtitle (and is spoken when voices are on). own: a Step's own line, which passes nothing on when it ends
+function msSay(ms,n,text,tag,own){if(ms.say)msSayCut(ms);
+  const a={id:n.id,t:0,dur:Math.min(12,Math.max(2.5,1+text.length*0.06)),say:true,own:!!own,speaker:String(n.speaker||''),text,vid:null,tag};
+  if(text&&VOX.on&&typeof voxQueue==='function'){a.vid=`mission:${ms.mid||ms.slug}:${n.lid||'n'+n.id}`;voxQueue({key:'mission',p:1,id:a.vid,text,t:performance.now()/1000})}
+  ms.say=a;ms.run.push(a);missionUi()}
+function msSayCut(ms){const old=ms.say;ms.run=ms.run.filter(a=>a!==old);ms.say=null;if(!old.own&&!old.blk)msNext(ms,ms.N[old.id],0,old.tag)} // (a new line cuts off one still showing, which passes on)
 // ---- what the player does and how things stand: one table of checks (n.cond) shared by When (an event), Wait until and Branch.
 // t(ms,n,w): is it so now? ev: a thing that happens (an order given, an ability used), counted from the record msEv keeps: since a When or
 // Wait until began to watch, or for a Branch since the mission began (n.sec: only the last so many seconds). tr(n): a When fires on the change
@@ -7188,29 +7190,50 @@ function watchUi(){let el=document.getElementById('msWatch');const on=watchOn&&w
 // ---- teaching aids and scripted cases (Step, Ground marker, Hold enemies, Light up, Player rules)
 // Step: a card with a title and text, done when its check is so (the same checks as Wait until). Output 1 fires as it comes up, output 0
 // when it is over. Paced as the lessons are: done, AND no line still being said, AND it has been up long enough to read (the same times)
-function msStep(ms,n,tag){const w={};msLook(ms,n,w);ms.seenSteps.add(n.id);
-  const a={id:n.id,step:true,n,w,t:0,dur:0,tag,ok:false,okT:0,talkT:0,over:false,title:String(n.title||''),text:String(n.text||''),no:ms.seenSteps.size};
-  a.readT=+n.read>0?+n.read:tutReadT({text:()=>msRich(ms,a.text)});ms.card=a;ms.run.push(a);msLog(ms,n);msStepUi(true);msNext(ms,n,1,tag)}
-const msTalking=ms=>!!ms.say||ms.run.some(a=>a.seq&&a.sub.some(v=>!v.cam))||VOX.on&&(!!(VOXQ.cur&&VOXQ.cur.key==='mission')||VOXQ.q.some(x=>x.key==='mission'));
-function msStepTick(ms,a){const t=a.t;if(msTalking(ms))a.talkT=t;if(!a.ok&&msCond(ms,a.n,a.w)){a.ok=true;a.okT=t}
-  a.over=!!a.skip||a.ok&&(a.n.pace===false||t-a.okT>=TUT_READ_MAX&&t-a.talkT>0.3||t-a.okT>=TUT_READ_MAX*3||t>=a.readT&&t-a.talkT>=TUT_READ_AFTER)}
-function msStepEnd(ms,a){msLog(ms,a.n,`Step (${a.id}) ${a.skip?'skipped':'done'}`);ms.past.unshift(a.title);
-  ms.tm.forEach((m,k)=>{if(m.till==='step'&&(m.st==null||m.st===a.id))ms.tm.delete(k)});if(ms.card===a)ms.card=null;msNext(ms,a.n,0,a.tag);msStepUi(true)}
-// a step's text: plain, with **bold**, [[X]] for a key and {Name} for a counter's number
+function msStep(ms,n,tag){const w={};msLook(ms,n,w);const cnt=n.count!==false;if(cnt)ms.seenSteps.add(n.id);if(ms.off.size)msStepOwn(ms,n.id).forEach(k=>ms.off.delete(k)); // (shown again after a skip)
+  const a={id:n.id,step:true,n,w,t:0,dur:0,tag,ok:false,okT:0,talkT:0,over:false,title:String(n.title||''),text:String(n.text||''),no:cnt?ms.seenSteps.size:0,of:cnt?msStepsAll(ms,n.id):0};
+  a.readT=+n.read>0?+n.read:tutReadT({text:()=>msRich(ms,a.text)});ms.card=a;ms.run.push(a);msLog(ms,n);msStepUi(true);const say=String(n.say||'');if(say.trim())msSay(ms,n,say,tag,true);msNext(ms,n,1,tag)}
+// how many steps the player will have had in all: those shown, the longest way on from this one, and the longest from each event still
+// waiting to start a chain of its own. So the other side of a Branch isn't counted, nor a step the author took out of the count
+function msWay(ms,id,seen){if(seen.has(id))return seen.get(id);seen.set(id,[]);let b=[];(ms.out[id]||[]).forEach(w=>{const q=msWay(ms,w.to,seen);if(q.length>b.length)b=q});
+  const n=ms.N[id],r=n.type==='step'&&n.count!==false?[id,...b]:b;seen.set(id,r);return r}
+function msStepsAll(ms,id){const all=new Set(ms.seenSteps),seen=new Map();[id,...[...ms.armed.keys()].filter(k=>!ms.inW[k])].forEach(k=>msWay(ms,k,seen).forEach(x=>all.add(x)));return all.size}
+// what hangs on a step's Shown dot and not on its Done dot is the step's own
+function msReach(ms,id,o){const R=new Set(),q=(ms.out[id]||[]).filter(w=>w.o===o).map(w=>w.to);while(q.length){const k=q.pop();if(R.has(k))continue;R.add(k);(ms.out[k]||[]).forEach(w=>q.push(w.to))}return R}
+function msStepOwn(ms,id){const R=msReach(ms,id,1);msReach(ms,id,0).forEach(k=>R.delete(k));R.delete(id);return R}
+// a skipped step lets go of what it held: enemies its own nodes hold or would have let go, or whose end it waited for; its markers and
+// lights; its line. Whatever of its own comes later (a Wait or a When still running) puts nothing new up (msOff)
+const msOff=(ms,id,n)=>{if(!ms.off.has(id))return false;const t=n.type||n.kind;return t==='steptext'||t==='keep'&&n.mode!=='free'||t==='light'&&n.mode!=='off'||t==='mark'&&n.mode!=='hide'&&n.mode!=='clear'};
+function msStepDrop(ms,a){const G=new Set(a.n.cond==='alive'?[a.n.group]:[]);
+  msStepOwn(ms,a.id).forEach(id=>{ms.off.add(id);const n=ms.N[id];(n.type==='seq'?n.blocks||[]:[n]).forEach(b=>{const t=b.type||b.kind;if(t==='keep')G.add(b.group);else if(t==='light')msLightOff(ms,msLightKey(b));else if(t==='mark'){if(b.mode==='clear')ms.tm.clear();else ms.tm.delete(msMarkKey(b))}})});
+  ms.keeps=ms.keeps.filter(k=>{if(k.st!==a.id&&!G.has(k.n.group))return true;tutFree(k.es);return false});
+  ms.tm.forEach((m,k)=>{if(m.st===a.id)ms.tm.delete(k)});ms.lits.forEach((l,k)=>{if(l.st===a.id)msLightOff(ms,k)});
+  const v=ms.say;if(v&&v.own&&v.id===a.id){msSayCut(ms);if(v.vid){VOXQ.q=VOXQ.q.filter(x=>x.id!==v.vid);if(VOXQ.cur&&VOXQ.cur.id===v.vid)voxHalt()}missionUi()}}
+// a line holds the step while it is spoken; one with no voice (voices off) only for as long as it takes to read, as a lesson's text does
+const msReading=ms=>{const v=ms.say;return !!v&&!v.blk&&v.t<tutReadT({text:()=>v.text})};
+const msTalking=ms=>ms.run.some(a=>a.seq&&a.sub.some(v=>!v.cam))||VOX.on&&(!!(VOXQ.cur&&VOXQ.cur.key==='mission')||VOXQ.q.some(x=>x.key==='mission'));
+function msStepTick(ms,a){const t=a.t;if(msTalking(ms))a.talkT=t;if(!a.ok&&msCond(ms,a.n,a.w)){a.ok=true;a.okT=t;ms.tm.forEach((m,k)=>{if(m.till==='ok'&&(m.st==null||m.st===a.id))msMarkOk(ms,m,k)})}
+  a.over=!!a.skip||a.ok&&(a.n.pace===false||t-a.okT>=TUT_READ_MAX&&t-a.talkT>0.3||t-a.okT>=TUT_READ_MAX*3||t>=a.readT&&t-a.talkT>=TUT_READ_AFTER&&!msReading(ms))}
+function msStepEnd(ms,a){msLog(ms,a.n,`Step (${a.id}) ${a.skip?'skipped':'done'}`);if(a.skip)msStepDrop(ms,a);ms.past.unshift(a.title);
+  ms.tm.forEach((m,k)=>{if((m.till==='step'||m.till==='ok')&&(m.st==null||m.st===a.id))ms.tm.delete(k)});if(ms.card===a)ms.card=null;msNext(ms,a.n,0,a.tag);msStepUi(true)}
+// a step's text: plain, with **bold**, *italic*, [[X]] for a key and {Name} for a counter's number
 function msRich(ms,t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]).replace(/\{([^{}]+)\}/g,(m,k)=>ms.names&&ms.names.has(k)||k in ms.counters?String(ms.counters[k]||0):m)
-  .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\[\[(.+?)\]\]/g,'<kbd>$1</kbd>').replace(/\n/g,'<br>')}
+  .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\*([^\s*](?:[^*\n]*[^\s*])?)\*/g,'<i>$1</i>').replace(/\[\[(.+?)\]\]/g,'<kbd>$1</kbd>').replace(/\n/g,'<br>')}
 function msStepUi(fresh){const ms=S&&S.mission,a=ms&&!ms.ended&&ms.card;let el=document.getElementById('msStep');if(!a){if(el)el._hd=true;return}
   if(!el){el=document.createElement('div');el.id='msStep';el.innerHTML='<div class="k"></div><b class="ti"></b><div class="v"></div><div class="bt"><button type="button" class="pg">How to play</button><button type="button" class="sk">Skip this step</button></div><div class="old"></div>';document.body.appendChild(el);
     el.querySelector('.sk').onclick=()=>{const c=S&&S.mission&&S.mission.card;if(c)c.skip=true};el.querySelector('.pg').onclick=()=>{const c=S&&S.mission&&S.mission.card;if(c&&HT_DECKS[c.n.deck])openHowTo(null,c.n.deck,(c.n.page|0)-1)}}
-  el._hd=false;const q=c=>el.querySelector(c);q('.k')._tc=`Step ${a.no} of ${ms.stepN}`;q('.ti')._tc=a.title;q('.v')._ih=msRich(ms,a.text);q('.sk')._hd=a.n.skip===false;q('.pg')._hd=!HT_DECKS[a.n.deck];
+  el._hd=false;const q=c=>el.querySelector(c);q('.k')._tc=a.no?`Step ${a.no} of ${Math.max(a.no,a.of)}`:'';q('.ti')._tc=a.title;q('.v')._ih=msRich(ms,a.text);q('.sk')._hd=a.n.skip===false;q('.pg')._hd=!HT_DECKS[a.n.deck];
   q('.old')._ih=ms.past.slice(0,3).filter(Boolean).map(t=>`<div>${msRich(ms,t)}</div>`).join('');
   const ob=document.getElementById('msObj'),r=ob&&!ob.hidden?ob.offsetTop+ob.offsetHeight+8+'px':'';if(el.style.top!==r)el.style.top=r;
   if(fresh){el.classList.remove('new');void el.offsetWidth;el.classList.add('new')}}
-// Ground marker: shown until switched off (by its name), or until the step it came with is over
-function msMarkSet(ms,n){if(n.mode==='clear'){ms.tm.clear();return}const k=String(n.nm||'').trim()||'#'+n.id;if(n.mode==='hide'){ms.tm.delete(k);return}
-  ms.tm.set(k,{n,till:n.till,st:ms.card?ms.card.id:null})}
+// Ground marker: shown until switched off (by its name), until the step it came with is over, or until that step's check has passed
+// ('ok': it goes then, or carries its second label until the step is over)
+const msMarkKey=n=>String(n.nm||'').trim()||'#'+n.id;
+function msMarkOk(ms,m,k){const l=String(m.n.then||'').trim();if(l){m.lb=l;m.till='step'}else ms.tm.delete(k)}
+function msMarkSet(ms,n){if(n.mode==='clear'){ms.tm.clear();return}const k=msMarkKey(n);if(n.mode==='hide'){ms.tm.delete(k);return}
+  const m={n,till:n.till,st:ms.card?ms.card.id:null};ms.tm.set(k,m);if(n.till==='ok'&&ms.card&&ms.card.ok)msMarkOk(ms,m,k)}
 function msMarkList(){const ms=S.mission;if(!ms||ms.ended||ms.cine||!ms.tm.size)return [];const out=[];
-  ms.tm.forEach(({n})=>{const P=id=>ms.marks[id],lb=((+n.no>0?Math.round(n.no)+' ':'')+String(n.label||'')).trim()||null;
+  ms.tm.forEach(({n,lb:l2})=>{const P=id=>ms.marks[id],lb=((+n.no>0?Math.round(n.no)+' ':'')+String(l2||n.label||'')).trim()||null;
     if(n.at==='line'){const a=P(n.point),b=P(n.point2);if(a&&b)out.push({x:(a.x+b.x)/2,y:(a.y+b.y)/2,r:30,line:[a,b],label:lb})}
     else if(n.at==='group'){const L=msGroupUnits(ms,n.group);if(L.length)out.push({x:L.reduce((s,e)=>s+e.x,0)/L.length,y:L.reduce((s,e)=>s+e.y,0)/L.length,r:+n.r||60,label:lb})}
     else{const z=n.at==='zone',m=P(z?n.zone:n.point);if(m)out.push({x:m.x,y:m.y,r:z?m.r||250:+n.r||60,label:lb})}});return out}
@@ -7226,9 +7249,11 @@ function msArrows(vw,vh){const L=S&&S.mission&&!menuOpen?msMarkList():[];let k=0
 // Hold enemies: a group can't be shot below a share of its health, and stands still, until it is let go (the lessons' tutKeep and tutPark)
 function msKeep(ms,n){const L=msGroupUnits(ms,n.group);
   ms.keeps=ms.keeps.filter(k=>{if(k.n.group!==n.group)return true;tutFree(k.es);return false});if(n.mode==='free'||!L.length||ms.groups[n.group].side==='ally')return;
-  tutKeep(L,Math.max(0,Math.min(100,+n.floor||0))/100);const k={n,es:L};ms.keeps.push(k);if(n.park==='now')tutKin(L).forEach(tutPark)}
-function msLight(ms,n){const k=n.at+':'+(n.at==='group'?n.group:n.at==='zone'?n.zone:n.point),old=ms.lits.get(k);if(old){old.g.t=Math.min(old.g.t,n.mode==='off'?2.5:0);ms.lits.delete(k)}if(n.mode==='off')return;
-  const g={x:0,y:0,r:Math.max(40,+n.r||120),t:+n.sec>0?+n.sec:1e9,probe:true},l={g,n};if(n.at==='group'){if(!msLitAt(ms,l))return}else{const m=ms.marks[n.at==='zone'?n.zone:n.point];if(!m)return;g.x=m.x;g.y=m.y;if(n.at==='zone')g.r=m.r||250}
+  tutKeep(L,Math.max(0,Math.min(100,+n.floor||0))/100);const k={n,es:L,st:ms.card?ms.card.id:null};ms.keeps.push(k);if(n.park==='now')tutKin(L).forEach(tutPark)}
+const msLightKey=n=>n.at+':'+(n.at==='group'?n.group:n.at==='zone'?n.zone:n.point);
+function msLightOff(ms,k){const l=ms.lits.get(k);if(l){l.g.t=Math.min(l.g.t,2.5);ms.lits.delete(k)}}
+function msLight(ms,n){const k=msLightKey(n),old=ms.lits.get(k);if(old){old.g.t=Math.min(old.g.t,n.mode==='off'?2.5:0);ms.lits.delete(k)}if(n.mode==='off')return;
+  const g={x:0,y:0,r:Math.max(40,+n.r||120),t:+n.sec>0?+n.sec:1e9,probe:true},l={g,n,st:ms.card?ms.card.id:null};if(n.at==='group'){if(!msLitAt(ms,l))return}else{const m=ms.marks[n.at==='zone'?n.zone:n.point];if(!m)return;g.x=m.x;g.y=m.y;if(n.at==='zone')g.r=m.r||250}
   ms.lits.set(k,l);S.pings.push(g)}
 function msLitAt(ms,l){const L=msGroupUnits(ms,l.n.group),g=l.g;if(!L.length)return false;g.x=L.reduce((a,e)=>a+e.x,0)/L.length;g.y=L.reduce((a,e)=>a+e.y,0)/L.length;g.r=Math.max(...L.map(e=>Math.hypot(e.x-g.x,e.y-g.y)+(e.r||10)))+90;L.forEach(e=>{e.seen=true});return true}
 // once a frame, after everything has moved
@@ -7291,7 +7316,7 @@ function buildStop(carry){RUN.btw=null;btwLive=null;
   const st=stopInfo();
   if(RUN.stop===0&&pressureNote())setTimeout(()=>msg(pressureNote().trim()),50);
   msg(S.subs&&S.subs.length?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — Substations. There is no breach vein here: ${S.subs.length} dead substations stand on this side of the barrier, marked on the ground. Park the Rig at the abandoned depot whenever you like (it can wait there while you set up), link each substation with a Relay and keep units next to it while it charges. When they all have power, press F at the depot to reboot it: waves come for the depot and every substation until it is done, and the way ${EDGE_WORD[EXIT_DIR]} opens.`:megaStop()&&S.siege?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — the Mega Nest. No veins here and no wall: just the hive, a mountain of it in the middle of the map. Run a line of Relays from the Rig to the mountain, near enough to tap it, and hold that line. While it stands the Rig charges its siege gun, and every shot destroys a nest on the slopes; with those gone, the shots bring down the Mega Nest itself. About half of every attack goes for the Relays. Each lull brings one squad back to full strength, free. When it falls the way ${EDGE_WORD[EXIT_DIR]} is open.`:megaStop()?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — the Mega Nest. No veins here and no wall: just the hive, a mountain of it in the middle of the map, with nests dug into its slopes. Destroy every nest on it to crack it open, then bring the Mega Nest down. When it falls the way ${EDGE_WORD[EXIT_DIR]} is open.`:st.final?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — the heart of the Core. The contract vein is here and already stirring: take bearings from stray energy to triangulate it, then drain it.`:
-    S.barrier&&S.barrier.free?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — ${stopTitle(st)}. You've landed on the ${EDGE_WORD[ENTRY_EDGE]} edge. The extraction point is a gap in the ${EDGE_WORD[EXIT_DIR]} edge, marked in gold on the minimap: drain what you want here, then walk the Rig into it to move on.`:`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — ${stopTitle(st)}. You've landed on the ${EDGE_WORD[ENTRY_EDGE]} edge. A ${S.barrier&&S.barrier.type===RIFT?'band of rift':'wall of crystal'} cuts the way ${EDGE_WORD[EXIT_DIR]}: find the breach vein in front of it and drain it to break through.`);
+    S.barrier&&S.barrier.free?`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — ${stopTitle(st)}. You've landed on the ${EDGE_WORD[ENTRY_EDGE]} edge. The extraction point is a gap in the ${EDGE_WORD[EXIT_DIR]} edge, marked in gold on the minimap: drain what you want here, then walk the Rig into it to move on.`:customStop()&&!S.barrier?`You've landed on the ${EDGE_WORD[ENTRY_EDGE]} edge. There is no way off this map: the stop ends when its mission does.`:`Stop ${RUN.stop+1} of ${RUN_STOPS.length} — ${stopTitle(st)}. You've landed on the ${EDGE_WORD[ENTRY_EDGE]} edge. A ${S.barrier&&S.barrier.type===RIFT?'band of rift':'wall of crystal'} cuts the way ${EDGE_WORD[EXIT_DIR]}: find the breach vein in front of it and drain it to break through.`);
 }
 // ---------- v4: the Substations stop ----------
 // A stop type on the sector map (type 'sub'). The map is a normal one with its barrier, but there is no breach
@@ -30750,6 +30775,7 @@ function guideStep(){const B=S.base,v=S.activeVein;
   const bv=S.breachVein&&veinAlive(S.breachVein)&&S.breachVein.seen?S.breachVein:null;
   let f=bv;if(!f){let fd=1e9;S.veins.forEach(x=>{if(!veinAlive(x)||!x.seen||x.contract&&!x.mine.found)return;const d=dist(B,x);if(d<fd){fd=d;f=x}})}
   if(!f&&S.barrier&&S.barrier.free&&RUN&&!S.veins.some(x=>veinAlive(x)&&!x.contract))return [`Nothing left to drain here: walk the Rig into the <b>extraction point</b> on the <b>${EDGE_WORD[EXIT_DIR]}</b> edge to move on.`,'It is the gold dot on the minimap. Select the Rig (<kbd>R</kbd>) and right-click inside the marked gap.'];
+  if(!f&&customStop()&&!S.barrier&&!S.sites.length)return ['Follow the mission: this stop ends when it does.',''];
   if(!f)return ['Find a vein: <b>pulses of light</b> run along the cracks toward one. Follow them.','Fire a Probe (<kbd>G</kbd>), or send Troopers ahead (select, then right-click), to scout further.'];
   const nm=f===S.breachVein?'the breach vein':f.contract?'the contract vein':'the vein';
   const hs=f.hot||[],pinned=hs.filter(h=>h.stab).length;
@@ -31016,7 +31042,7 @@ function hud(){
     const cv=S.veins.find(v=>v.contract);
     if(RUN&&!stopInfo().final){
       $('hObjK')._tc=`Stop ${RUN.stop+1}/${RUN_STOPS.length} · ${STOP_SPLIT?'Rim / Dense':STOP_BAND==='rim'?'Rim':STOP_BAND==='dense'?'Dense':'Core'}`;
-      $('hObj')._tc=ready?'ready to drill — press F':S.barrier&&S.barrier.free?`drain veins · extract ${EDGE_WORD[EXIT_DIR]} when ready`:S.barrier&&S.barrier.open||S.megaDone?`way open — head ${EDGE_WORD[EXIT_DIR]}`:sgOn()?sgGoal()+(S.megaIntro&&S.megaPhase?(S.megaPhase==='assault'?' · ATTACKING':` · lull ${Math.ceil(S.megaPhaseT)}s`):''):S.megaNest?(megaShelled()?`destroy its nests (${megaSlotsLeft()} left)`:'destroy the Mega Nest')+(megaSlotsLeft()<MEGA_SLOTS?` · regrows ${Math.max(0,Math.ceil(S.megaRegrowT))}s`:'')+(S.megaIntro&&S.megaPhase?(S.megaPhase==='assault'?' · ATTACKING':` · lull ${Math.ceil(S.megaPhaseT)}s`):''):S.subs&&S.subs.length?(subsLeft()?`power the substations (${S.subs.length-subsLeft()}/${S.subs.length})`+(subRigAt()?' · Rig parked':' · park the Rig at the depot'):S.subBoot&&S.subBoot.on?(S.subBoot.run?`rebooting the depot ${Math.floor(S.subBoot.p*100)}%`:`reboot paused ${Math.floor(S.subBoot.p*100)}%`):'reboot the depot — Rig beside it, press F'):S.breachVein&&S.breachVein.seen?'drain the breach vein':'find the breach vein';
+      $('hObj')._tc=ready?'ready to drill — press F':S.barrier&&S.barrier.free?`drain veins · extract ${EDGE_WORD[EXIT_DIR]} when ready`:S.barrier&&S.barrier.open||S.megaDone?`way open — head ${EDGE_WORD[EXIT_DIR]}`:sgOn()?sgGoal()+(S.megaIntro&&S.megaPhase?(S.megaPhase==='assault'?' · ATTACKING':` · lull ${Math.ceil(S.megaPhaseT)}s`):''):S.megaNest?(megaShelled()?`destroy its nests (${megaSlotsLeft()} left)`:'destroy the Mega Nest')+(megaSlotsLeft()<MEGA_SLOTS?` · regrows ${Math.max(0,Math.ceil(S.megaRegrowT))}s`:'')+(S.megaIntro&&S.megaPhase?(S.megaPhase==='assault'?' · ATTACKING':` · lull ${Math.ceil(S.megaPhaseT)}s`):''):S.subs&&S.subs.length?(subsLeft()?`power the substations (${S.subs.length-subsLeft()}/${S.subs.length})`+(subRigAt()?' · Rig parked':' · park the Rig at the depot'):S.subBoot&&S.subBoot.on?(S.subBoot.run?`rebooting the depot ${Math.floor(S.subBoot.p*100)}%`:`reboot paused ${Math.floor(S.subBoot.p*100)}%`):'reboot the depot — Rig beside it, press F'):S.breachVein&&S.breachVein.seen?'drain the breach vein':customStop()&&!S.barrier?'follow the mission':'find the breach vein';
       $('hObjBar')._sw=sgOn()?(100*(S.sgShot?1:S.sgQ||0)).toFixed(1)+'%':(100*RUN.stop/(RUN_STOPS.length-1))+'%';
     }else{
     $('hObjK')._tc=S.contractAwake?(RUN?`Stop ${RUN.stop+1}/${RUN_STOPS.length} · Contract`:'Contract vein'):'Veins';
