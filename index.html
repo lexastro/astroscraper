@@ -7,7 +7,7 @@
 <script>
 // The map editor's art pane (editor.html loads the game in a frame with ?artpane): it only draws still pictures of the map
 // being edited. Nothing it does is saved (only the unit lists the editor reads, as every load writes them), and no analytics.
-if(/[?&]artpane(=|&|$)/.test(location.search)){window.ARTPANE=true;const P=Storage.prototype,si=P.setItem;P.setItem=function(k,v){if(this===window.localStorage&&k==='astroscraper_unit_catalogue')return si.call(this,k,v)};P.removeItem=P.clear=function(){}}
+if(/[?&]artpane(=|&|$)/.test(location.search)){window.ARTPANE=true;const P=Storage.prototype,si=P.setItem;P.setItem=function(k,v){if(this===window.localStorage&&(k==='astroscraper_unit_catalogue'||k==='astroscraper_asset_catalogue'))return si.call(this,k,v)};P.removeItem=P.clear=function(){}}
 else{
     !function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],Object.defineProperty(u,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e}}),Object.defineProperty(u.people,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(){return u.toString(1)+".people (stub)"}}),o="init capture register register_once register_for_session unregister unregister_for_session getFeatureFlag getFeatureFlagResult isFeatureEnabled reloadFeatureFlags updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures on onFeatureFlags onSessionId getSurveys getActiveMatchingSurveys renderSurvey canRenderSurvey getNextSurveyStep identify setPersonProperties group resetGroups setPersonPropertiesForFlags resetPersonPropertiesForFlags setGroupPropertiesForFlags resetGroupPropertiesForFlags reset get_distinct_id getGroups get_session_id get_session_replay_url alias set_config startSessionRecording stopSessionRecording sessionRecordingStarted captureException loadToolbar get_property getSessionProperty createPersonProfile opt_in_capturing opt_out_capturing has_opted_in_capturing has_opted_out_capturing clear_opt_in_out_capturing debug".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
     posthog.init('phc_qM4Gnos9wUDsAuMVc6CzsjorTjnaLfLBwxbcfxUcYDA2', {
@@ -6386,7 +6386,10 @@ function artBoot(){document.body.classList.add('artPane');menuOpen=false;VOX.on=
       try{startCustomRun(d.map,true)}catch(err){console.error(err);artPost({t:'error',msg:String(err&&err.message||err)});return}
       artPost({t:'built',ms:Math.round(performance.now()-t0)})}
     else if(d.t==='cam'){ART.cam={x:d.x,y:d.y,z:d.z};if(ART.on){artCam();ART.dirty=Math.max(ART.dirty,2)}}
-    else if(d.t==='fog'){ART.fog=!!d.on;if(ART.on){artFog();ART.dirty=Math.max(ART.dirty,2)}}});
+    else if(d.t==='fog'){ART.fog=!!d.on;if(ART.on){artFog();ART.dirty=Math.max(ART.dirty,2)}}
+    else if(d.t==='snap'){if(!ART.on)return;ART.cam={x:d.x,y:d.y,z:d.z};artCam();try{draw()}catch(err){}
+      const s=d.s||96,k=cv.width/Math.max(1,cv.clientWidth),m=Math.min(cv.clientWidth,cv.clientHeight)*k,c=document.createElement('canvas');c.width=c.height=s;
+      c.getContext('2d').drawImage(cv,(cv.width-m)/2,(cv.height-m)/2,m,m,0,0,s,s);artPost({t:'snap',id:d.id,url:c.toDataURL('image/webp',0.85)})}});
   artPost({t:'hello'})}
 function artCam(){const c=ART.cam;if(!c)return;cam.x=c.x;cam.y=c.y;cam.z=Math.max(0.03,Math.min(4,c.z));
   if(terrainWorker&&TPAINT.got<TPAINT.todo)(ART.wk||[terrainWorker]).forEach(w=>w.postMessage({type:'focus',pad:TPAINT.pad,x:cam.x,y:cam.y}))}
@@ -6477,6 +6480,7 @@ function customBuild(M){
   // the vein hearts and the landing stand on open ground (the barrier stays whole)
   [...S.sites,...(S.breachSite?[S.breachSite]:[])].forEach(s=>clearDisk(s.x,s.y,90));clearDisk(S.base.x,S.base.y,150);
   for(let i=0;i<N;i++)if(mask[i])terrain[i]=btype;
+  customAssets(M); // (the buildings, places and wrecks placed by hand)
   // the barrier: whatever was painted as barrier, opened across the breach vein's line when it's drained (an empty one is open at once)
   if(S.breachSite){const bs=frameAB(S.breachSite.x,S.breachSite.y),bb=bs.b;let sa=0,na=0;
     for(let i=0;i<N;i++)if(mask[i]){const c=frameAB((i%TGX)*TCELL+TCELL/2,Math.floor(i/TGX)*TCELL+TCELL/2);if(Math.abs(c.b-bb)<=BREACH_GAP){sa+=c.a;na++}}
@@ -6501,6 +6505,69 @@ function customBuild(M){
   if(M.mineTest)mineTestSetup();
   startTerrainPaint(true);
 }
+// ---- Map editor assets (M.assets): the city's buildings, the open-country places and the wrecks, placed by hand ----
+// Each is {t:'b'|'p'|'w', k (its kind), v (its look), x, y (its middle, px), a (its turn), and for a
+// building w, d (cells), h (px), dm (wear 0..1); for the canopy rot (0/1, which way it hangs); for a wreck vs, its vessel; nm (a name for the mission
+// graph); work (a place or wreck that does what it does in a run; without it, scenery that only stands there)}.
+// A building stands exactly as a city's does (S.city: solid like rock, painted with the ground); a place is the place itself, its
+// ground solid (open water excepted); a wreck is a salvage wreck. The list the editor offers is written by assetWriteCat.
+const ASSET_SD=[3,1000,77777,424241]; // (each kind's looks: the seed its model is drawn from)
+const ASSET_B={tower:['Tower',3,2,300],twin:['Twin slabs',3,2,260],blade:['Blade',2,2,220],gate:['Gate',3,2,240],wedge:['Wedge',3,2,260],
+  stack:['Stack',2,2,100],pods:['Pods',2,2,100],ribs:['Ribs',2,2,90],stub:['Stub',1,1,60]}; // [name, cells across, cells deep, height]
+const ASSET_SET={pyr:['Landmark',165,210],gun:['Old gun',200,150]}; // [name, radius, height]
+const WRECK_NM={skid:'Skid',crater:'Crater',split:'Split',swallowed:'Swallowed',convoy:'Convoy'};
+const assetHR=k=>k==='stub'?[40,70]:k==='blade'?[90,400]:CITY_BIG.includes(k)?[130,480]:[44,134]; // (the heights a kind is drawn at in a city)
+const assetCarSd=(bus,v)=>5*(200+v*37)+(bus?0:1+v%4); // (a car's look is its seed's last place: 1-4 a car, 0 the bus)
+// a place's ground as cells from its middle cell (its middle at that cell's centre): cs solid (or open water), ln the canopy's lane
+function placeOffs(k){const P=PLACE[k],cr=Math.ceil(Math.max(P.block,60)/TCELL),cs=[],ln=[];
+  for(let dy=-cr;dy<=cr;dy++)for(let dx=-cr;dx<=cr;dx++){const X=dx*TCELL,Y=dy*TCELL;
+    if((dx===0&&dy===0&&!P.noCore)||(P.foot?P.foot(X,Y):Math.hypot(X,Y)<P.block))cs.push([dx,dy]);else if(P.lane&&P.lane(X,Y))ln.push([dx,dy])}
+  return {cs,ln}}
+const setOffs=r=>{const L=[];for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++)if(Math.hypot(dx*TCELL,dy*TCELL)<=r)L.push([dx,dy]);return L};
+// the cells of a building of w x d px turned a, its middle at q (as the city's own buildings: a cell is in when its centre is)
+function assetCellsB(q,w,d,a){const ca=Math.cos(a),sa=Math.sin(a),hw=w/2+4,hd=d/2+4,ex=Math.abs(ca)*hw+Math.abs(sa)*hd,ey=Math.abs(sa)*hw+Math.abs(ca)*hd,ids=[];
+  for(let gy=Math.floor((q.y-ey)/TCELL);gy<=Math.floor((q.y+ey)/TCELL);gy++)for(let gx=Math.floor((q.x-ex)/TCELL);gx<=Math.floor((q.x+ex)/TCELL);gx++){
+    if(gx<0||gy<0||gx>=TGX||gy>=TGY)continue;const px=gx*TCELL+TCELL/2-q.x,py=gy*TCELL+TCELL/2-q.y;if(Math.abs(px*ca+py*sa)>hw||Math.abs(-px*sa+py*ca)>hd)continue;ids.push(gy*TGX+gx)}
+  return ids}
+// everything the editor can place: id parts, its group, name, look, footprint (w x d cells, or cells from the middle cell) and how
+// far it reaches on screen (vr round about, up above its foot; for the thumbnails)
+function assetCat(){const L=[],ZQ=CITY_SQ;
+  Object.entries(ASSET_B).forEach(([k,[name,w,d,h]])=>ASSET_SD.forEach((_,v)=>L.push({t:'b',k,v,g:'City ruins',name,sub:'Look '+(v+1),w,d,h,hr:assetHR(k),turn:'small',vr:Math.hypot(w,d)*TCELL/2+26,up:(h*1.2+60)*ZQ})));
+  Object.entries(ASSET_SET).forEach(([k,[name,r,h]])=>L.push({t:'b',k,v:0,g:'City ruins',name,sub:'',r,h,cells:setOffs(r),turn:k==='gun'?'gun':'small',vr:k==='gun'?420:r+40,up:k==='gun'?330*ZQ:(h*1.2+60)*ZQ}));
+  for(let v=0;v<4;v++)L.push({t:'b',k:'car',v,g:'City ruins',name:'Wrecked car',sub:'Look '+(v+1),w:1,d:1,turn:'free',vr:44,up:30});
+  L.push({t:'b',k:'bus',v:0,g:'City ruins',name:'Wrecked bus',sub:'',w:2,d:1,turn:'bus',vr:80,up:40});
+  Object.entries(PLACE).forEach(([k,P])=>{const o=placeOffs(k);L.push({t:'p',k,v:0,g:'Places',name:P.name,sub:'',cells:o.cs,lane:o.ln.length?o.ln:undefined,walk:P.walk?1:0,turn:P.lane?'lane':'none',work:1,
+    vr:Math.max(P.w/2,P.block,P.lane?CAN_OUT:0,70)+30,up:P.mh?P.mh*PLACE_ZK+40:P.lane?260:120})});
+  // (a wreck's vessel shows in the old art only: New art stands up the wreck by its kind and seed, so the looks are those)
+  WRECK_KINDS.forEach(k=>ASSET_SD.forEach((_,v)=>L.push({t:'w',k,v,g:'Wrecks',name:'Wreck: '+(WRECK_NM[k]||k),sub:'Look '+(v+1),r:WRECK_R,vessels:WRECK_VESSELS,turn:'none',work:1,vr:120,up:50})));
+  return L}
+// the list for the map editor (read the way it reads the unit lists), written whenever it changed
+function assetWriteCat(){try{const c=JSON.stringify({v:1,cell:TCELL,list:assetCat()});if(localStorage.getItem('astroscraper_asset_catalogue')!==c)localStorage.setItem('astroscraper_asset_catalogue',c)}catch(e){}}
+setTimeout(assetWriteCat,0);
+// put the map's assets down (customBuild, once its ground is in). A piece's cells already taken by an earlier piece stay that one's.
+// S.assets keeps where each one ended up (by its index in M.assets), for the mission graph.
+function customAssets(M){const A=Array.isArray(M.assets)?M.assets:[];S.places=[];S.assets=[];if(!A.length)return;
+  const N=TGX*TGY,cell=new Uint16Array(N),B=[],R=seededRng(mapSeed*613+71),inG=(gx,gy)=>gx>=0&&gy>=0&&gx<TGX&&gy<TGY,cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+  A.forEach((q,i)=>{let rec=null;try{const x=+q.x||0,y=+q.y||0,v=Math.abs(q.v|0),sd=ASSET_SD[v%ASSET_SD.length];
+    if(q.t==='b'){let b=null;
+      if(ASSET_B[q.k]){const D=ASSET_B[q.k],wc=cl(q.w|0||D[1],1,6),dc=cl(q.d|0||D[2],1,6),w=wc*TCELL-6,d=dc*TCELL-6,a=cl(+q.a||0,-0.3,0.3),hr=assetHR(q.k);
+        b={k:q.k,x,y,w,d,h:Math.round(cl(+q.h||D[3],hr[0],hr[1])),a,sd,dm:cl(q.dm==null?0.35:+q.dm,0,0.95),c:assetCellsB({x,y},w,d,a)}}
+      else if(ASSET_SET[q.k]){const [,r,h]=ASSET_SET[q.k],cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL);
+        b={k:q.k,x:(cx+0.5)*TCELL,y:(cy+0.5)*TCELL,w:2*r,d:2*r,h,a:q.k==='gun'?cl(q.a==null?-1.6:+q.a,-2.8,-0.35):cl(+q.a||0,-0.3,0.3),sd,dm:0.3,c:setOffs(r).map(([dx,dy])=>[cx+dx,cy+dy]).filter(p=>inG(...p)).map(([gx,gy])=>gy*TGX+gx)}}
+      else if(q.k==='car'||q.k==='bus'){const bus=q.k==='bus',a=+q.a||0,hz=Math.abs(Math.cos(a))>=Math.abs(Math.sin(a)),gx=Math.floor((bus&&hz?x-TCELL/2:x)/TCELL),gy=Math.floor((bus&&!hz?y-TCELL/2:y)/TCELL);
+        if(inG(gx,gy)&&(!bus||inG(gx+(hz?1:0),gy+(hz?0:1)))){const ids=[gy*TGX+gx];let X=gx*TCELL+TCELL/2,Y=gy*TCELL+TCELL/2;if(bus){ids.push(hz?ids[0]+1:ids[0]+TGX);if(hz)X+=TCELL/2;else Y+=TCELL/2}
+          b={k:'wreck',x:X,y:Y,w:bus?124:52,d:bus?30:21,h:bus?28:17,a:+a.toFixed(3),sd:assetCarSd(bus,v),dm:0.5,c:ids}}}
+      if(b){b.c=b.c.filter(id=>!cell[id]);if(b.c.length){B.push(b);b.c.forEach(id=>{cell[id]=B.length;terrain[id]=2});rec={x:b.x,y:b.y,r:Math.max(b.w,b.d)/2,b}}}}
+    else if(q.t==='p'&&PLACE[q.k]){const P=PLACE[q.k],cx=Math.floor(x/TCELL),cy=Math.floor(y/TCELL),rot=P.lane&&q.rot?1:0,o=placeOffs(q.k),sw=p=>rot?[p[1],p[0]]:p,
+        ids=L=>L.map(sw).map(([dx,dy])=>[cx+dx,cy+dy]).filter(p=>inG(...p)).map(([gx,gy])=>gy*TGX+gx),cs=ids(o.cs).filter(id=>!cell[id]);
+      ids(o.ln).forEach(id=>{if(!cell[id])terrain[id]=0});
+      let cells=cs;if(P.walk){cs.forEach(id=>terrain[id]=0);cells=[]}else cs.forEach(id=>{terrain[id]=2;cell[id]=65535}); // (65535: a place's, not a building's; cleared below)
+      const pl=placeNew(q.k,(cx+0.5)*TCELL,(cy+0.5)*TCELL,R,cells,rot);if(!q.work)pl.still=1;S.places.push(pl);rec={x:pl.x,y:pl.y,r:Math.max(P.block,P.w/2,60),pl}}
+    else if(q.t==='w'){const k=q.k,vs=WRECK_VESSELS.includes(q.vs)?q.vs:'hauler';if(WRECK_KINDS.includes(k)){
+      const w={x,y,band:STOP_BAND||'rim',r:WRECK_R,prog:0,done:false,ambushed:false,seen:false,ang:+q.a||0,blink:R()*6,kind:k,vessel:vs,seed:sd,asset:1};if(!q.work)w.still=1;S.wrecks.push(w);rec={x,y,r:WRECK_R+20,w}}}
+    }catch(e){console.error('map asset',i,e)}S.assets[i]=rec});
+  for(let id=0;id<N;id++)if(cell[id]===65535)cell[id]=0;
+  if(B.length)S.city={b:B,roads:[],cell,peak:0}}
 // The mining test map (debug: a button on the Loadout screen): a small open square with four veins and nothing that fights.
 // The Rig starts standing on the first vein's mining point, unlocked, with no Stabilizers out; every vein is found already
 // and its hotspots stand still, spread wide (hotLock). It is a play-test map (startCustomRun), so it is never saved for Resume.
@@ -15687,8 +15754,8 @@ function updatePOIs(dt){
   if(!S.wrecks)return;
   const B=S.base;
   S.wrecks.forEach(w=>{
-    if(!w.seen&&visible(w)){w.seen=true;msg('A derelict scraper wreck — park the Rig on it, or send units to stand on it, to salvage it.')}
-    if(w.done)return;
+    if(!w.seen&&visible(w)){w.seen=true;if(!w.still)msg('A derelict scraper wreck — park the Rig on it, or send units to stand on it, to salvage it.')}
+    if(w.done||w.still)return; // (still: a map editor asset set as scenery, nothing to salvage)
     // v4: the Rig parked on it salvages at full speed; units on their own at WRECK_UNIT_RATE
     const bOn=!B.locked&&dist(B,w)<WRECK_REACH, uOn=S.troops.some(t=>t.hp>0&&dist(t,w)<WRECK_REACH*0.85);
     if(!bOn&&!uOn)return;
@@ -18633,22 +18700,25 @@ function placePlaces(){S.places=[];
       if(!cells)continue;
       if(P.walk)rock.forEach(i=>terrain[i]=0);
       if(P.walk)cells.length=0;else cells.forEach(i=>terrain[i]=2); // (open water is walked into, not round)
-      const o={k,x:q.x,y:q.y,sd:Math.floor(R()*1e6),cells,left:PLACE_PAY,seen:false,rot};
-      if(k==='spire')Object.assign(o,{drain:0,pT:SPIRE_PULSE_T,warn:0,zapT:-9,linked:false});
-      if(k==='dome')Object.assign(o,{aim:R()*Math.PI*2,lock:0,eyes:DOME_EYES.map(()=>0),seenT:-9});
-      if(k==='pools')Object.assign(o,{got:0,pump:0,copies:0});
-      if(k==='canopy')Object.assign(o,{anch:CAN_ANCH.map(()=>CAN_HP),fall:-1,crushed:0,rang:false});
-      if(k==='pod')Object.assign(o,{open:0,hushT:-9,shutT:-9,wT:6,lastT:0});
-      if(k==='pillar')Object.assign(o,{roots:PIL_ROOTS.map(()=>({hp:PIL_ROOT_HP,cutT:0})),spT:0,cuts:0});
-      if(k==='digger')Object.assign(o,{got:0,arms:DIG_ARMS.map((A,i)=>({ang:A.a0,at:0,ph:'rest',T:1.2+i*2.6,j:A.jhp.slice()}))});
-      S.places.push(o);any=true;break}}
+      S.places.push(placeNew(k,q.x,q.y,R,cells,rot));any=true;break}}
   return any}
+// a place's state as it starts (R: the seeded stream; its draws are taken in the same order as always)
+function placeNew(k,x,y,R,cells,rot){const o={k,x,y,sd:Math.floor(R()*1e6),cells,left:PLACE_PAY,seen:false,rot};
+  if(k==='spire')Object.assign(o,{drain:0,pT:SPIRE_PULSE_T,warn:0,zapT:-9,linked:false});
+  if(k==='dome')Object.assign(o,{aim:R()*Math.PI*2,lock:0,eyes:DOME_EYES.map(()=>0),seenT:-9});
+  if(k==='pools')Object.assign(o,{got:0,pump:0,copies:0});
+  if(k==='canopy')Object.assign(o,{anch:CAN_ANCH.map(()=>CAN_HP),fall:-1,crushed:0,rang:false});
+  if(k==='pod')Object.assign(o,{open:0,hushT:-9,shutT:-9,wT:6,lastT:0});
+  if(k==='pillar')Object.assign(o,{roots:PIL_ROOTS.map(()=>({hp:PIL_ROOT_HP,cutT:0})),spT:0,cuts:0});
+  if(k==='digger')Object.assign(o,{got:0,arms:DIG_ARMS.map((A,i)=>({ang:A.a0,at:0,ph:'rest',T:1.2+i*2.6,j:A.jhp.slice()}))});
+  return o}
 // the crystal bulbs on the spire's branches (the same layout as the model), in the world: [x,y,z,r]
 function spireBulbs(q){if(q._b)return q._b;const c=Math.cos(0.3),s=Math.sin(0.3),w=(x,y,z,r)=>[q.x+x*c-y*s,q.y+x*s+y*c,z,r],bend=t=>[Math.sin(t*2.6)*10,Math.cos(t*2.1)*5],B=[];
   for(let i=0;i<9;i++){const t=.3+i*.072,a=i*2.4+.5,b=bend(t),l=(62-i*4.6)*.88;B.push(w(b[0]+Math.cos(a)*l,b[1]+Math.sin(a)*l,t*345+58,13-i*.7))}
   const b=bend(1);B.push(w(b[0],b[1],345*.96,20));return q._b=B}
 function placesTick(dt){if(!S.places||!S.places.length)return;
-  S.places.forEach(q=>{if(q.k==='pools')return poolTick(q,dt);if(q.k==='pod')return podTick(q,dt);if(q.k==='canopy')return canTick(q,dt);if(q.k==='pillar')return pilTick(q,dt);if(q.k==='dome')return domeTick(q,dt);if(q.k==='digger')return digTick(q,dt);if(q.k!=='spire')return;
+  S.places.forEach(q=>{if(q.still)return; // (a map editor asset set as scenery: it stands there and does nothing)
+    if(q.k==='pools')return poolTick(q,dt);if(q.k==='pod')return podTick(q,dt);if(q.k==='canopy')return canTick(q,dt);if(q.k==='pillar')return pilTick(q,dt);if(q.k==='dome')return domeTick(q,dt);if(q.k==='digger')return digTick(q,dt);if(q.k!=='spire')return;
     if(!q.seen&&(dist(S.base,q)<520||S.troops.some(t=>t.hp>0&&dist(t,q)<460))){q.seen=true;
       bannerAt(q,'A light spire. Put a Relay up within reach of it to drain its Power cells. While it drains it lets go in pulses that shock everything close to it, your units too: when its ring flares, step back.','info')}
     if(q.left<=0)return;
@@ -30166,7 +30236,7 @@ function drawMini(){const s=Math.min(mini.width/W,mini.height/H),mo=miniOff(s);m
   {const xp=S.barrier&&S.barrier.exitPt;if(xp&&exitOpen()){const e=frameAB(xp.x,xp.y),q=frameXY(FA()-70,e.b),x=q.x*s,y=q.y*s,p=0.6+0.4*Math.sin(S.t*3);mctx.fillStyle=C.accent;mctx.strokeStyle='#0b0e12';mctx.lineWidth=1;mctx.globalAlpha=p;mctx.beginPath();mctx.arc(x,y,4.5,0,Math.PI*2);mctx.fill();mctx.stroke();mctx.globalAlpha=1}} // (the way out: a gold dot on the exit edge)
   S.strays.forEach(st=>{if(!st.live||sightAt(st)<=0)return;mctx.fillStyle=STRAY_COL;mctx.globalAlpha=0.6+0.4*Math.sin(S.t*3);mctx.beginPath();mctx.arc(st.x*s,st.y*s,2.5,0,Math.PI*2);mctx.fill();mctx.globalAlpha=1});
   S.bearings.forEach(b=>{mctx.strokeStyle=b.target.contract?C.living:tierBlendCol(b.target);mctx.globalAlpha=0.7;mctx.lineWidth=1;mctx.setLineDash([3,3]);mctx.beginPath();mctx.moveTo(b.x*s,b.y*s);mctx.lineTo((b.x+Math.cos(b.ang)*4200)*s,(b.y+Math.sin(b.ang)*4200)*s);mctx.stroke();mctx.setLineDash([]);mctx.globalAlpha=1});
-  (S.wrecks||[]).forEach(w=>{if(!(w.seen||debugNoFog))return;mctx.fillStyle=w.done?'#4b5159':C.accent;mctx.fillRect(w.x*s-2.5,w.y*s-2.5,5,5)});
+  (S.wrecks||[]).forEach(w=>{if(!(w.seen||debugNoFog))return;mctx.fillStyle=w.done||w.still?'#4b5159':C.accent;mctx.fillRect(w.x*s-2.5,w.y*s-2.5,5,5)});
   S.nodes.forEach(n=>{if((n.found||debugNoFog)&&n.amt>0){mctx.fillStyle=C.dat;mctx.fillRect(n.x*s-1.5,n.y*s-1.5,3,3)}});
   S.relays.forEach(r=>{if(r.built){mctx.fillStyle=C.cable;mctx.fillRect(r.x*s-2,r.y*s-2,4,4)}});
   {const g=S.rig;if(g&&!g.seen&&!g.online&&!g.vein.done&&S.t>=24){ // the rig's distress ring (only roughly where it is)
@@ -30381,7 +30451,7 @@ function chrPay(){const el=document.getElementById('ovCh'),R=RUN&&RUN.ch;el._hd=
 // 2 (the harder ones) pays the bigger rewards. Shown in a collapsible sheet at the top right, under the Help button.
 const CH_SHOWN=3, CH_PER_STOP=5, CH_DONE_SHOW=3.5;
 const chVeins=()=>!megaStop()&&S.veins.some(v=>!v.done&&!v.contract);
-const chWrecksLeft=()=>(S.wrecks||[]).filter(w=>!w.done).length;
+const chWrecksLeft=()=>(S.wrecks||[]).filter(w=>!w.done&&!w.still).length;
 const chBigNests=()=>liveNests().filter(x=>x.size!=='small'&&!x.mega&&!x.megaGlass).length;
 const chGradeTier=()=>STOP_BAND==='rim'&&!STOP_SPLIT?'Rare':'Epic';
 const CH_TYPES={
