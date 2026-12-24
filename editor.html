@@ -138,7 +138,7 @@ canvas{display:block}
   <div id="pieceTools"></div>
   <button id="shotViewBtn" style="width:100%;margin-top:4px" title="A camera shot framing exactly what the map view shows now">+ Camera shot from this view</button>
   <h2>Controls</h2>
-  <p class="note">Left-click paints or places; with a ground brush, right-click erases back to open ground. With <b>Select</b>, drag pieces to move them; <kbd>Del</kbd> removes the selected one.<br>Middle-drag or Space-drag pans (right-drag too, with a piece tool); the wheel zooms. <kbd>[</kbd> <kbd>]</kbd> change the brush.</p>
+  <p class="note">Left-click paints or places; with a ground brush, right-click erases back to open ground. With <b>Select</b>, drag pieces to move them, and drag the edge of a zone, camera shot or nest to resize it; <kbd>Del</kbd> removes the selected one.<br>Middle-drag or Space-drag pans (right-drag too, with a piece tool); the wheel zooms. <kbd>[</kbd> <kbd>]</kbd> change the brush.</p>
 </aside>
 
 <main id="center">
@@ -392,6 +392,10 @@ function draw(){if(!M)return;const dpr=devicePixelRatio||1,w=cv.width,h=cv.heigh
   M.enemies.forEach(e=>{ctx.fillStyle='#ff5c4d';for(let k=0;k<Math.min(e.n,12);k++){const a=k*2.4,r=8+k*5;circ(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r,Math.max(6,3*z));ctx.fill()}text(`${e.n} ENEMIES`,e.x,e.y-60,'#ffb3ab',10)});
   if(M.land){const l=M.land;ring(l.x,l.y,150,'#5ec8ff',0.5,true);ctx.fillStyle='#5ec8ff';circ(l.x,l.y,Math.max(30,9*z));ctx.fill();ctx.fillStyle='#06121a';circ(l.x,l.y,Math.max(12,4*z));ctx.fill();text('RIG',l.x,l.y-Math.max(30,9*z)-10*z,'#cfefff',11)}
   if(sel){const p=sel.o;ctx.strokeStyle='#fff';ctx.lineWidth=2*z;ctx.setLineDash([6*z,4*z]);circ(p.x,p.y,(sel.t==='vein'||sel.t==='breach'?ZONE_R*0.4:sel.t==='marker'&&p.kind==='zone'?p.r+10*z:sel.t==='marker'&&p.kind==='shot'?Math.max(30,12*z):60));ctx.stroke();ctx.setLineDash([])}
+  // resize handles on the picked piece, and the size while it is being dragged
+  if(sel&&sel.t==='marker'&&typeof tool!=='number'){const o=sel.o,k=4*z,H=o.kind==='zone'?[[1,0],[-1,0],[0,1],[0,-1]].map(([a,b])=>[o.x+a*o.r,o.y+b*o.r]):o.kind==='shot'?[[1,1],[-1,1],[1,-1],[-1,-1]].map(([a,b])=>[o.x+a*o.w/2,o.y+b*o.w/SHOT_ASPECT/2]):[];
+    ctx.fillStyle='#fff';ctx.strokeStyle='#14181c';ctx.lineWidth=1.5*z;H.forEach(([x,y])=>{ctx.fillRect(x-k,y-k,2*k,2*k);ctx.strokeRect(x-k,y-k,2*k,2*k)})}
+  if(drag&&drag.size&&hover)text(sizeText(sel),hover.x,hover.y-20*z,'#fff',12);
   // brush outline
   if(hover&&typeof tool==='number'){ctx.strokeStyle='rgba(255,255,255,0.7)';ctx.lineWidth=1.5*z;circ(Math.floor(hover.x/TCELL)*TCELL+TCELL/2,Math.floor(hover.y/TCELL)*TCELL+TCELL/2,(brush-0.5)*TCELL);ctx.stroke()}
   function circ(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2)}
@@ -415,6 +419,28 @@ function pieceAt(p){const z=1/view.z,cands=[];
   M.veins.forEach(o=>cands.push({t:'vein',o,r:Math.max(70,16*z)}));
   M.markers.forEach(o=>cands.push({t:'marker',o,r:o.kind==='zone'?Math.max(60,Math.min(o.r*0.35,140)):o.kind==='shot'?Math.max(40,14*z):Math.max(40,12*z)}));
   let best=null,bd=1e9;cands.forEach(c=>{const d=Math.hypot(c.o.x-p.x,c.o.y-p.y);if(d<c.r&&d<bd){bd=d;best=c}});return best}
+// ---- borders you can drag: a zone's edge, a camera shot's corners and sides, a nest's ring (small, medium, large) ----
+// What is under the pointer: {t,o,sx,sy}, sx and sy saying which side or corner (0: neither). A thin band, so the inside still moves the piece.
+function edgeOf(t,o,p){const z=1/view.z,dx=p.x-o.x,dy=p.y-o.y;
+  if(t==='nest'||t==='marker'&&o.kind==='zone'){const R=t==='nest'?Math.max(NEST_R[o.size]*1.6,10*z)+8*z:o.r,d=Math.hypot(dx,dy);
+    if(d-R<-Math.min(7*z,R*0.3)||d-R>(t==='nest'?7:12)*z)return null;const a=0.38*d;return {t,o,off:Math.abs(d-R),sx:Math.abs(dx)>a?Math.sign(dx):0,sy:Math.abs(dy)>a?Math.sign(dy):0}}
+  if(t==='marker'&&o.kind==='shot'){const hw=o.w/2,hh=hw/SHOT_ASPECT,tol=Math.min(7*z,hh*0.3),c=Math.min(12*z,hh*0.5),ax=Math.abs(dx),ay=Math.abs(dy);if(ax>hw+tol||ay>hh+tol)return null;const off=Math.min(Math.abs(ax-hw),Math.abs(ay-hh));
+    if(ax>hw-c&&ay>hh-c)return {t,o,off,sx:Math.sign(dx),sy:Math.sign(dy)};
+    if(ax>hw-tol)return {t,o,off,sx:Math.sign(dx),sy:0};if(ay>hh-tol)return {t,o,off,sx:0,sy:Math.sign(dy)}}
+  return null}
+// The picked piece's border comes first, then any piece under the pointer, then (with Select) the nearest of the other borders
+function edgeAt(p){if(typeof tool==='number'||gatePaint)return null;const own=sel&&edgeOf(sel.t,sel.o,p);if(own)return own;if(tool!=='select'||pieceAt(p))return null;
+  return [...M.markers.map(o=>edgeOf('marker',o,p)),...M.nests.map(o=>edgeOf('nest',o,p))].reduce((a,b)=>b&&(!a||b.off<a.off)?b:a,null)}
+const edgeCursor=e=>!e?'':!e.sy?'ew-resize':!e.sx?'ns-resize':e.sx===e.sy?'nwse-resize':'nesw-resize';
+const sizeText=s=>s.t==='nest'?s.o.size:s.o.kind==='zone'?`radius ${s.o.r}`:`width ${s.o.w}`;
+function sizeStart(e,p){const o=e.o;return {size:true,moved:false,e,p0:p,o0:{x:o.x,y:o.y,r:o.r,w:o.w,size:o.size}}}
+function sizeDrag(p,alt){const {e,p0,o0}=drag,o=e.o,was=JSON.stringify(o);
+  if(e.t==='nest'){const k=Math.hypot(p.x-o.x,p.y-o.y)/Math.max(1,Math.hypot(p0.x-o.x,p0.y-o.y));o.size=Object.keys(NEST_R).reduce((a,b)=>Math.abs(NEST_R[b]/NEST_R[o0.size]-k)<Math.abs(NEST_R[a]/NEST_R[o0.size]-k)?b:a);lastNest=o.size}
+  else if(o.kind==='zone')o.r=Math.max(60,Math.min(2000,Math.round((o0.r+Math.hypot(p.x-o.x,p.y-o.y)-Math.hypot(p0.x-o.x,p0.y-o.y))/10)*10));
+  else{ // the opposite corner or side stays put (Alt: the middle does); always 16:9
+    const m=alt?2:1,gx=e.sx*(p.x-p0.x)*m,gy=e.sy*(p.y-p0.y)*SHOT_ASPECT*m,g=!e.sy?gx:!e.sx?gy:Math.abs(gx)>Math.abs(gy)?gx:gy;
+    o.w=Math.max(300,Math.min(20000,Math.round((o0.w+g)/10)*10));const d=alt?0:(o.w-o0.w)/2,lim=v=>Math.round(Math.max(0,Math.min(M.size,v)));o.x=lim(o0.x+e.sx*d);o.y=lim(o0.y+e.sy*d/SHOT_ASPECT)}
+  if(JSON.stringify(o)!==was)drag.moved=true;const f=document.getElementById(e.t==='nest'?'pSize':o.kind==='zone'?'pR':'pW');if(f)f.value=e.t==='nest'?o.size:o.kind==='zone'?o.r:o.w}
 function removeSel(){if(!sel)return;pushUndo();const o=sel.o;
   if(sel.t==='land')M.land=null;else if(sel.t==='breach')M.breach=null;else if(sel.t==='exit')M.extract=null;
   else{const arr=sel.t==='vein'?M.veins:sel.t==='nest'?M.nests:sel.t==='marker'?M.markers:M.enemies;arr.splice(arr.indexOf(o),1)}
@@ -448,7 +474,7 @@ function renderProps(){seqShow();const el=document.getElementById('props');if(!s
   if(sel.t==='marker'){h+=`<div class="row"><label>Name</label><input type="text" id="pName" value="${esc(o.name)}" style="width:150px"></div>`;
     if(o.kind==='zone')h+=`<div class="row"><label>Radius</label><input type="number" id="pR" min="60" max="2000" step="10" value="${o.r}"></div>`;
     if(o.kind==='shot')h+=`<div class="row"><label>Width</label><input type="number" id="pW" min="300" max="20000" step="50" value="${o.w}"></div><div class="row"><button id="pShotSet" title="Frame the map view the way you want the shot, then press this">Set shot from view</button><button id="pShotLook">Look through it</button></div>`;
-    h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch ("when the Rig enters here") or test with a Branch.':o.kind==='shot'?'A camera framing for Camera nodes: the outline is what the game shows (16:9). Frame the map view and press Set shot from view to change it.':'A spot the mission graph can refer to (a Camera node goes to it, a Spawn places units round it, an Order sends a group to it).'} Nothing shows in the game.</p>`;
+    h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch ("when the Rig enters here") or test with a Branch. Drag its edge to resize it.':o.kind==='shot'?'A camera framing for Camera nodes: the outline is what the game shows (16:9). Drag a corner or side to resize it (Alt: from the middle), or frame the map view and press Set shot from view.':'A spot the mission graph can refer to (a Camera node goes to it, a Spawn places units round it, an Order sends a group to it).'} Nothing shows in the game.</p>`;
     const users=lgraph?lgraph._nodes.filter(n=>nodeMark(n.mtype,n.properties)===o.id):[];
     h+=users.length?`<div class="note" style="margin-bottom:4px">Used by:</div>`+users.map(n=>`<button class="nodeLink" data-nid="${n.id}">${esc(NODE_DEFS[n.mtype].title)} · ${esc(nodeLines(n).join(' ').slice(0,40))}</button>`).join(''):`<p class="note">Not used by any node yet.</p>`}
   if(sel.t==='exit')h+=`<p class="note">The way out: the Rig leaves the stop by walking into this gap on the exit edge (it always sits on that edge). With no breach vein it is open from the start, as in generated stops; the game marks it on the ground and the minimap.</p>`;
@@ -520,17 +546,19 @@ cv.addEventListener('mousedown',e=>{const p=toWorld(e.clientX,e.clientY);
   if(e.button===2||e.button===1||space){drag={pan:true,sx:e.clientX,sy:e.clientY,vx:view.x,vy:view.y};return}
   if(e.button!==0)return;
   if(typeof tool==='number'){pushUndo();paintDisk(p,brush,tool);drag={paint:true,last:p,k:tool};changed(true);return}
+  const edge=edgeAt(p);if(edge){pickMap({t:edge.t,o:edge.o});pushUndo();drag=sizeStart(edge,p);renderProps();draw();return}
   const hit=pieceAt(p);
   if(tool==='select'||(hit&&hit.t===tool&&tool!=='vein'&&tool!=='nest'&&tool!=='enemy')){pickMap(hit);if(hit){pushUndo();drag={move:true,dx:hit.o.x-p.x,dy:hit.o.y-p.y,moved:false}}renderProps();draw();return}
   if(hit&&tool!=='land'&&tool!=='breach'){pickMap(hit);pushUndo();drag={move:true,dx:hit.o.x-p.x,dy:hit.o.y-p.y,moved:false};renderProps();draw();return}
   place(p)});
 addEventListener('mousemove',e=>{const p=toWorld(e.clientX,e.clientY);const r=cv.getBoundingClientRect();hover=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom?p:null;
-  if(!drag){draw();return}
+  if(!drag){cv.style.cursor=hover&&e.target===cv&&!space?edgeCursor(edgeAt(p)):'';draw();return}
+  if(drag.size){sizeDrag(p,e.altKey);draw();return}
   if(drag.pan){view.x=drag.vx-(e.clientX-drag.sx)/view.z;view.y=drag.vy-(e.clientY-drag.sy)/view.z;draw();return}
   if(drag.gate){const d=Math.hypot(p.x-drag.last.x,p.y-drag.last.y),n=Math.max(1,Math.ceil(d/(TCELL/2)));for(let i=1;i<=n;i++)gateDisk({x:drag.last.x+(p.x-drag.last.x)*i/n,y:drag.last.y+(p.y-drag.last.y)*i/n},drag.add);drag.last=p;draw();return}
   if(drag.paint){paintLine(drag.last,p,brush,drag.k);drag.last=p;gap=gapCells();rebuildGrid();draw();return}
   if(drag.move&&sel){sel.o.x=Math.round(Math.max(0,Math.min(M.size,p.x+drag.dx)));sel.o.y=Math.round(Math.max(0,Math.min(M.size,p.y+drag.dy)));if(sel.t==='exit')Object.assign(sel.o,snapExit(sel.o));drag.moved=true;gap=gapCells();rebuildGrid();draw()}});
-addEventListener('mouseup',()=>{if(!drag)return;const d=drag;drag=null;if(d.gate){changed();return}if(d.move&&!d.moved)undoS.pop();if(d.paint||d.moved)changed()});
+addEventListener('mouseup',()=>{if(!drag)return;const d=drag;drag=null;if(d.gate){changed();return}if((d.move||d.size)&&!d.moved)undoS.pop();if(d.paint||d.moved)changed()});
 cv.addEventListener('wheel',e=>{e.preventDefault();const p=toWorld(e.clientX,e.clientY),k=Math.exp(-e.deltaY*0.0015);view.z=Math.max(0.05,Math.min(3,view.z*k));
   const q=toWorld(e.clientX,e.clientY);view.x+=p.x-q.x;view.y+=p.y-q.y;draw()},{passive:false});
 
