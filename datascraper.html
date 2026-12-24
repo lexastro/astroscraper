@@ -5,6 +5,10 @@
      this page, so playtests can be watched back after sharing the link. See Settings → Session
      Replay in the PostHog project if this ever needs to be turned off. -->
 <script>
+// The map editor's art pane (editor.html loads the game in a frame with ?artpane): it only draws still pictures of the map
+// being edited. Nothing it does is saved (only the unit lists the editor reads, as every load writes them), and no analytics.
+if(/[?&]artpane(=|&|$)/.test(location.search)){window.ARTPANE=true;const P=Storage.prototype,si=P.setItem;P.setItem=function(k,v){if(this===window.localStorage&&k==='astroscraper_unit_catalogue')return si.call(this,k,v)};P.removeItem=P.clear=function(){}}
+else{
     !function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],Object.defineProperty(u,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e}}),Object.defineProperty(u.people,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(){return u.toString(1)+".people (stub)"}}),o="init capture register register_once register_for_session unregister unregister_for_session getFeatureFlag getFeatureFlagResult isFeatureEnabled reloadFeatureFlags updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures on onFeatureFlags onSessionId getSurveys getActiveMatchingSurveys renderSurvey canRenderSurvey getNextSurveyStep identify setPersonProperties group resetGroups setPersonPropertiesForFlags resetPersonPropertiesForFlags setGroupPropertiesForFlags resetGroupPropertiesForFlags reset get_distinct_id getGroups get_session_id get_session_replay_url alias set_config startSessionRecording stopSessionRecording sessionRecordingStarted captureException loadToolbar get_property getSessionProperty createPersonProfile opt_in_capturing opt_out_capturing has_opted_in_capturing has_opted_out_capturing clear_opt_in_out_capturing debug".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
     posthog.init('phc_qM4Gnos9wUDsAuMVc6CzsjorTjnaLfLBwxbcfxUcYDA2', {
         api_host: 'https://us.i.posthog.com',
@@ -19,6 +23,7 @@
         // script, which calls opt_in_capturing()/opt_out_capturing() based on their choice.
         opt_out_capturing_by_default: true,
     })
+}
 </script>
 <style>
 /* Layout: full-screen canvas world; HUD is a thin top strip, a build bar bottom-left, a throttle
@@ -38,6 +43,7 @@ html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-
 input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 button,.build,.unitActions,.unitSelCtrl,.mini{touch-action:manipulation}
 /* the map editor's Preview: just the map (and the minimap) */
+body.artPane>:not(#game){display:none!important}
 body.mapPreview :is(.hud,#guide,#chSheet,#chDock,#sqBar,#alerts,#unitSelCtrl,#buildBar,#unitActions,#helpToggleBtn){display:none!important}
 body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:13px;position:relative;
   padding-left:max(0px,env(safe-area-inset-left,0px));padding-right:max(0px,env(safe-area-inset-right,0px))} /* (the device's own safe area only: Settings → UI width moves the HUD, never the game view) */
@@ -6358,6 +6364,67 @@ function restartRun(){const p=RUN&&RUN.pressure,mu=RUN&&RUN.muster||null;documen
 //   rows:[strings, one digit a cell: 0 open, 1 mud, 2 rock, 3 rift, 4 barrier],barrierType:'rift'|'crystal'|null,
 //   land:{x,y},veins:[{x,y,rich,live}],breach:{x,y,rich}|null,nests:[{x,y,size}],enemies:[{x,y,n}],noSprout}
 const PLAYTEST_KEY='astroscraper_editor_playtest', CUSTOM_STOP={rim:0,dense:2};
+// ---------- the map editor's art pane (?artpane) ----------
+// editor.html shows the map it's editing drawn as the game draws it, in a frame beside its grid. The map comes by postMessage
+// (never through storage) and is built like the Preview button's map (startCustomRun(M,true): no landing, no fog, nothing moves),
+// then drawn only when something changes: the frame loop runs nothing else (no update, AI, particles, sound, HUD or dialogs).
+// The seed comes from the map, so the ground looks the same from one rebuild to the next. The mission isn't run: the units its
+// Spawn nodes make at the start (before any Wait, Timer, Branch or event) are put down, and the mission is dropped.
+const ARTPANE=!!window.ARTPANE, ART={on:false,dirty:0,seed:1,rimVar:null,fog:false,cam:null,t0:0,ready:false};
+function artPost(d){try{parent.postMessage({src:'artpane',...d},location.origin)}catch(e){}}
+function artBoot(){document.body.classList.add('artPane');menuOpen=false;VOX.on=false;
+  ['mainMenuOverlay','consentOverlay','uiSetupOverlay'].forEach(id=>{const el=document.getElementById(id);if(el)el._hd=true});
+  addEventListener('resize',()=>{ART.dirty=Math.max(ART.dirty,3)});
+  addEventListener('message',e=>{const d=e.data;if(e.origin!==location.origin||!d||d.src!=='mapeditor')return;
+    if(d.t==='map'){ART.seed=Math.max(1,d.seed|0);ART.rimVar=d.rimVar;ART.fog=!!d.fog;ART.cam=d.cam||null;const t0=performance.now();
+      try{startCustomRun(d.map,true)}catch(err){console.error(err);artPost({t:'error',msg:String(err&&err.message||err)});return}
+      artPost({t:'built',ms:Math.round(performance.now()-t0)})}
+    else if(d.t==='cam'){ART.cam={x:d.x,y:d.y,z:d.z};if(ART.on){artCam();ART.dirty=Math.max(ART.dirty,2)}}
+    else if(d.t==='fog'){ART.fog=!!d.on;if(ART.on){artFog();ART.dirty=Math.max(ART.dirty,2)}}});
+  artPost({t:'hello'})}
+function artCam(){const c=ART.cam;if(!c)return;cam.x=c.x;cam.y=c.y;cam.z=Math.max(0.03,Math.min(4,c.z));
+  if(terrainWorker&&TPAINT.got<TPAINT.todo)(ART.wk||[terrainWorker]).forEach(w=>w.postMessage({type:'focus',pad:TPAINT.pad,x:cam.x,y:cam.y}))}
+function artFog(){debugNoFog=!ART.fog;if(ART.fog)try{rebuildFog();softenFogLayers();edgeFog()}catch(e){}}
+// after the map is built (startCustomRun's preview branch)
+function artBuilt(){const ms=S.mission;
+  if(ms){const STOP=new Set(['wait','timer','branch','all','first','end','enter','wiped','dies']),seen=new Set(),q=Object.values(ms.N).filter(n=>n.type==='start').map(n=>n.id);
+    while(q.length){const id=q.shift();if(seen.has(id))continue;seen.add(id);const n=ms.N[id];if(!n||n.type!=='start'&&STOP.has(n.type))continue;
+      (n.type==='spawn'?[n]:n.type==='seq'?(n.blocks||[]).filter(b=>b.kind==='spawn'):[]).forEach(b=>{try{msSpawn(ms,b)}catch(e){}});
+      (ms.out[id]||[]).forEach(o=>q.push(o.to))}}
+  S.mission=null;S.particles.length=0;showLoading(false);document.body.classList.remove('mapPreview');
+  ART.on=true;ART.ready=false;ART.view=false;ART.t0=performance.now();ART.dirty=6;artCam();artFog()}
+// The ground is the slow part (painted in tiles by the worker), so the art pane keeps the last finished painting and uses it
+// again when a rebuild would paint exactly the same ground (a change to units, nests or spawns only)
+function artTerrKey(j){return JSON.stringify(j,(k,v)=>k==='id'?0:ArrayBuffer.isView(v)?Array.from(v):v)}
+// A new painting is shared out between a few painters (the game's own and up to two more, the art pane's only): every painter
+// works the whole map out the same way, then paints its share of the tiles, nearest the camera first.
+function artTerrJob(job){if(!ARTPANE){terrainWorker.postMessage(job);return}
+  const k=artTerrKey(job);if(ART.ts&&ART.ts.k===k){artTerrRestore();return}ART.tk=k;ART.tid=job.id;ART.kept=0;
+  // until the new tiles land, the last painting of this map stays up (not the plain ground), so only the changed part looks stale
+  const o=ART.ts;if(o&&o.seed===ART.seed&&o.cv.width===terrainCv.width&&o.cv.height===terrainCv.height){terrainCv.getContext('2d').drawImage(o.cv,0,0);buildTerrainBlur()}
+  if(!ART.wk){ART.wk=[terrainWorker];const n=Math.max(0,Math.min(2,(navigator.hardwareConcurrency||2)-2));
+    for(let i=0;i<n;i++)try{const w=new Worker(URL.createObjectURL(new Blob([document.getElementById('terrainWorkerSrc').textContent],{type:'text/javascript'})));w.onmessage=terrainWorker.onmessage;ART.wk.push(w)}catch(e){break}}
+  const L=job.tiles;if(!L||ART.wk.length<2){terrainWorker.postMessage(job);return}
+  const c=ART.cam||cam||{x:W/2,y:H/2},P=job.pad||0,d=t=>(t.x+t.w/2-c.x)**2+(t.y+t.h/2-c.y)**2+(t.late?1e12:0),S2=L.slice().sort((a,b)=>d(a)-d(b)),parts=ART.wk.map(()=>[]);
+  S2.forEach((t,i)=>parts[i%parts.length].push(t));ART.wk.forEach((w,i)=>{w.postMessage({type:'focus',pad:P,x:c.x,y:c.y});w.postMessage({...job,tiles:parts[i]})})}
+function artTerrKeep(){if(!ART.tk||ART.kept===ART.tid||TPAINT.id!==ART.tid||TPAINT.got<TPAINT.todo||TPAINT.edgeN>0)return;const T=TPAINT;
+  const cp=c=>{if(!c)return null;const k=document.createElement('canvas');k.width=c.width;k.height=c.height;k.getContext('2d').drawImage(c,0,0);return k}; // (copies: these canvases are pooled, the next build clears them)
+  ART.ts={k:ART.tk,seed:ART.seed,cv:cp(terrainCv),ov:cp(T.ov),ckc:cp(T.ckc),tp:{items:T.items,buckets:T.buckets,got:T.got,todo:T.todo,done:T.done,NTX:T.NTX,depth:T.depth,pad:T.pad,edgeItems:T.edgeItems,edgeN:0},
+    lights:(S.crackSites||[]).filter(Boolean).map(st=>[st._light,st._field])};ART.kept=ART.tid}
+function artTerrRestore(){const t=ART.ts,put=(c,src)=>{if(!c||!src)return;const g=c.getContext('2d');g.clearRect(0,0,c.width,c.height);g.drawImage(src,0,0)};
+  Object.assign(TPAINT,t.tp,{need:null,loading:false,tilesT:0,on:true});put(terrainCv,t.cv);put(TPAINT.ov,t.ov);put(TPAINT.ckc,t.ckc);
+  (S.crackSites||[]).filter(Boolean).forEach((st,i)=>{const L=t.lights[i];if(L){st._light=L[0];st._field=L[1]}});buildTerrainBlur();try{edgeBlur()}catch(e){}ART.tk=t.k}
+// the frame loop in the art pane: a picture only when something changed, while the ground's tiles come in, and while the unit
+// pictures are still baking after a rebuild
+function artFrame(){if(!ART.on||!S)return;const t=performance.now()-ART.t0,tiles=TPAINT.on&&(TPAINT.got<TPAINT.todo||TPAINT.edgeN>0)&&t<30000,
+    bake=t<8000&&(FOE3D.stats().q>0||(SQUAD3D&&UNITS.stats().waiting>0)); // (unit pictures still baking)
+  if(bake)ART.dirty=Math.max(ART.dirty,1);
+  if(tiles&&!ART.view&&TPAINT.done){const hw=cv.clientWidth/2/cam.z,hh=cv.clientHeight/2/cam.z,NY=Math.ceil(H/TP_TS);let all=true; // (the part in view is painted: said once per build)
+    for(let ty=Math.max(0,Math.floor((cam.y-hh)/TP_TS));all&&ty<=Math.min(NY-1,Math.floor((cam.y+hh)/TP_TS));ty++)for(let tx=Math.max(0,Math.floor((cam.x-hw)/TP_TS));tx<=Math.min(TPAINT.NTX-1,Math.floor((cam.x+hw)/TP_TS));tx++)if(!TPAINT.done.has(ty*TPAINT.NTX+tx)){all=false;break}
+    if(all){ART.view=true;artPost({t:'view',ms:Math.round(t)})}}
+  if(!tiles)artTerrKeep();
+  if(!tiles&&!ART.ready&&ART.dirty<=0){ART.ready=true;artPost({t:'ready',ms:Math.round(performance.now()-ART.t0)})}
+  if(ART.dirty<=0&&!tiles)return;ART.dirty--;if(cv.width>0&&cv.height>0)draw()}
 function customStop(){return RUN&&RUN.custom&&RUN.stop===RUN.custom.stop?RUN.custom.map:null}
 function customLand(M){const p=M.land||{x:W*0.1,y:H/2};return {x:Math.max(80,Math.min(W-80,p.x)),y:Math.max(80,Math.min(H-80,p.y))}}
 // the map's cells, at the game's own cell size (resampled if the map was drawn at another)
@@ -6772,7 +6839,7 @@ function missionUi(fresh){const ms=S&&S.mission;document.body.classList.toggle('
 // no landing, to look round with the camera
 function startCustomRun(M,preview,cf){if(!M||!M.rows)return;const si=CUSTOM_STOP[M.band]??0;cfHide();
   endTutorialState();
-  RUN={stop:si,carry:null,pressure:{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,custom:{stop:si,map:M},preview:!!preview};mineModeFor(true);
+  RUN={stop:si,carry:null,pressure:{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,custom:{stop:si,map:M},preview:!!preview};mineModeFor(true);if(ARTPANE&&ART.rimVar!=null)RUN.rimVar=ART.rimVar|0;
   try{RUN.muster={sqs:musterGet(),stash:[],rig:{},rigStash:[]}}catch(e){} // (your usual squads, without taking gear out of storage)
   if(cf){RUN.cf={id:cf.id,i:cf.i,flags:{...(cf.flags||{})},one:!!cf.one};if(cf.muster&&cf.muster.sqs&&cf.muster.sqs.length)RUN.muster=cf.muster;else if(cf.muster)Object.assign(RUN.muster,{stash:cf.muster.stash||[],rig:cf.muster.rig||{},rigStash:cf.muster.rigStash||[]})}
   menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay','musterOverlay'].forEach(id=>{const el=document.getElementById(id);if(el)el._hd=true});
@@ -6782,13 +6849,13 @@ function startCustomRun(M,preview,cf){if(!M||!M.rows)return;const si=CUSTOM_STOP
     if(c===si)col[i]={type:'drill',ground:[],bonus:null,next:col[i].next,call:col[i].call}}
   buildStop(null);
   if(cf){if(cf.dat!=null&&isFinite(cf.dat))S.dat=Math.max(0,Math.round(cf.dat));updateBuildBar();const C=cfFile();setTimeout(()=>msg(`${C?C.name+': ':''}mission ${cf.i+1}${C?' of '+C.missions.length:''}.`),200);return}
-  if(preview){S.tacPause=true;debugNoFog=true;S.sel.base=false;document.body.classList.add('mapPreview');cam.z=0.6;setTimeout(()=>msg(`Previewing your map${M.name?' "'+M.name+'"':''} as the game draws it. Nothing moves: look round with WASD and the mouse wheel. Play-test it from the editor to play it.`),200);return}
+  if(preview){S.tacPause=true;debugNoFog=true;S.sel.base=false;document.body.classList.add('mapPreview');cam.z=0.6;if(ARTPANE){artBuilt();return}setTimeout(()=>msg(`Previewing your map${M.name?' "'+M.name+'"':''} as the game draws it. Nothing moves: look round with WASD and the mouse wheel. Play-test it from the editor to play it.`),200);return}
   setTimeout(()=>msg(`Play-testing your map${M.name?' "'+M.name+'"':''}: stop ${si+1} of ${RUN_STOPS.length}. Play-test runs aren't saved for Resume.`),200);
 }
 function buildStop(carry){RUN.btw=null;btwLive=null;
   {const st0=stopInfo();STOP_BAND=st0.band;STOP_SPLIT=!!st0.split}
   if(customStop()){EXIT_DIR=customStop().exit||'E';ENTRY_EDGE=EDGE_OPP[EXIT_DIR];RUN.exit=EXIT_DIR}else pickStopDirs();
-  mapSeed=newMapSeed();
+  mapSeed=ARTPANE?ART.seed:newMapSeed();
   reset();
   const spawn=pickSpawn();
   reset(spawn);S._spawn=spawn;if(carry&&carry.sqs)carry.sqs=JSON.parse(JSON.stringify(carry.sqs,sqCarryKey)); /* (older saves carried a copy of the Rig in every squad) */RUN.stopCarry=carry||null;
@@ -28758,7 +28825,7 @@ function startTerrainPaint(loading){
     for(let ty=0;ty<Math.ceil(H/TP_TS);ty++)for(let tx=0;tx<TPAINT.NTX;tx++){const cx=Math.max(tx*TP_TS,Math.min(S.base.x,(tx+1)*TP_TS)),cy=Math.max(ty*TP_TS,Math.min(S.base.y,(ty+1)*TP_TS));if(Math.hypot(cx-S.base.x,cy-S.base.y)<R)need.add(ty*TPAINT.NTX+tx)}
     eT.forEach(t=>{if(!t.late)need.add(t.x+','+t.y)});
     TPAINT.need=need;TPAINT.needN=need.size;TPAINT.loading=true;TPAINT.loadT0=performance.now();showLoading(true);unitAheadT=-1e9}
-  terrainWorker.postMessage({type:'job',id,pad,near:EDGE_NEAR,tiles,edge:{m:EDGE_LOOK,gap},iso:NEWART,rimVar:rimVariant(),W,H,TC:TCELL,GX:TGX,GY:TGY,kind:terrainKinds(),seed:mapSeed,band:STOP_BAND&&!STOP_SPLIT?{rim:0,dense:1,core:2}[STOP_BAND]:null,
+  artTerrJob({type:'job',id,pad,near:EDGE_NEAR,tiles,edge:{m:EDGE_LOOK,gap},iso:NEWART,rimVar:rimVariant(),W,H,TC:TCELL,GX:TGX,GY:TGY,kind:terrainKinds(),seed:mapSeed,band:STOP_BAND&&!STOP_SPLIT?{rim:0,dense:1,core:2}[STOP_BAND]:null,
     epi:{x:EPI.x,y:EPI.y},coreR:CORE_R,denseR:DENSE_R,net:S.crackNet,dep:S.crackDepth,cid:S.crackId,sites,shards,field:NEWART&&(BOARD_DRAIN||BOARD_FIELD)?ZONE_R:0,knot:BOARD_FDRAIN,
     city:NEWART&&(S.city||(S.places&&S.places.length))?{b:[...(S.city?S.city.b.map(q=>({k:q.k,x:q.x,y:q.y,w:q.w,d:q.d,h:q.h,a:q.a,sd:q.sd,dm:q.dm})):[]),...placeModels()],roads:S.city?S.city.roads:[],cell:S.city?S.city.cell:new Uint16Array(TGX*TGY),
       pl:(S.places||[]).filter(q=>PLACE[q.k].sr).map(q=>({x:q.x,y:q.y,sr:PLACE[q.k].sr,h:PLACE[q.k].h}))}:null});
@@ -29947,6 +30014,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
   drawFirstWave();
   // selection box
   if(mouse.drag&&mouse.drag.moved){const d=mouse.drag;ctx.strokeStyle=C.ally;ctx.fillStyle='rgba(94,200,255,0.1)';ctx.lineWidth=1/cam.z;ctx.fillRect(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0);ctx.strokeRect(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0)}
+  if(ARTPANE)return; // (the map editor's art pane: just the map, nothing over it)
   ctx.setTransform(dpr,0,0,dpr,0,0);drawWaveWarn(vw,vh);drawTacPause(vw,vh);drawWallMode(vw,vh);drawTutorialArrow(vw,vh);
   drawMini();hud();
 }
@@ -30417,6 +30485,7 @@ function perfTick(ts,gap,up,dr){
   perf.n=0;perf.t0=ts;perf.worst=0;perf.up=0;perf.dr=0;
 }
 function frame(ts){requestAnimationFrame(frame); // asked for first, so one bad frame can't stop the game for good
+  if(ARTPANE){artFrame();return}
   const gap=ts-lastT,dt=Math.min(0.05,gap/1000||0);lastT=ts;document.body.classList.toggle('inMenu',menuOpen);
   if(TPAINT.loading&&performance.now()-TPAINT.loadT0>25000)showLoading(false);loadCheck();
   const a=performance.now();if(RUN&&!menuOpen)liveSaveTick();if(!TPAINT.loading&&S&&S.landing&&!S.landing.touch&&!menuOpen&&!S.paused)landingTick(dt);else if(!TPAINT.loading){update(dt);sqSelWhole();tutTick();if(S&&S.landing&&S.landing.touch&&!menuOpen&&!S.paused)emergeTick(dt)}const b=performance.now();if(cv.width>0&&cv.height>0)draw();perfTick(ts,gap||0,b-a,performance.now()-b)}
@@ -30965,7 +31034,7 @@ function renderChangelog(list){
   document.getElementById('changesBtn')._hd=false;
 }
 function cachedChangelog(){try{return JSON.parse(localStorage.getItem(CHANGELOG_KEY)||'null')}catch(e){return null}}
-fetch(`https://api.github.com/repos/lexastro/astroscraper/commits?sha=${GAME_BRANCH}&per_page=${CHANGELOG_N}`)
+(ARTPANE?Promise.reject():fetch(`https://api.github.com/repos/lexastro/astroscraper/commits?sha=${GAME_BRANCH}&per_page=${CHANGELOG_N}`))
   .then(r=>r.ok?r.json():Promise.reject())
   .then(raw=>{
     if(!Array.isArray(raw)||!raw.length||!raw[0].sha)return Promise.reject();
@@ -30986,7 +31055,8 @@ if(location.pathname.includes('/devlog/'))document.getElementById('devlogLink').
 document.getElementById('changesClose').onclick=()=>{document.getElementById('changesPanel')._hd=true};
 // Gameplay recording consent: ask once, up front, before the main menu is usable; a past choice
 // (allowed or disabled) is applied straight away instead of asking again.
-if(meta.recordingConsent===undefined||consentReaskDue()){document.getElementById('consentOverlay')._hd=false;const ci=document.getElementById('consentName');if(ci)ci.value=meta.playerName||''} // (a past choice isn't applied while it's being asked again; a returning player's name is filled in, so the buttons keep it)
+if(ARTPANE)artBoot();
+else if(meta.recordingConsent===undefined||consentReaskDue()){document.getElementById('consentOverlay')._hd=false;const ci=document.getElementById('consentName');if(ci)ci.value=meta.playerName||''} // (a past choice isn't applied while it's being asked again; a returning player's name is filled in, so the buttons keep it)
 else{applyRecordingConsent();{const q=new URLSearchParams(location.search);if(uiSetupDue()&&!q.has('playtest')&&!q.has('preview')&&!q.has('campaign'))openUiSetup()}}
 // the map editor's Play-test and Preview open the game on the map it hands over
 {const q=new URLSearchParams(location.search);if(q.has('campaign'))setTimeout(()=>{const C=cfFile();if(C&&q.has('one'))cfOneScreen();else if(C)cfScreen();else msg('No campaign file to play: open one with Play campaign file… (debug mode) or from the map editor.')},0);
