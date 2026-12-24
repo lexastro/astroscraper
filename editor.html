@@ -423,6 +423,7 @@ body.mouse #scv{outline:none}
 const TCELL=60, WRECK_R=44, MSZ=5020*0.7, ZONE_R=200, BARRIER_HALF=150, BREACH_GAP=170, EXIT_TRIG=110, EXIT_GAP=230, SHOT_ASPECT=16/9;
 const STOP_RICH={rim:[20,30],dense:[40,58]};
 const NEST_R={small:20,medium:28,large:38};
+const CAT_V=7; // (the lists' version, v in the game's msWriteCat)
 const PLAYTEST_KEY='astroscraper_editor_playtest', LIB_KEY='astroscraper_editor_maps', CUR_KEY='astroscraper_editor_current';
 const GROUND=[
   {k:0,name:'Open ground',col:'#414B45',key:'1'},
@@ -799,7 +800,7 @@ function runChecks(){const out=[],bad0=new Set();goL=[];const add=(c,t,what)=>{l
   {const out=[...M.veins.map(o=>({t:'vein',o})),...M.nests.map(o=>({t:'nest',o})),...M.enemies.map(o=>({t:'enemy',o})),...M.markers.map(o=>({t:'marker',o})),...M.assets.map(o=>({t:'asset',o})),...(M.land?[{t:'land',o:M.land}]:[]),...(M.breach?[{t:'breach',o:M.breach}]:[])].filter(({o})=>o.x<0||o.y<0||o.x>MW()||o.y>MH());
     if(out.length)add('bad',`${out.length} piece${out.length>1?'s are':' is'} outside the map: drag ${out.length>1?'them':'it'} back in or remove ${out.length>1?'them':'it'}.`,out)}
   {const own=aOwners(),L=M.assets.filter(q=>aClash(q,null,own).length).map(o=>({t:'asset',o}));if(L.length)add('warn',`${L.length} asset${L.length>1?'s overlap':' overlaps'} something it shouldn't (another asset, the landing, a vein, a nest, the barrier or the way out): the cells show red.`,L)}
-  if(!M.nests.length&&!M.enemies.length)add('warn','No nests or enemies: a quiet map (veins still bring their own guards).');
+  if(!M.nests.length&&!M.enemies.length&&!(M.graph.nodes||[]).some(n=>(n.type==='seq'?n.blocks||[]:[n]).some(b=>(b.kind||b.type)==='spawn'&&b.side!=='ally')))add('warn','No nests or enemies: a quiet map (veins still bring their own guards).');
   // the mission graph
   const GN=M.graph.nodes,GA=GN.concat(GN.flatMap(n=>n.type==='seq'?(n.blocks||[]).map(b=>({...b,type:b.kind,id:n.id,bid:b.id,inSeq:true})):[]));if(GN.length){
     if(!GN.some(n=>n.type==='start'))add('warn','The mission has no "Mission starts" node, so only its event nodes can start it.');
@@ -819,10 +820,12 @@ function runChecks(){const out=[],bad0=new Set();goL=[];const add=(c,t,what)=>{l
     if(M.ending&&M.ending.on){const G=goalsOf(),bad=G.filter(g=>!CD[g.cond]||nodeNames('when',g).some(([k,x])=>!x)||condF(g,'when').some(([y,k,l,o,any])=>y==='mark'?!mkOk(g[k],o):y==='mark0'?g[k]&&!mkOk(g[k],o):y==='at'?(g.at==='zone'||g.at==='point')&&!mkOk(g[g.at],g.at):y==='cat'&&(!g[k]?!any:catList(o).length&&!catList(o).some(x=>x.id===g[k])))||condHas(g,'vein')&&(g.vein|0)>=0&&!M.veins[g.vein|0]);
       if(bad.length)add('bad',`${bad.length} medal${bad.length>1?'s check':' checks'} something that isn't picked, or was removed (Mission settings).`);const nn=G.filter(g=>!g.name).length;if(nn)add('warn',`${nn} medal${nn>1?'s have':' has'} no name.`)}
     {const L=catList('hud'),bad=L.length?GA.filter(n=>(n.type==='hud'&&n.do!=='lesson'&&n.do!=='reset'||n.type==='hudp'&&n.mode!=='clear')&&!L.some(x=>x.id===n.part)):[];if(bad.length)add('bad',`${bad.length} HUD node${bad.length>1?'s have':' has'} no part picked that the game knows.`,bad)}
+    const twoL=GN.filter(n=>n.type==='step'&&String(n.say||'').trim()&&(M.graph.wires||[]).some(w=>w.from===n.id&&(w.out|0)===1&&GN.some(q=>q.id===w.to&&q.type==='say')));if(twoL.length)add('warn',`${twoL.length} Step${twoL.length>1?'s have':' has'} a line of ${twoL.length>1?'their':'its'} own and a Say on Shown: the Say cuts the Step's line off at once.`,twoL);
+    const cat0=unitCat();if(cat0&&(cat0.v|0)<CAT_V)add('warn','The lists of units, checks and buttons were written by an older version of the game: open the game once, then reload this page.');
     const blankL=GA.filter(n=>(n.type==='step'||n.type==='steptext')&&!String(n.title||'').trim()&&!String(n.text||'').trim());if(blankL.length)add('warn',`${blankL.length} Step or Change step text node${blankL.length>1?'s have':' has'} no words.`,blankL);
     const idleL=GA.filter(n=>n.type==='rules'&&!n.rig&&!n.sel&&!n.ord);if(idleL.length)add('warn',`${idleL.length} Player rules node${idleL.length>1?'s change':' changes'} nothing.`,idleL);const tchBad=out.length>tch;
     // names: picked at all, and used sensibly
-    const unnamedL=GA.filter(n=>nodeNames(n.type,n).some(([k,x])=>!x)),unnamed=unnamedL.length;if(unnamed)add('bad',`${unnamed} node${unnamed>1?'s have':' has'} no flag, counter or group picked.`,unnamedL);
+    const unnamedL=GA.filter(n=>n.type!=='spawn'&&nodeNames(n.type,n).some(([k,x])=>!x)),unnamed=unnamedL.length;if(unnamed)add('bad',`${unnamed} node${unnamed>1?'s have':' has'} no flag, counter or group picked.`,unnamedL);
     const spawned=new Set(GA.filter(n=>n.type==='spawn').map(n=>n.group).concat(M.nests.map(o=>o.group),M.enemies.map(o=>o.group))),setF=new Set(GA.filter(n=>n.type==='flag').map(n=>n.flag)),addC=new Set(GA.filter(n=>n.type==='counter').map(n=>n.counter));
     const ghost=[...new Set(GA.filter(n=>n.type!=='spawn').flatMap(n=>nodeNames(n.type,n)).filter(([k,x])=>k==='groups'&&x&&!spawned.has(x)).map(([k,x])=>x))];
     if(ghost.length)add('warn',`Group${ghost.length>1?'s':''} ${ghost.map(x=>'"'+esc(x)+'"').join(', ')} ${ghost.length>1?'are':'is'} ordered or watched but never spawned.`,GA.filter(n=>n.type!=='spawn'&&nodeNames(n.type,n).some(([k,x])=>k==='groups'&&ghost.includes(x))));
@@ -1240,7 +1243,7 @@ const NODE_DEFS={
   remove:{title:'Remove group',kind:'unit',inp:true,h:44,props:{group:''}},
   lock:{title:'Lock / unlock',kind:'rule',inp:true,h:44,props:{what:'build',item:'',on:true}},
   abready:{title:'Ability ready',kind:'rule',inp:true,h:44,props:{who:'squad',slot:1,ukind:'troop',group:''}},
-  give:{title:'Give',kind:'rule',inp:true,h:44,props:{what:'dat',item:'',n:200}},
+  give:{title:'Give',kind:'rule',inp:true,h:44,props:{what:'dat',item:'',n:200,upto:false}},
   banner:{title:'Banner',kind:'rule',inp:true,h:64,props:{text:'',style:'info',at:'none',point:0,zone:0,speak:false}}};
 const KIND_COL={event:['#74591F','#2C3132'],action:['#2F5C82','#2C3132'],flow:['#4F5C55','#2C3132'],cam:['#5D4C88','#2C3132'],unit:['#873F3A','#2C3132'],state:['#2B6660','#2C3132'],map:['#56672F','#2C3132'],rule:['#874A68','#2C3132']};
 const CAM_MODES={shot:'Go to a shot',follow:'Follow a unit',point:'Go to a point marker',back:'Return'};
@@ -1254,7 +1257,7 @@ function catList(k){const c=unitCat();return c&&Array.isArray(c[k])?c[k]:[]}
 const lockIds=w=>w==='build'?catList('builds'):w==='unit'?catList('units'):w==='ab'?catList('abilities'):[];
 function lockName(p){if(p.what==='drill'||p.what==='pause')return LOCK_WHAT[p.what];const x=lockIds(p.what).find(x=>x.id===p.item);return (x?x.name:p.item||'(pick)')+(p.what==='ab'?' ability':p.what==='unit'?' recruiting':'')}
 function lockKeyName(k){const [w,item]=k.split(':');return lockName({what:w,item})}
-function giveName(p){if(p.what==='dat')return `+${p.n} Dat`;const L=catList(p.what==='gear'?'gear':p.what==='rig'?'rig':'mats'),x=L.find(x=>x.id===p.item);return (p.what==='mat'?p.n+' × ':'')+(x?x.name:p.item||'(pick)')}
+function giveName(p){if(p.what==='dat')return p.upto?`Dat, up to ${p.n}`:`+${p.n} Dat`;const L=catList(p.what==='gear'?'gear':p.what==='rig'?'rig':'mats'),x=L.find(x=>x.id===p.item);return (p.what==='mat'?p.n+' × ':'')+(x?x.name:p.item||'(pick)')}
 function lockRows(p){let h=`<div class="row"><label>What</label><select id="nLWhat">${Object.keys(LOCK_WHAT).map(k=>`<option value="${k}" ${p.what===k?'selected':''}>${LOCK_WHAT[k]}</option>`).join('')}</select></div>`;
   if(p.what!=='drill'&&p.what!=='pause'){const L=lockIds(p.what);h+=`<div class="row"><label>Which</label><select id="nLId">${(p.item&&!L.some(x=>x.id===p.item)?`<option selected value="${esc(p.item)}">${esc(p.item)} (unknown)</option>`:'')+(L.length?'':'<option value="">(open the game once to fill this list)</option>')+L.map(x=>`<option value="${esc(x.id)}" ${x.id===p.item?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>`}
   return h}
@@ -1307,7 +1310,7 @@ const CD={
   flag:{g:'Memory',n:'A flag is on',f:[['name','flag','Flag','flags']],x:p=>`Flag ${p.flag||'(pick)'} is on`},
   cflag:{g:'Memory',n:'A campaign flag is on',f:[['cflag','cflag','Campaign flag']],x:p=>`Campaign flag ${p.cflag||'(pick)'} on`},
   counter:{g:'Memory',n:'A counter compared with a number',f:[['name','counter','Counter','counters'],['op','op','Is']],x:p=>`${p.counter||'(pick)'} ${OPS[p.op]||p.op} ${p.num}`},
-  alive:{g:'Units and zones',n:'A group is alive',f:[['name','group','Group','groups']],x:p=>`Group ${p.group||'(pick)'} alive`},
+  alive:{g:'Units and zones',n:'A group is alive (or dead)',f:[['name','group','Group','groups']],x:p=>`Group ${p.group||'(pick)'} alive`,note:'For "the group is dead", tick the box that turns it round.'},
   zone:{g:'Units and zones',n:'A zone holds a unit',f:[['mark','zone','Zone','zone'],['who','who','Who',W_OLD]],x:p=>`${whoText(p)} in ${mkName(p.zone)||'(pick)'}`},
   zShare:{g:'Units and zones',n:'A share or a number is in a zone',f:[['mark','zone','Zone','zone'],['who','who','Who',W_ALL],['sel','of','Counting',[['units','Units'],['squads','Whole squads']]],['sel','by','Enough is',[['pct','A share'],['num','A number']]],['pct','pct','Percent',60,p=>p.by!=='num'],['num','num','How many',1,p=>p.by==='num']],
     x:p=>`${p.by==='num'?p.num:p.pct+'%'} of ${whoText(p)} in ${mkName(p.zone)||'(pick)'}`,note:'Living ones only. A squad counts as in when 60% of its units are.'},
@@ -1333,7 +1336,7 @@ const CD={
   turned:{g:'Fighting',n:'Turned units are alive',f:[NUM()],x:p=>`${p.num} turned unit${+p.num>1?'s':''} alive`},
   pwall:{g:'Fighting',n:'Paladins form a shield wall',f:[NUM('Paladins'),['sel','how','They',[['line','Have their place in it'],['stand','Stand in their place']]],AT],x:p=>`${p.num} Paladin${+p.num>1?'s':''} in a shield wall${atText(p)}`},
   aimAt:{g:'Fighting',n:'Units are targeting an enemy',f:[['who','who','Who',W_ALL],['foe','foe','At'],['sel','held','Of units',[['any','On Hold or not'],['off','Not on Hold'],['on','On Hold']]],NUM('Units')],x:p=>`${p.num} of ${whoText(p)}${p.held==='off'?', not on Hold,':p.held==='on'?', on Hold,':''} targeting ${p.foe||'any enemy'}`},
-  foesGone:{g:'Fighting',n:'No enemies are left on the map',f:[['sel','what','Counting',[['all','Enemies and nests'],['units','Enemies, not nests'],['nests','Nests only']]]],x:p=>p.what==='nests'?'No nests left':p.what==='units'?'No enemies left (nests aside)':'No enemies left',note:'True at once if there are none yet: wire it in after the step that brings them.'},
+  foesGone:{g:'Fighting',n:'No enemies are left on the map',f:[['sel','what','Counting',[['all','Enemies and nests'],['units','Enemies, not nests'],['nests','Nests only']]],['sel','by','Of',[['all','Everything on the map'],['mine','What this mission brought']]]],x:p=>(p.what==='nests'?'No nests left':p.what==='units'?'No enemies left (nests aside)':'No enemies left')+(p.by==='mine'?', of this mission\'s':''),note:'"What this mission brought" is what you placed or spawned; what the game sends by itself (patrols, vein guards, a nest\'s brood) then doesn\'t count. The watch panel (F7) shows how many are left. True at once if there are none yet: wire it in after the step that brings them.'},
   lostU:{g:'Units and zones',n:'Units have been lost',f:[NUM('At least')],x:p=>`${p.num} unit${+p.num>1?'s':''} lost`,note:'Since the mission began. Units a Remove group node takes away don\'t count.'},
   time:{g:'Memory',n:'Time since the mission began',f:[['op','op','Seconds']],x:p=>`Mission time ${OPS[p.op]||p.op} ${p.num} s`,note:'Battle time: a pause or a frozen cinematic stops it.'},
   rigHurt:{g:'The Rig',n:'It has taken damage',f:[],x:()=>'The Rig has taken damage',note:'Since the mission began, also when it is repaired since.'},
@@ -1368,12 +1371,12 @@ const condHas=(p,k)=>condF(p).some(f=>f[1]===k);
 function condMark(p){const F=condF(p);if(F.some(f=>f[0]==='mark'&&f[1]==='point'))return p.point||null;if(F.some(f=>(f[0]==='mark'||f[0]==='mark0')&&f[1]==='zone'))return p.zone||null;return condHas(p,'at')?p.at==='zone'?p.zone||null:p.at==='point'?p.point||null:null:null}
 // a new condition picked: its own settings at their usual values, the last one's extra ones gone (places and names already picked stay)
 const COND_BASE={cond:1,id:1,name:1,desc:1,when:1}; // (what a further check or a medal keeps)
-function condSet(t,p,c){const base=(NODE_DEFS[t]||{props:COND_BASE}).props,keep={};['zone','point','group','flag','cflag','counter'].forEach(k=>{if(p[k])keep[k]=p[k]});Object.keys(p).forEach(k=>{if(!(k in base))delete p[k]});p.cond=c;
+function condSet(t,p,c){const base=(NODE_DEFS[t]||{props:COND_BASE}).props,keep={};['zone','point','group','flag','cflag','counter'].forEach(k=>{if(p[k])keep[k]=p[k]});Object.keys(p).forEach(k=>{if(!(k in base))delete p[k]});p.cond=c;if(c==='foeState'&&!('when' in p)&&(t==='step'||!t))p.once=true;else if(t==='step'||!t)delete p.once; // (suppressed, primed, shocked never last: in a Step once is enough, unless unticked)
   const first=k=>(MK().find(m=>m.kind===k)||{id:0}).id;
   CD[c].f.forEach(([y,k,l,o])=>{if(y==='mark')p[k]=keep[k]||first(o);else if(y==='mark0')p[k]=0;else if(y==='name')p[k]=keep[k]||M.names[o][0]||'';else if(y==='cflag')p[k]=keep[k]||'';else if(y==='who'){p.who=o[0][0]}else if(y==='sel')p[k]=o[0][0];else if(y==='num'||y==='pct')p[k]=o;else if(y==='op'){p.op='>=';p.num=c==='dat'?200:c==='time'?120:1}else if(y==='chk')p[k]=false;
     else if(y==='cat'){const L=catList(o);p[k]=CD[c].f.find(f=>f[1]===k)[4]?'':L.length?L[0].id:''}else if(y==='at')p.at='any';else if(y==='vein')p.vein=-1;else p[k]=''});
   if(CD[c].ev)p.num=1}
-function condText(p){const D=CD[p.cond],x=D&&D.x(p);return D?(p.not&&!D.ev?'NOT: ':'')+x[0].toUpperCase()+x.slice(1):p.cond}
+function condText(p){if(p.cond==='alive'&&p.not)return `Group ${p.group||'(pick)'} dead`;const D=CD[p.cond],x=D&&D.x(p);return D?(p.not&&!D.ev?'NOT: ':'')+x[0].toUpperCase()+x.slice(1):p.cond}
 function nodeLines(n){const p=n.properties,rep=p.repeat?['Every time']:[];switch(n.mtype){
   case 'start':return ['When the Rig is down'];
   case 'enter':return [whoText(p)+' enters',(mkName(p.zone)||'(pick a zone)'),...rep];
@@ -1474,7 +1477,8 @@ function fillDefaults(t,p){const first=k=>MK().find(m=>m.kind===k),nm=k=>M.names
   if(t==='camera'){const m=first('shot');if(m)p.shot=m.id;const q=first('point');if(q)p.point=q.id}
   if(t==='spawn'||t==='order'){const q=first('point');if(q)p.point=q.id}
   if(['mark','light','keep','rules'].includes(t)){const L=MK().filter(m=>m.kind==='point'),z=first('zone');if('point' in p&&L[0])p.point=L[0].id;if('point2' in p&&L[1])p.point2=L[1].id;if(z&&'zone' in p)p.zone=z.id}
-  if('group' in p)p.group=nm('groups');if('flag' in p)p.flag=nm('flags');if('counter' in p)p.counter=nm('counters');
+  if('group' in p){p.group=nm('groups');if(t==='spawn'&&p.group&&lgraph&&lgraph._nodes.some(n=>n.mtype==='spawn'&&n.properties.group===p.group))p.group=''} // (a second Spawn doesn't slip into the first one's group: the checks ask for a name)
+  if('flag' in p)p.flag=nm('flags');if('counter' in p)p.counter=nm('counters');
   if(t==='spawn'){const c=unitCat();if(c&&c.foes.length)p.unit=c.foes[0].id}
   if(t==='fog'){const z=first('zone');if(z)p.zone=z.id;const q=first('point');if(q)p.point=q.id}
   if(t==='gate'&&(M.gates||[]).length)p.gate=M.gates[0].name;
@@ -1612,7 +1616,7 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
     h+=row('Side',`<select id="nSide"><option value="foe" ${p.side!=='ally'?'selected':''}>Enemies</option><option value="ally" ${p.side==='ally'?'selected':''}>Allies (squads)</option></select>`);
     h+=row('Unit',`<select id="nUnit">${(L.some(u=>u.id===p.unit)?'':`<option value="${esc(p.unit)}" selected>${esc(p.unit)}</option>`)+L.map(u=>`<option value="${esc(u.id)}" ${u.id===p.unit?'selected':''}>${esc(u.name)}</option>`).join('')}</select>`);
     h+=row(p.side==='ally'?'Squads':'How many',`<input type="number" id="nN" min="1" max="${p.side==='ally'?4:40}" value="${p.n}">`);
-    h+=row('At',`<select id="nPoint">${mopts('point',p.point)}</select>`)+row('Arrive',`<select id="nArrive"><option value="point" ${p.arrive!=='edge'?'selected':''}>Appear at the point</option><option value="edge" ${p.arrive==='edge'?'selected':''}>Walk in from the nearest map edge</option></select>`)+row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`);
+    h+=row('At',`<select id="nPoint">${mopts('point',p.point)}</select>`)+row('Arrive',`<select id="nArrive"><option value="point" ${p.arrive!=='edge'?'selected':''}>Appear at the point</option><option value="edge" ${p.arrive==='edge'?'selected':''}>Walk in from the nearest map edge</option></select>`)+row('Group',`<select id="nGroup"><option value="" ${p.group?'':'selected'}>(no group)</option>${nopts('groups',p.group).replace(/<option value=""[^>]*>\((pick|none yet)\)<\/option>/,'')}</select>`);
     if(p.side!=='ally')h+=row('Strength',strSel('class="cF" data-k="str"',p.str))+ck('march','Come for the player from any distance',p.march)+row('Scatter, map pixels',ni('jit',p.jit||0,10),'Each one appears this far from the point at most, at random; 0 keeps them in a tight bunch')+row('Health',ni('hp',p.hp||0,10),'Each one\'s health; 0 is the usual for its kind')+row('Speed, percent',ni('spd',p.spd||100,10),'Of the usual for its kind');
     h+=`<p class="note">${c?'':'<b>Open the game once in this browser (Back to the game, or Play-test) so the editor can read its unit lists.</b> '}${p.side==='ally'?'Full squads of a kind the player can field, standing at the point and fighting like the player\'s own; they join the squad bar.':'Enemies of the game\'s own kinds, standing at the point (roaming kinds wait there, the others come for your units at once). '+strNote(p.n,p.str==='run',foeOf(p.unit))+(+p.hp>0?` Health set to ${p.hp} each.`:'')+' Give them a group name to order or watch them.'} Passes on at once.</p>`}
   if(t==='order'){h+=row('Group',`<select id="nGroup">${nopts('groups',p.group)}</select>`)+row('Order',`<select id="nOMode">${Object.keys(ORDER_MODES).map(k=>`<option value="${k}" ${p.mode===k?'selected':''}>${ORDER_MODES[k]}</option>`).join('')}</select>`);
@@ -1628,7 +1632,7 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
     if(p.mode!=='clear')h+=row('Its name',`<input type="text" id="nMkNm" maxlength="40" value="${esc(p.nm)}" placeholder="${p.mode==='hide'?'As given when shown':'Only to hide it later'}">`);
     if(p.mode==='show'){h+=row('On',pick('at',[['point','A point'],['zone','A zone'],['line','A line between two points'],['group','A group (follows it)']]));
       if(p.at==='point'||p.at==='line')h+=row(p.at==='line'?'From':'Point',cs('point',mopts('point',p.point)));if(p.at==='line')h+=row('To',cs('point2',mopts('point',p.point2)));if(p.at==='zone')h+=row('Zone',cs('zone',mopts('zone',p.zone)));if(p.at==='group')h+=row('Group',cs('group',nopts('groups',p.group)));
-      if(p.at==='point'||p.at==='group')h+=row('Ring size, map pixels',ni('r',p.r,5));h+=row('Label',`<input type="text" id="nLabel" maxlength="40" value="${esc(p.label)}">`)+row('Number',ni('no',p.no),'Drawn before the label; 0 for none')+tillRow(p)}
+      if(p.at==='point'||p.at==='group')h+=row('Ring size, map pixels',ni('r',p.r,5));h+=row('Label',`<input type="text" id="nLabel" maxlength="40" value="${esc(p.label)}" placeholder="None (its edge arrow says OBJECTIVE)">`)+row('Number',ni('no',p.no),'Drawn before the label; 0 for none')+tillRow(p)}
     h+=`<p class="note">${p.mode==='show'?'Several can be up at once. One that is off the screen gets an arrow at the edge. Showing one with the same name replaces it.':''} Passes on at once.</p>`}
   if(t==='hud'){h+=row('Do',pick('do',[['hide','Hide a part'],['dim','Dim a part'],['show','Show a part as usual'],['lesson','Lesson HUD'],['reset','Everything as usual']]));if(p.do!=='lesson'&&p.do!=='reset')h+=row('Part',cs('part',hudOpts(p.part)));
     h+=`<p class="note">${p.do==='lesson'?HUD_LES:p.do==='dim'?'Greyed, but it still works: to stop its use as well, add Lock / unlock.':p.do==='hide'?'Its key still works: to stop its use as well, add Lock / unlock.':''} Stays until another HUD parts node changes it, or the mission ends. Passes on at once.</p>`}
@@ -1691,7 +1695,7 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
     h+=`<p class="note">A locked button stays on the bar, greyed with a lock, and says it is locked when pressed. Mission settings has the list locked from the start.</p>`}
   if(t==='give'){h+=row('Give',`<select id="nGWhat">${[['dat','Dat'],['gear','Squad gear'],['rig','Rig gear'],['mat','Material']].map(([v,l])=>`<option value="${v}" ${p.what===v?'selected':''}>${l}</option>`).join('')}</select>`);
     if(p.what!=='dat'){const L=catList(p.what==='gear'?'gear':p.what==='rig'?'rig':'mats');h+=row('Which',`<select id="nGId">${(p.item&&!L.some(x=>x.id===p.item)?`<option selected value="${esc(p.item)}">${esc(p.item)} (unknown)</option>`:'')+(L.length?(p.item?'':'<option value="" selected>(pick)</option>'):'<option value="">(open the game once to fill this list)</option>')+L.map(x=>`<option value="${esc(x.id)}" ${x.id===p.item?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`)}
-    if(p.what==='dat'||p.what==='mat')h+=row('How many',`<input type="number" id="nN" min="1" max="99999" value="${p.n}">`);
+    if(p.what==='dat'||p.what==='mat')h+=row('How many',`<input type="number" id="nN" min="1" max="99999" value="${p.n}">`);if(p.what==='dat')h+=ck('upto','Only up to this many in all',p.upto);
     h+=`<p class="note">${p.what==='dat'?'Added to the Dat at once, shown over the Rig.':p.what==='mat'?'Into the hold, on runs that have one (a settlement or campaign run; a play-test has none).':'Into storage, as found gear is (dropped by the Rig if storage is full).'} A squad is given with Spawn (Allied squad).</p>`}
   if(t==='banner'){h+=`<textarea id="nText" rows="3" placeholder="The message">${esc(p.text)}</textarea>`;
     h+=row('Style',`<select id="nStyle">${[['info','Message (in the log)'],['warning','Warning banner'],['danger','Danger banner']].map(([v,l])=>`<option value="${v}" ${p.style===v?'selected':''}>${l}</option>`).join('')}</select>`);
@@ -1885,8 +1889,10 @@ function seqToNodes(sn){const g=graphRead(),me=g.nodes.find(x=>x.id===sn.id);if(
   pushUndo();M.graph=g;graphLoad();selectGraphNode(hub.id);changed()}
 // ---- the Lines view: every line (Say nodes, Line blocks, closing lines) in play order as far as the wires tell it ----
 function missionLines(){const g=graphRead(),by={},outs={};g.nodes.forEach(n=>by[n.id]=n);g.wires.slice().sort((a,b)=>(a.out|0)-(b.out|0)).forEach(w=>(outs[w.from]=outs[w.from]||[]).push(w.to));
+  // (what hangs on a Step's Shown and not on its Done belongs to it: listed right after it, before the next Step)
+  const reach=(id,o)=>{const R=new Set(),q=g.wires.filter(w=>w.from===id&&(w.out|0)===o).map(w=>w.to);while(q.length){const k=q.shift();if(R.has(k)||!by[k])continue;R.add(k);(outs[k]||[]).forEach(t=>q.push(t))}return R},own=id=>{const D=reach(id,0);return [...reach(id,1)].filter(k=>k!==id&&!D.has(k))};
   const EV=['start','enter','timer','wiped','dies'],roots=g.nodes.filter(n=>EV.includes(n.type)).sort((a,b)=>EV.indexOf(a.type)-EV.indexOf(b.type)||a.id-b.id),seen=new Set(),order=[];
-  const q=[...roots.map(n=>n.id)];while(q.length){const id=q.shift();if(seen.has(id)||!by[id])continue;seen.add(id);order.push(by[id]);(outs[id]||[]).forEach(t=>q.push(t))}
+  const q=[...roots.map(n=>n.id)];while(q.length){const id=q.shift();if(seen.has(id)||!by[id])continue;seen.add(id);order.push(by[id]);if(by[id].type==='step')own(id).forEach(t=>{if(!seen.has(t)){seen.add(t);order.push(by[t]);(outs[t]||[]).forEach(x=>q.push(x))}});(outs[id]||[]).forEach(t=>q.push(t))}
   g.nodes.filter(n=>!seen.has(n.id)).sort((a,b)=>a.id-b.id).forEach(n=>order.push(n)); // (anything no event reaches comes last)
   const L=[];order.forEach(n=>{const card=(q,where,blk)=>{const text=[q.title,q.text].filter(x=>String(x||'').trim()).join('\n');if(text)L.push({card:true,lid:'',speaker:'',text,where,node:n.id,blk})};
     if(n.type==='step'){card(n,`Step · node ${n.id}`);if(hasLine('step',n))L.push({lid:n.lid,speaker:n.speaker||'',text:n.say,where:`Step · node ${n.id}`,node:n.id})}if(n.type==='steptext')card(n,`Change step text · node ${n.id}`);
@@ -2066,6 +2072,7 @@ document.getElementById('playBtn').onclick=()=>playDialog(null);
 function missionIssues(){runChecks();const L=[...document.querySelectorAll('#checks .warn, #checks .bad')].map(d=>({bad:d.classList.contains('bad'),t:d.textContent.replace(/^[!✗]\s*/,'')}));return L}
 function launchPlay(from){graphFlush();if(!runChecks()){toast('Before play-testing, place the landing (the Rig).');return}
   const d=encode();if(from)d.playFrom=from;
+  d.ckText={};(d.graph&&d.graph.nodes||[]).forEach(n=>{if(n.type==='step'||n.type==='until'||n.type==='when')d.ckText[n.id]=[n,...(n.type==='step'&&n.more||[])].map(condText)}); // (for the watch panel, in the play-test only)
   try{localStorage.setItem(PLAYTEST_KEY,JSON.stringify(d))}catch(e){toast('Could not hand the map to the game: '+e.message);return}
   liveReset();window.open('index.html?playtest=1','astroscraper_playtest')}
 // Play from here: the play-test starts with the mission at this node, with the flags and counters set as the dialog says
@@ -2192,13 +2199,13 @@ function campIssues(){const o=[];if(!camp)return o;if(!camp.missions.length)o.pu
 async function campPlay(){if(!camp)return;graphFlush();const bad=campIssues().filter(x=>x.bad);if(bad.length&&!await askP('Play with problems?',bad.map(x=>x.t).join('\n'),'Play anyway'))return;
   try{localStorage.setItem(CF_PLAY_KEY,JSON.stringify(camp))}catch(e){toast('Could not hand the campaign to the game: '+e.message);return}
   window.open('index.html?campaign=1','astroscraper_playtest')}
-const RANKS=['Rank 0','Rank 1','Rank 2','Elite'];
+const RANKS=['Green','Seasoned','Veteran','Elite']; // (the game's SQ_RANK)
 // squad rows (kind, rank, class gear, utility): the starting force, and the force for playing one mission on its own
 function sqFix(sqs,gear){sqs.forEach(q=>{const slot=id=>{const x=gear.find(g=>g.id===id);return x&&x.slot};if(q.u&&slot(q.u)==='gear'&&!q.g){q.g=q.u;q.u=''}if(q.g&&slot(q.g)==='uni'&&!q.u){q.u=q.g;q.g=''}})} // (a piece goes in the slot the game puts it in)
 function sqRowsHtml(sqs,allies,gear,note){const gopt=(slot,k,cur)=>`<option value="">${slot==='gear'?'No class gear':'No utility'}</option>`+gear.filter(g=>(g.slot||'uni')===slot&&(slot!=='gear'||!g.kind||g.kind===k)).map(g=>`<option value="${esc(g.id)}" ${g.id===cur?'selected':''}>${esc(g.name)}</option>`).join('')+(cur&&!gear.some(g=>g.id===cur)?`<option selected value="${esc(cur)}">${esc(cur)} (unknown)</option>`:'');
   let h='';sqs.forEach((q,j)=>{h+=`<div class="cvSq"><select class="cvK" data-j="${j}" aria-label="Squad of squad ${j+1}">${allies.map(a=>`<option value="${esc(a.id)}" ${a.id===q.k?'selected':''}>${esc(a.name)}</option>`).join('')}</select><select class="cvR" data-j="${j}" aria-label="Rank of squad ${j+1}">${RANKS.map((r,ri)=>`<option value="${ri}" ${ri===q.r?'selected':''}>${r}</option>`).join('')}</select>
-    <select class="cvG" data-j="${j}" aria-label="Class gear of squad ${j+1}" ${q.r<1?'disabled title="Gear needs rank 1 or more"':''}>${gopt('gear',q.k,q.g)}</select><select class="cvU" data-j="${j}" aria-label="Utility of squad ${j+1}" ${q.r<1?'disabled title="Gear needs rank 1 or more"':''}>${gopt('uni',q.k,q.u)}</select><button class="cvSqX" data-j="${j}">${ICO.x}</button></div>`});
-  return h+`<button class="cvSqAdd" ${sqs.length>=6?'disabled':''}>Add a squad</button> <span class="note">${sqs.length?'':note} Gear needs rank 1 or more.</span>`}
+    <select class="cvG" data-j="${j}" aria-label="Class gear of squad ${j+1}" ${q.r<1?'disabled title="Gear needs a Seasoned squad or better"':''}>${gopt('gear',q.k,q.g)}</select><select class="cvU" data-j="${j}" aria-label="Utility of squad ${j+1}" ${q.r<1?'disabled title="Gear needs a Seasoned squad or better"':''}>${gopt('uni',q.k,q.u)}</select><button class="cvSqX" data-j="${j}">${ICO.x}</button></div>`});
+  return h+`<button class="cvSqAdd" ${sqs.length>=6?'disabled':''}>Add a squad</button> <span class="note">${sqs.length?'':note} Gear needs a Seasoned squad or better.</span>`}
 function sqRowsBind(root,sqs,allies,gear,after){const sq=(cls,f)=>root.querySelectorAll(cls).forEach(e=>e.onchange=()=>{f(sqs[+e.dataset.j],e.value);after()});
   sq('.cvK',(q,v)=>{q.k=v;const g=gear.find(x=>x.id===q.g);if(g&&g.kind&&g.kind!==v)q.g=''});sq('.cvR',(q,v)=>{q.r=+v;if(q.r<1){q.g='';q.u=''}});sq('.cvG',(q,v)=>{q.g=v});sq('.cvU',(q,v)=>{q.u=v});
   root.querySelectorAll('.cvSqX').forEach(b=>b.onclick=()=>{sqs.splice(+b.dataset.j,1);after()});
@@ -2315,7 +2322,8 @@ function artToScr(x,y){const r=aOv.width/(devicePixelRatio||1),h=aOv.height/(dev
 function artToWorld(sx,sy){const r=aOv.getBoundingClientRect(),c=artCamNow();return {x:(sx-r.left-r.width/2)/c.z+c.x,y:(sy-r.top-r.height/2)/c.z+c.y}}
 function artOverlay(){if(!artShown())return;const dpr=devicePixelRatio||1,g=aOx;g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,aOv.width,aOv.height);g.setTransform(dpr,0,0,dpr,0,0);
   const c=artCamNow(),z=c.z,lit=gSel&&gSel.properties?nodeMark(gSel.mtype,gSel.properties):null;
-  const lab=(t,x,y,col)=>{g.font='600 13px Figtree,sans-serif';g.textAlign='center';g.textBaseline='middle';g.lineWidth=3;g.strokeStyle='rgba(0,0,0,.75)';g.strokeText(t,x,y);g.fillStyle=col;g.fillText(t,x,y)};
+  const laid=[],lab=(t,x,y,col)=>{g.font='600 13px Figtree,sans-serif';const w=g.measureText(t).width/2+3;for(let i=0;i<60;i++){const o=laid.find(o=>Math.abs(o.x-x)<o.w+w&&Math.abs(o.y-y)<16);if(!o)break;y=o.y+16}laid.push({x,y,w}); // (one that would lie on another goes under it)
+    g.textAlign='center';g.textBaseline='middle';g.lineWidth=3;g.strokeStyle='rgba(0,0,0,.75)';g.strokeText(t,x,y);g.fillStyle=col;g.fillText(t,x,y)};
   if(AR.marks){
     M.markers.forEach(m=>{const p=artToScr(m.x,m.y),on=m.id===lit||(sel&&sel.o===m),col=on?'#FFE08A':m.kind==='zone'?'#C5CECA':m.kind==='shot'?'#C5CECA':'#C5CECA';g.save();g.globalAlpha=on?0.95:0.6;g.strokeStyle=col;g.lineWidth=on?2:1.25;
       if(m.kind==='zone'){g.setLineDash([6,5]);g.beginPath();g.arc(p.x,p.y,m.r*z,0,7);g.stroke()}
