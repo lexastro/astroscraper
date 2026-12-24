@@ -6630,9 +6630,12 @@ const WR_KEYS=['waves','sabs','big','patrol','guards','nestpat','nestdef','nestg
   WR_ONCE=new Set(['strand','bp']), WR_DRAIN={off:0,half:0.5,normal:1,fast:1.5}; // (WR_ONCE: decided as the map is laid out, so a node can't switch them)
 const wrOff=k=>!!(S&&S.wr&&S.wr.off.has(k));
 function wrInit(M){const q=M.world;if(!q)return null;const off=new Set((Array.isArray(q.off)?q.off:[]).filter(k=>WR_KEYS.includes(k))),drain=WR_DRAIN[q.drain]??1;return off.size||drain!==1?{off,drain}:null}
+const msSan=(ms,u)=>{for(const [k,f] of ms.san)if(k!=='cut'&&ms.groups[k.slice(2)]&&ms.groups[k.slice(2)].units.includes(u))return f;return u.severed&&ms.san.has('cut')?ms.san.get('cut'):S.wr?S.wr.drain:1}; // (Sanity loss: a group's own rate goes before that of the cut off, and that before everyone's)
 function wrDo(n){const W=S.wr||{off:new Set(),drain:1},was=new Set(W.off),L=WR_KEYS.filter(k=>!WR_ONCE.has(k));
   if(n.do==='lesson'){L.forEach(k=>W.off.add(k));W.drain=WR_DRAIN.half}else if(n.do==='run'){L.forEach(k=>W.off.delete(k));W.drain=1}
-  else if(n.do==='drain')W.drain=WR_DRAIN[n.drain]??1;else if(L.includes(n.what)){if(n.do==='on')W.off.delete(n.what);else W.off.add(n.what)}
+  if(S.mission&&(n.do==='lesson'||n.do==='run'))S.mission.san=null;
+  if(n.do==='drain'&&n.dw){const ms=S.mission,k=n.dw==='cut'?'cut':'g:'+n.group;if(!ms)return;const m=ms.san||(ms.san=new Map());if(n.drain==='same')m.delete(k);else m.set(k,WR_DRAIN[n.drain]??1);if(!m.size)ms.san=null;return} // (only for some: a group, or whoever is cut off)
+  if(n.do==='drain')W.drain=WR_DRAIN[n.drain]??1;else if(n.do!=='lesson'&&n.do!=='run'&&L.includes(n.what)){if(n.do==='on')W.off.delete(n.what);else W.off.add(n.what)}
   S.wr=W.off.size||W.drain!==1?W:null;const ch=k=>was.has(k)!==wrOff(k);
   if(ch('strays'))straysSet(!wrOff('strays'));
   if(ch('sprout')&&!wrOff('sprout')&&S.nestSproutT>1e8)S.nestSproutT=NEST_SPROUT_T; // (a map set to sprout none, told to after all)
@@ -6822,7 +6825,7 @@ const msAllyKinds=()=>Object.keys(MUSTER_COST).filter(k=>FABS[k]&&!FABS[k].disab
 function msWriteCat(){try{const bn=b=>(b.querySelector('.nm,.lbl,b')||b).textContent.trim().split('\n')[0]||b.title,BN={wall:'Wall',relay:'Relay',conduit:'Conduit',sp1:'Special Relay 1',sp2:'Special Relay 2',stabilizer:'Stabilizer'};
   const builds=[...new Set([...document.querySelectorAll('#fold_build button[data-mode],#buildBar button[data-mode]')].map(b=>b.dataset.mode).concat('stabilizer'))].map(id=>({id,name:(FABS[id]&&FABS[id].name)||BN[id]||id})); // (the stabilizer has no bar button of its own: the Rig hub has it)
   const units=[...document.querySelectorAll('#buildBar button[data-unit]')].map(b=>({id:b.dataset.unit,name:(FABS[b.dataset.unit]&&FABS[b.dataset.unit].name)||b.dataset.unit}));
-  const c=JSON.stringify({v:10,places:msPlaces().map(([id,name])=>({id,name})),stocks:msStocks().map(([id,name])=>({id,name})),hud:msHudParts().map(p=>({id:p.id,name:p.name})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
+  const c=JSON.stringify({v:11,places:msPlaces().map(([id,name])=>({id,name})),stocks:msStocks().map(([id,name])=>({id,name})),hud:msHudParts().map(p=>({id:p.id,name:p.name})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
     abilities:[...Object.entries(SQ_AB).map(([id,a])=>({id,name:a.name})),...Object.entries(SQ_GAB).map(([id,a])=>({id,name:a.name}))],
     gear:Object.entries(KITS).filter(([,g])=>!g.shelved).map(([id,g])=>({id,name:g.name,slot:g.kind?'gear':'uni',kind:g.kind||''})),rig:Object.entries(RIG_GEAR).map(([id,g])=>({id,name:g.name})),mats:Object.entries(SETTLE_RES).map(([id,m])=>({id,name:m.name})),
     structs:[['tur','Any turret'],['tur:turret','Turret'],...Object.keys(GTUR).map(k=>['tur:'+k,(FABS[k]&&FABS[k].name)||GTUR[k].n+' Turret']),['tur:podturret',(FABS.podturret&&FABS.podturret.name)||'Pod Turret'],['mast','Any Relay or Conduit'],['mast:relay','Relay'],['mast:conduit','Conduit'],...Object.entries(NRL_SPEC).map(([k,q])=>['mast:'+k,q.n+' (special Relay)']),['stab','Stabilizer']].map(([id,name])=>({id,name})),
@@ -6866,7 +6869,7 @@ function msDiesSnap(ms,n,w){const q=n.who==='slot'?S.sqs[(n.slot|0||1)-1]:null;c
 function msGroupUnits(ms,name){const g=ms.groups[name];if(!g)return [];return g.units.filter(u=>u.hp>0&&(g.side==='ally'?S.troops.includes(u)&&!u.hidden:S.enemies.includes(u)||!!S.burrows&&S.burrows.includes(u)))}
 // a mission's Burrower is one thing in S.burrows while it tunnels and another in S.enemies while it is up: hand its group, strength and hold on
 function msSwap(a,b){if(a.msG==null)return;['msG','byHand','asRun','hpFix','tutKeep','tutKid'].forEach(k=>{if(a[k]!=null)b[k]=a[k]});const ms=S.mission;if(!ms)return;
-  const to=L=>{const i=L.indexOf(a);if(i>=0)L[i]=b};const g=ms.groups[a.msG];if(g)to(g.units);ms.keeps.forEach(k=>to(k.es))}
+  const to=L=>{const i=L.indexOf(a);if(i>=0)L[i]=b};a.msGone=true;const g=ms.groups[a.msG];if(g)to(g.units);ms.keeps.forEach(k=>to(k.es))}
 // who a node is about: the Rig, any squad, the squad in a slot (on the squad bar, from the left), a named group, any enemy
 function msWho(ms,n){switch(n.who){
   case 'squad':return S.troops.filter(u=>u.hp>0&&!u.hidden&&u.sq!=null);
@@ -6911,7 +6914,7 @@ function msAct(ms,n){const P=id=>ms.marks[id];
     if(MS_VST.includes(n.act)){if(!st.vein)emergeVein(st,{ripeT:0,haze:rollHaze()});msVeinTo(st.vein,n.act);break}
     if(n.act==='hide'){const v=st.vein;if(!v)break;if(S.activeVein===v){S.activeVein=null;S.base.locked=false;setBuild(null)}S.stabs=S.stabs.filter(x=>x.vein!==v);S.veins=S.veins.filter(q=>q!==v);st.vein=null}
     else if(!st.vein||!veinAlive(st.vein))emergeVein(st,{ripeT:0,haze:rollHaze()});break}
-  case 'remove':{const g=ms.groups[n.group];if(!g)break;const L=msGroupUnits(ms,n.group);
+  case 'remove':{const g=ms.groups[n.group];if(!g)break;const L=msGroupUnits(ms,n.group);L.forEach(u=>{u.msGone=true});
     if(g.side==='ally'){L.forEach(u=>{u.msGone=true});const ids=new Set(L.map(u=>u.sq));S.troops=S.troops.filter(u=>!L.includes(u));S.sqs=S.sqs.filter(q=>!ids.has(q.id)||S.troops.some(u=>u.sq===q.id));sqUiSig=''}
     else{S.enemies=S.enemies.filter(e=>!L.includes(e));if(S.burrows)S.burrows=S.burrows.filter(b=>!L.includes(b))}g.units=[];break}
   case 'lock':{const k=msLockKey(n);if(!k)break;if(n.on!==false)ms.locks.add(k);else ms.locks.delete(k);if(k==='pause'&&n.on!==false&&S.tacPause)toggleTacPause();msLockUi(true);break}
@@ -7011,9 +7014,11 @@ function msDrill(ms,n){const v=S.activeVein,D=v&&v.meter&&v.meter.zd;
   if(n.do==='red'){const a=D&&msZ(D,+n.spot),b=D&&msZ(D,+n.spot2);if(!D||!a&&!b)return;const o=a||b,q=b||a,m=Math.max(0.03,Math.min(0.5,(+n.r||10)/100)),z={x:(o.x+q.x)/2,y:(o.y+q.y)/2,r0:0.02,r:0.02,q:{red:true},grow:0.07,live:true,max:m};D.zs.push(z);
     if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
     tone(200,0.2,'square',0.04);if(!D.redOn){D.redOn=true;bannerAt(v,'The vein is waking: red is breaking through.','danger')}return}
-  const d=ms.dr||(ms.dr={vein:-1,safe:'',red:'',speed:null,strike:'',sL:[],queue:'',qL:[],walk:'',steer:'',bank:''});d.vein=n.vein==null?-1:+n.vein;
+  const d=ms.dr||(ms.dr={vein:-1,fill:'',safe:'',red:'',speed:null,strike:'',sL:[],queue:'',qL:[],walk:'',steer:'',bank:''});d.vein=n.vein==null?-1:+n.vein;
   ['safe','red','strike','queue','walk','steer','bank'].forEach(k=>{if(n[k])d[k]=n[k]==='on'&&k!=='safe'||n[k]==='go'||n[k]==='any'?'':n[k]});
-  if(n.strike==='spots')d.sL=msList(n.sList);if(n.queue==='spots')d.qL=msList(n.qList);if(n.speed!==''&&n.speed!=null)d.speed=+n.speed===100?null:Math.max(0,+n.speed||0);updateMeterUI()}
+  if(n.fill)d.fill=n.fill==='on'?'on':'';if(n.strike==='spots')d.sL=msList(n.sList);if(n.queue==='spots')d.qL=msList(n.qList);if(n.speed!==''&&n.speed!=null)d.speed=+n.speed===100?null:Math.max(0,+n.speed||0);
+  if(n.red==='off')S.veins.forEach(q=>{if(msDr(q)&&!q.done)[q.meter,q._zdPre].forEach(m=>{const D=m&&m.zd;if(!D||!D.zs.some(z=>z.q.red))return;D.zs=D.zs.filter(z=>!z.q.red);if(D.F&&D.F.zs){D.F.zs=D.F.zs.filter(f=>!(f.z&&f.z.q.red));D.F.key=''}})}); // (no red: a patch the vein was dealt goes too)
+  updateMeterUI()}
 // ---- hints on the dial and on the vein: a marked pocket, a path for the weight, the triangle, the tick ring ----
 const msDhKey=n=>n.what==='pocket'?'pocket'+(+n.spot||0):n.what,msDhV=n=>{const st=+n.vein>=0?S.sites[+n.vein]:null;return +n.vein>=0?st&&st.vein:S.activeVein||S.veins.find(v=>v.mine.found&&!v.done&&v._zdPre)},
   msDhD=v=>v&&!v.done?v.meter?v.meter.zd||null:v._zdPre?v._zdPre.zd:null:null;
@@ -7272,12 +7277,15 @@ const MS_CD=(()=>{const CNT=(ms,n)=>Math.max(1,Math.round(+n.num||1)),PCT=n=>(+n
   aimAt:{t:(ms,n)=>{const F=n.foe?msGroupUnits(ms,n.foe):null;return msWho(ms,n).filter(t=>(n.held==='any'||!!t.hold===(n.held==='on'))&&[t.target,t.focus].some(e=>e&&e.hp>0&&(F?F.includes(e):S.enemies.includes(e)))).length>=CNT(ms,n)}},
   foesGone:{t:(ms,n)=>!msFoesLeft(n)},
   time:{t:(ms,n)=>cmp(Math.floor(ms.time),n)},
-  lostU:{t:(ms,n)=>(ms.lostN||0)>=CNT(ms,n)},
+  lostU:{t:(ms,n)=>(n.ex?(ms.lostL||[]).filter(l=>!(n.ex==='group'?l.g.includes(n.group):n.ex==='slot'?l.slot===(+n.slot||1)-1:l.f.includes(n.flag))).length:ms.lostN||0)>=CNT(ms,n)},
+  gLost:{t:(ms,n)=>((ms.gL||{})[n.group]||{n:0}).n>=CNT(ms,n)},
+  gFirst:{t:(ms,n)=>{const G=ms.gL||{},a=G[n.group],b=G[n.group2];return !!a&&a.t!=null&&!(b&&b.dead!=null&&b.dead<=a.t)}},
+  needle:{t:(ms,n)=>n.how==='now'?msInRed():(ms.redS||0)>(n.how==='any'?0:0.6)},
   rigHurt:{t:ms=>!!ms.rigHit},
   cable:{t:(ms,n)=>msWho(ms,n).some(t=>!!t.trail&&(n.how==='end'?t.cableMaxed:t.cableLen>(+n.px||150)))},
   cut:{t:(ms,n)=>msWho(ms,n).filter(t=>t.severed).length>=CNT(ms,n)},
   joined:{tr:()=>true,t:(ms,n)=>{const L=msWho(ms,n);return L.length>0&&!L.some(t=>t.severed)}},
-  tlock:{t:(ms,n)=>msSqAny(ms,n,L=>L.every(t=>n.how==='on'?!t.tFree:t.tFree))},
+  tlock:{t:(ms,n)=>n.how==='one'?(()=>{const Q=S.sqs.filter(q=>{const m=sqMembers(q);return m.length>0&&m.every(t=>t.tFree)});return Q.length===1&&msSqIs(n,Q[0])})():msSqAny(ms,n,L=>L.every(t=>n.how==='on'?!t.tFree:t.tFree))},
   turned:{t:(ms,n)=>S.enemies.filter(e=>e.turned&&e.hp>0).length>=CNT(ms,n)},
   panel:{tr:n=>n.how==='shut',t:(ms,n)=>msPanelOpen(n.panel)===(n.how!=='shut')},
   button:{ev:'btn',m:(ms,n,e)=>e.id===n.btn},
@@ -7342,15 +7350,19 @@ function msLook(ms,n,w){w.seq=ms.seq;if(!ms.started)return;w.cam={x:cam.x,y:cam.
 // enemies left, as a "No enemies are left" check counts them. by 'mine': only those the mission's author placed or spawned (doubles included), not
 // what the game sends or a nest hatches
 function msFoesLeft(n){const own=e=>n.by!=='mine'||e.byHand||e.cmi!=null;return S.enemies.filter(e=>e.hp>0&&e.kind!=='corrupted'&&own(e)&&(n.what==='units'?e.kind!=='nest':n.what!=='nests'||e.kind==='nest')).length+(n.what==='nests'?0:(S.burrows||[]).filter(b=>b.hp>0&&own(b)).length)}
+const msInRed=()=>{const v=S.activeVein,m=v&&v.meter;return !!(m&&m.phase==='drill'&&m.inRed)};
 function msWatchTick(ms){
   if(ms.uses.has('cam')){const c={x:cam.x,y:cam.y,z:cam.z},own=!ms.cam0||ms.camA||ms.cine;if(own)ms.cam0=c;
     ms.armed.forEach(w=>{if(w.seq!=null&&(own||!w.cam))w.cam=c});ms.run.forEach(a=>{if((a.unt||a.step)&&own)a.w.cam=c;if(a.ck&&own)a.ck.forEach(q=>{q.w.cam=c})});if(own)ms.goals.forEach(q=>{q.w.cam=c})}
   if(ms.uses.has('rigHurt')){const h=S.base.hp;if(ms.rigH!=null&&h<ms.rigH-0.01)ms.rigHit=true;ms.rigH=h}
-  if(ms.uses.has('lostU')){const L=new Set(S.troops.filter(t=>t.hp>0&&!t.holo));(ms.mine||L).forEach(t=>{if(!L.has(t)&&!t.msGone)ms.lostN=(ms.lostN||0)+1});ms.mine=L}
+  if(ms.uses.has('lostU')){const L=new Set(S.troops.filter(t=>t.hp>0&&!t.holo));(ms.mine||L).forEach(t=>{if(!L.has(t)&&!t.msGone){ms.lostN=(ms.lostN||0)+1;(ms.lostL||(ms.lostL=[])).push({g:Object.keys(ms.groups).filter(k=>ms.groups[k].units.includes(t)),slot:t.msSl??-1,f:Object.keys(ms.flags).filter(k=>ms.flags[k])})}});ms.mine=L;L.forEach(t=>{t.msSl=S.sqs.findIndex(q=>q.id===t.sq)})}
+  if(ms.uses.has('gLost')||ms.uses.has('gFirst')){const G=ms.gL||(ms.gL={});Object.keys(ms.groups).forEach(k=>{const L=new Set(msGroupUnits(ms,k)),g=G[k]||(G[k]={n:0,t:null,dead:null,L});g.L.forEach(u=>{if(!L.has(u)&&!u.msGone){g.n++;if(g.t==null)g.t=ms.time}});if(!L.size&&g.n&&g.dead==null)g.dead=ms.time;g.L=L})} // (who a group has lost, when it lost its first and when nobody was left)
+  if(ms.uses.has('needle')){if(msInRed()&&ms.redT0!=null)ms.redS=(ms.redS||0)+Math.max(0,S.t-ms.redT0);ms.redT0=S.t}
   if(ms.uses.has('lost')){const L=new Set([...S.turrets,...S.relays,...S.stabs].filter(o=>o.hp>0));(ms.live||L).forEach(o=>{if(!L.has(o)&&o.hp<=0&&!o.silent&&!o.quiet)msEv('lost',{o,x:o.x,y:o.y})});ms.live=L}}
 // is a node's condition met? (w: its watcher; null for a Branch). n.not turns a state round
 function msCond(ms,n,w){const D=MS_CD[n.cond];if(D&&D.ev){const from=w?w.seq||0:0,t0=!w&&+n.sec>0?ms.time-n.sec:-1,need=Math.max(1,Math.round(+n.num||1));let k=0;
     for(let i=ms.evs.length-1;i>=0&&k<need;i--){const e=ms.evs[i];if(e.i<=from||e.t<t0)break;if(e.k===D.ev&&D.m(ms,n,e))k+=e.n||1}return k>=need}
+  if(n.not&&n.cond==='alive'&&!ms.groups[n.group])return false; // (nobody has ever been in it: not dead yet)
   const y=D?!!D.t(ms,n,w):msTest(ms,n);return n.not?!y:y}
 function msTest(ms,n){switch(n.cond){
   case 'flag':return !!ms.flags[n.flag];
@@ -7548,10 +7560,19 @@ function msPtrClear(Q){Q=Q.filter(Boolean);const z=uiZ(),box=q=>{const w=(String
   const bn=Q.some(q=>q.up)?[...document.querySelectorAll('#banners>*,#alerts .alPop')]:[];if(bn.length)Q.forEach(q=>{if(!q.up)return;bn.forEach(c=>{const r=c.getBoundingClientRect();if(r.height&&hit(box(q),[r.left,r.top-4,r.right,r.bottom+4]))q.top=r.bottom+6})});
   const sb=document.getElementById('msSub');let up=0;if(sb&&!sb.hidden){const r=sb.getBoundingClientRect(),b=[r.left,r.top+msSubUp,r.right,r.bottom+msSubUp];if(r.height)Q.forEach(q=>{const t=box(q);if(!q.up&&hit(t,b))up=Math.max(up,b[3]-t[1]+8)})}
   if(up!==msSubUp){msSubUp=up;if(sb)sb.style.marginBottom=up?up/z+'px':''}}
-function msArrows(vw,vh){msPtrTick();const L=S&&S.mission&&!menuOpen?msMarkList():[];let k=0;
-  L.forEach(t=>{const sx=(t.x-cam.x)*cam.z+vw/2,sy=(t.y-cam.y)*cam.z+vh/2,m=50;if(sx>m&&sy>m&&sx<vw-m&&sy<vh-m)return;
+// the step card and the objective, as one box on the screen
+function msCardBox(){let b=null;['msStep','msObj','msGoals'].forEach(id=>{const e=document.getElementById(id);if(!e||e.hidden)return;const r=e.getBoundingClientRect();if(r.height)b=b?{l:Math.min(b.l,r.left),t:Math.min(b.t,r.top),r:Math.max(b.r,r.right),b:Math.max(b.b,r.bottom)}:{l:r.left,t:r.top,r:r.right,b:r.bottom}});return b}
+// alerts pop up under the card, or beside it when there is no room below
+let msPopUp=false;
+function msPopClear(vh){const e=document.getElementById('alPop');if(!e)return;const on=!!S&&!!S.mission&&!S.mission.ended&&!menuOpen&&!!S.mission.card&&e.childElementCount>0;if(!on&&!msPopUp)return;const st=e.style;if(!on){st.marginTop=st.marginLeft='';msPopUp=false;return}
+  const c=document.getElementById('msStep');if(!c||c.hidden)return;const z=uiZ(),b=msCardBox(),r=e.getBoundingClientRect(),mt=parseFloat(st.marginTop)||0,ml=parseFloat(st.marginLeft)||0,top=r.top-mt*z,left=r.left-ml*z;if(!b||!r.height)return;
+  let a='',l='';if(left<b.r&&top<b.b){if(b.b+r.height+12<vh*0.72)a=(b.b+8-top)/z+'px';else l=(b.r+8-left)/z+'px'}if(st.marginTop!==a)st.marginTop=a;if(st.marginLeft!==l)st.marginLeft=l;msPopUp=true}
+function msArrows(vw,vh){msPtrTick();msPopClear(vh);const L=S&&S.mission&&!menuOpen?msMarkList():[],bx=L.length?msCardBox():null;let k=0;
+  L.forEach(t=>{const sx=(t.x-cam.x)*cam.z+vw/2,sy=(t.y-cam.y)*cam.z+vh/2,m=50,lw=t.label?t.label.length*4+6:0,ly=sy-(t.line?20:t.r*cam.z+16),und=!!bx&&(sx>bx.l&&sx<bx.r&&sy>bx.t&&sy<bx.b||!!t.label&&sx+lw>bx.l&&sx-lw<bx.r&&ly>bx.t&&ly-14<bx.b); // (und: it, or its label, is behind the step card)
+    if(!und&&sx>m&&sy>m&&sx<vw-m&&sy<vh-m)return;
     let E=msArrowEls[k];if(!E){E=['tutOffA','tutOffL'].map(c=>{const d=document.createElement('div');d.className=c;document.body.appendChild(d);return d});msArrowEls.push(E)}k++;
     const [A,B]=E,cx=vw/2,cy=vh/2,a=Math.atan2(sy-cy,sx-cx),z=uiZ(),ax=cx+Math.cos(a)*vw*0.42,ay=cy+Math.sin(a)*vh*0.36,lab=t.label||'OBJECTIVE';
+    if(bx&&(und||ax>bx.l-20&&ax<bx.r+20&&ay>bx.t-20&&ay<bx.b+20)){const Y=Math.max(bx.t+14,Math.min(bx.b-14,und?sy:ay)),at=Math.atan2(sy-Y,sx-(bx.r+26));A.hidden=B.hidden=false;A.style.left=(bx.r+26)/z+'px';A.style.top=Y/z+'px';A.style.setProperty('--rot',at+'rad');if(B.textContent!==lab)B.textContent=lab;B.style.left=(bx.r+56+(B.offsetWidth*z||90)/2)/z+'px';B.style.top=Y/z+'px';return} // (beside the card, not under it)
     A.hidden=B.hidden=false;A.style.left=ax/z+'px';A.style.top=ay/z+'px';A.style.setProperty('--rot',a+'rad');if(B.textContent!==lab)B.textContent=lab;
     const w=B.offsetWidth*z||90;B.style.left=(ax-Math.cos(a)*(30+w/2))/z+'px';B.style.top=(ay-Math.sin(a)*34)/z+'px'});
   for(;k<msArrowEls.length;k++)msArrowEls[k].forEach(d=>{d.hidden=true})}
@@ -9921,7 +9942,7 @@ function zdLayout(v){if(!v.meter&&v.offer&&BOARD_FDRAIN!==(v.offer.length>3))v.o
   segs.slice().sort((a,b)=>(BOARD_FALT?(b.red?1:0)-(a.red?1:0):0)||(BOARD_FDRAIN?(b.slot||0)-(a.slot||0):0)||(b.b-b.a)-(a.b-a.a)).forEach(q=>{const gi=q.gi!=null?q.gi:q.slot!=null?Math.min(2,q.slot>>1):0;const big=BOARD_FALT&&!q.red?ZD_FLAT_BIG:1;
     for(let k=big,done=false;!done&&k>=0.99;k=k>1?Math.max(1,k-0.2):0){const r0=q.red?0.115:q.liv?q.r0*k/big:BOARD_FDRAIN?ZD_DRAIN_R[gi]*k/big:(0.06+(q.b-q.a)*1.1)*k;
       for(let t=0;t<800;t++){const a=rnd(0,Math.PI*2),d=rnd(0.12,0.9-r0),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.03))continue;zs.push({x,y,r0,kb:k,r:r0,q,gi});done=true;break}}});
-  return {strip,zs:tutZd()&&tutorial.lvl.lay?tutorial.lvl.lay(zs,v):v.site&&v.site.fix?msFixLay(zs,v.site.fix):zs,nst:veinStabs(v).length}} // (a lesson can lay the spots out by hand)
+  return {strip,zs:tutZd()&&tutorial.lvl.lay?tutorial.lvl.lay(zs,v):v.site&&v.site.fix?msFixLay(zs,v.site.fix):msDr(v)&&msDr(v).red==='off'?zs.filter(z=>!z.q.red):zs,nst:veinStabs(v).length}} // (a lesson can lay the spots out by hand)
 const zdNew=(zs,fld)=>({zs,fld,phase:'aim1',ang:rnd(0,Math.PI*2),u:0,dir:1,go:false,c:{x:0,y:0},n:{x:0,y:0},aim:{x:0,y:0},wn:{x:0,y:0},flash:0,t:0});
 // The FIELD tests survey a vein before the Rig is on it. As soon as a vein is found its spots are laid out (v._zdPre,
 // a stand-in for the meter with phase 'pre'), the cracks are lit live and the Stabilizers' pulses read the spots. Each further
@@ -9981,6 +10002,7 @@ function zdQueueUp(v,m){const D=m.zd,q=D.qDown;if(!q)return;D.qDown=null;if(tutD
 // where the queue takes the weight for a pocket: its middle, or, with a red patch over the middle, the point just clear of that patch on the far side of it (if that is still on the pocket)
 function zdFreeAim(D,z){const r=D.zs.find(q=>q.q.red&&Math.hypot(q.x-z.x,q.y-z.y)<q.r);if(!r)return z;const dx=z.x-r.x,dy=z.y-r.y,d=Math.hypot(dx,dy)||1,k=(r.r+0.03)/d,p={x:r.x+dx*k,y:r.y+dy*k};return Math.hypot(p.x-z.x,p.y-z.y)<z.r?p:z}
 function zdQueueStep(v,m,sh,dt){const D=m.zd;D.qMoved=false;if(!zdQOn(D))return;const Q=D.queue=(D.queue||[]).filter(z=>!z.gone&&D.zs.includes(z));if(D.qHold&&D.qHold.gone)D.qHold=null;
+  {const d=msDr(v);if(d&&d.fill&&!D.drag&&!v.done)D.zs.forEach(z=>{if(!z.q.red&&!z.gone&&!Q.includes(z)&&!(d.queue==='spots'&&!d.qL.includes(z.q.slot+1))&&zdReach(v,z))Q.push(z)})} // (a mission can have the drill work through every pocket in reach)
   if(!Q.length||D.drag||zdWDrag||D.qHold||sh.cs.length<3)return;if(performance.now()-(D.qRel||0)<ZQ_GRACE*1000){D.qMoved=true;return} // (waiting out the pause after a drag is not idling)
   if(tutHold(v)&&tutorial.lvl.qStop&&tutorial.lvl.qStop())return; // (a lesson can make the queue wait)
   if(msDr(v)&&msDr(v).walk==='stop')return;
@@ -18178,7 +18200,7 @@ function tetherPass(units,speed,dt){
       const maxLen=(MAX_CABLE_LEN+S.mods.cableLenAdd)*spoolK(u);
       if(nd<=tol||nd<=maxLen){u.severed=false;u.tetherOk=true;u.trail=null;return}
       u.tetherOk=false;
-      if(!wardAt(u))u.sanity=Math.max(0,u.sanity-(u.sq!=null&&!u.holo&&hasKit(u,'holo')?HOLO_SANITY:1)*SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*(tutorial?TUT_SANITY_K:S.wr?S.wr.drain:1)*dt); // (a Ward Generator's field holds it)
+      if(!wardAt(u))u.sanity=Math.max(0,u.sanity-(u.sq!=null&&!u.holo&&hasKit(u,'holo')?HOLO_SANITY:1)*SANITY_DRAIN*(u.kind==='mech'?MECH_SANITY_RESIST:1)*(tutorial?TUT_SANITY_K:S.mission&&S.mission.san&&!S.mission.ended?msSan(S.mission,u):S.wr?S.wr.drain:1)*dt); // (a Ward Generator's field holds it)
       return;
     }
     if(u.sanity<SANITY_MAX)u.sanity=Math.min(SANITY_MAX,u.sanity+SANITY_REGEN*nrlSanK(u)*dt); // ([Debug] New Relay: faster on a short cable to a Relay)
