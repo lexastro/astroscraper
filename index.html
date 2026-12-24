@@ -3782,8 +3782,8 @@ const patVein=v=>!!(BOARD_FDRAIN&&S.sqm&&v&&v.site&&v.site.pattern&&!v.contract&
 const patPieces=v=>(v.offer||[]).filter(b=>b.k==='pat').length;
 function patShare(v){const D=v.meter&&v.meter.zd,n=patPieces(v);if(!D||!D.drain||!n)return null;let t=0;D.zs.forEach(z=>{const b=!z.q.red&&z.q.slot!=null?v.offer[z.q.slot]:null;if(b&&b.k==='pat')t+=z.d||0});return t/n}
 function veinOffer(v){if(v.offer&&patVein(v)&&!v.meter&&!patPieces(v))v.offer=null; /* (its pieces were rolled before the pattern was placed) */if(v.offer)return v.offer;
-  if(wrOff('rewards')&&!patVein(v))return v.offer=wrDatOffer(v);
-  return v.offer=scanTake(v)||offerRoll(v,patVein(v)?v.site.pattern:null)}
+  if(wrOff('rewards')&&!patVein(v))return v.offer=msFixOffer(v,wrDatOffer(v));
+  return v.offer=msFixOffer(v,scanTake(v)||offerRoll(v,patVein(v)?v.site.pattern:null))}
 // (pat: the blueprint it holds, if any)
 function offerRoll(v,pat,C){const skip=new Set(),L=bandLadder(v),top=L[L.length-1],o=[];
   if(pat){const P=patP(pat),pt=TIER_ORDER.includes(P.tier)?P.tier:top;for(let i=0;i<PAT_SPOTS;i++)o.push({tier:pt,k:'pat',id:pat,shown:false});for(let i=0;i<PAT_DAT;i++)o.push({tier:top,k:'dat',id:top,x:PAT_DAT_X,shown:false})}
@@ -4637,9 +4637,10 @@ function mkHotspots(v){
 // triangle steers harder, so the far ends of the meter (and its seams) are in reach
 const HOT_R=[0.5,1.15];
 function updateHotspots(v){
-  if(!v.hot)return;
+  if(!v.hot)return;if(v.site&&v.site.fix&&!v._fx)msFixHot(v);
   v.hot.forEach(h=>{
     if(h.stab)return; // pinned under its Stabilizer
+    if(h.fx){const p=msHotAt(v,h,S.t);h.x=p.x;h.y=p.y;return} // (a mission's hotspot, laid out by hand)
     if(h.sa!=null){h.x=v.x+Math.cos(h.sa)*h.sr;h.y=v.y+Math.sin(h.sa)*h.sr;return} // (a lesson's hotspot, on its own circle: see tutLeadTick)
     const rr=v.hotLock?v.r*STEER_FULL_R:v.r*(HOT_R[0]+(HOT_R[1]-HOT_R[0])*(0.5+0.5*Math.sin(S.t*h.rs+h.rp))), a=v.hotLock?h.a0:h.a0+S.t*h.spin; // (hotLock: the mining test map's hotspots stand still, out wide)
     h.x=v.x+Math.cos(a)*rr; h.y=v.y+Math.sin(a)*rr;
@@ -5153,15 +5154,17 @@ function overdrillChoice(go){const v=S.activeVein,m=v&&v.meter;if(!m||m.over!=='
   m.over='run';m.overT=0;sfx.wave();shakeScreen(5,0.4);spawnVeinWave(v,{hulks:tutorial||tutorialMap?0:HULK_OVER[v.band]||0});
   banner(`OVERDRILL — stay out of the red for ${OVER_T}s. A rupture loses everything.`,'danger')}
 function beginStrike(v){if(HUB_UI&&BOARD_DRAIN&&!tutorial&&!tutorialMap){beginDial(v);return}if(BOARD_ON&&!tutorial&&!tutorialMap){beginBoard(v);return}if((HUB_UI||BOARD_FIELD)&&!tutPlain()){beginZd(v);return}v.meter={phase:'strike',strip:buildStrip(v),p:rnd(0,1),dir:rnd(0,1)<0.5?1:-1,t:0};updateMeterUI()}
-function strikeReady(){const v=S.activeVein;return !!(v&&v.meter&&v.meter.phase==='strike'&&!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike())&&!S.paused&&!S.tacPause&&!S.rewardChoice&&!S.over)}
+function strikeReady(){const v=S.activeVein;return !!(v&&v.meter&&v.meter.phase==='strike'&&!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike())&&!msNoStrike(v)&&!S.paused&&!S.tacPause&&!S.rewardChoice&&!S.over)}
 function doStrike(){
   const v=S.activeVein; if(!strikeReady())return;
   if(v.meter.dial){dialPress(v);return} // (Rig hub UI: hold F, let go to drop the puck)
   if(v.meter.zd&&!v.meter.zd.go){zdPress(v);return}
   const m=v.meter, hit=m.zd?zdAt(m,m.zd.c):stripAt(m.strip,m.p);
-  msEv('strike',{v,res:hit.red?'red':(m.zd||m.strip.bands)&&hit.slot==null&&!hit.liv?'bare':'hit'});
-  if(hit.red){if(tutHold(v)){tutorial.reds=(tutorial.reds||0)+1;note('That was red: in a real run the vein would rupture. Try again');tone(240,0.18,'square',0.06);return}ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
+  const off=!!m.zd&&!hit.red&&msStrikeOff(v,m.zd);
+  msEv('strike',{v,res:off?'bare':hit.red?'red':(m.zd||m.strip.bands)&&hit.slot==null&&!hit.liv?'bare':'hit'});
+  if(hit.red){if(tutHold(v)){tutorial.reds=(tutorial.reds||0)+1;note('That was red: in a real run the vein would rupture. Try again');tone(240,0.18,'square',0.06);return}if(msSafe(v)){note('That was red. Try again.');tone(240,0.18,'square',0.06);return}ruptureVein(v,'The strike landed in the red — the vein ruptured!');return}
   if(m.zd&&tutHold(v)&&tutorial.lvl.strikeOk&&!tutorial.lvl.strikeOk(m.zd.c)){tutorial.miss=(tutorial.miss||0)+1;note('That missed the marked pocket. Try again.');tone(240,0.18,'square',0.06);return} // (a lesson can ask for one spot)
+  if(off){note('That missed the marked pocket. Try again.');tone(240,0.18,'square',0.06);return} // (a mission can ask for one spot too)
   const tier=hit.tier;
   v.meter={phase:'zoom',t:0,strip:m.strip,anchor:m.p,x:0,anchorTier:tier,yieldTier:tier,share:{[tier]:1},hereTier:tier,seamAt:v.contract?2:rnd(SEAM_AT_MIN,SEAM_AT_MAX)};
   if(m.zd){v.meter.zd=m.zd;v.meter.seamDone=true;m.zd.phase='drill'} // (the hub's disc has no groove)
@@ -5175,7 +5178,7 @@ function updateMeter(v,dt){
   const m=v.meter; if(!m)return;
   if(m.phase==='strike'){if(m.dial){dialAim(v,m,dt);return}if(m.zd){zdAim(v,m,dt);return}
     m.p+=m.dir*dt/STRIKE_SWEEP_T; if(m.p>1){m.p=2-m.p;m.dir=-1} if(m.p<0){m.p=-m.p;m.dir=1}
-    if(!tutHold(v))m.t+=dt; // (the tutorial's first strike waits for you: no shrinking)
+    if(!tutHold(v)&&!msSafe(v))m.t+=dt; // (the tutorial's first strike waits for you: no shrinking)
     const k=Math.max(STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);
     m.strip.segs.forEach(q=>{if(q.red)return;if(q.c==null){q.c=(q.a+q.b)/2;q.h=(q.b-q.a)/2}q.a=q.c-q.h*k;q.b=q.c+q.h*k});
     return;
@@ -5185,7 +5188,7 @@ function updateMeter(v,dt){
   if(m.over==='offer'&&!tutWait(v)){m.offerT=(m.offerT??OVER_OFFER_T)-dt;if(m.offerT<=0)m.over='bank'}
   if(m.over==='run'){m.overT+=dt;m.safe=1-(1-OVER_SAFE_MIN)*Math.min(1,m.overT/OVER_T);
     if(m.overT>=OVER_T){m.over='won';v.bonus=(v.bonus||0)+1;banner('Overdrill held! Second reward.','success');stat('overdrills');sfx.win();burst(v.mine.x,v.mine.y,C.accent,36,200,0.9)}}
-  const sv=steerState(v), K=(METER_K_BASE+METER_K_STAB*stabHold(v))*(1+0.5*sv.sh.auth)*(1-STEER_WOBBLE*sv.L), sig=tutHold(v)?0:METER_TURB[m.anchorTier]*(m.over==='run'?OVER_TURB:1);
+  const sv=steerState(v), K=(METER_K_BASE+METER_K_STAB*stabHold(v))*(1+0.5*sv.sh.auth)*(1-STEER_WOBBLE*sv.L), sig=tutHold(v)||msSafe(v)?0:METER_TURB[m.anchorTier]*(m.over==='run'?OVER_TURB:1);
   // v4: the Stabilizers take a while to bring the needle round — it's pulled toward m.aim, which
   // only catches up with where the weight points over STEER_LAG seconds, so a last-second swing
   // of the weight can't flip the payout
@@ -5210,13 +5213,13 @@ function updateMeter(v,dt){
   // for RED_GRACE seconds; get the needle out in time and it drains away again (RED_RECOVER × as
   // fast). No yield is earned while the needle sits in the red.
   if(here.red){
-    const burn=m.zd&&m.zd.drain&&!tutHold(v); // (FIELD DRAIN: the red burns the Rig while the needle sits in it, ZD_RED_BURN of its hull a second, instead of rupturing the vein)
+    const burn=m.zd&&m.zd.drain&&!tutHold(v)&&!msSafe(v); // (FIELD DRAIN: the red burns the Rig while the needle sits in it, ZD_RED_BURN of its hull a second, instead of rupturing the vein)
     if(!m.inRed){m.inRed=true;banner(burn?'Needle in the red: it burns the Rig. Steer out.':'ALARM — needle in the red! Steer out.','danger')}
     m.redT=(m.redT||0)+dt;if(m.strip.bands)m.totT=(m.totT||0)+dt;
     m.alarmT=(m.alarmT||0)-dt;if(m.alarmT<=0){m.alarmT=0.3;m.alarmHi=!m.alarmHi;tone(m.alarmHi?980:740,0.13,'square',0.07)}
     if(burn){const B=S.base,d=B.maxHp*ZD_RED_BURN*dt;B.hp-=d;B.lastHitBy='rupture';m.burnN=(m.burnN||0)+d;m.burnT=(m.burnT||0)-dt;m.redT=Math.min(m.redT,RED_GRACE);
       if(m.burnT<=0){m.burnT=0.5;hitFlash(B);floatText(B.x,B.y-46,'-'+Math.max(1,Math.round(m.burnN)),C.enemy);m.burnN=0}}
-    else if(m.redT>=RED_GRACE){if(tutHold(v)){m.redT=RED_GRACE*0.5;msg('In a real run the vein would have ruptured by now. Steer out of the red.')}else{ruptureVein(v,'The drill needle stayed in the red too long — the vein ruptured!');return}}
+    else if(m.redT>=RED_GRACE){if(tutHold(v)){m.redT=RED_GRACE*0.5;msg('In a real run the vein would have ruptured by now. Steer out of the red.')}else if(msSafe(v))m.redT=RED_GRACE*0.5;else{ruptureVein(v,'The drill needle stayed in the red too long — the vein ruptured!');return}}
     return;
   }
   if(m.inRed){m.inRed=false;msg('Needle back out of the red — hold it steady.')}
@@ -5355,7 +5358,7 @@ function updateMeterUI(){
   {const sb=document.getElementById('sqBar'),lift=!drillCorner()&&sb&&!sb.hidden&&sb.offsetHeight?Math.round((innerHeight-sb.getBoundingClientRect().top)/uiZ()+10):0;
     if(el._lift!==lift){el._lift=lift;el.style.bottom='';if(lift&&lift>parseFloat(getComputedStyle(el).bottom))el.style.bottom=lift+'px'}}
   const m=v.meter, title=document.getElementById('dmTitle'), yieldEl=document.getElementById('dmYield'), hint=document.getElementById('dmHint');
-  document.getElementById('dmStrike')._hd=m.phase!=='strike'||!!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike());
+  document.getElementById('dmStrike')._hd=m.phase!=='strike'||!!(tutHold(v)&&tutorial.lvl.noStrike&&tutorial.lvl.noStrike())||msNoStrike(v);
   const nStab=veinStabs(v).length;
   el.classList.toggle('alarm',!!m.inRed);el.classList.toggle('drift',m.phase==='drill'&&!!m.drift&&!m.inRed);el.classList.toggle('seam',!!m.seam);el.classList.toggle('steering',m.phase!=='strike');
   document.getElementById('dmBank')._hd=document.getElementById('dmOver')._hd=m.over!=='offer';
@@ -6645,7 +6648,7 @@ function customBuild(M){S.wr=wrInit(M);
   Object.assign(S,{clusters:[],hiveSites:[],subSites:[],rigSite:null,rig:null,megaSite:null,nestRoutes:null,wrecks:[],beacons:[],breachSite:null,breachVein:null,barrier:null});
   const site=(v,rich)=>({x:Math.max(60,Math.min(W-60,v.x)),y:Math.max(60,Math.min(H-60,v.y)),band:STOP_BAND,richness:Math.max(1,Math.round(rich)),vein:null});
   const R=STOP_RICH[STOP_BAND]||[20,30];
-  S.sites=(M.veins||[]).map(v=>site(v,v.rich||(R[0]+R[1])/2));
+  S.sites=(M.veins||[]).map(v=>site(v,v.rich||(R[0]+R[1])/2));(M.veins||[]).forEach((v,i)=>{if(v.fix&&(v.fix.spots||[]).length===6&&(v.fix.pins||[]).length===3)S.sites[i].fix=v.fix});
   S.contractSite={x:S.base.x,y:S.base.y,band:STOP_BAND,richness:1,vein:null};
   if(M.breach)S.breachSite=site(M.breach,M.breach.rich||R[1]*1.3);
   // the vein hearts and the landing stand on open ground (the barrier stays whole)
@@ -6666,7 +6669,7 @@ function customBuild(M){S.wr=wrInit(M);
   {const k=rand;rand=seededRng(mapSeed*131+17);terrainCv=buildTerrainCanvas();paintOldCables(terrainCv.getContext('2d'),0,0,W,H);rand=k}
   buildTerrainBlur();
   hubS.veins=false; /* (the vein panel starts every run shut) */S.veins=[];S.respawnQ=[];S.drained=0;S.contractAwake=false;S.strays=[];S.bearings=[];S.triMark=null;
-  S.sites.forEach((st,i)=>{if(M.veins[i].live!==false)emergeVein(st,{ripeT:rnd(0,ripeStart(2)*0.8),haze:rollHaze()})});
+  S.sites.forEach((st,i)=>{if(M.veins[i].live!==false){const v=emergeVein(st,{ripeT:rnd(0,ripeStart(2)*0.8),haze:rollHaze()});if(M.veins[i].st==='probe'&&v)v.probeOnly=true}});
   S.breachVein=S.breachSite?emergeVein(S.breachSite,{breach:true,ripeT:ripeStart(2)}):null;
   makeStrand();
   if(!wrOff('strays'))for(let i=0;i<STRAY_COUNT;i++){const st={x:0,y:0,live:true,t:0};S.strays.push(st);placeStray(st)}
@@ -6797,7 +6800,7 @@ function startMineTest(){startCustomRun(mineTestMap());setTimeout(()=>msg('Minin
 // any enemy. A wire may come from a second output (out:1, a Branch's NO).
 // Spawned enemies belong to no wave: nothing ties them to a vein, so a vein's waves and the stop's end (extraction or breach) never
 // wait for them, and they don't use up the room nests and waves keep for their own (roamAlive, ramRoom skip them).
-const MS_TYPES=new Set(['put','smash','breach','freeze','eco','hud','hudp','world','step','steptext','mark','keep','light','rules','when','until','abready','fog','gate','nest','vein','remove','lock','give','banner','seq','timer','dies','end','start','enter','wiped','say','wait','objective','spawn','order','flag','cflag','counter','branch','all','first','camera','cineOn','cineOff']),MS_ASPECT=16/9,MS_FOE_R=260;
+const MS_TYPES=new Set(['drill','dhint','aim','put','smash','breach','freeze','eco','hud','hudp','world','step','steptext','mark','keep','light','rules','when','until','abready','fog','gate','nest','vein','remove','lock','give','banner','seq','timer','dies','end','start','enter','wiped','say','wait','objective','spawn','order','flag','cflag','counter','branch','all','first','camera','cineOn','cineOff']),MS_ASPECT=16/9,MS_FOE_R=260;
 // what a Spawn node can place, read by the map editor (see msWriteCat): [id, its balance key (the name comes from there), spawn(x,y,core)]
 let MS_FOES_C=null;
 function msFoes(){if(MS_FOES_C)return MS_FOES_C;const bn=k=>(BAL_ADV.find(a=>a[0]===k)||[])[1]||k;
@@ -6819,7 +6822,7 @@ const msAllyKinds=()=>Object.keys(MUSTER_COST).filter(k=>FABS[k]&&!FABS[k].disab
 function msWriteCat(){try{const bn=b=>(b.querySelector('.nm,.lbl,b')||b).textContent.trim().split('\n')[0]||b.title,BN={wall:'Wall',relay:'Relay',conduit:'Conduit',sp1:'Special Relay 1',sp2:'Special Relay 2',stabilizer:'Stabilizer'};
   const builds=[...new Set([...document.querySelectorAll('#fold_build button[data-mode],#buildBar button[data-mode]')].map(b=>b.dataset.mode).concat('stabilizer'))].map(id=>({id,name:(FABS[id]&&FABS[id].name)||BN[id]||id})); // (the stabilizer has no bar button of its own: the Rig hub has it)
   const units=[...document.querySelectorAll('#buildBar button[data-unit]')].map(b=>({id:b.dataset.unit,name:(FABS[b.dataset.unit]&&FABS[b.dataset.unit].name)||b.dataset.unit}));
-  const c=JSON.stringify({v:9,places:msPlaces().map(([id,name])=>({id,name})),stocks:msStocks().map(([id,name])=>({id,name})),hud:msHudParts().map(p=>({id:p.id,name:p.name})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
+  const c=JSON.stringify({v:10,places:msPlaces().map(([id,name])=>({id,name})),stocks:msStocks().map(([id,name])=>({id,name})),hud:msHudParts().map(p=>({id:p.id,name:p.name})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
     abilities:[...Object.entries(SQ_AB).map(([id,a])=>({id,name:a.name})),...Object.entries(SQ_GAB).map(([id,a])=>({id,name:a.name}))],
     gear:Object.entries(KITS).filter(([,g])=>!g.shelved).map(([id,g])=>({id,name:g.name,slot:g.kind?'gear':'uni',kind:g.kind||''})),rig:Object.entries(RIG_GEAR).map(([id,g])=>({id,name:g.name})),mats:Object.entries(SETTLE_RES).map(([id,m])=>({id,name:m.name})),
     structs:[['tur','Any turret'],['tur:turret','Turret'],...Object.keys(GTUR).map(k=>['tur:'+k,(FABS[k]&&FABS[k].name)||GTUR[k].n+' Turret']),['tur:podturret',(FABS.podturret&&FABS.podturret.name)||'Pod Turret'],['mast','Any Relay or Conduit'],['mast:relay','Relay'],['mast:conduit','Conduit'],...Object.entries(NRL_SPEC).map(([k,q])=>['mast:'+k,q.n+' (special Relay)']),['stab','Stabilizer']].map(([id,name])=>({id,name})),
@@ -6836,7 +6839,7 @@ function missionInit(M){const g=M&&M.graph;if(!(M&&((M.startLocked||[]).length||
   (M.assets||[]).forEach((q,i)=>{const r=S.assets&&S.assets[i];if(!q||!q.nm||!(q.id>0)||!r||marks[q.id])return;const m={id:q.id,name:q.nm,kind:'zone',x:r.x,y:r.y,r:r.zr||r.r+90,asset:1};marks[q.id]=m;zones[q.id]=m}); // (a named piece placed by hand)
   const slug=M.mid||String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled'; // (the map's mission id, kept through renames)
   const ms={names:new Set((M.names&&M.names.counters)||[]),N,out,inW,zones,marks,slug,mid:M.mid||'',started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},cflags:RUN&&RUN.cf&&RUN.cf.flags||{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0,
-    time:0,log:[],fired:[],sid:Math.random().toString(36).slice(2),from:null,ended:false,evs:[],seq:0,tm:new Map(),end:M.ending&&M.ending.on?M.ending:null,goals:msGoalsOf(M).map(g=>({g,w:{},lost:false,won:false,seq:-1})),ptr:new Map(),hud:new Map(),hudL:false,hudNew:false,keeps:[],brs:new Map(),brR:[],eco:null,frz:null,lits:new Map(),rule:{},card:null,past:[],seenSteps:new Set(),off:new Set(),uses:new Set(Object.values(N).filter(n=>n.type==='when'||n.type==='until'||n.type==='branch'||n.type==='step').flatMap(msChecks).concat(msGoalsOf(M)).flatMap(n=>{const D=MS_CD[n.cond];return D?D.ev||n.cond:[]})),locks:new Set((M.startLocked||[]).filter(k=>typeof k==='string')),
+    time:0,log:[],fired:[],sid:Math.random().toString(36).slice(2),from:null,ended:false,evs:[],seq:0,tm:new Map(),end:M.ending&&M.ending.on?M.ending:null,goals:msGoalsOf(M).map(g=>({g,w:{},lost:false,won:false,seq:-1})),ptr:new Map(),hud:new Map(),hudL:false,hudNew:false,keeps:[],brs:new Map(),brR:[],dh:new Map(),dhW:false,dr:null,aim:null,eco:null,frz:null,lits:new Map(),rule:{},card:null,past:[],seenSteps:new Set(),off:new Set(),uses:new Set(Object.values(N).filter(n=>n.type==='when'||n.type==='until'||n.type==='branch'||n.type==='step').flatMap(msChecks).concat(msGoalsOf(M)).flatMap(n=>{const D=MS_CD[n.cond];return D?D.ev||n.cond:[]})),locks:new Set((M.startLocked||[]).filter(k=>typeof k==='string')),
     spk:Object.fromEntries((M.speakers||[]).filter(x=>x&&x.name).map(x=>[x.name,x.col||'']))};
   if(M.hud){if(M.hud.les)msHudDo(ms,{do:'lesson'});Object.entries(M.hud.parts||{}).forEach(([k,v])=>msHudDo(ms,{do:v,part:k}))}
   // nests and enemies placed on the map can carry a group name, watched like a spawned group
@@ -6849,7 +6852,7 @@ function missionInit(M){const g=M&&M.graph;if(!(M&&((M.startLocked||[]).length||
 // a node's checks: its own, and a Step's further ones (all of them have to be so)
 const msChecks=n=>n.type==='step'&&Array.isArray(n.more)?[n,...n.more.filter(c=>c&&c.cond)]:[n];
 const MS_EVENTS=new Set(['start','enter','wiped','timer','dies','when']);
-const MS_TITLE={put:'Place structure',smash:'Break walls',breach:'Breach',freeze:'Freeze time',eco:'Supplies',world:'Run events',hud:'HUD parts',hudp:'HUD pointer',step:'Step',steptext:'Change step text',mark:'Ground marker',keep:'Hold enemies',light:'Light up',rules:'Player rules',start:'Mission starts',enter:'Unit enters zone',wiped:'Group wiped out',timer:'Timer',dies:'Unit dies',say:'Say',wait:'Wait',objective:'Objective',spawn:'Spawn',order:'Order group',flag:'Set flag',cflag:'Set campaign flag',counter:'Add to counter',branch:'Branch',all:'All of',first:'First of',camera:'Camera',cineOn:'Cinematic on',cineOff:'Cinematic off',end:'Mission ends',seq:'Sequence',fog:'Reveal fog',gate:'Gate',nest:'Nest',vein:'Vein',remove:'Remove group',lock:'Lock / unlock',give:'Give',banner:'Banner',when:'When',until:'Wait until',abready:'Ability ready'};
+const MS_TITLE={drill:'Drill',dhint:'Dial hint',aim:'Aim help',put:'Place structure',smash:'Break walls',breach:'Breach',freeze:'Freeze time',eco:'Supplies',world:'Run events',hud:'HUD parts',hudp:'HUD pointer',step:'Step',steptext:'Change step text',mark:'Ground marker',keep:'Hold enemies',light:'Light up',rules:'Player rules',start:'Mission starts',enter:'Unit enters zone',wiped:'Group wiped out',timer:'Timer',dies:'Unit dies',say:'Say',wait:'Wait',objective:'Objective',spawn:'Spawn',order:'Order group',flag:'Set flag',cflag:'Set campaign flag',counter:'Add to counter',branch:'Branch',all:'All of',first:'First of',camera:'Camera',cineOn:'Cinematic on',cineOff:'Cinematic off',end:'Mission ends',seq:'Sequence',fog:'Reveal fog',gate:'Gate',nest:'Nest',vein:'Vein',remove:'Remove group',lock:'Lock / unlock',give:'Give',banner:'Banner',when:'When',until:'Wait until',abready:'Ability ready'};
 // the play-test's record: events fired (the watch read-out) and every node that ran (the editor's live view)
 function msLog(ms,n,txt){ms.log.push({t:ms.time,id:n.id,txt:txt||`${MS_TITLE[n.type]||n.type} (${n.id})`});if(ms.log.length>40)ms.log.shift()}
 // an event node watching: in (enter: who was inside last look), gen (wiped: the group's spawn count when it last fired)
@@ -6931,6 +6934,8 @@ function msAct(ms,n){const P=id=>ms.marks[id];
   case 'breach':msBreach(ms,n);break;
   case 'freeze':ms.frz=n.mode==='off'?null:{t:0,max:+n.max||0,till:n.till,st:ms.card?ms.card.id:null};break;
   case 'eco':msEco(ms,n);break;
+  case 'drill':msDrill(ms,n);break;
+  case 'dhint':if(n.mode==='clear')ms.dh.clear();else if(n.mode==='hide')ms.dh.delete(msDhKey(n));else msMarkNew(ms,ms.dh,n,msDhKey(n));break;
   case 'steptext':{const c=ms.card;if(!c)break;if(String(n.title||'').trim())c.title=String(n.title);if(String(n.text||'').trim())c.text=String(n.text);msHudText(ms,c.text);msStepUi(true);break}
   case 'abready':S.sqs.forEach(q=>{if(!msSqIs(n,q))return;q.abCd=0;q.gCd=0;q.g2Cd=0;if(q.abT>0&&sqAbOf(q)==='suppress'){q.abT=0;q.abLane=null}});sqUiSig='';break; // (as the lessons do after a miss)
   case 'banner':{const z=n.at==='point'||n.at==='zone'?P(n.at==='zone'?n.zone:n.point):null,t=String(n.text||'').trim();if(!t)break;
@@ -6954,7 +6959,7 @@ function msRigTo(p,all){const B=S.base;B.x=p.x;B.y=p.y;B.dest=null;B.queue=null;
   S.troops.forEach((u,i)=>{const a=i*2.4,r=B.r+30+i%3*8,q=nearestPlain(B.x+Math.cos(a)*r,B.y+Math.sin(a)*r);u.x=q.x;u.y=q.y;u.hidden=false});(S.drones||[]).forEach(d=>{d.hidden=false})}
 function msVeinTo(v,st){const i=MS_VST.indexOf(st);if(i<0||!v||v.done||!veinAlive(v))return;v.seen=true;v.mine.found=true;if(i>0){v.surveyed=true;updateHotspots(v)}
   if(st==='bank'){if(S.activeVein===v){if(v.meter&&v.meter.zd)zdBank();v.drillProg=Math.max(v.drillProg,v.richness);return}v.drillProg=v.richness;v.done=true;v.site.spent=true;return} // (one the Rig is drilling pays out as if banked; any other is simply spent)
-  if(i>1)v.hot.forEach(h=>{if(!h.stab)pinStabAt(v,h)});if(i<3)return;
+  if(i>1)v.hot.forEach((h,k)=>{if(h.stab)return;const F=v.site&&v.site.fix;if(F){h.x=v.x+F.pins[k][0]*v.r;h.y=v.y+F.pins[k][1]*v.r}pinStabAt(v,h)});if(i<3)return;
   if(!S.base.locked){const L=S.mission&&S.mission.locks,had=!!L&&L.delete('drill');if(dist(S.base,v.mine)>=BASE_R+18)msRigTo(v.mine);tryLockdown();if(had)L.add('drill')}
   if(i>3&&S.activeVein===v)msStrike(v)}
 // the strike made for the player: on the middle of the nearest reward spot no red covers
@@ -6983,6 +6988,64 @@ function msBrTick(ms){const src=[];ms.brR=ms.brR.filter(r=>{if(S.t<r.at)return t
         msSpawn(ms,{side:'foe',unit:n[u],n:+n[c],point:k,group:n.group,arrive:'point',march:n.march!==false,jit:30,str:n.str,hp:0,spd:100});S.enemies.slice(e0).forEach(e=>{e.seen=true})});
       if(rep&&left>1)ms.brR.push({n,left:left-1,at:S.t+Math.max(0,+n.every-Math.max(0.4,+n.lead||0))})})});
   if(src.length){if(!S.waveWarn||S.waveWarn.held)S.waveWarn={src,t0:S.t-1,end:S.t-0.01,big:false,tag:'BREACH',held:true}}else if(S.waveWarn&&S.waveWarn.held)S.waveWarn=null;ms.brW=src.length>0}
+// ---- the drill, as a mission wants it ----
+// A vein laid out by hand (site.fix): six pockets in the vein's own units (1 = its radius), numbered from the lowest grade, each with
+// what it pays ('' as rolled, 'dat', or a gear id); three pins, where the hotspots go round (or stand still, fix.hot 'still')
+function msFixLay(zs,F){const seen=new Set(),k=(+F.size||85)/100;return zs.filter(z=>!z.q.red&&z.q.slot!=null&&F.spots[z.q.slot]&&!seen.has(z.q.slot)&&seen.add(z.q.slot)).map(z=>{const p=F.spots[z.q.slot];z.x=p[0];z.y=p[1];z.r0=z.r=ZD_DRAIN_R[z.gi||0]*k;return z})}
+function msFixOffer(v,L){const F=v.site&&v.site.fix;if(!F||!L||L.length!==6)return L;const B=bandLadder(v);return L.map((b,i)=>{const g=F.spots[i][2],tier=B[i>>1];return !g?b:g==='dat'||!KITS[g]?{tier,k:'dat',id:tier,shown:false}:{tier,k:'gear',id:g,shown:false}})}
+function msFixHot(v){const F=v.site.fix;v._fx=true;v.hot.forEach((h,i)=>{const p=F.pins[i],a=Math.atan2(p[1],p[0]);h.fx={r:Math.hypot(p[0],p[1])*v.r,p:a,w:F.hot==='still'?0:0.42,a:F.hot==='still'?a:a-2.2-i*1.1,t:S.t}})}
+// where a hotspot is at a time
+function msHotAt(v,h,t){if(h.fx){const a=h.fx.a+h.fx.w*(t-h.fx.t);return {x:v.x+Math.cos(a)*h.fx.r,y:v.y+Math.sin(a)*h.fx.r}}
+  const q=v.hotLock?v.r*STEER_FULL_R:v.r*(HOT_R[0]+(HOT_R[1]-HOT_R[0])*(0.5+0.5*Math.sin(t*h.rs+h.rp))),a=v.hotLock?h.a0:h.a0+t*h.spin;return {x:v.x+Math.cos(a)*q,y:v.y+Math.sin(a)*q}}
+// the rules in force on a vein (dr.vein -1: any). safe: a strike on red is made again, red does no harm and the needle holds still.
+// red 'off': none of the vein's own. speed: percent. strike: 'off', or 'spots' with sL. queue: 'off', or 'spots' with qL. walk 'stop':
+// the queue waits. steer 'off'. bank: 'hold' (never by itself) or 'off' (not by the player either)
+const msDr=v=>{const ms=S&&S.mission,d=ms&&!ms.ended&&ms.dr;return d&&v&&(d.vein<0||!!S.sites[d.vein]&&S.sites[d.vein].vein===v)?d:null};
+const msSafe=v=>{const d=msDr(v);return !!d&&d.safe==='on'},msNoStrike=v=>{const d=msDr(v);return !!d&&d.strike==='off'},msList=t=>String(t||'').split(/[^0-9]+/).filter(Boolean).map(Number);
+const msStrikeOff=(v,D)=>{const d=msDr(v);return !!d&&d.strike==='spots'&&d.sL.length>0&&D.zs.some(z=>!z.q.red&&!z.gone&&d.sL.includes(z.q.slot+1))&&!D.zs.some(z=>!z.q.red&&!z.gone&&d.sL.includes(z.q.slot+1)&&Math.hypot(D.c.x-z.x,D.c.y-z.y)<=z.r)};
+const msQNo=(v,z)=>{const d=msDr(v);return !!d&&(d.queue==='off'||d.queue==='spots'&&(!z||!d.qL.includes(z.q.slot+1)))};
+const msZ=(D,s)=>D.zs.find(z=>!z.q.red&&!z.gone&&z.q.slot===s-1)||null;
+function msDrill(ms,n){const v=S.activeVein,D=v&&v.meter&&v.meter.zd;
+  if(n.do==='reset'){ms.dr=null;updateMeterUI();return}
+  if(n.do==='queue'){if(!D||!zdQOn(D))return;const Q=D.queue||(D.queue=[]);msList(n.list).forEach(s=>{const z=msZ(D,s);if(z&&!Q.includes(z)&&zdReach(v,z))Q.push(z)});return}
+  if(n.do==='red'){const a=D&&msZ(D,+n.spot),b=D&&msZ(D,+n.spot2);if(!D||!a&&!b)return;const o=a||b,q=b||a,m=Math.max(0.03,Math.min(0.5,(+n.r||10)/100)),z={x:(o.x+q.x)/2,y:(o.y+q.y)/2,r0:0.02,r:0.02,q:{red:true},grow:0.07,live:true,max:m};D.zs.push(z);
+    if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
+    tone(200,0.2,'square',0.04);if(!D.redOn){D.redOn=true;bannerAt(v,'The vein is waking: red is breaking through.','danger')}return}
+  const d=ms.dr||(ms.dr={vein:-1,safe:'',red:'',speed:null,strike:'',sL:[],queue:'',qL:[],walk:'',steer:'',bank:''});d.vein=n.vein==null?-1:+n.vein;
+  ['safe','red','strike','queue','walk','steer','bank'].forEach(k=>{if(n[k])d[k]=n[k]==='on'&&k!=='safe'||n[k]==='go'||n[k]==='any'?'':n[k]});
+  if(n.strike==='spots')d.sL=msList(n.sList);if(n.queue==='spots')d.qL=msList(n.qList);if(n.speed!==''&&n.speed!=null)d.speed=+n.speed===100?null:Math.max(0,+n.speed||0);updateMeterUI()}
+// ---- hints on the dial and on the vein: a marked pocket, a path for the weight, the triangle, the tick ring ----
+const msDhKey=n=>n.what==='pocket'?'pocket'+(+n.spot||0):n.what,msDhV=n=>{const st=+n.vein>=0?S.sites[+n.vein]:null;return +n.vein>=0?st&&st.vein:S.activeVein||S.veins.find(v=>v.mine.found&&!v.done&&v._zdPre)},
+  msDhD=v=>v&&!v.done?v.meter?v.meter.zd||null:v._zdPre?v._zdPre.zd:null:null;
+// the way from one pocket (or the weight) to another, bent round the red patch in between, on the side nearer the vein's heart
+function msPath(v,D,n){const b=msZ(D,+n.spot2),m=v.meter||{},w=m.w?{x:m.w.x/v.r,y:m.w.y/v.r}:D.n,a=+n.spot>0&&msZ(D,+n.spot)||w;if(!a||!b||!w)return null;const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy);if(L<0.05)return null;
+  let q={x:(a.x+b.x)/2,y:(a.y+b.y)/2},R=null,far=0;D.zs.forEach(z=>{if(!z.q.red)return;const t=((z.x-a.x)*dx+(z.y-a.y)*dy)/(L*L);if(t<=0||t>=1)return;const off=Math.abs((z.x-a.x)*dy-(z.y-a.y)*dx)/L,need=Math.max(z.r,z.max||0)+0.07-off;if(need>far){far=need;R=z}});
+  if(R){const c=[1,-1].map(s=>({x:R.x-dy/L*s*(Math.max(R.r,R.max||0)+0.1),y:R.y+dx/L*s*(Math.max(R.r,R.max||0)+0.1)})).sort((p,o)=>Math.hypot(p.x,p.y)-Math.hypot(o.x,o.y))[0];q={x:2*c.x-(a.x+b.x)/2,y:2*c.y-(a.y+b.y)/2}}
+  return [[a.x,a.y],[q.x,q.y],[b.x,b.y]]}
+function msDhTick(ms){S.veins.forEach(v=>{const D=msDhD(v);if(!D)return;D.tutPath=null;D.tutRing=false;D.zs.forEach(z=>{if(z.tutMk)z.tutMk=null})});ms.dhW=ms.dh.size>0;
+  ms.dh.forEach(({n,lb})=>{const v=msDhV(n),D=msDhD(v);if(!D)return;if(n.what==='ring')D.tutRing=true;else if(n.what==='path')D.tutPath=msPath(v,D,n);else if(n.what==='pocket'){const z=msZ(D,+n.spot);if(z)z.tutMk=String(lb||n.label||'').trim()||'HERE'}})}
+// their marks on the ground: pockets (once the Rig is drilling only in the mining view, where the ground takes the click), and the aim help's
+function msHintMarks(ms,out){ms.dh.forEach(({n,lb})=>{if(n.what!=='pocket'||S.base.locked&&!drillView)return;const v=msDhV(n),D=msDhD(v),z=D&&v.mine.found&&msZ(D,+n.spot);if(z)out.push({x:v.x+z.x*v.r,y:v.y+z.y*v.r,r:z.r*v.r+8,label:String(lb||n.label||'').trim()||null})});
+  const A=ms.aim;if(A&&!A.over&&A.h&&!A.h.stab&&A.v.mine.found){if(A.ph==='hold')out.push({x:A.P.x,y:A.P.y,r:24,label:'FIRE HERE'},{x:A.h.x,y:A.h.y,r:16,label:'HOTSPOT'});else if(A.ph==='run')out.push({x:A.h.x,y:A.h.y,r:22,label:msLead(A)?'WATCH THIS HOTSPOT':'BRING THE RIG CLOSER'})}}
+function msHintDraw(){const ms=S.mission,A=ms.aim;if(ms.ended||ms.cine)return;ms.dh.forEach(({n})=>{const v=msDhV(n),D=msDhD(v);if(!D||!v.mine.found)return;if(n.what==='reach')tutDrawReach(v,D.zs.filter(z=>!z.q.red&&!z.gone));
+    else if(n.what==='path'&&drillView&&D.tutPath){ctx.save();tutPathOn(ctx,D.tutPath,q=>v.x+q*v.r,q=>v.y+q*v.r,1/cam.z);ctx.restore()}});
+  if(!A||A.ph!=='hold'||A.h.stab)return;const z=1/cam.z,K=14,at=i=>msHotAt(A.v,A.h,S.t+A.dur*i/K); // (the way it goes while the Stabilizer flies)
+  if(dist(at(0),at(K))<30*z)return;ctx.save();ctx.strokeStyle=ctx.fillStyle='#f2b63c';ctx.lineWidth=2.5*z;ctx.setLineDash([7*z,6*z]);ctx.beginPath();for(let i=0;i<=K;i++){const p=at(i);i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)}ctx.stroke();ctx.setLineDash([]);
+  const e=at(K),q=at(K-1),a=Math.atan2(e.y-q.y,e.x-q.x);ctx.translate(e.x-Math.cos(a)*24*z,e.y-Math.sin(a)*24*z);ctx.rotate(a);ctx.beginPath();ctx.moveTo(9*z,0);ctx.lineTo(-7*z,-7*z);ctx.lineTo(-7*z,7*z);ctx.closePath();ctx.fill();ctx.restore()}
+// ---- aim help: time stands still while the player fires a Stabilizer ahead of a hotspot ----
+// where one fired now would meet the hotspot, and how long it flies; null with nothing in reach to fire it
+function msLead(A){let P={x:A.h.x,y:A.h.y},d=0.45;for(let i=0;i<6;i++){const s=stabSourceFor(P);if(!s)return null;d=Math.max(0.45,dist(P,s)/STAB_FLIGHT_SPEED)/(capIn(P)?CAP_SEND:1);P=msHotAt(A.v,A.h,S.t+d)}return stabSourceFor(P)?{x:P.x,y:P.y,d}:null}
+function msAimNew(ms,n){const st=S.sites[Math.max(0,+n.vein||0)],v=st&&st.vein;if(!v||v.done||!veinAlive(v)||!v.hot)return null;const h=+n.spot>0?v.hot[+n.spot-1]:v.hot.find(h=>!h.stab&&!ms.run.some(a=>a.aim&&!a.over&&a.h===h));if(!h||h.stab)return null;
+  const a={id:n.id,aim:true,t:0,dur:0,n,v,h,ph:'run',P:null,over:false};if(!ms.aim)ms.aim=a;return a}
+function msAimTick(ms){const A=ms.aim,free=()=>{if(ms.frz&&ms.frz.till==='aim')ms.frz=null};if(ms.off.has(A.id)&&!A.h.stab&&!A.v.done){ // (its step was skipped: the Stabilizer is set for the player)
+    const F=A.v.site&&A.v.site.fix,k=A.v.hot.indexOf(A.h);if(F){A.h.x=A.v.x+F.pins[k][0]*A.v.r;A.h.y=A.v.y+F.pins[k][1]*A.v.r}S.stabShots=[];landStabilizer({tx:A.h.x,ty:A.h.y});if(!A.h.stab)pinStabAt(A.v,A.h)}
+  if(A.h.stab||A.v.done||!veinAlive(A.v)||!A.v.hot.includes(A.h)){free();A.over=true;ms.aim=ms.run.find(a=>a.aim&&!a.over)||null;return}
+  if(A.ph==='shot'){if(!S.stabShots.length)A.ph='run';return}
+  if(A.ph==='hold'){if(!ms.frz)A.ph='run';return}
+  if(S.paused||S.tacPause||S.over||S.stabShots.length||S.mods.anchorPod||!A.v.mine.found)return;const L=msLead(A);if(!L)return;
+  if(A.h.fx&&A.h.fx.w){const d=Math.atan2(L.y-A.v.y,L.x-A.v.x)-A.h.fx.p;if(Math.abs(Math.atan2(Math.sin(d),Math.cos(d)))>0.03)return} // (a laid-out hotspot: at its place)
+  A.P={x:L.x,y:L.y};A.dur=L.d;A.ph='hold';ms.frz={t:0,max:0,till:'aim',st:null};if(S.stabCharges<1)S.stabCharges=1;sfx.click();updateBuildBar()}
+function msAimShot(ms,w){const A=ms.aim;if(A.ph!=='hold')return w;if(dist(w,A.P)>50){note('Click the FIRE HERE marker, ahead of the hotspot.');tone(200,0.08,'square',0.04);return null}A.ph='shot';if(ms.frz)ms.frz=null;return {x:A.P.x,y:A.P.y}}
 // Supplies: building free of charge ('all': walls too), a Dat floor, how far everyone sees
 const msEcoFree=k=>{const e=S&&S.mission&&!S.mission.ended&&S.mission.eco;return !!e&&(k?e.free===k:!!e.free)};
 function msEco(ms,n){const e=ms.eco||(ms.eco={free:'',floor:0,sight:100,add:{}});
@@ -7131,7 +7194,7 @@ function msLive(ms,now){if(!msBC||!RUN||!RUN.custom||RUN.preview)return;const t=
 function msFinish(ms,a){if(a.step){msStepEnd(ms,a);return}if(a.seq){msSeqEnd(ms,a);return}if(a.unt){const o=a.late&&!a.ok?1:0;msLog(ms,a.n,`Wait until (${a.id}): ${o?'timed out':a.ok?'came true':'skipped'}`);msNext(ms,a.n,o,a.tag);return}if(a.detached){if(ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}return}if(a.endRes){if(ms.say===a)ms.say=null;msEndNow(ms,a.endRes);return}if(a.say&&ms.say===a){ms.say=null;missionUi()}if(a.cam&&ms.camA===a){ms.camA=null;if(a.mode==='back')ms.playerCam=null}if(!a.own)msNext(ms,ms.N[a.id],0,a.tag)}
 // a cinematic never leaves the player locked: once nothing of its own chain is running any more (it stopped short of a Cinematic off), it ends
 function msCineGuard(ms){if(ms.cine&&!ms.run.some(a=>a.tag===ms.cine.tag)){console.warn('Mission: the chain after "Cinematic on" ended without a "Cinematic off", so the cinematic was turned off.');msCine(ms,null)}}
-function msDone(a){if(a.step)return a.over;if(a.br)return !!a.br.out;if(a.unt)return a.ok||(a.late=a.dur>0&&a.t>=a.dur);if(a.seq)return a.t>=a.dur-1e-9;if(a.cam)return a.t>=a.dur+a.hold;if(a.t<a.dur)return false;if(!a.vid)return true;
+function msDone(a){if(a.step)return a.over;if(a.br)return !!a.br.out;if(a.aim)return a.over;if(a.unt)return a.ok||(a.late=a.dur>0&&a.t>=a.dur);if(a.seq)return a.t>=a.dur-1e-9;if(a.cam)return a.t>=a.dur+a.hold;if(a.t<a.dur)return false;if(!a.vid)return true;
   const talking=(VOXQ.cur&&VOXQ.cur.id===a.vid)||VOXQ.q.some(x=>x.id===a.vid);return !talking||a.t>a.dur+(a.endRes?6:20)} // (the voice may run past the subtitle's time: wait for it, not forever)
 // passes on down output o; tag: the cinematic this chain is part of (null outside one), handed on to every step it starts
 function msNext(ms,n,o,tag){(ms.out[n.id]||[]).forEach(w=>{if(w.o===(o|0))msStart(ms,ms.N[w.to],tag,w.k)})}
@@ -7140,7 +7203,8 @@ function msStart(ms,n,tag,via){if(!n||ms.ended||ms.ending)return;tag=tag??null;i
   case 'enter':case 'wiped':case 'timer':case 'dies':case 'when':msArm(ms,n,tag);break;
   case 'until':{const w={};msLook(ms,n,w);ms.run.push({id:n.id,unt:true,n,w,t:0,dur:Math.max(0,+n.max||0),tag});break}
   case 'end':msEnd(ms,n,tag);break;
-  case 'fog':case 'gate':case 'nest':case 'vein':case 'remove':case 'lock':case 'give':case 'banner':case 'abready':case 'mark':case 'hud':case 'hudp':case 'world':case 'keep':case 'light':case 'rules':case 'steptext':case 'put':case 'smash':case 'freeze':case 'eco':if(!msOff(ms,n.id,n))msAct(ms,n);msNext(ms,n,0,tag);break;
+  case 'fog':case 'gate':case 'nest':case 'vein':case 'remove':case 'lock':case 'give':case 'banner':case 'abready':case 'mark':case 'hud':case 'hudp':case 'world':case 'keep':case 'light':case 'rules':case 'steptext':case 'put':case 'smash':case 'freeze':case 'eco':case 'drill':case 'dhint':if(!msOff(ms,n.id,n))msAct(ms,n);msNext(ms,n,0,tag);break;
+  case 'aim':{const a=msOff(ms,n.id,n)?null:msAimNew(ms,n);if(a){a.tag=tag;ms.run.push(a)}else msNext(ms,n,0,tag);break} // (passes on once the Stabilizer is in)
   case 'breach':{const g=msBreach(ms,n);if(n.do==='open'&&g)ms.run.push({id:n.id,br:g,t:0,dur:0,tag});else msNext(ms,n,0,tag);break} // (opening one passes on once its pack is out)
   case 'step':msStep(ms,n,tag);break;
   case 'seq':msSeqStart(ms,n,tag,0);break;
@@ -7402,11 +7466,11 @@ function msReach(ms,id,o){const R=new Set(),q=(ms.out[id]||[]).filter(w=>w.o===o
 function msStepOwn(ms,id){const R=msReach(ms,id,1);msReach(ms,id,0).forEach(k=>R.delete(k));R.delete(id);return R}
 // a skipped step lets go of what it held: enemies its own nodes hold or would have let go, or whose end it waited for; its markers and
 // lights; its line. Whatever of its own comes later (a Wait or a When still running) puts nothing new up (msOff)
-const msOff=(ms,id,n)=>{if(!ms.off.has(id))return false;const t=n.type||n.kind;return t==='steptext'||t==='freeze'&&n.mode!=='off'||t==='keep'&&n.mode!=='free'||t==='light'&&n.mode!=='off'||(t==='mark'||t==='hudp')&&n.mode!=='hide'&&n.mode!=='clear'};
+const msOff=(ms,id,n)=>{if(!ms.off.has(id))return false;const t=n.type||n.kind;return t==='steptext'||t==='freeze'&&n.mode!=='off'||t==='aim'||t==='dhint'&&n.mode==='show'||t==='keep'&&n.mode!=='free'||t==='light'&&n.mode!=='off'||(t==='mark'||t==='hudp')&&n.mode!=='hide'&&n.mode!=='clear'};
 function msStepDrop(ms,a){const G=new Set(msChecks(a.n).filter(c=>c.cond==='alive').map(c=>c.group));
   msStepOwn(ms,a.id).forEach(id=>{ms.off.add(id);const n=ms.N[id];(n.type==='seq'?n.blocks||[]:[n]).forEach(b=>{const t=b.type||b.kind;if(t==='keep')G.add(b.group);else if(t==='light')msLightOff(ms,msLightKey(b));else if(t==='mark'){if(b.mode==='clear')ms.tm.clear();else ms.tm.delete(msMarkKey(b))}else if(t==='hudp')ms.ptr.delete(b.part)})});
   ms.keeps=ms.keeps.filter(k=>{if(k.st!==a.id&&!G.has(k.n.group))return true;msFree(k.es);return false});
-  [ms.tm,ms.ptr].forEach(T=>T.forEach((m,k)=>{if(m.st===a.id)T.delete(k)}));ms.lits.forEach((l,k)=>{if(l.st===a.id)msLightOff(ms,k)});
+  [ms.tm,ms.ptr,ms.dh].forEach(T=>T.forEach((m,k)=>{if(m.st===a.id)T.delete(k)}));ms.lits.forEach((l,k)=>{if(l.st===a.id)msLightOff(ms,k)});
   const v=ms.say;if(v&&v.own&&v.id===a.id){msSayCut(ms);if(v.vid){VOXQ.q=VOXQ.q.filter(x=>x.id!==v.vid);if(VOXQ.cur&&VOXQ.cur.id===v.vid)voxHalt()}missionUi()}}
 // a line holds the step while it is spoken; one with no voice (voices off) only for as long as it takes to read, as a lesson's text does
 const msReading=ms=>{const v=ms.say;return !!v&&!v.blk&&v.t<tutReadT({text:()=>v.text})};
@@ -7415,11 +7479,11 @@ const msTalking=ms=>ms.run.some(a=>a.seq&&a.sub.some(v=>!v.cam))||VOX.on&&(!!(VO
 // time as the rest, unless that check is ticked "once is enough", or it is the first one and brought up the second text. With the first one passed the card can carry on with its second text
 function msStepSo(ms,a){let all=true;const t2=a.ck.length>1&&!!String(a.n.text2||'').trim();a.ck.forEach((q,i)=>{const D=MS_CD[q.c.cond],y=q.ok||msCond(ms,q.c,q.w);if(y&&(D&&D.ev||q.c.once||i===0&&t2))q.ok=true;if(!y)all=false;if(i===0&&y&&!a.p1)a.p1=1});
   if(a.p1===1){a.p1=true;msStepMarks(ms,a,'p1');if(!all&&t2){a.text=String(a.n.text2);msHudText(ms,a.text);msStepUi(true)}}return all}
-const msStepMarks=(ms,a,till)=>[ms.tm,ms.ptr].forEach(T=>T.forEach((m,k)=>{if(m.till===till&&(m.st==null||m.st===a.id))msMarkOk(T,m,k)}));
+const msStepMarks=(ms,a,till)=>[ms.tm,ms.ptr,ms.dh].forEach(T=>T.forEach((m,k)=>{if(m.till===till&&(m.st==null||m.st===a.id))msMarkOk(T,m,k)}));
 function msStepTick(ms,a){const t=a.t;if(msTalking(ms))a.talkT=t;if(!a.ok&&msStepSo(ms,a)){a.ok=true;a.okT=t;msStepMarks(ms,a,'ok')}
   a.over=!!a.skip||a.ok&&(a.n.pace===false||t-a.okT>=TUT_READ_MAX&&t-a.talkT>0.3||t-a.okT>=TUT_READ_MAX*3||t>=a.readT&&t-a.talkT>=TUT_READ_AFTER&&!msReading(ms))}
 function msStepEnd(ms,a){if(ms.frz&&ms.frz.till==='step'&&(ms.frz.st==null||ms.frz.st===a.id))ms.frz=null;msLog(ms,a.n,`Step (${a.id}) ${a.skip?'skipped':'done'}`);if(a.skip)msStepDrop(ms,a);ms.past.unshift(a.title);
-  [ms.tm,ms.ptr].forEach(T=>T.forEach((m,k)=>{if((m.till==='step'||m.till==='ok'||m.till==='p1')&&(m.st==null||m.st===a.id))T.delete(k)}));if(ms.card===a)ms.card=null;msNext(ms,a.n,0,a.tag);msStepUi(true)}
+  [ms.tm,ms.ptr,ms.dh].forEach(T=>T.forEach((m,k)=>{if((m.till==='step'||m.till==='ok'||m.till==='p1')&&(m.st==null||m.st===a.id))T.delete(k)}));if(ms.card===a)ms.card=null;msNext(ms,a.n,0,a.tag);msStepUi(true)}
 // a step's text: plain, with **bold**, *italic*, [[X]] for a key and {Name} for a counter's number
 function msRich(ms,t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]).replace(/\{([^{}]+)\}/g,(m,k)=>ms.names&&ms.names.has(k)||k in ms.counters?String(ms.counters[k]||0):m)
   .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\*([^\s*](?:[^*\n]*[^\s*])?)\*/g,'<i>$1</i>').replace(/\[\[(.+?)\]\]/g,'<kbd>$1</kbd>').replace(/\n/g,'<br>')}
@@ -7436,7 +7500,7 @@ const msMarkKey=n=>String(n.nm||'').trim()||'#'+n.id;
 function msMarkOk(T,m,k){const l=String(m.n.then||'').trim();if(l){m.lb=l;m.till='step'}else T.delete(k)}
 const msMarkNew=(ms,T,n,k)=>{const m={n,till:n.till,st:ms.card?ms.card.id:null};T.set(k,m);if(ms.card&&(n.till==='ok'&&ms.card.ok||n.till==='p1'&&ms.card.p1))msMarkOk(T,m,k)};
 function msMarkSet(ms,n){if(n.mode==='clear'){ms.tm.clear();return}const k=msMarkKey(n);if(n.mode==='hide'){ms.tm.delete(k);return}msMarkNew(ms,ms.tm,n,k)}
-function msMarkList(){const ms=S.mission;if(!ms||ms.ended||ms.cine||!ms.tm.size)return [];const out=[];
+function msMarkList(){const ms=S.mission;if(!ms||ms.ended||ms.cine||!ms.tm.size&&!ms.dh.size&&!ms.aim)return [];const out=[];msHintMarks(ms,out);
   ms.tm.forEach(({n,lb:l2})=>{const P=id=>ms.marks[id],lb=((+n.no>0?Math.round(n.no)+' ':'')+String(l2||n.label||'')).trim()||null;
     if(n.at==='line'){const a=P(n.point),b=P(n.point2);if(a&&b)out.push({x:(a.x+b.x)/2,y:(a.y+b.y)/2,r:30,line:[a,b],label:lb})}
     else if(n.at==='group'){const L=msGroupUnits(ms,n.group);if(L.length)out.push({x:L.reduce((s,e)=>s+e.x,0)/L.length,y:L.reduce((s,e)=>s+e.y,0)/L.length,r:+n.r||60,label:lb})}
@@ -7504,7 +7568,7 @@ function msLight(ms,n){const k=msLightKey(n),old=ms.lits.get(k);if(old){old.g.t=
   ms.lits.set(k,l);S.pings.push(g)}
 function msLitAt(ms,l){const L=msGroupUnits(ms,l.n.group),g=l.g;if(!L.length)return false;g.x=L.reduce((a,e)=>a+e.x,0)/L.length;g.y=L.reduce((a,e)=>a+e.y,0)/L.length;g.r=Math.max(...L.map(e=>Math.hypot(e.x-g.x,e.y-g.y)+(e.r||10)))+90;L.forEach(e=>{e.seen=true});return true}
 // once a frame, after everything has moved
-function msTeachTick(){const ms=S.mission;if(ms.ended)return;const R=ms.rule;if(ms.brs.size||ms.brR.length||ms.brW)msBrTick(ms);
+function msTeachTick(){const ms=S.mission;if(ms.ended)return;const R=ms.rule;if(ms.brs.size||ms.brR.length||ms.brW)msBrTick(ms);if(ms.aim)msAimTick(ms);if(ms.dh.size||ms.dhW)msDhTick(ms);
   if(R.rig){S.base.dest=null;S.base.queue=null}if(R.sel&&S.sel.troops.size)S.sel.troops.clear();
   if(ms.keeps.length){ms.keeps=ms.keeps.filter(k=>{const n=k.n,L=tutKin(k.es);if(+n.max>0&&ms.time-k.t0>=+n.max){msFree(k.es);return false}if(!L.length)return !!S.burrows&&k.es.some(e=>S.burrows.includes(e));
       if(+n.near>0)L.forEach(e=>{if(e.tutKeep&&tutNearU(e,+n.near))e.tutKeep=0});
@@ -9857,7 +9921,7 @@ function zdLayout(v){if(!v.meter&&v.offer&&BOARD_FDRAIN!==(v.offer.length>3))v.o
   segs.slice().sort((a,b)=>(BOARD_FALT?(b.red?1:0)-(a.red?1:0):0)||(BOARD_FDRAIN?(b.slot||0)-(a.slot||0):0)||(b.b-b.a)-(a.b-a.a)).forEach(q=>{const gi=q.gi!=null?q.gi:q.slot!=null?Math.min(2,q.slot>>1):0;const big=BOARD_FALT&&!q.red?ZD_FLAT_BIG:1;
     for(let k=big,done=false;!done&&k>=0.99;k=k>1?Math.max(1,k-0.2):0){const r0=q.red?0.115:q.liv?q.r0*k/big:BOARD_FDRAIN?ZD_DRAIN_R[gi]*k/big:(0.06+(q.b-q.a)*1.1)*k;
       for(let t=0;t<800;t++){const a=rnd(0,Math.PI*2),d=rnd(0.12,0.9-r0),x=Math.cos(a)*d,y=Math.sin(a)*d;if(zs.some(z=>Math.hypot(x-z.x,y-z.y)<r0+z.r0+0.03))continue;zs.push({x,y,r0,kb:k,r:r0,q,gi});done=true;break}}});
-  return {strip,zs:tutZd()&&tutorial.lvl.lay?tutorial.lvl.lay(zs,v):zs,nst:veinStabs(v).length}} // (a lesson can lay the spots out by hand)
+  return {strip,zs:tutZd()&&tutorial.lvl.lay?tutorial.lvl.lay(zs,v):v.site&&v.site.fix?msFixLay(zs,v.site.fix):zs,nst:veinStabs(v).length}} // (a lesson can lay the spots out by hand)
 const zdNew=(zs,fld)=>({zs,fld,phase:'aim1',ang:rnd(0,Math.PI*2),u:0,dir:1,go:false,c:{x:0,y:0},n:{x:0,y:0},aim:{x:0,y:0},wn:{x:0,y:0},flash:0,t:0});
 // The FIELD tests survey a vein before the Rig is on it. As soon as a vein is found its spots are laid out (v._zdPre,
 // a stand-in for the meter with phase 'pre'), the cracks are lit live and the Stabilizers' pulses read the spots. Each further
@@ -9884,7 +9948,7 @@ const zdRay=(D,u)=>({x:Math.cos(D.ang)*HUB_RIM*u,y:Math.sin(D.ang)*HUB_RIM*u});
 // what is at a point of the vein: a rupture patch (or off the vein's edge), a band, or bare rock
 function zdAt(m,p){const D=m.zd,inz=z=>Math.hypot(p.x-z.x,p.y-z.y)<z.r;if(Math.hypot(p.x,p.y)>0.98||D.zs.some(z=>z.q.red&&inz(z)))return {red:true};
   const z=D.zs.find(z=>!z.q.red&&!z.gone&&inz(z));return z?z.q:{tier:m.strip.floor}}
-function zdAim(v,m,dt){const D=m.zd;zdFieldStep(v,m,dt);if(!tutHold(v))m.t+=dt; /* (a lesson's strike waits for you: no shrinking) */D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);const k=Math.max(D.fld===2?ZD_FLAT_MIN:STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);D.zs.forEach(z=>{if(!z.q.red)z.r=z.r0*k});
+function zdAim(v,m,dt){const D=m.zd;zdFieldStep(v,m,dt);if(!tutHold(v)&&!msSafe(v))m.t+=dt; /* (a lesson's strike waits for you: no shrinking) */D.t+=dt;D.flash=Math.max(0,D.flash-dt*2.5);const k=Math.max(D.fld===2?ZD_FLAT_MIN:STRIKE_SHRINK_MIN,1-m.t/STRIKE_SHRINK_T);D.zs.forEach(z=>{if(!z.q.red)z.r=z.r0*k});
   if(D.phase==='aim1')D.ang+=2.3*dt;else{D.u+=D.dir*1.2*dt;if(D.u>=1){D.u=1;D.dir=-1}if(D.u<=0){D.u=0;D.dir=1}}}
 function zdPress(v){const D=v.meter.zd;if(D.phase==='aim1'){D.phase='aim2';D.u=0;D.dir=1;D.pt=D.t;D.spk=[];tone(660,0.06,'sine',0.05)}}
 function zdRelease(){const v=S&&S.activeVein,m=v&&v.meter,D=m&&m.zd;if(!D)return;D.drag=false;if(D.qDown)zdQueueUp(v,m);if(m.phase!=='strike'||D.phase!=='aim2')return;
@@ -9908,17 +9972,18 @@ const zdQOn=D=>!!(D&&D.drain&&D.fld===2);
 function zdZoneAt(D,x,y){let hit=null;D.zs.forEach(z=>{if(!z.q.red&&!z.gone&&Math.hypot(x-z.x,y-z.y)<=z.r+0.02)hit=z});return hit}
 // a spot the weight cannot be brought onto (it lies outside the Stabilizers' triangle) cannot be queued, and leaves the queue if the triangle shrinks
 function zdReach(v,z){const sh=steerShape(v);if(sh.cs.length<3)return false;const c=clampToShape(sh.cs,z.x*v.r,z.y*v.r);return Math.hypot(c.x-z.x*v.r,c.y-z.y*v.r)<=(z.r+0.01)*v.r}
-function zdQueueShift(D,x,y){const z=zdZoneAt(D,x,y),Q=D.queue||(D.queue=[]);if(tutHold(S.activeVein)&&tutorial.lvl.qOk&&!tutorial.lvl.qOk(z))return; /* (a lesson can say what may be queued) */if(!z){if(Q.length){D.queue=[];tone(330,0.05,'sine',0.04)}return}const i=Q.indexOf(z);if(i<0&&S.activeVein&&!zdReach(S.activeVein,z)){tone(200,0.08,'square',0.04);note('That spot is outside your Stabilizers\' reach.');return}if(i>=0)Q.splice(i,1);else{if(!Q.length){const v=S.activeVein,m=v&&v.meter,w=m&&m.w,c=w?zdZoneAt(D,w.x/v.r,w.y/v.r):D.on;if(c&&c!==z&&!c.gone)Q.push(c)}Q.push(z)}tone(i>=0?440:780,0.04,'sine',0.04)}
+function zdQueueShift(D,x,y){const z=zdZoneAt(D,x,y),Q=D.queue||(D.queue=[]);if(tutHold(S.activeVein)&&tutorial.lvl.qOk&&!tutorial.lvl.qOk(z))return; /* (a lesson can say what may be queued) */if(msQNo(S.activeVein,z)){note('Not that one now.');tone(200,0.08,'square',0.04);return}if(!z){if(Q.length){D.queue=[];tone(330,0.05,'sine',0.04)}return}const i=Q.indexOf(z);if(i<0&&S.activeVein&&!zdReach(S.activeVein,z)){tone(200,0.08,'square',0.04);note('That spot is outside your Stabilizers\' reach.');return}if(i>=0)Q.splice(i,1);else{if(!Q.length){const v=S.activeVein,m=v&&v.meter,w=m&&m.w,c=w?zdZoneAt(D,w.x/v.r,w.y/v.r):D.on;if(c&&c!==z&&!c.gone)Q.push(c)}Q.push(z)}tone(i>=0?440:780,0.04,'sine',0.04)}
 function zdQueueDown(D,x,y){D.qDown={x,y,moved:false}}
 function zdQueueMove(D,x,y){const q=D.qDown;if(q&&Math.hypot(x-q.x,y-q.y)>0.035)q.moved=true}
 function zdQueueUp(v,m){const D=m.zd,q=D.qDown;if(!q)return;D.qDown=null;if(tutDragLock(v))return;D.qRel=performance.now();
-  if(!q.moved){const c=zdZoneAt(D,q.x,q.y);if(c&&zdReach(v,c)){D.queue=[c];D.qHold=null;return}}
+  if(!q.moved){const c=zdZoneAt(D,q.x,q.y);if(c&&msQNo(v,c))return;if(c&&zdReach(v,c)){D.queue=[c];D.qHold=null;return}}
   const w=m.w?{x:m.w.x/v.r,y:m.w.y/v.r}:q,z=zdZoneAt(D,w.x,w.y);D.qHold=z||null;if(z&&zdReach(v,z)){const Q=D.queue=(D.queue||[]).filter(c=>c!==z);Q.unshift(z)}} // (held where it was dropped, and first in the queue)
 // where the queue takes the weight for a pocket: its middle, or, with a red patch over the middle, the point just clear of that patch on the far side of it (if that is still on the pocket)
 function zdFreeAim(D,z){const r=D.zs.find(q=>q.q.red&&Math.hypot(q.x-z.x,q.y-z.y)<q.r);if(!r)return z;const dx=z.x-r.x,dy=z.y-r.y,d=Math.hypot(dx,dy)||1,k=(r.r+0.03)/d,p={x:r.x+dx*k,y:r.y+dy*k};return Math.hypot(p.x-z.x,p.y-z.y)<z.r?p:z}
 function zdQueueStep(v,m,sh,dt){const D=m.zd;D.qMoved=false;if(!zdQOn(D))return;const Q=D.queue=(D.queue||[]).filter(z=>!z.gone&&D.zs.includes(z));if(D.qHold&&D.qHold.gone)D.qHold=null;
   if(!Q.length||D.drag||zdWDrag||D.qHold||sh.cs.length<3)return;if(performance.now()-(D.qRel||0)<ZQ_GRACE*1000){D.qMoved=true;return} // (waiting out the pause after a drag is not idling)
   if(tutHold(v)&&tutorial.lvl.qStop&&tutorial.lvl.qStop())return; // (a lesson can make the queue wait)
+  if(msDr(v)&&msDr(v).walk==='stop')return;
   if(!zdReach(v,Q[0])){Q.shift();return}
   const z=Q[0],zp=zdFreeAim(D,z),w=m.w||{x:D.n.x*v.r,y:D.n.y*v.r},dx=zp.x*v.r-w.x,dy=zp.y*v.r-w.y,d=Math.hypot(dx,dy),st=Math.min(d,ZQ_SPEED*v.r*dt);if(d<0.5)return;
   zdUnfree(m,sh);const nw=clampLeash(m,sh.cs,w.x+dx/d*st,w.y+dy/d*st);D.qMoved=Math.hypot(nw.x-w.x,nw.y-w.y)>st*0.2;m.w=nw} // (qMoved: false when the leash stops it short of the spot)
@@ -9945,7 +10010,7 @@ function zdQueueDraw(g,v,m,X,Y,RR,u){const D=m.zd,TAU=Math.PI*2,P=zdQueuePts(v,m
 const ZD_DRAIN_R=[0.17,0.24,0.31], ZD_DRAIN_TS=[6,10,15];
 // B banks the vein early: every zone pays what has been drained of it so far, and the Rig is let go
 const zdRedIn=D=>D.drain&&!D.redOn?Math.max(0,(D.redT==null?ZD_RED_FIRST:D.redT)/((D.redK||DRAIN_RED_TIER[0])*ZD_SLOW)):-1; // seconds until the first red patch (-1 once it has come)
-const zdBankOk=()=>{const v=S&&S.activeVein,m=v&&v.meter;return !!(m&&m.zd&&m.zd.drain&&m.phase==='drill'&&S.base.locked&&!v.done&&!m.zd.fin&&!S.paused&&!S.over)};
+const zdBankOk=()=>{const v=S&&S.activeVein,m=v&&v.meter;return !!(m&&m.zd&&m.zd.drain&&m.phase==='drill'&&S.base.locked&&!v.done&&!m.zd.fin&&!S.paused&&!S.over)&&!(msDr(v)&&msDr(v).bank==='off')};
 function zdBank(){if(!zdBankOk())return;const v=S.activeVein,D=v.meter.zd;D.fin=true;D.banked=true;msEv('bank',{v});v.drillProg=Math.max(v.drillProg,v.richness);tone(660,0.1,'sine',0.06);note('Banked')}
 function zdDrainTake(v,z,why){if(z.gone)return;z.gone=true;const b=v.offer&&z.q.slot!=null?v.offer[z.q.slot]:null,fs=z._fs;if(fs){fs.gone=true;fs.goneT=S.t;fs.why=why}
   if(z.q.liv){const n=Math.floor(z.q.liv*(z.d||0)+1e-6),x=v.x+z.x*v.r,y=v.y+z.y*v.r;if(n){v.livGot=(v.livGot||0)+n;z.got=n+' Living Crystal';burst(x,y,LIVC,why==='done'?26:12,160,0.7);floatText(x,y-14,'+'+n+' Living Crystal',LIVC);if(why==='done')sfx.win()}else if(why==='red')floatText(x,y-14,'lost to the red',C.enemy);return}
@@ -9981,7 +10046,7 @@ function zdRedSpawn(v,D){const N=D.n;for(let t=0;t<60;t++){const a=rnd(0,Math.PI
     const z={x,y,r0:0.02,r:0.02,q:{red:true},grow:rnd(ZD_RED_GROW[0],ZD_RED_GROW[1]),live:true};D.zs.push(z);
     if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
     tone(200,0.2,'square',0.04);return z}return null}
-function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=D.liv?LIV_RED_K:DRAIN_RED_TIER[0];D.on=null;dt*=ZD_SLOW*(tutHold(v)&&tutorial.lvl.drainK?tutorial.lvl.drainK():1);
+function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=D.liv?LIV_RED_K:DRAIN_RED_TIER[0];D.on=null;dt*=ZD_SLOW*(tutHold(v)&&tutorial.lvl.drainK?tutorial.lvl.drainK():1);{const d=msDr(v);if(d&&d.speed!=null)dt*=d.speed/100}
   D.zs.forEach(z=>{if(z.q.red||z.gone)return;if(z.rs==null)z.rs=z.r;if((z.d||0)>=0.33)k=Math.max(k,DRAIN_RED_TIER[Math.max(0,Math.min(DRAIN_RED_TIER.length-1,TIER_ORDER.indexOf(z.q.tier)))])});D.redK=k;
   // the red: new patches, and the live ones growing
   D.redT=(D.redT==null?ZD_RED_FIRST:D.redT)-(tutNoRed(v)?0:dt*k);const nr=D.zs.filter(z=>z.live).length;
@@ -9993,7 +10058,7 @@ function zdDrainStep(v,m,dt){const D=m.zd,N=D.n,dt0=dt;let k=D.liv?LIV_RED_K:DRA
   if(D.on&&!red){const z=D.on;z.d=Math.min(1,z.d+dt/ZD_DRAIN_TS[z.gi||0]);z.r=z.rs*(1-0.7*z.d);{const b=v.offer&&v.offer[z.q.slot];if(b&&b.k==='dat')zdDatPay(v,z,b,false)}if(z.d>=1){zdDrainTake(v,z,'done');D.on=null}}
   {const left=D.zs.some(z=>!z.q.red&&!z.gone),full=veinStabs(v).length>=3; // (a Stabilizer down, removed or destroyed: the triangle is gone, so nothing counts as in reach; mining holds instead of banking until three stand again)
     if(full||!left)D.hold=false;else if(!D.fin&&!D.hold){D.hold=true;bannerAt(v,'A Stabilizer is down: mining holds. Pin three again to steer, or press B to bank.','danger')}}
-  if(!D.fin&&!D.hold&&!D.zs.some(z=>!z.q.red&&!z.gone&&(z===D.on||zdReach(v,z)))){const left=D.zs.some(z=>!z.q.red&&!z.gone);D.fin=true;if(left){D.banked=true;tone(660,0.1,'sine',0.06);note('No pocket left in reach: banked')}v.drillProg=Math.max(v.drillProg,v.richness)} // (every pocket gone, or, with all three Stabilizers standing, none left that the triangle reaches or the needle sits on: the vein banks itself)
+  if(!D.fin&&!D.hold&&!(msDr(v)&&msDr(v).bank)&&!D.zs.some(z=>!z.q.red&&!z.gone&&(z===D.on||zdReach(v,z)))){const left=D.zs.some(z=>!z.q.red&&!z.gone);D.fin=true;if(left){D.banked=true;tone(660,0.1,'sine',0.06);note('No pocket left in reach: banked')}v.drillProg=Math.max(v.drillProg,v.richness)} // (every pocket gone, or, with all three Stabilizers standing, none left that the triangle reaches or the needle sits on: the vein banks itself)
   zdQueueIdle(v,D,dt0);
   return red?{red:true}:{tier:m.strip.floor}}
 // The dial's view: the wheel zooms it in about the pointer (1 to ZD_VIEW_MAX), a right or middle drag slides it. It is only a
@@ -10205,8 +10270,8 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
     x.fillStyle=b&&b.shown?'#fff':col;x.font=`700 ${r*1.05}px ui-monospace,Consolas,monospace`;x.fillText(b?(b.shown?(b.k==='dat'?'◆':b.k==='rig'?'R':b.k==='gear'?'G':'✦'):'?'):z.q.liv?'❖':z.q.jackpot?'★':'',cx,cy+r*0.06)});
   if(D.drain&&drill){D.zs.forEach(z=>{if(z.q.red||z.gone||!(z.d>0))return;x.strokeStyle='#fff';x.lineWidth=W/130;x.beginPath();x.arc(vx(z.x),vy(z.y),vr(z.r)+W/90,-Math.PI/2,-Math.PI/2+TAU*z.d);x.stroke()});if(zdQOn(D))zdQueueDraw(x,v,m,vx,vy,vr,W/260); // (FIELD DRAIN: how much of each zone is drained, and the red closing in)
     }
-  if(tutorial&&D.tutPath&&!wd){x.save();tutPathOn(x,D.tutPath,vx,vy,W/190);x.restore()} // (a lesson's path for the weight)
-  if(tutorial)D.zs.forEach(z=>{if(!z.tutMk||z.gone)return;const cx=vx(z.x),cy=vy(z.y),r=vr(z.r)+W/50,k=(performance.now()/800)%1;x.strokeStyle=HUB_GOLD;x.lineWidth=W/120;x.setLineDash([W/50,W/80]);x.beginPath();x.arc(cx,cy,r,0,TAU);x.stroke();x.setLineDash([]);x.globalAlpha=1-k;x.beginPath();x.arc(cx,cy,r+W/22*k,0,TAU);x.stroke();x.globalAlpha=1; // (a lesson's marked spot)
+  if(D.tutPath&&!wd){x.save();tutPathOn(x,D.tutPath,vx,vy,W/190);x.restore()} // (a lesson's path for the weight)
+  if(tutorial||S.mission&&S.mission.dhW)D.zs.forEach(z=>{if(!z.tutMk||z.gone)return;const cx=vx(z.x),cy=vy(z.y),r=vr(z.r)+W/50,k=(performance.now()/800)%1;x.strokeStyle=HUB_GOLD;x.lineWidth=W/120;x.setLineDash([W/50,W/80]);x.beginPath();x.arc(cx,cy,r,0,TAU);x.stroke();x.setLineDash([]);x.globalAlpha=1-k;x.beginPath();x.arc(cx,cy,r+W/22*k,0,TAU);x.stroke();x.globalAlpha=1; // (a lesson's marked spot)
     if(!wd){x.font=`700 ${W/24}px ui-monospace,Consolas,monospace`;const ty=cy-r-W/28<W/14?cy+r+W/28:cy-r-W/28;x.lineWidth=W/70;x.strokeStyle='rgba(0,0,0,.85)';x.strokeText(z.tutMk,cx,ty);x.fillStyle=HUB_GOLD;x.fillText(z.tutMk,cx,ty)}});
   // everything from here keeps its size: the Stabilizer triangle (centred, north up), the weight, the needle
   const sh=steerShape(v),tri=sh.cs.length>=3,ox=tri&&!flat?sh.cx:0,oy=tri&&!flat?sh.cy:0,hx=q=>px((q-ox)/v.r*ZD_R),hy=q=>py((q-oy)/v.r*ZD_R);
@@ -10225,7 +10290,7 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
   else if(m.phase!=='pre'){if(drill){PX=px(D.n.x*kf);PY=py(D.n.y*kf)}else{PX=vx(D.c.x);PY=vy(D.c.y)}
     if(drill&&tri&&m.w){const wx=hx(m.w.x),wy=hy(m.w.y),wr=W*0.066,pk=(performance.now()/1100)%1; // the weight: where the needle comes to rest. A white ring that clears the needle's darts and pulses, so the two never hide each other
       x.strokeStyle='rgba(242,182,60,.5)';x.lineWidth=W/260;x.setLineDash([W/110,W/110]);x.beginPath();x.moveTo(wx,wy);x.lineTo(PX,PY);x.stroke();x.setLineDash([]);
-      x.beginPath();x.arc(wx,wy,wr,0,TAU);x.fillStyle='rgba(255,255,255,.08)';x.fill();x.strokeStyle='rgba(7,9,12,.85)';x.lineWidth=W/70;x.stroke();x.strokeStyle='#fff';x.lineWidth=W/150;x.stroke();x.globalAlpha=0.75*(1-pk);x.lineWidth=W/240;x.beginPath();x.arc(wx,wy,wr+W*0.04*pk,0,TAU);x.stroke();x.globalAlpha=1;if(tutorial&&D.tutPath&&!wd){const ty=wy+wr+W/22;x.font=`700 ${W/26}px ui-monospace,Consolas,monospace`;x.lineWidth=W/70;x.strokeStyle='rgba(0,0,0,.85)';x.strokeText('WEIGHT',wx,ty);x.fillStyle='#fff';x.fillText('WEIGHT',wx,ty)}}
+      x.beginPath();x.arc(wx,wy,wr,0,TAU);x.fillStyle='rgba(255,255,255,.08)';x.fill();x.strokeStyle='rgba(7,9,12,.85)';x.lineWidth=W/70;x.stroke();x.strokeStyle='#fff';x.lineWidth=W/150;x.stroke();x.globalAlpha=0.75*(1-pk);x.lineWidth=W/240;x.beginPath();x.arc(wx,wy,wr+W*0.04*pk,0,TAU);x.stroke();x.globalAlpha=1;if(D.tutPath&&!wd){const ty=wy+wr+W/22;x.font=`700 ${W/26}px ui-monospace,Consolas,monospace`;x.lineWidth=W/70;x.strokeStyle='rgba(0,0,0,.85)';x.strokeText('WEIGHT',wx,ty);x.fillStyle='#fff';x.fillText('WEIGHT',wx,ty)}}
     puck(PX,PY,drill&&!m.inRed&&m.hereTier?CARD_TIER_COLOR[m.hereTier]:null)}
 
   if(D.flash>0){x.strokeStyle=`rgba(255,243,208,${D.flash})`;x.lineWidth=W/120;x.beginPath();x.arc(PX,PY,pr+sc(0.3)*(1-D.flash),0,TAU);x.stroke()}
@@ -10233,7 +10298,7 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
   if(!wd){const n=72,rot=Math.log(V.z)/Math.log(ZD_VIEW_MAX)*Math.PI; // the bezel: tick marks round the rim that turn as the dial's view is zoomed (half a turn over the whole zoom), with a fixed pointer at the top
     for(let i=0;i<n;i++){const a=rot+i*TAU/n,big=i%6===0,l=big?W/24:W/44,ro=R*0.93,c=Math.cos(a),q=Math.sin(a);x.strokeStyle=big?'rgba(225,240,255,.95)':'rgba(150,172,192,.8)';x.lineWidth=big?W/150:W/240;x.beginPath();x.moveTo(R+c*ro,R+q*ro);x.lineTo(R+c*(ro-l),R+q*(ro-l));x.stroke()}
     x.fillStyle=HUB_GOLD;x.beginPath();x.moveTo(R,R*0.07+W/20);x.lineTo(R-W/60,R*0.07);x.lineTo(R+W/60,R*0.07);x.closePath();x.fill();
-    if(tutorial&&D.tutRing){const k=0.5+0.5*Math.sin(performance.now()/260);x.strokeStyle=HUB_GOLD;x.globalAlpha=0.25+0.45*k;x.lineWidth=R*(0.93-ZD_BEZEL)+W/60;x.beginPath();x.arc(R,R,R*(0.93+ZD_BEZEL)/2,0,TAU);x.stroke();x.globalAlpha=1}} // (a lesson pointing the ring out)
+    if(D.tutRing){const k=0.5+0.5*Math.sin(performance.now()/260);x.strokeStyle=HUB_GOLD;x.globalAlpha=0.25+0.45*k;x.lineWidth=R*(0.93-ZD_BEZEL)+W/60;x.beginPath();x.arc(R,R,R*(0.93+ZD_BEZEL)/2,0,TAU);x.stroke();x.globalAlpha=1}} // (a lesson pointing the ring out)
   if(m.inRed){x.fillStyle=`rgba(255,60,40,${0.2+0.15*Math.sin(performance.now()/70)})`;x.fillRect(0,0,W,W)}
   if(drill){const pg=Math.min(1,v.drillProg/v.richness);x.strokeStyle='#26303a';x.lineWidth=W/50;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*2.25);x.stroke();x.strokeStyle=HUB_GOLD;x.beginPath();x.arc(R,R,R-W/100,Math.PI*0.75,Math.PI*0.75+Math.PI*1.5*pg);x.stroke()} // (the same three-quarter sweep as the health ring outside it: full is at the lower right)
   x.restore()}
@@ -12328,8 +12393,8 @@ let tutorial=null;
 let tutModes=null;
 const tutZd=()=>!!(tutorial&&!tutorial.lvl.plain); // (every lesson but the old mining lesson, which is kept but no longer listed)
 const tutPlain=()=>!!(tutorial&&tutorial.lvl.plain);
-const tutDragLock=v=>!!(tutHold(v)&&tutorial.lvl.dragLock&&tutorial.lvl.dragLock()); // (a lesson can hold off steering by hand)
-const tutNoRed=v=>!!(tutorial&&v&&v===tutorial.vein&&tutorial.lvl.noRed&&tutorial.lvl.noRed()); // (a lesson can hold the red back until it gets to it)
+const tutDragLock=v=>!!(tutHold(v)&&tutorial.lvl.dragLock&&tutorial.lvl.dragLock())||!!(msDr(v)&&msDr(v).steer==='off'); // (a lesson can hold off steering by hand)
+const tutNoRed=v=>!!(tutorial&&v&&v===tutorial.vein&&tutorial.lvl.noRed&&tutorial.lvl.noRed())||!!(msDr(v)&&msDr(v).red==='off'); // (a lesson can hold the red back until it gets to it)
 function tutModesSet(on){
   if(on){if(!tutModes)tutModes=[HUB_UI,BOARD_ON,BOARD_DRAIN,BOARD_FIELD,BOARD_FALT,BOARD_FDRAIN];HUB_UI=true;BOARD_ON=BOARD_DRAIN=false;BOARD_FIELD=BOARD_FALT=BOARD_FDRAIN=true}
   else if(tutModes){[HUB_UI,BOARD_ON,BOARD_DRAIN,BOARD_FIELD,BOARD_FALT,BOARD_FDRAIN]=tutModes;tutModes=null}
@@ -13092,10 +13157,10 @@ function tutFdRed(){const D=tutD();if(!D||tutorial.redPut)return;tutorial.redPut
   if(D.F){z._fs={z,x:0,y:0,r:0,r0:0,fr:1,seed:D.zs.length*7.31+1.7,gone:false,d:0,read:1,arr:null,revealT:-99,tier:undefined,fc:'#ff5c4d'};D.F.zs.push(z._fs);D.F.key=''}
   tone(200,0.2,'square',0.04);bannerAt(tutVein(),'The vein is waking: red is breaking through.','danger')}
 // the pin steps' triangle: the one your Stabilizers make (or would, with the free hotspots where they are), and how many pockets it takes in
-function tutDrawReach(){const v=tutVein();if(!v||!v.hot)return;const z=1/cam.z,P=v.hot.map(h=>h.stab?{x:h.stab.x,y:h.stab.y}:{x:h.x,y:h.y});if(P.length<3)return;
+function tutDrawReach(v0,sp0){const v=v0||tutVein();if(!v||!v.hot)return;const z=1/cam.z,P=v.hot.map(h=>h.stab?{x:h.stab.x,y:h.stab.y}:{x:h.x,y:h.y});if(P.length<3)return;
   const seg=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-dx*t,p.y-a.y-dy*t)},
     side=(p,a,b)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x),ins=p=>{const k=[0,1,2].map(i=>side(p,P[i],P[(i+1)%3]));return k.every(q=>q>=0)||k.every(q=>q<=0)};
-  const sp=tutSpots().filter(q=>!q.gone),n=sp.filter(q=>{const p={x:v.x+q.x*v.r,y:v.y+q.y*v.r};return ins(p)||Math.min(...[0,1,2].map(i=>seg(p,P[i],P[(i+1)%3])))<=q.r*v.r}).length,col='#9ad36a';tutorial.encN=n;
+  const sp=sp0||tutSpots().filter(q=>!q.gone),n=sp.filter(q=>{const p={x:v.x+q.x*v.r,y:v.y+q.y*v.r};return ins(p)||Math.min(...[0,1,2].map(i=>seg(p,P[i],P[(i+1)%3])))<=q.r*v.r}).length,col='#9ad36a';if(tutorial)tutorial.encN=n;
   ctx.save();ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.closePath();ctx.globalAlpha=0.07;ctx.fillStyle=col;ctx.fill();ctx.globalAlpha=0.9;ctx.strokeStyle=col;ctx.lineWidth=2*z;ctx.setLineDash([9*z,6*z]);ctx.stroke();ctx.setLineDash([]);
   const t=`${n} OF ${sp.length} POCKETS IN YOUR TRIANGLE`,ty=v.y+v.r+14*z;ctx.font=`700 ${11*z}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='top';ctx.lineWidth=3*z;ctx.strokeStyle='rgba(0,0,0,.8)';ctx.strokeText(t,v.x,ty);ctx.fillStyle=col;ctx.fillText(t,v.x,ty);ctx.restore()}
 const TUT_SHOWN=()=>TUT_LEVELS.filter(l=>!l.hidden); // (the lessons on the Tutorial menu, in order)
@@ -13628,7 +13693,7 @@ function tutTarget(){
 }
 function drawTutorialTarget(){
   if(S&&S.mission)msMarkList().forEach(drawTutorialRing);
-  {const st=tutorial&&!tutorial.over&&TUTORIAL_STEPS[tutorial.step];if(st&&st.draw)st.draw()} // (a step can draw its own guide)
+  {const st=tutorial&&!tutorial.over&&TUTORIAL_STEPS[tutorial.step];if(st&&st.draw)st.draw();if(S.mission&&(S.mission.dh.size||S.mission.aim))msHintDraw()} // (a step can draw its own guide)
   const t0=tutTarget(); if(!t0)return;
   (Array.isArray(t0)?t0:[t0]).forEach(drawTutorialRing);
 }
@@ -21993,6 +22058,7 @@ function inHarvestRange(p){
 function fireStabilizer(w){
   if(tutorial&&tutorial.lvl.stabAim){w=tutorial.lvl.stabAim(w);if(!w)return} // (a lesson can say where a Stabilizer may go)
   if(S.mods.anchorPod)return fireAnchorPod(w);
+  if(S.mission&&S.mission.aim){w=msAimShot(S.mission,w);if(!w)return}
   const src=stabSourceFor(w);
   if(!src){note('Too far: bring the Rig closer');return}
   const d=dist(w,src);
@@ -28546,6 +28612,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
   // triangulating it (see takeBearing).
   {const sees=(p,extra)=>dist(p,B)<BASE_VISION*vm+extra||S.troops.some(t=>dist(p,t)<TROOP_VISION*vm*S.mods.squadRangeMult+extra)||S.harvesters.some(h=>dist(p,h)<HARV_VISION*vm+extra)||S.builders.some(bu=>dist(p,bu)<BUILDER_VISION*vm+extra)||relaySees(p,vm,extra);
   S.veins.forEach(v=>{if(v.contract||!veinAlive(v))return;
+    if(v.probeOnly&&!v.mine.found)return; // (a mission's vein that only a Probe finds)
     if(!v.seen&&sees(v,v.r*0.6))v.seen=true;
     if(!v.mine.found&&sees(v.mine,0)){v.mine.found=true;v.seen=true}});}}
   // veins ripen, peak, collapse and re-emerge elsewhere; stray pockets give bearings
