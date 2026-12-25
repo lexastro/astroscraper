@@ -2502,7 +2502,7 @@ let MA=0,MB=0,MT=0,FB=-1;
   <button id="settingsBtn" class="secondary">Settings</button>
   <button id="editorBtn" class="secondary" onclick="location.href='editor.html'">Map editor</button>
   <!-- debug only (shown while debug mode is on: the ` key, here or in a run): the campaign, and copy the save out to a file, or load one -->
-  <div class="menuDbg" id="menuDbgRow" hidden><button id="campBtn" class="secondary">Campaign</button><button id="cfBtn" class="secondary" title="Open a campaign file made in the map editor and play it">Play campaign file…</button><input type="file" id="cfFile" accept=".json,application/json" hidden><button id="dbgSaveBtn" class="secondary">Save to file</button><button id="dbgLoadBtn" class="secondary">Load from file</button><input type="file" id="dbgLoadFile" accept=".json,.txt,application/json,text/plain" hidden></div>
+  <div class="menuDbg" id="menuDbgRow" hidden><button id="campBtn" class="secondary">Campaign</button><button id="cfBtn" class="secondary" title="Open a campaign file made in the map editor and play it">Play campaign file…</button><input type="file" id="cfFile" accept=".json,application/json" hidden><button id="rfBtn" class="secondary" title="Open a run file, or pick two to six map files at once: they become a run, in the order of their file names">Play run file…</button><input type="file" id="rfFile" accept=".json,application/json" multiple hidden><button id="dbgSaveBtn" class="secondary">Save to file</button><button id="dbgLoadBtn" class="secondary">Load from file</button><input type="file" id="dbgLoadFile" accept=".json,.txt,application/json,text/plain" hidden></div>
   <!-- Filled in at load from the GitHub API with the actual latest commit on master — the same
        short hash `git push` prints as its destination ref — so it always matches the live build
        with no manual bumping. See the fetch call near the bottom of the main script. -->
@@ -2705,7 +2705,11 @@ let CORE_R=1080*MS, DENSE_R=2700*MS;
 let EPI_REACH=5000;
 // v4: a run of stops (see "the run" section). STOP_BAND, while set, makes every point of the map
 // read as that one zone; RUN holds which stop the run is on and what carries over.
-const RUN_STOPS=[{band:'rim'},{band:'dense',split:true},{band:'dense'},{band:'core',final:true}]; // v4: a half-Rim, half-Dense stop between the Rim and the Dense Field // v4: one stop per zone (was two)
+const RUN_STOPS_N=[{band:'rim'},{band:'dense',split:true},{band:'dense'},{band:'core',final:true}];
+// (RUN_STOPS: the stops of the run going on. A run file's run (RUN.rf, see "run files") has its own list; every other run has the four above)
+Object.defineProperty(window,'RUN_STOPS',{get:()=>RUN&&RUN.rf?RUN.rf.stops:RUN_STOPS_N});
+// (how deep the stop counts for toughness: its number, or in a run file's run what its map's zone counts as when played on its own)
+const stopLv=()=>!RUN?0:RUN.rf?RUN.rf.stops[RUN.stop].lv:RUN.stop;
 const STOP_HP=[1,1,1.1,1.15];          // enemy toughness per stop, on top of the zone's own
 const STOP_DEPTH=[0,0.25,0.5,1];          // how deep each stop counts as, for depth-scaled pressure
 const RIM_VEINS=4; // v4: a Rim stop has 4 ordinary veins (it had about 7), so it plays shorter
@@ -6528,7 +6532,7 @@ function reset(landing){
     for(let i=0;i<nn;i++){const r=rand();const size=r<st.mix[0]?'small':r<st.mix[0]+st.mix[1]?'medium':'large';placeNest(size,band,false,STOP_BAND&&stopGround('glass')&&i%2===0)}});
 
   // v4: nests dug in around the breach, between it and where you land
-  if((S.breachSite||S.barrier&&S.barrier.free)&&!tutorialMap){const g=STOP_GUARDS[Math.min(RUN.stop,STOP_GUARDS.length-1)],bs=S.breachSite||S.barrier.exitPt; // (with no wall they sit in front of the way out)
+  if((S.breachSite||S.barrier&&S.barrier.free)&&!tutorialMap){const g=STOP_GUARDS[Math.min(stopLv(),STOP_GUARDS.length-1)],bs=S.breachSite||S.barrier.exitPt; // (with no wall they sit in front of the way out)
     const bc=frameAB(bs.x,bs.y); // (laid out in the stop's own frame: back toward where you land)
     g.forEach((size,i)=>{const a=Math.PI+(i-(g.length-1)/2)*0.9+rnd(-0.2,0.2), rr=rnd(450,700);
       const m=STOP_BAND==='dense'?NEST_DENSE_EDGE:150;const w=frameXY(Math.max(m,Math.min(W-m,bc.a+Math.cos(a)*rr)),Math.max(m,Math.min(H-m,bc.b+Math.sin(a)*rr)));
@@ -6571,7 +6575,7 @@ function resetTail(){
 function stopInfo(){return RUN?stopSt(RUN.stop,RUN.path&&RUN.path[RUN.stop]):null}
 function stopName(band){return band==='rim'?'the Rim':band==='dense'?'the Dense Field':'the Core'}
 function stopTitle(st){return st&&st.split?'the edge of the Dense Field: Rim ground giving way to the Dense Field':stopName(st?st.band:STOP_BAND)}
-function stopHpMult(){return RUN?STOP_HP[RUN.stop]:1}
+function stopHpMult(){return RUN?STOP_HP[stopLv()]:1}
 // the breach vein's site: on the near side of the barrier, anywhere along most of its length
 // (v4: it used to sit in the middle third, right in front of the landing)
 const RIM_BREACH_CLEAR=700, BREACH_COL='#ffb35a'; // (the breach vein's own colour: its label, ring, minimap mark and hub entry)
@@ -6769,7 +6773,7 @@ function resumeLive(d){const L=d.live,top=snapDecode(L.snap);
   if(L.fog){const im=new Image();im.onload=()=>{fogX.save();fogX.globalCompositeOperation='source-over';fogX.clearRect(0,0,fogC.width,fogC.height);fogX.drawImage(im,0,0,fogC.width,fogC.height);fogX.restore()};im.src=L.fog}
   updateBuildBar();liveSaveAt=performance.now();
   if(!d.btw)msg(`Run resumed where you left off — stop ${RUN.stop+1} of ${RUN_STOPS.length}. Paused: press Space when you're ready.`)}
-function loadRunSave(){try{const d=JSON.parse(localStorage.getItem(RUN_SAVE_KEY)||'null');if(!d||(d.v!==1&&d.v!==2)||!d.run||!(d.run.stop>=0&&d.run.stop<RUN_STOPS.length)||!d.run.sqm)return null;return d}catch(e){return null}} // (a run saved before Squads became the only mode can't be resumed)
+function loadRunSave(){try{const d=JSON.parse(localStorage.getItem(RUN_SAVE_KEY)||'null');if(!d||(d.v!==1&&d.v!==2)||!d.run||!(d.run.stop>=0&&d.run.stop<RUN_STOPS_N.length)||!d.run.sqm)return null;return d}catch(e){return null}} // (a run saved before Squads became the only mode can't be resumed)
 // is there a run to go on with? (asked on every redraw of the settlement, and a save is megabytes, so it is only read through again when it has changed)
 let runSavedK=null,runSavedV=false;
 function runSaved(){let r='';try{r=localStorage.getItem(RUN_SAVE_KEY)||''}catch(e){}const k=r.length+r.slice(0,60);if(k!==runSavedK){runSavedK=k;runSavedV=!!loadRunSave()}return runSavedV}
@@ -6783,6 +6787,7 @@ function resumeRun(){const d=loadRunSave();if(!d)return;campAlign(d.run.camp??nu
 function restartRun(){const p=RUN&&RUN.pressure,mu=RUN&&RUN.muster||null;document.getElementById('pauseOverlay')._hd=true;
   if(tutorial||tutorialMap){startTutorial();return}
   if(!RUN)return;
+  if(RUN.rf){rfBegin(RUN.rf.F);return}
   if(RUN.custom){const cf=RUN.cf;if(cf&&cf.one)cfOneScreen();else if(cf)cfStart();else startCustomRun(RUN.custom.map,RUN.preview);return} // (an editor map starts again; the player's own saved run is left alone)
   clearRunSave();RUN={stop:0,carry:null,pressure:p||{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,muster:mu,mats:RUN.mats?{}:null,perk:RUN.mats?settlePerks():null,camp:RUN.camp??null};mineModeFor(true);RUN.sector=genSector();RUN.path=[];RUN.ch=chrDeal();showSector(0,'Sector map')}
 // ---------- hand-made stops (the map editor, editor.html) ----------
@@ -7110,7 +7115,7 @@ function missionInit(M){const g=M&&M.graph;if(!(M&&((M.startLocked||[]).length||
   const marks={};(M.markers||[]).forEach(m=>{if(!m)return;marks[m.id]=m;if(m.kind==='zone')zones[m.id]=m});
   (M.assets||[]).forEach((q,i)=>{const r=S.assets&&S.assets[i];if(!q||!q.nm||!(q.id>0)||!r||marks[q.id])return;const m={id:q.id,name:q.nm,kind:'zone',x:r.x,y:r.y,r:r.zr||r.r+90,asset:1};marks[q.id]=m;zones[q.id]=m}); // (a named piece placed by hand)
   const slug=M.mid||String(M.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'untitled'; // (the map's mission id, kept through renames)
-  const ms={names:new Set((M.names&&M.names.counters)||[]),N,out,inW,zones,marks,slug,mid:M.mid||'',started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},cflags:RUN&&RUN.cf&&RUN.cf.flags||{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0,
+  const ms={names:new Set((M.names&&M.names.counters)||[]),N,out,inW,zones,marks,slug,mid:M.mid||'',started:false,run:[],armed:new Map(),obj:'',say:null,camA:null,playerCam:null,cine:null,flags:{},cflags:RUN&&(RUN.cf||RUN.rf)&&(RUN.cf||RUN.rf).flags||{},counters:{},groups:{},allIn:{},firstDone:new Set(),cineSeq:0,
     time:0,log:[],fired:[],sid:Math.random().toString(36).slice(2),from:null,ended:false,evs:[],seq:0,tm:new Map(),end:M.ending&&M.ending.on?M.ending:null,goals:msGoalsOf(M).map(g=>({g,w:{},lost:false,won:false,seq:-1})),ptr:new Map(),hud:new Map(),hudL:false,hudNew:false,keeps:[],brs:new Map(),brR:[],walks:[],dh:new Map(),dhW:false,dr:null,aim:null,eco:null,frz:null,lits:new Map(),rule:{},card:null,past:[],seenSteps:new Set(),off:new Set(),uses:new Set(Object.values(N).filter(n=>n.type==='when'||n.type==='until'||n.type==='branch'||n.type==='step').flatMap(msChecks).concat(msGoalsOf(M)).flatMap(n=>{const D=MS_CD[n.cond];return D?D.ev||n.cond:[]})),locks:new Set((M.startLocked||[]).filter(k=>typeof k==='string')),
     spk:Object.fromEntries((M.speakers||[]).filter(x=>x&&x.name).map(x=>[x.name,x.col||'']))};
   if(M.hud){if(M.hud.les)msHudDo(ms,{do:'lesson'});Object.entries(M.hud.parts||{}).forEach(([k,v])=>msHudDo(ms,{do:v,part:k}))}
@@ -7470,21 +7475,22 @@ let msEndDo=null;
 const ED_TEST=/[?&]playtest(=|&|$)/.test(location.search),msFromEd=()=>ED_TEST||!!(window.opener&&!window.opener.closed);
 function msToEd(){const go=()=>{if(ED_TEST)location.href='editor.html';else openMainMenu()};if(window.opener&&!window.opener.closed){window.close();setTimeout(go,300)}else go()}
 function msClose(ms){ms.ended=true;ms.run=[];ms.armed.clear();ms.say=null;if(ms.cine)msCine(ms,null);missionUi();msGoalsUi(ms)}
-function msLessonEnd(res){const ms=S&&S.mission,E=ms&&ms.end;if(!E||!RUN||!RUN.custom||RUN.preview||res==='retreat'&&RUN.cf)return false;if(ms.closed)return true;ms.closed=true;
+function msLessonEnd(res){const ms=S&&S.mission,E=ms&&ms.end;if(!E||!RUN||!RUN.custom||RUN.preview||res==='retreat'&&(RUN.cf||RUN.rf))return false;if(ms.closed)return true;ms.closed=true;const rf=RUN.rf;if(rf&&res==='win')rfWon();
   if(res==='win')msGoalsJudge(ms);msClose(ms);S.paused=true;S.over=S.over||'recall';if(res==='win')sfx.veinDone();
   const el=id=>document.getElementById('tutEnd'+id),win=res==='win',map=RUN.custom.map,cf=RUN.cf,C=cf&&cfFile(),nx=C&&!cf.one&&C.missions[cf.i+1];
   let next='',retry='',exit='Exit',back=()=>openMainMenu();
   if(cf){cfEnd(res);cfHide();const go=document.getElementById('cfGo');back=()=>{cfEl._hd=false}; // (progress is saved now; its own screen waits behind this one)
     if(win)next=nx?`Next: ${nx.title||'Mission '+(cf.i+2)}`:'Continue';else if(go)retry='Try again';else next='Continue';
     msEndDo={next:back,retry:()=>go.click(),menu:()=>openMainMenu()}}
+  else if(rf){next=!win?'Continue':RUN.stop+1<RUN_STOPS.length?`On to stop ${RUN.stop+2}`:'Continue';msEndDo={next:win?rfOn:()=>rfEnd(res),menu:()=>openMainMenu()}}
   else{const ed=msFromEd();if(ed)back=msToEd; // (opened by the map editor: back to it)
     if(win){next=ed?'Back to the editor':'Back to the menu';retry='Play again'}else retry='Try again';msEndDo={next:back,retry:()=>startCustomRun(map),menu:ed?back:()=>openMainMenu()};if(ed)exit='Back to the editor'}
   el('Kick')._tc=E.kick||'Mission';el('Title')._tc=win?E.title||`${map.name||'Mission'}: complete`:res==='lose'?'Mission failed':'Retreated';
   el('Story')._tc=win?E.text||ms.endTxt||'':ms.endTxt||(res==='lose'&&S.base.hp<=0?'The Rig was destroyed.':'');
   el('Medals')._ih=win?ms.goals.map(q=>`<div class="tutMedalRow${q.won?' won':''}"><span class="s">${q.won?'★':'☆'}</span><b>${cfEsc(q.g.name||'Medal')}</b><span>${cfEsc(q.g.desc)}</span></div>`).join(''):'';{const w=cfRewardTxt(map),ed=window.EDTAB||!cf||cf.one,Q=!ed&&win&&cfPaid;
-    el('Pay')._ih=Q&&Q.lines.length?Q.lines.join('<br>')+'<br><span class="muted">Condensed Crystal goes to your bank. Campaign progress is saved.</span>':Q&&Q.some?'<span class="muted">Already paid out. Medals you haven\'t won yet still pay. Campaign progress is saved.</span>':
+    el('Pay')._ih=rf?'<span>Nothing is banked from a run file.</span>':Q&&Q.lines.length?Q.lines.join('<br>')+'<br><span class="muted">Condensed Crystal goes to your bank. Campaign progress is saved.</span>':Q&&Q.some?'<span class="muted">Already paid out. Medals you haven\'t won yet still pay. Campaign progress is saved.</span>':
       cf&&!cf.one?`<span>Campaign progress is saved. ${ed&&w?`Opened from the map editor, nothing is paid. In the campaign: ${w}, each once.`:'Nothing else is banked from an editor mission.'}</span>`:`<span>Nothing is banked from a play-test.${w?` In a campaign: ${w}, each once.`:''}</span>`}
-  el('Next')._hd=!next;el('Next')._tc=next;el('Next').onclick=()=>msEndGo('next');el('Retry')._hd=!retry;el('Retry')._tc=retry;el('Menu')._tc=exit;el('Menu')._hd=!cf&&win;el('Menu').classList.add('secondary');el('Overlay')._hd=false;return true}
+  el('Next')._hd=!next;el('Next')._tc=next;el('Next').onclick=()=>msEndGo('next');el('Retry')._hd=!retry;el('Retry')._tc=retry;el('Menu')._tc=exit;el('Menu')._hd=!cf&&!rf&&win;el('Menu').classList.add('secondary');el('Overlay')._hd=false;return true}
 function msEndGo(k){const f=msEndDo&&msEndDo[k];if(!f)return false;msEndDo=null;document.getElementById('tutEndOverlay')._hd=true;sfx.click&&sfx.click();f();return true}
 // live view: the editor, open in another tab, lights the running node and ticks the ones that ran (play-test only)
 let msBC=null;try{msBC=new BroadcastChannel('astroscraper-mission')}catch(e){}
@@ -7762,7 +7768,7 @@ function watchUi(){let el=document.getElementById('msWatch');const on=watchOn&&w
   const F=Object.keys(ms.flags),C=Object.keys(ms.counters),G=Object.keys(ms.groups);
   ttl.textContent=`Watch · ${tm(ms.time)}${ms.ended?' · ended':''}`;ttl.title='Mission watch: F7 shows or hides it';let h='';
   h+=`<div class="k">Flags</div>${F.length?F.map(f=>`<div class="r"><span>${E(f)}</span><b class="${ms.flags[f]?'on':'off'}">${ms.flags[f]?'on':'off'}</b></div>`).join(''):'<div class="e">none set</div>'}`;
-  {const CF=Object.keys(ms.cflags);if(CF.length||RUN&&RUN.cf)h+=`<div class="k">Campaign flags</div>${CF.length?CF.map(f=>`<div class="r"><span>${E(f)}</span><b class="${ms.cflags[f]?'on':'off'}">${ms.cflags[f]?'on':'off'}</b></div>`).join(''):'<div class="e">none on</div>'}`}
+  {const CF=Object.keys(ms.cflags);if(CF.length||RUN&&(RUN.cf||RUN.rf))h+=`<div class="k">Campaign flags</div>${CF.length?CF.map(f=>`<div class="r"><span>${E(f)}</span><b class="${ms.cflags[f]?'on':'off'}">${ms.cflags[f]?'on':'off'}</b></div>`).join(''):'<div class="e">none on</div>'}`}
   h+=`<div class="k">Counters</div>${C.length?C.map(c=>`<div class="r"><span>${E(c)}</span><b>${ms.counters[c]}</b></div>`).join(''):'<div class="e">none set</div>'}`;
   h+=`<div class="k">Groups</div>${G.length?G.map(g=>{const L=msGroupUnits(ms,g).length;return `<div class="r"><span>${E(g)} <i>${ms.groups[g].side==='ally'?'ally':'foe'}</i></span><b class="${L?'':'off'}">${L} alive</b></div>`}).join(''):'<div class="e">none yet</div>'}`;
   h+=`<div class="k">Running now</div>${ms.run.length?ms.run.map(a=>a.seq?`<div class="r"><span>${E(nm(a.id))}</span><b>${a.t.toFixed(1)} / ${a.dur} s</b></div>`+a.sub.map(v=>`<div class="r sub"><span>${v.cam?'camera':'line: '+E(v.text)}</span><b>${v.cam?Math.max(0,v.dur+v.hold-v.t).toFixed(1):Math.max(0,v.end-a.t).toFixed(1)} s</b></div>`).join(''):`<div class="r"><span>${E(nm(a.id))}</span><b>${a.cam?Math.max(0,a.dur+a.hold-a.t).toFixed(1)+' s':a.dur>a.t?(a.dur-a.t).toFixed(1)+' s':a.walk?'the Rig walks there':'…'}</b></div>`+(a.ck||(a.unt?[{c:a.n,w:a.w,ok:a.ok}]:[])).map((q,i)=>{const y=q.ok||msCond(ms,q.c,q.w),t=ckT(a.id,i,q.c);return `<div class="r sub ck" title="${E(t)}"><span>${y?'✓':'○'} ${E(t)}</span><b class="${y?'on':'off'}">${!y&&q.c.cond==='foesGone'&&!q.c.not?msFoesLeft(q.c,true)+' left'+(k=>k?`, ${k} breach pack${k===1?'':'s'} to come`:'')(msBrLeft(ms,q.c)):!y&&q.c.cond==='alive'&&q.c.not&&msBrLeft(ms,q.c,q.c.group)?(k=>`${msGroupUnits(ms,q.c.group).length} alive, ${k} breach pack${k===1?'':'s'} to come`)(msBrLeft(ms,q.c,q.c.group)):y?'met':'not yet'}</b></div>`}).join('')).join(''):'<div class="e">nothing</div>'}`;
@@ -7953,7 +7959,7 @@ function startCustomRun(M,preview,cf){if(!M||!M.rows)return;const si=CUSTOM_STOP
   if(preview){S.tacPause=true;debugNoFog=true;S.sel.base=false;document.body.classList.add('mapPreview');cam.z=0.6;if(ARTPANE){artBuilt();return}setTimeout(()=>msg(`Previewing your map${M.name?' "'+M.name+'"':''} as the game draws it. Nothing moves: look round with WASD and the mouse wheel. Play-test it from the editor to play it.`),200);return}
   setTimeout(()=>msg(`Play-testing your map${M.name?' "'+M.name+'"':''}: stop ${si+1} of ${RUN_STOPS.length}. Play-test runs aren't saved for Resume.`),200);
 }
-function buildStop(carry){RUN.btw=null;btwLive=null;
+function buildStop(carry){RUN.btw=null;btwLive=null;if(RUN.rf)rfHere();
   {const st0=stopInfo();STOP_BAND=st0.band;STOP_SPLIT=!!st0.split}
   if(customStop()){EXIT_DIR=customStop().exit||'E';ENTRY_EDGE=EDGE_OPP[EXIT_DIR];RUN.exit=EXIT_DIR}else pickStopDirs();
   {const G=customStop()&&customStop().ground;mapSeed=ARTPANE?ART.seed:G&&G.s>0?G.s|0:newMapSeed()}
@@ -7962,9 +7968,10 @@ function buildStop(carry){RUN.btw=null;btwLive=null;
   reset(spawn);S._spawn=spawn;if(carry&&carry.sqs)carry.sqs=JSON.parse(JSON.stringify(carry.sqs,sqCarryKey)); /* (older saves carried a copy of the Rig in every squad) */RUN.stopCarry=carry||null;
   applyCarry(carry);
   // a fresh run: the loadout comes charged, and the Rig lands (later stops start with it already down)
-  if(!carry){runCallStart().forEach(id=>grantCall(id,CALL_LOADOUT_CHARGES));musterApply();if(!RUN.preview&&!msDown(customStop()))beginLanding();if(customStop())msSetup(customStop());runCardStart();runRigStart();msSlots(customStop());
+  if(!carry){runCallStart().forEach(id=>grantCall(id,CALL_LOADOUT_CHARGES));musterApply();if(!RUN.preview&&!msDown(customStop()))beginLanding();if(customStop())msSetup(customStop());runCardStart();runRigStart();msSlots(RUN.rf&&RUN.rf.F.start.slots?RUN.rf.F.start:customStop());if(RUN.rf&&RUN.rf.F.start.dat!=null){S.dat=RUN.rf.F.start.dat;updateBuildBar()}
     if(!tutorial&&!tutorialMap&&!RUN.custom){meta.guideRuns=(meta.guideRuns|0)+1;saveMeta()} // (the run guide shows on the first GUIDE_RUNS)
     if(!meta.howtoSeen&&!tutorial&&!tutorialMap&&!RUN.custom)setTimeout(()=>{if(RUN&&S&&!S.over&&!howtoOpen())openHowTo('first')},700)} // a player's first run opens How to play
+  if(carry&&RUN.rf)msSetup(customStop()); // (a run file's later stops are hand-made too: the Rig comes in with what it carries)
   saveRun(carry);rcpLand();grantStopBonus();
   if(curNode()&&curNode().type==='hive')setTimeout(()=>msg('A Hive stop: two Hive veins here instead of one. Break their brood mounds and drain them for Blooded cards.'),120);
   const st=stopInfo();
@@ -8001,7 +8008,7 @@ function subClearOfVeins(q){const av=[...S.veins,...S.sites,...(S.hiveSites||[])
 function raiseSubs(){S.subs=S.subSites.map((q,i)=>{const c=subClearOfVeins(q),p=nearestPlain(c.x,c.y);return {x:p.x,y:p.y,gate:!!q.gate,id:i,p:0,done:false,linked:false,held:false,waveT:SUB_FIRST_WAVE,sab:false,started:false,seed:Math.floor(rnd(0,1e4))}});S.subDome=pickSubDome();S.subBoot={p:0,on:false,run:false,done:false,waveT:SUB_BOOT_FIRST,k:0,why:''}}
 const subsLeft=()=>S.subs?S.subs.filter(s=>!s.done).length:0;
 function subLinkRelay(s){let best=null,bd=SUB_LINK_R;S.relays.forEach(r=>{if(!r.built||r.hp<=0||r.tetherOk===false||isConduit(r))return;const d=dist(r,s);if(d<bd){bd=d;best=r}});return best}
-function subWave(s){const n=botCount(s.x,s.y,Math.round((5+2*(RUN?RUN.stop:0))*(STOP_BAND==='rim'?1:1.3))),q=arriveAt(s,SUB_SPAWN_D,rnd(0,Math.PI*2));
+function subWave(s){const n=botCount(s.x,s.y,Math.round((5+2*stopLv())*(STOP_BAND==='rim'?1:1.3))),q=arriveAt(s,SUB_SPAWN_D,rnd(0,Math.PI*2));
   for(let i=0;i<n;i++){const p=arriveSpread(q,rnd(-150,150),rnd(-150,150));spawnEnemy(p.x,p.y,'wave')}return q}
 function subPowered(s){s.done=true;s.p=1;S.dat+=SUB_DAT;matAdd('cell',1,s);matAdd('conduit',1,s);
   S.pings.push({x:s.x,y:s.y,r:SUB_SIGHT,t:1e9,probe:true,sub:true});
@@ -9173,31 +9180,32 @@ function secIcon(t,c){
 // Where a stop stands on the map. The zones close in on the Core at the right, so the columns bend round it with them, and every stop is
 // nudged a little (the same way each time for a map: secHash).
 const SEC_CORE={x:712,y:212,r:100,R:392},secHash=sc=>{if(sc.h)return sc.h;let h=7;for(const ch of sc.cols.map(c=>c.map(n=>n.type+n.ground+n.next).join('/')).join('|'))h=(h*31+ch.charCodeAt(0))>>>0;return h};
-function secSpot(sc,ci,i){const n=sc.cols[ci].length,q=k=>((secHash(sc)>>>((ci*5+i*3+k)%24))&7)/7-0.5,y=n===1?212:n===2?122+i*168:84+i*126,far=Math.abs(y-212)/126;
+function secSpot(sc,ci,i){if(sc.rf)return {x:(n=>{const w=Math.min(230,560/(n-1));return 390+(ci-(n-1)/2)*w})(sc.cols.length),y:212+(ci%2?-1:1)*46+(((secHash(sc)>>>ci*3)&7)-3.5)*4};const n=sc.cols[ci].length,q=k=>((secHash(sc)>>>((ci*5+i*3+k)%24))&7)/7-0.5,y=n===1?212:n===2?122+i*168:84+i*126,far=Math.abs(y-212)/126;
   return RUN_STOPS[ci].final?{x:690,y:212}:{x:[88,304,508][ci]+far*[0,34,22][ci]+q(0)*22,y:y+q(1)*14}}
 // How hard a stop is, 1 to 5: the zone it is in, one more for Brood ground, thick glass or a Hive, one less on quiet ground
-function secDanger(n,ci){if(n.type==='nest'||n.type==='contract')return 5;const g=n.ground;return Math.max(1,Math.min(5,(n.zb!=null?[1,2,3,4,4][n.zb]:Math.min(ci,2)+1)+(g.includes('brood')?1:0)+(g.includes('glass')?1:0)+(n.type==='hive'?1:0)-(g.includes('calm')?1:0)))}
+function secDanger(n,ci){if(n.dg)return n.dg;if(n.type==='nest'||n.type==='contract')return 5;const g=n.ground;return Math.max(1,Math.min(5,(n.zb!=null?[1,2,3,4,4][n.zb]:Math.min(ci,2)+1)+(g.includes('brood')?1:0)+(g.includes('glass')?1:0)+(n.type==='hive'?1:0)-(g.includes('calm')?1:0)))}
 // The ground under the map: the Rim's rock, the Dense Field and the Core's burnt ground with its lava, drawn once for each map
 let secGroundOf='';
 function secGround(sc){const key=String(secHash(sc));if(key===secGroundOf)return;secGroundOf=key;
   const cv=document.getElementById('secGround'),K=1.4,w=cv.width=Math.round(760*K),h=cv.height=Math.round(420*K),g=cv.getContext('2d'),im=g.createImageData(w,h),D=im.data,R=seededRng(secHash(sc)),G=new Float32Array(4096).map(()=>R()),{x:cx,y:cy,r:r0,R:r1}=SEC_CORE;
   const v=(x,y)=>{const i=Math.floor(x),j=Math.floor(y);let f=x-i,e=y-j;f*=f*(3-2*f);e*=e*(3-2*e);const a=(j&63)<<6,b=(j+1&63)<<6,c=i&63,d=i+1&63,t=G[a+c]+(G[a+d]-G[a+c])*f;return t+(G[b+c]+(G[b+d]-G[b+c])*f-t)*e},fb=(x,y)=>v(x,y)*0.55+v(x*2.1,y*2.1)*0.3+v(x*4.3,y*4.3)*0.15;
   const H=new Float32Array(w*h),C=[[72,24,20],[84,62,128],[92,110,128]];for(let y=0,o=0;y<h;y++)for(let x=0;x<w;x++)H[o++]=fb(x/K/150+9,y/K/85);
-  for(let y=0,o=0;y<h;y++)for(let x=0;x<w;x++,o++){const X=x/K,Y=y/K,d=Math.hypot(X-cx,(Y-cy)*1.12)+(fb(X/60,Y/60)-0.5)*90,z=d<r0?0:d<r1?1:2,ed=Math.min(Math.abs(d-r0),Math.abs(d-r1)),k=o*4;
+  for(let y=0,o=0;y<h;y++)for(let x=0;x<w;x++,o++){const X=x/K,Y=y/K,d=Math.hypot(X-cx,(Y-cy)*1.12)+(fb(X/60,Y/60)-0.5)*90,z=sc.rf?rfZoneAt(sc,X+(fb(X/60,Y/60)-0.5)*90):d<r0?0:d<r1?1:2,ed=sc.rf?99:Math.min(Math.abs(d-r0),Math.abs(d-r1)),k=o*4;
     let m=0.34+H[o]*0.6+(H[o]-H[o-Math.min(y,4)*w-Math.min(x,4)])*6;if(ed<4)m*=0.45;else if(ed<9)m*=1.35;
     if(!z&&Math.abs(fb(X/30,Y/30)-0.5)<0.012){D[k]=255;D[k+1]=122;D[k+2]=52}else{const c=C[z];D[k]=c[0]*m;D[k+1]=c[1]*m;D[k+2]=c[2]*m}D[k+3]=255}
   g.putImageData(im,0,0);g.setTransform(K,0,0,K,0,0);
   // loose rock, thickest where one zone meets the next, and none where a stop stands
-  const at=sc.cols.flatMap((c,ci)=>c.map((_,i)=>secSpot(sc,ci,i)));
+  const at=sc.cols.flatMap((c,ci)=>c.map((_,i)=>secSpot(sc,ci,i)));if(sc.rf)return; // (a run file's map: its zones are not rings, so no rock along them)
   for(let i=0;i<150;i++){const a=R()*6.28,q=i<95?(R()<0.5?r0:r1)+(R()-0.5)*26:110+R()*560,x=cx+Math.cos(a)*q,y=cy+Math.sin(a)*q/1.12,sz=3+R()*8;if(at.some(p=>Math.abs(p.x-x)<48&&y>p.y-34&&y<p.y+56))continue;
     const d=Math.hypot(x-cx,(y-cy)*1.12),c=d<r0?[60,30,28]:d<r1?[112,84,164]:[128,142,158];g.fillStyle='rgba(0,0,0,.4)';g.beginPath();g.ellipse(x+sz*0.7,y+sz*0.35,sz*1.2,sz*0.5,0,0,7);g.fill();
     for(const [P,m] of [[[-1,0.2,0,0.5,0,-0.6,-1,-0.9],0.95],[[0,0.5,1,0.1,1,-1,0,-0.6],0.5],[[-1,-0.9,0,-0.6,1,-1,0.1,-1.35],1.35]]){g.fillStyle=`rgb(${c.map(b=>Math.min(255,b*m|0))})`;g.beginPath();for(let k=0;k<8;k+=2)g.lineTo(x+P[k]*sz,y+P[k+1]*sz);g.closePath();g.fill();g.strokeStyle='rgba(8,10,14,.6)';g.lineWidth=0.7;g.stroke()}}
   const sh=g.createLinearGradient(0,0,0,56);sh.addColorStop(0,'rgba(11,14,18,.85)');sh.addColorStop(1,'rgba(11,14,18,0)');g.fillStyle=sh;g.fillRect(0,0,760,56)}
 // (only: hand back the drawing of the stops and routes, and change nothing on the screen)
 function renderSector(only){const sc=RUN.sector,svg=document.getElementById('secMap'),reach=new Set(secReach()),SF=secFullOn()&&secTab==='map'?` scale(${secK().toFixed(3)})`:'',K=SF?secK():1;if(!only)svg.setAttribute('viewBox',SF?'0 0 1280 720':'0 0 760 420'); // (SF: full screen, the stops drawn a little smaller)secGround(sc);
+  if(sc.rf)secGround(sc);else if(secGroundOf){secGroundOf='';const c=document.getElementById('secGround');c.width=c.width} // (a run file's map has its ground painted, and leaves none behind)
   const FM=SF?p=>{const q=secStage(p);return {x:q[0],y:q[1]}}:p=>p,P=(ci,i)=>FM(secSpot(sc,ci,i)),onPath=(ci,i)=>ci<secCol&&RUN.path[ci]===i;
   let h='';
-  if(SF||!only)(SF&&sc.zs?secZoneLabels(sc):RUN_STOPS.map((st,ci)=>({B:SECTOR_BAND[sectorBandKey(st)],x:[88,312,520,686][ci]}))).forEach(({B,x,sx})=>{
+  if(SF||!only)(SF&&sc.zs?secZoneLabels(sc):sc.rf?rfLabels(sc):RUN_STOPS.map((st,ci)=>({B:SECTOR_BAND[sectorBandKey(st)],x:[88,312,520,686][ci]}))).forEach(({B,x,sx})=>{
     const lx=sx!=null?sx:SF?FM({x,y:0}).x:x,ly=SF?70:21;h+=`<text x="${lx}" y="${ly}" text-anchor="middle" fill="#fff" font-family="IBM Plex Mono,monospace" font-size="10.5" letter-spacing="1.5" font-weight="600">${B.name.toUpperCase()}</text><rect x="${lx-24}" y="${ly+6}" width="48" height="2" fill="${B.col}"/>`});
   // the landing, and the routes
   const route=SF?(a,b,on,next,op)=>{const d=`M${a.x} ${a.y}Q${(a.x+b.x)/2} ${(a.y+b.y)/2-18*K} ${b.x} ${b.y}`;return `<g fill="none" stroke-linecap="round" opacity="${op}"><path d="${d}" stroke="#000" stroke-opacity=".6" stroke-width="${(on||next?8:7)*K}"/><path d="${d}" stroke="${on||next?'#f2b63c':'#eef3f7'}" stroke-width="${(on?4:next?3:2.4)*K}" ${on?'':`stroke-dasharray="${(next?9:2)*K} ${8*K}"`}/></g>`} // (the full-screen map: as the concept draws them)
@@ -9207,14 +9215,14 @@ function renderSector(only){const sc=RUN.sector,svg=document.getElementById('sec
   sc.cols.forEach((col,ci)=>col.forEach((n,i)=>n.next.forEach(j=>{const on=onPath(ci,i)&&onPath(ci+1,j),next=ci===secCol-1&&RUN.path[ci]===i&&reach.has(j),shut=ci<secCol&&!on&&!next||ci===secCol&&!reach.has(i);
     h+=route(P(ci,i),P(ci+1,j),on,next,shut?0.22:secSight(ci+1)==='band'&&secSight(ci)==='band'?0.4:0.85)})));
   // the stops
-  sc.cols.forEach((col,ci)=>col.forEach((n,i)=>{const p=P(ci,i),sg=secSight(ci),B=SECTOR_BAND[sectorBandKey(stopSt(ci,i))],T=SECTOR_TYPE[n.type],
+  sc.cols.forEach((col,ci)=>col.forEach((n,i)=>{const p=P(ci,i),sg=secSight(ci),B=SECTOR_BAND[sectorBandKey(stopSt(ci,i))],T=n.rf||SECTOR_TYPE[n.type],
     done=onPath(ci,i),passed=ci<secCol&&!done,can=ci===secCol&&reach.has(i),showT=sg!=='band',c=done?'#f2b63c':showT?T.col:B.col,r=SF?26:n.type==='contract'?24:20,dz=secDanger(n,ci),N=pinMarks(ci,i);
     h+=`<g class="sn" data-c="${ci}" data-i="${i}" transform="translate(${p.x},${p.y})${SF}" opacity="${passed||(ci===secCol&&!can)?0.3:1}" tabindex="${can||ci>secCol?0:-1}" role="button" aria-label="Stop ${ci+1}: ${showT?T.name+', danger '+dz+' of 5'+(N.length?', likely '+N.map(m=>SETTLE_RES[m.k].name).join(' and '):''):B.name}">`;
     const isSel=secSel===i&&ci===secCol||secSel&&secSel.c===ci&&secSel.i===i;
-    if(SF){if(can)h+=`<circle r="30" fill="none" stroke="#f2b63c" stroke-width="2.5" class="secPulse"/>`;h+=`<circle r="27" cy="4" fill="#000" opacity=".5"/><circle class="snRing" r="26" fill="${done?'#2a2416':'#10161d'}" stroke="${done||can?'#f2b63c':c}" stroke-width="2.6" ${sg==='band'?'stroke-dasharray="4 3"':''}/><circle r="33" fill="none" stroke="${isSel?'#f2b63c':'transparent'}" stroke-width="3"/><g transform="scale(1.35)">${showT?secIcon(n.type,c):secIcon('?',B.col)}</g>`}else{ // (the full-screen map: the concept's stop)
+    if(SF){if(can)h+=`<circle r="30" fill="none" stroke="#f2b63c" stroke-width="2.5" class="secPulse"/>`;h+=`<circle r="27" cy="4" fill="#000" opacity=".5"/><circle class="snRing" r="26" fill="${done?'#2a2416':'#10161d'}" stroke="${done||can?'#f2b63c':c}" stroke-width="2.6" ${sg==='band'?'stroke-dasharray="4 3"':''}/><circle r="33" fill="none" stroke="${isSel?'#f2b63c':'transparent'}" stroke-width="3"/><g transform="scale(1.35)">${showT?secIcon(n.show||n.type,c):secIcon('?',B.col)}</g>`}else{ // (the full-screen map: the concept's stop)
     if(can)h+=`<circle r="${r+7}" fill="none" stroke="#f2b63c" stroke-width="1.5" class="secPulse"/>`;
     if(isSel)h+=`<circle r="${r+4}" fill="none" stroke="#d7dde5" stroke-width="1.5"/>`;
-    h+=`<circle class="snRing" r="${r}" fill="${done?'#2a2416':'#0e1318'}" stroke="${c}" stroke-width="2" ${sg==='band'?'stroke-dasharray="3 3"':''}/>`+(showT?secIcon(n.type,c):secIcon('?',B.col))}
+    h+=`<circle class="snRing" r="${r}" fill="${done?'#2a2416':'#0e1318'}" stroke="${c}" stroke-width="2" ${sg==='band'?'stroke-dasharray="3 3"':''}/>`+(showT?secIcon(n.show||n.type,c):secIcon('?',B.col))}
     if(sg==='full'&&n.ground.some(g=>!SECTOR_GROUND[g].good))h+=`<circle cx="${r*0.72}" cy="${-r*0.72}" r="4.5" fill="#ff5c4d" stroke="#141a21" stroke-width="1.5"/>`;
     if(sg==='full'&&n.gfab)h+=`<path d="M0 ${r*0.72-6} L5 ${r*0.72} L0 ${r*0.72+6} L-5 ${r*0.72}Z" transform="translate(${r*0.72},0)" fill="#8fe3ff" stroke="#141a21" stroke-width="1.5"/>`;
     if(sg==='full'&&n.shop)h+=`<rect x="${-r*0.72-5}" y="${r*0.72-5}" width="10" height="10" rx="2" fill="${DEPOT_COL}" stroke="#141a21" stroke-width="1.5"/>`;
@@ -9365,7 +9373,7 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
     const dx=rc.left+rc.width/2-br.left,dy=rc.top+rc.height/2-br.top,at=()=>{if(!gap||!gap.isConnected)return null;const q=gap.getBoundingClientRect();return q.width?{x:q.left+dx,y:q.top+dy}:null};
     geoUnpackFx(rc,g,find,pid,gap,at)})}
 function renderSecBrief(){const el=document.getElementById('secBrief'),sc=RUN.sector,ci=typeof secSel==='number'?secCol:secSel.c,i=typeof secSel==='number'?secSel:secSel.i,
-    n=sc.cols[ci][i],sg=secSight(ci),B=SECTOR_BAND[sectorBandKey(stopSt(ci,i))],T=SECTOR_TYPE[n.type],can=ci===secCol;
+    n=sc.cols[ci][i],sg=secSight(ci),B=SECTOR_BAND[sectorBandKey(stopSt(ci,i))],T=n.rf||SECTOR_TYPE[n.type],can=ci===secCol;
   if(tutorial&&tutorial.seen)tutorial.seen.add(ci+':'+i);
   {const lk=campColLock(ci);if(lk){el.innerHTML=`<div class="k" style="color:${B.col}">${B.name} · stop ${ci+1}</div><h2>Locked</h2><p class="fog">${lk}</p>`;return}}
   const esc=t=>String(t).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
@@ -9383,7 +9391,7 @@ function renderSecBrief(){const el=document.getElementById('secBrief'),sc=RUN.se
   el.innerHTML=h;const b=document.getElementById('secGoBtn');if(b){b.onclick=()=>{if(chrGate())chrNudge(true);else sectorTravel(i)};if(chrOffer()){b.onpointerenter=b.onfocus=()=>chrCall(true);b.onpointerleave=b.onblur=()=>chrCall(false)}}}
 function sectorTravel(i){if(tutorial&&RUN&&RUN.tut){RUN.path[secCol]=i;tutorial.landed++;sfx.click();if(secCol+1<RUN_STOPS.length)showSector(secCol+1,`Stop ${secCol+1} cleared`);else document.getElementById('sectorOverlay')._hd=true;return} // (training: no stop to play)
   if(chrGate())return;if(secCol===0&&RUN.ch){if(RUN.ch.p.length===CHR_MAX)RUN.ch.lk=true;else RUN.ch=null}
-  RUN.path[secCol]=i;secCitySync();document.getElementById('sectorOverlay')._hd=true;sfx.click();secPaintStop();
+  RUN.path[secCol]=i;secCitySync();document.getElementById('sectorOverlay')._hd=true;sfx.click();secPaintStop();if(RUN.rf)rfSave(secCol,RUN.carry);
   const dn=RUN.sector.cols[secCol][i];
   if(secCol>0&&RUN.sqm&&dn.shop&&RUN.carry&&RUN.carry.sqs){openDepot('shop',dn,advanceStop);return}
   if(secCol===0)buildStop(null);else advanceStop()}
@@ -9746,6 +9754,7 @@ function drawMegaNest(m){
 function finishStop(){
   if(!RUN||!(S.barrier&&S.barrier.open||S.megaDone||S.mission&&S.mission.won))return;
   if(msLessonEnd('win'))return;
+  if(RUN.rf){rfWon();rfOn();return}
   if(RUN.cf){cfEnd('win');return} // (a campaign file's mission: won, on to the next)
   chrClear();RUN.carry=captureCarry();S.paused=true;
   {const C=campCfg();if(C&&C.stops&&RUN.stop+1>=C.stops){S.over='win';sfx.win();showOverlay('Run complete',`All ${C.stops} stops cleared. The Rig lifts off and everyone comes home.`);return}}
@@ -9788,7 +9797,7 @@ function debugPass(){if(!S)return;
   if(dbgInvuln)for(const a of [S.troops,S.harvesters,S.builders])for(const u of a){u.hp=u.maxHp;if(u.sanity!=null)u.sanity=SANITY_MAX}}
 function setDebugMode(on){debugNoFog=on;renderSettle();dbgBar.hidden=!on;document.getElementById('menuDbgRow').hidden=!on;document.getElementById('musterRollBtn').style.display=on?'':'none';document.getElementById('musterMineBtn').style.display=on?'':'none';document.getElementById('musterCityBtn').style.display=on?'':'none';if(!on){if(dbgGod)setGod(false);if(dbgInvuln)setInvuln(false);if(!dbgCards.hidden)dbgCardsShow(false);if(!dbgGear.hidden)dbgPaneShow(dbgGear,dbgGearBtn,false);if(!dbgLoad.hidden)dbgPaneShow(dbgLoad,dbgLoadBtn,false)}msg(on?'Debug on: fog of war off, debug buttons at the top':'Debug off: fog of war back on')}
 const dbgSkip=dbgButton('Next map',()=>{
-  if(!RUN||!S||S.over||tutorialMap||stopInfo().final){msg('Debug: no next map to skip to');return}
+  if(!RUN||!S||S.over||tutorialMap||stopInfo().final||RUN.rf&&RUN.stop+1>=RUN_STOPS.length){msg('Debug: no next map to skip to');return}
   if(dbgGod&&dbgDatSave)dbgDatSave.S=null;RUN.carry=captureCarry();
   if(RUN.sector){S.paused=true;showSector(RUN.stop+1,`Stop ${RUN.stop+1} skipped (debug)`)}else advanceStop()}); // (with a sector map you pick the next stop on it)
 // restart this stop from how you arrived (same stop on the sector map, a freshly rolled map), to try a change
@@ -11210,7 +11219,7 @@ function squadFireRateMult(){const t=meta.upgrades.squadFireRate||0;return t>0?1
 function pickupRangeMult(){const t=meta.upgrades.pickupRange||0;return t>0?1+META_UPGRADES[4].pct[t-1]/100:1}
 function refreshMenuMeta(){
   {const d=loadRunSave(),rb=document.getElementById('resumeRunBtn'),pb=document.getElementById('startRunBtn');rb._hd=!d;
-   if(d)rb._tc=d.v===2&&d.live&&d.btw?`Resume run — between stops ${d.run.stop+1} and ${d.run.stop+2}`:`Resume run — stop ${d.run.stop+1} of ${RUN_STOPS.length}`+(d.v===2&&d.live?'':' (from its start)');pb._tc=d?'New run':'Start run'}
+   if(d)rb._tc=d.v===2&&d.live&&d.btw?`Resume run — between stops ${d.run.stop+1} and ${d.run.stop+2}`:`Resume run — stop ${d.run.stop+1} of ${RUN_STOPS_N.length}`+(d.v===2&&d.live?'':' (from its start)');pb._tc=d?'New run':'Start run'}
   document.getElementById('metaLiving')._tc=meta.livingBank;
   document.getElementById('metaCondensed')._tc=meta.condensedBank;
   try{renderRigPick()}catch(e){}
@@ -12295,6 +12304,72 @@ function cfEnd(res){cfPaid=null;const C=cfFile(),i=RUN.cf.i,fl={...RUN.cf.flags}
   cfProgSave(C,{...P,i}); // (retry: the same mission, with the same force as before)
   if(res==='retreat'&&m.onRetreat!=='list'){cfStart();return}
   cfScreen(res==='lose'?'Mission failed':'Retreated',res==='lose'?'The mission was lost. Try it again with the same force.':'The Rig pulled out. The mission waits for you.')}
+// ---------- run files ----------
+// A run made of hand-made maps: {kind:'astroscraper-run', v:1, id, name, onLose ('over', or 'again': the stop again with what you came with),
+// start {mode 'usual' or 'pick', sqs, dat, slots}, endTitle, endText, cols}. cols is the sector map's columns, each a list of stops:
+// {map (a whole map from the editor), title, text, show (drill, hive, nest, contract: its mark on the map), danger 1-5}. For now each column
+// is one stop with a map. The run is RUN.rf = {F (the file), stops (what RUN_STOPS gives), flags (campaign flags, kept from stop to stop)};
+// RUN.custom is the map of the stop you are on, so it never saves as a normal run, pays nothing and deals no challenges.
+// How far you got is kept in the browser for the last run file played: {id, i (the stop to play next), carry, flags, exit}.
+const RF_PROG_KEY='astroscraper_run_file_prog',RF_MAX=6,rfLv=M=>CUSTOM_STOP[M.band]??0,rfNum=(v,a,b)=>v==null||v===''||!isFinite(v)?null:Math.max(a,Math.min(b,Math.round(+v)));
+// what is wrong with a file, in words, or '' (and the file put in order: only known fields, nothing of a play-test left in its maps)
+function rfCheck(F){if(!F||F.kind!=='astroscraper-run'||!Array.isArray(F.cols))return "That isn't a run file.";
+  if(F.cols.length<2||F.cols.length>RF_MAX)return `A run has 2 to ${RF_MAX} stops. This file has ${F.cols.length}.`;
+  for(let i=0;i<F.cols.length;i++){const c=F.cols[i];if(!Array.isArray(c)||!c.length)return `Stop ${i+1} is missing.`;if(c.length>1)return `Stop ${i+1} has ${c.length} stops side by side. The game can't play those yet.`;
+    const n=c[0];if(n&&n.rolled)return `Stop ${i+1} is a rolled stop. The game can't play those in a run file yet.`;if(!n||!n.map||!Array.isArray(n.map.rows)||!n.map.rows.length)return `Stop ${i+1} has no map from the editor.`;delete n.map.playFrom;delete n.map.mineTest}
+  F.id=String(F.id||'run-'+rfHash(JSON.stringify(F.cols)));const st=F.start&&typeof F.start==='object'?F.start:{};F.start={mode:st.mode==='pick'?'pick':'usual',sqs:Array.isArray(st.sqs)?st.sqs.filter(q=>q&&SQ_SIZE[q.k]):[],dat:rfNum(st.dat,0,99999),slots:st.slots&&typeof st.slots==='object'?st.slots:null};
+  F.onLose=F.onLose==='again'?'again':'over';return ''}
+const rfHash=t=>{let h=2166136261;for(let i=0;i<t.length;i++)h=Math.imul(h^t.charCodeAt(i),16777619);return (h>>>0).toString(36)};
+const rfTitle=(F,i)=>String(F.cols[i][0].title||F.cols[i][0].map.name||'Stop '+(i+1));
+function rfProg(F){let P=null;try{P=JSON.parse(localStorage.getItem(RF_PROG_KEY)||'null')}catch(e){}return P&&P.v===1&&P.id===F.id&&P.i>0&&P.i<F.cols.length&&P.carry?P:null}
+function rfSave(i,carry){const R=RUN.rf;try{localStorage.setItem(RF_PROG_KEY,JSON.stringify({v:1,id:R.F.id,i,carry:i?carry:null,flags:R.flags,exit:RUN.exit}))}catch(e){try{localStorage.removeItem(RF_PROG_KEY)}catch(q){}}}
+function rfForget(){try{localStorage.removeItem(RF_PROG_KEY)}catch(e){}}
+// one run file, or several map files picked together (in the order of their names)
+async function rfOpen(files){const L=[...files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})),D=[];
+  for(const f of L){try{D.push(JSON.parse(await f.text()))}catch(e){alert(`${f.name} could not be read.`);return}}
+  let F=D[0];if(D.length===1&&F&&F.kind==='astroscraper-campaign'){alert('That is a campaign file: open it with Play campaign file…');return}
+  if(!(F&&F.kind==='astroscraper-run')){if(D.length<2){alert('Pick a run file, or two to six map files at once.');return}
+    const bad=D.findIndex(M=>!M||!Array.isArray(M.rows));if(bad>=0){alert(`${L[bad].name} is not a map from the editor.`);return}
+    F={kind:'astroscraper-run',v:1,name:`Run of ${D.length} maps`,onLose:'over',start:{mode:'usual'},cols:D.map(M=>[{map:M}])}}
+  else if(D.length>1){alert('Open one run file at a time.');return}
+  const why=rfCheck(F);if(why){alert(why);return}rfScreen(F)}
+document.getElementById('rfBtn').onclick=()=>{sfx.click();document.getElementById('rfFile').click()};
+document.getElementById('rfFile').onchange=e=>{const L=[...e.target.files];e.target.value='';if(L.length)rfOpen(L)};
+// the screen before a run and after it. res: 'win', 'lose' or 'retreat', with at the stop it ended on
+function rfScreen(F,res,at){const P=res&&res!=='lose'?null:rfProg(F),N=F.cols.length,again=res==='lose'&&F.onLose==='again',i=again?at:P&&!res?P.i:0;menuOpen=true;
+  ['mainMenuOverlay','overlay','stopOverlay','sectorOverlay','prepOverlay','settleOverlay'].forEach(id=>{const el=document.getElementById(id);if(el)el._hd=true});
+  const dn=res==='win'?N:res?at:i,bar=`<div class="cfBar">${F.cols.map((c,k)=>`<i class="${k<dn?'dn':k===dn?'cur':''}" title="${cfEsc(rfTitle(F,k))}"></i>`).join('')}</div>`,nm=cfEsc(F.name||'Run');
+  let h=`<p class="cfName">${nm}</p>`;
+  if(res==='win')h+=`<h1>${cfEsc(F.endTitle||'Run complete')}</h1>${bar}<p>${cfEsc(F.endText||`All ${N} stops cleared.`)}</p>`;
+  else if(res)h+=`<h1>${again?'Stop lost':res==='lose'?'Run over':'Retreated'}</h1>${bar}<p>${cfEsc(rfTitle(F,at))}, stop ${at+1} of ${N}: ${again?'the stop was lost. Try it again with what you brought to it.':res==='lose'?'the stop was lost, and the run with it.':'the Rig pulled out, and the run ends here.'}</p>`;
+  else h+=`<h1>${i?`Continue at stop ${i+1}`:'A run of '+N+' stops'}</h1>${bar}<div class="cfF"><b>Stops</b><ol class="cfForce">${F.cols.map((c,k)=>`<li>${cfEsc(rfTitle(F,k))} <small>(${SECTOR_BAND[c[0].map.band==='dense'?'dense':'rim'].name})</small></li>`).join('')}</ol></div>`
+    +(i?'':`<div class="cfF"><b>Your force</b>${cfForceHtml({sqs:cfStSqs(F.start),none:cfNoSq(F.start),stash:[],rig:{},rigStash:[],dat:F.start.dat})}</div>`)+`<p class="cfNote">If the Rig is lost, ${F.onLose==='again'?'you try that stop again':'the run is over'}.</p>`;
+  h+=`<p class="cfNote">Nothing is banked from a run file.</p><div class="cfBtns"><button id="rfGo">${again?'Try again':i?'Continue':res?'Start again':'Start'}</button></div><div class="cfBtns cfSmall">${i?'<button id="rfNew" class="secondary">Start from stop 1</button>':''}${res?'':'<button id="rfDl" class="secondary">Save as a run file</button>'}<button id="cfMenu" class="secondary">Back to the menu</button></div>`;
+  cfEl.innerHTML=h;cfEl._hd=false;const on=(id,f)=>{const b=document.getElementById(id);if(b)b.onclick=()=>{sfx.click();f()}};
+  on('rfGo',()=>rfBegin(F,i?rfProg(F):null));on('rfNew',()=>rfBegin(F));on('cfMenu',()=>{cfHide();openMainMenu()});
+  on('rfDl',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(F,null,1)],{type:'application/json'}));a.download=(String(F.name||'run').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-').toLowerCase()||'run')+'.run.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)})}
+// a run from its first stop, or (P) from the stop kept in the browser: the sector map comes up, and picking the stop builds it
+function rfBegin(F,P){cfHide();endTutorialState();const st=F.start;
+  RUN={stop:P?P.i-1:0,carry:P?P.carry:null,pressure:{ids:[],bonus:0},loadout:callLoadout(),exped:EXPED_ON,sqm:SQM_ON,fd:true,custom:{stop:-1,map:null},preview:false,
+    rf:{F,flags:{...(P&&P.flags||{})},stops:F.cols.map(c=>({band:c[0].map.band==='dense'?'dense':'rim',lv:rfLv(c[0].map)}))}};if(P&&P.exit)RUN.exit=P.exit;mineModeFor(true);
+  try{RUN.muster={sqs:musterGet(),stash:[],rig:{},rigStash:[]}}catch(e){}
+  if(cfNoSq(st))RUN.muster={none:true,sqs:[]};else if(cfStSqs(st).length)RUN.muster={sqs:cfStSqs(st),stash:[],rig:{},rigStash:[]};
+  RUN.sector={rf:true,h:1+parseInt(rfHash(F.id),36)%2e9,cols:F.cols.map((c,ci)=>c.map(n=>{const b=RUN.rf.stops[ci],show=SECTOR_TYPE[n.show]&&n.show!=='sub'?n.show:'drill',T=SECTOR_TYPE[show];
+    return {type:'drill',show,rf:{name:cfEsc(rfTitle(F,ci)),col:T.col,desc:cfEsc(n.text||'')},dg:rfNum(n.danger,1,5)||b.lv+1,band:b.band,ground:[],bonus:null,next:ci+1<F.cols.length?[0]:[]}}))};
+  RUN.path=P?F.cols.slice(0,P.i).map(()=>0):[];if(!P)rfForget();
+  menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay','musterOverlay','overlay'].forEach(id=>{const el=document.getElementById(id);if(el)el._hd=true});
+  showSector(P?P.i:0,P?`Stop ${P.i} cleared`:String(F.name||'Sector map'))}
+// the stop being built: its map, and the look of its ground when it keeps one
+function rfHere(){const M=RUN.rf.F.cols[RUN.stop][0].map;RUN.custom={stop:RUN.stop,map:M};if(M.ground)RUN.rimVar=((M.ground.v|0)%3+3)%3;else delete RUN.rimVar}
+// a stop won: what goes on is taken and kept at once; then the next stop on the sector map, or the end of the run
+function rfWon(){RUN.carry=captureCarry();S.paused=true;if(RUN.stop+1<RUN_STOPS.length)rfSave(RUN.stop+1,RUN.carry);else rfForget()}
+function rfOn(){if(RUN.stop+1>=RUN_STOPS.length){S.over='win';sfx.win();rfEnd('win');return}
+  S.over=null; // (a map's own closing screen marks the stop as over; the run goes on, and can be recalled from the sector map)
+  const go=()=>showSector(RUN.stop+1,`Stop ${RUN.stop+1} cleared`);if(rcpOn())rcpOpen(go,'');else go()}
+function rfEnd(res){const {F}=RUN.rf,at=RUN.stop;S.paused=true;S.over=S.over||res;if(res!=='lose'||F.onLose!=='again')rfForget();rfScreen(F,res,at)}
+// the sector map of a run file: each zone lies round its own stops, and is named once over each stretch of it
+function rfZoneAt(sc,x){let b=0,d=1e9;sc.cols.forEach((c,ci)=>{const q=Math.abs(secSpot(sc,ci,0).x-x);if(q<d){d=q;b=ci}});return sc.cols[b][0].band==='dense'?1:2}
+function rfLabels(sc){const L=[];sc.cols.forEach((c,ci)=>{const k=c[0].band,x=secSpot(sc,ci,0).x,q=L[L.length-1];if(q&&q.k===k)q.b=x;else L.push({k,a:x,b:x})});return L.map(q=>({B:SECTOR_BAND[q.k],x:(q.a+q.b)/2}))}
 document.getElementById('stAddBtn').onclick=()=>{for(const k in SETTLE_RES)settleAdd(k,SETTLE_RES[k].t);settle.salv=Math.min(SETTLE_MAX,settle.salv+10);if(!settleBps().length){const p=patPick(Math.random,['troop','brawler'],{},[]);if(p)bpKeep(p)}settleSave();sfx.click();renderSettle()};
 document.getElementById('stFixBtn').onclick=()=>settleRepair(settleSel,true);
 document.getElementById('stResetBtn').onclick=e=>{const b=e.currentTarget;if(!b.dataset.armed){b.dataset.armed='1';b._tc='Click again to reset';return}settle=settleNew();if(CAMP_ON){camp=campNew();campSave();campPin()}settleSave();renderSettle()};
@@ -15764,7 +15839,7 @@ function spawnBurrow(x,y,wall){const core=bandAt(x,y)==='core',hp=denseHp(BUR_HP
 // drill every wave brings one; a great wave one more; from the third stop on, another from wave BUR_MORE_FROM (BUR_MAX at most).
 // Every other one goes for the units manning your walls instead of a Stabilizer (burrowTarget), which thins that wall's brace.
 const BUR_FROM=3, BUR_MORE_FROM=5, BUR_MAX=3, BUR_WARN_R=420;
-function burrowersFor(v,big){if((v.waveNo||0)<BUR_FROM)return big?1:0;return Math.min(BUR_MAX,1+(big?1:0)+(RUN&&RUN.stop>=2&&v.waveNo>=BUR_MORE_FROM?1:0))}
+function burrowersFor(v,big){if((v.waveNo||0)<BUR_FROM)return big?1:0;return Math.min(BUR_MAX,1+(big?1:0)+(stopLv()>=2&&v.waveNo>=BUR_MORE_FROM?1:0))}
 // one Choir, Fractures and a Burrower join a drilling wave, from where the wave comes
 function denseSpecials(v,feeders,big){if(v.band!=='dense'&&v.band!=='core')return;const bots=botOnly(feeders);feeders=glassOf(feeders);
   const top=feeders.length?feeders.reduce((p,q)=>NEST[q.size].feed>NEST[p.size].feed?q:p):null;
@@ -16829,7 +16904,7 @@ const QUAKER_INTERVAL={rim:55,dense:40,core:38}, QUAKER_MAX={rim:1,dense:2,core:
 // 0 on the run's first drill (none at all), 1 in the Rim (one at a time: a single Ram or a single Quaker),
 // 2 in the Dense Field and the Core (up to HEAVY_RAMS Rams alongside the Quakers).
 const HEAVY_RAMS=3;
-function heavyLvl(band){if(tutorial)return 2;if((RUN?RUN.stop:0)===0&&!(S.drained>0))return 0;return band==='rim'?1:2}
+function heavyLvl(band){if(tutorial)return 2;if(stopLv()===0&&!(S.drained>0))return 0;return band==='rim'?1:2}
 function heavyBand(){const v=S.activeVein;return v&&v.band?v.band:bandAt(S.base.x,S.base.y)}
 function ramRoom(band){const lv=heavyLvl(band),rams=S.enemies.filter(e=>(e.kind==='ram'||e.kind==='heavy')&&e.hp>0&&e.msG==null).length;
   return lv===0?false:lv===1?rams<1&&!S.enemies.some(e=>e.kind==='quaker'&&e.hp>0):rams<HEAVY_RAMS}
@@ -17724,7 +17799,7 @@ function miningActivityCenter(){
 }
 // 0 right at the Rim's outer edge, 1 at the epicenter — a continuous read on how deep the
 // Rig currently sits, for scaling threat pressure smoothly rather than only in band steps.
-function depthFactor(x,y){if(RUN)return STOP_DEPTH[RUN.stop];return Math.max(0,Math.min(1,1-epiDist(x,y)/EPI_REACH))}
+function depthFactor(x,y){if(RUN)return STOP_DEPTH[stopLv()];return Math.max(0,Math.min(1,1-epiDist(x,y)/EPI_REACH))}
 // How flush the bank is, capped so a maxed-out Depot stockpile doesn't spiral pressure forever.
 function bankFactor(){return Math.min(1.5,S.dat/400)}
 // A deep, loaded operation draws a much bigger, much more frequent off-zone patrol than an
@@ -20907,7 +20982,7 @@ function gfabTick(dt){if(!S.gearInit)gearMapInit();const F=S.gfab;if(!F||F.done)
   const v=S.activeVein;F.busy=!!(v&&v.site&&v.site.pattern&&S.base.locked&&!v.done);F.prog=Math.min(1,(F.tot||0)/GFAB_PRINT_T);
   if(!F.busy)return;F.tot+=dt;if(F.linked)F.on+=dt;if(F.tot>=GFAB_PRINT_T){gfabFinish(v.site.pattern);return} // (the print is done)
   if(!F.started){F.started=true;msg(F.linked?'The gear fabricator is printing. Hold the link: the steadier it holds, the better the piece.':'You are mining the blueprint, but the gear fabricator has no link to the Rig. Run Relays to it.',F.linked?'success':'warning')}
-  if(F.linked&&relay&&!wrOff('sabs')&&(F.sabT-=dt)<=0){F.sabT=GFAB_SAB_T;const c=arriveAt(relay,SUB_SPAWN_D,rnd(0,Math.PI*2)),k=balCnt(2+(RUN?RUN.stop:0),'spSab');
+  if(F.linked&&relay&&!wrOff('sabs')&&(F.sabT-=dt)<=0){F.sabT=GFAB_SAB_T;const c=arriveAt(relay,SUB_SPAWN_D,rnd(0,Math.PI*2)),k=balCnt(2+stopLv(),'spSab');
     for(let i=0;i<k;i++){const q=arriveSpread(c,rnd(-60,60),rnd(-60,60));spawnEnemy(q.x,q.y,'saboteur');S.enemies[S.enemies.length-1].sabTarget=relay}
     if(k>0){bannerAt(relay,`Saboteurs heading for the Relay that links the gear fabricator, from the ${compassName(c.a)||'dark'}.`,'danger');sfx.saboteurs()}}}
 function patternMined(v){const pat=v.site.pattern,sh=patShare(v);v.site.pattern=null;if(!S.sqm||!patP(pat))return;const rig=patRig(pat),id=patId(pat),nm=patP(pat).name,F=S.gfab,P=S.patterns||(S.patterns=[]);
@@ -29914,6 +29989,7 @@ function showOverlay(t,s,payoutMult){
   if(msLessonEnd(S.over==='lose'?'lose':S.over==='recall'?'retreat':'win'))return;
   if(S&&S.mission&&!S.mission.ended)msClose(S.mission); // (no step card or subtitle left behind the end screen)
   if(RUN&&RUN.cf){cfEnd(S.over==='lose'?'lose':S.over==='recall'?'retreat':'win');return} // (nothing is banked from a campaign file's mission)
+  if(RUN&&RUN.rf){rfEnd(S.over==='lose'?'lose':S.over==='recall'?'retreat':'win');return}
   if(RUN&&RUN.custom){ovNoBank(t,s);return}
   if(RUN)clearRunSave(); // v4: the run's over — nothing left to resume
   const pb=RUN&&RUN.pressure?1+RUN.pressure.bonus:1; // v4: Pressure raises what you bank
