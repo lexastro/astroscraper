@@ -849,6 +849,9 @@ function runChecks(){const out=[],bad0=new Set();goL=[];const add=(c,t,what)=>{l
       if(L.length)add('warn',`${L.length} Step${L.length>1?'s lead':' leads'} straight into a Wait or Wait until. A player who skips ${L.length>1?'one':'it'} has no step card until that is over: put its check into the Step as a further one, give the Wait until a time to give up, or switch Skip off.`,L);
       const nst=M.nests.length,F=GC.filter(n=>isC(n)&&n.cond==='foesGone'&&n.what==='all'&&!n.not);if(nst&&F.length)add('warn',`${F.length} "No enemies are left" check${F.length>1?'s wait':' waits'} for the ${nst} nest${nst>1?'s':''} on the map too. Pick "Enemies, not nests" if the nests don't matter.`,F);
       const C=GC.filter(n=>isC(n)&&n.cond==='cut'&&!(n.far>0)&&!n.not);if(C.length&&GA.some(n=>n.type==='lock'&&n.what==='tether')||C.length&&GC.some(n=>isC(n)&&n.cond==='tlock'))add('warn',`${C.length} "Units are cut off" check${C.length>1?'s count':' counts'} units that never moved: let off Tether Lock at the end of their cable, they are cut off where they stand. Set a distance past reach to wait for them to walk on.`,C)}
+    {const R=GA.filter(n=>n.type==='breach'&&n.do==='open'&&n.every>0&&+n.times!==1),E=R.filter(n=>!(+n.times>0)&&!GA.some(q=>q.type==='breach'&&q.do==='stop'&&q.point===n.point)),F=GC.filter(n=>isC(n)&&n.cond==='foesGone'&&n.what!=='nests'&&!n.not);
+      if(E.length&&F.length)add('warn',`A Breach that opens again without end, and "No enemies are left": that can pass between two packs. Give the Breach a number of times (the check then waits for its last pack), or stop it first with a Breach node set to Stop it.`,E.concat(F));
+      const gs=new Set(R.map(n=>n.group).filter(Boolean)),D=GC.filter(n=>(n.type==='wiped'||isC(n)&&n.cond==='alive'&&n.not)&&gs.has(n.group));if(D.length)add('warn',`${D.length} node${D.length>1?'s wait':' waits'} for a group to die that a repeating Breach fills: between two packs it is dead. Use "No enemies are left" with a Breach that has a number of times.`,D)}
     if(M.force&&M.force.mode==='pick'&&!M.force.sqs.length&&!(camp&&campOpen!=null))add('warn','The starting force is set to "These squads" with none picked, so the player brings their usual squads. Pick some, or choose "No squads".');
     const idleL=GA.filter(n=>n.type==='rules'&&!n.rig&&!n.sel&&!n.ord);if(idleL.length)add('warn',`${idleL.length} Player rules node${idleL.length>1?'s change':' changes'} nothing.`,idleL);const tchBad=out.length>tch;
     // names: picked at all, and used sensibly
@@ -981,17 +984,21 @@ function autosave(){setTimeout(uiSync);const d=encode();try{localStorage.setItem
 // ---- picking pieces ----
 // While a placing tool is in hand a zone is ground to put things on, not a piece in the way (but the one just placed can be dragged
 // with the Zone tool still in hand). any: whatever the tool (a click in the art pane)
-function pieceAt(p,any){const z=1/view.z,cands=[],over=o=>!any&&tool!=='select'&&typeof tool!=='number'&&o.kind==='zone'&&!(tool==='zone'&&sel&&sel.o===o);
+// A zone is picked by a click anywhere inside it: whatever stands in it comes first, then the smallest zone there (the later one of two
+// alike). far: outside its middle, where a border under the pointer comes first and only a zone picked already is dragged
+function pieceAt(p,any){const z=1/view.z,cands=[],all=any||tool==='select',mid=o=>Math.max(60,Math.min(o.r*0.35,140)),over=o=>o.kind==='zone'&&(all||typeof tool==='number'||!(tool==='zone'&&sel&&sel.o===o));
   if(M.land)cands.push({t:'land',o:M.land,r:Math.max(40,12*z)});
   M.enemies.forEach(o=>cands.push({t:'enemy',o,r:Math.max(60,12*z)}));
   M.nests.forEach(o=>cands.push({t:'nest',o,r:Math.max(NEST_R[o.size]*1.6+10,14*z)}));
   if(M.breach)cands.push({t:'breach',o:M.breach,r:Math.max(70,16*z)});
   if(M.extract)cands.push({t:'exit',o:M.extract,r:Math.max(140,24*z)});
   M.veins.forEach(o=>cands.push({t:'vein',o,r:Math.max(70,16*z)}));
-  M.markers.forEach(o=>over(o)||cands.push({t:'marker',o,r:o.kind==='zone'?Math.max(60,Math.min(o.r*0.35,140)):o.kind==='shot'?Math.max(40,14*z):Math.max(40,12*z)}));
+  M.markers.forEach(o=>over(o)||cands.push({t:'marker',o,r:o.kind==='zone'?mid(o):o.kind==='shot'?Math.max(40,14*z):Math.max(40,12*z)}));
   {const gi=p.x>=0&&p.y>=0&&p.x<MW()&&p.y<MH()?Math.floor(p.y/TCELL)*GX+Math.floor(p.x/TCELL):-1;M.assets.forEach(o=>cands.push({t:'asset',o,r:o.t==='w'?Math.max(WRECK_R+16,12*z):aCells(o).includes(gi)?1e8:Math.max(30,10*z)}))}
   M.builds.forEach(o=>cands.push({t:'build',o,r:Math.max(24,12*z),d:o.k==='wall'?segD(p,o):null}));
-  let best=null,bd=1e9;cands.forEach(c=>{const d=(c.d??Math.hypot(c.o.x-p.x,c.o.y-p.y))+(c.t==='asset'&&c.r>=1e8?20:0);if(d<c.r&&d<bd){bd=d;best=c}});return best}
+  let best=null,bd=1e9;cands.forEach(c=>{const d=(c.d??Math.hypot(c.o.x-p.x,c.o.y-p.y))+(c.t==='asset'&&c.r>=1e8?20:0);if(d<c.r&&d<bd){bd=d;best=c}});
+  if(!best&&all)M.markers.forEach(o=>{if(o.kind!=='zone')return;const d=Math.hypot(o.x-p.x,o.y-p.y);if(d<Math.max(o.r,12*z)&&(!best||o.r<=best.o.r))best={t:'marker',o,r:o.r,far:d>=mid(o)}});return best}
+const nearPiece=p=>{const h=pieceAt(p);return h&&!h.far?h:null},canDrag=h=>!!h&&(!h.far||!!sel&&sel.o===h.o);
 // ---- borders you can drag: a zone's edge, a camera shot's corners and sides, a nest's ring (small, medium, large) ----
 // What is under the pointer: {t,o,sx,sy}, sx and sy saying which side or corner (0: neither). A thin band, so the inside still moves the piece.
 function edgeOf(t,o,p){const z=1/view.z,dx=p.x-o.x,dy=p.y-o.y;
@@ -1003,12 +1010,12 @@ function edgeOf(t,o,p){const z=1/view.z,dx=p.x-o.x,dy=p.y-o.y;
     if(ax>hw-tol)return {t,o,off,sx:Math.sign(dx),sy:0};if(ay>hh-tol)return {t,o,off,sx:0,sy:Math.sign(dy)}}
   return null}
 // The picked piece's border comes first, then any piece under the pointer, then (with Select) the nearest of the other borders
-function edgeAt(p){if(typeof tool==='number'||gatePaint)return null;const own=sel&&(tool==='select'||tool===(sel.t==='marker'?sel.o.kind:sel.t))&&edgeOf(sel.t,sel.o,p);if(own)return own;if(tool==='select'){const w=M.builds.map(o=>edgeOf('build',o,p)).find(Boolean);if(w)return w}if(tool!=='select'||pieceAt(p))return null; // (a wall's end pulls whether the wall is picked or not)
+function edgeAt(p){if(typeof tool==='number'||gatePaint)return null;const own=sel&&(tool==='select'||tool===(sel.t==='marker'?sel.o.kind:sel.t))&&edgeOf(sel.t,sel.o,p);if(own)return own;if(tool==='select'){const w=M.builds.map(o=>edgeOf('build',o,p)).find(Boolean);if(w)return w}if(tool!=='select'||nearPiece(p))return null; // (a wall's end pulls whether the wall is picked or not)
   return [...M.markers.map(o=>edgeOf('marker',o,p)),...M.nests.map(o=>edgeOf('nest',o,p))].reduce((a,b)=>b&&(!a||b.off<a.off)?b:a,null)}
 // dragging the map's own edge (Select / move, on empty ground near the border): that side moves, the others stay put
 function mapEdgeAt(p){if(tool!=='select'||gatePaint||!M)return null;const t=8/view.z,W=MW(),H=MH(),inY=p.y>-t&&p.y<H+t,inX=p.x>-t&&p.x<W+t;
   const sx=Math.abs(p.x)<t&&inY?-1:Math.abs(p.x-W)<t&&inY?1:0,sy=Math.abs(p.y)<t&&inX?-1:Math.abs(p.y-H)<t&&inX?1:0;if(!sx&&!sy)return null;
-  if(pieceAt(p)||(sel&&edgeOf(sel.t,sel.o,p)))return null;return {sx,sy,map:true}}
+  if(nearPiece(p)||(sel&&edgeOf(sel.t,sel.o,p)))return null;return {sx,sy,map:true}}
 function mapEdgeDrag(p){const d=drag,e=d.medge;let gw=GX,gh=GY,ox=0,oy=0;
   if(e.sx>0)gw=Math.round(p.x/TCELL);if(e.sx<0){ox=Math.round(-p.x/TCELL);gw=GX+ox}
   if(e.sy>0)gh=Math.round(p.y/TCELL);if(e.sy<0){oy=Math.round(-p.y/TCELL);gh=GY+oy}
@@ -1098,7 +1105,7 @@ function propsDraw(){seqShow();document.body.classList.toggle('selMap',!!sel);do
   if(sel.t==='marker'){h+=`<div class="row"><label>Name</label><input type="text" id="pName" value="${esc(o.name)}" style="width:150px"></div>`;
     if(o.kind==='zone')h+=`<div class="row"><label>Radius</label><input type="number" id="pR" min="60" max="2000" step="10" value="${o.r}"></div>`;
     if(o.kind==='shot')h+=`<div class="row"><label>Width</label><input type="number" id="pW" min="300" max="20000" step="50" value="${o.w}"></div><div class="row"><button id="pShotSet" title="Frame the map view the way you want the shot, then press this">Set shot from view</button><button id="pShotLook">Look through it</button></div>`;
-    h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch ("when the Rig enters here") or test with a Branch. Drag its edge to resize it.':o.kind==='shot'?'A camera framing for Camera nodes: the outline is what the game shows (16:9). Drag a corner or side to resize it (Alt: from the middle), or frame the map view and press Set shot from view.':'A spot the mission graph can refer to (a Camera node goes to it, a Spawn places units round it, an Order sends a group to it).'} Nothing shows in the game.</p>`;
+    h+=`<p class="note">${o.kind==='zone'?'A circle the mission graph can watch ("when the Rig enters here") or test with a Branch. Click anywhere inside to pick it, then drag it to move it. Drag its edge to resize it.':o.kind==='shot'?'A camera framing for Camera nodes: the outline is what the game shows (16:9). Drag a corner or side to resize it (Alt: from the middle), or frame the map view and press Set shot from view.':'A spot the mission graph can refer to (a Camera node goes to it, a Spawn places units round it, an Order sends a group to it).'} Nothing shows in the game.</p>`;
     const users=lgraph?lgraph._nodes.filter(n=>nodeMark(n.mtype,n.properties)===o.id||n.mtype==='step'&&(n.properties.more||[]).some(c=>condMark(c)===o.id)):[];
     h+=users.length?`<div class="note" style="margin-bottom:4px">Used by:</div>`+users.map(n=>`<button class="nodeLink" data-nid="${n.id}">${esc(NODE_DEFS[n.mtype].title)} · ${esc(nodeLines(n).join(' ').slice(0,40))}</button>`).join(''):`<p class="note">Not used by any node yet.</p>`}
   if(sel.t==='exit')h+=`<p class="note">The way out: the Rig leaves the stop by walking into this gap on the exit edge (it always sits on that edge). With no breach vein it is open from the start, as in generated stops; the game marks it on the ground and the minimap.</p>`;
@@ -1241,11 +1248,11 @@ cv.addEventListener('mousedown',e=>{const p=toWorld(e.clientX,e.clientY);
   const fx=fixAt(p);if(fx&&!e.altKey){drag={fix:fx,dx:p.x-sel.o.x-fx.q[0]*ZONE_R,dy:p.y-sel.o.y-fx.q[1]*ZONE_R,sx:e.clientX,sy:e.clientY,moved:false,was:dragSnap()};return}
   const edge=edgeAt(p);if(edge){pickMap({t:edge.t,o:edge.o});drag={...sizeStart(edge,p),was:dragSnap()};renderProps();draw();return}
   const hit=pieceAt(p);
-  if(tool==='select'||(hit&&hit.t===tool&&tool!=='vein'&&tool!=='nest'&&tool!=='enemy')){pickMap(hit);if(hit)dragPiece(hit,p,e);renderProps();draw();return}
+  if(tool==='select'||(hit&&hit.t===tool&&tool!=='vein'&&tool!=='nest'&&tool!=='enemy')){const mv=canDrag(hit);pickMap(hit);if(mv)dragPiece(hit,p,e);renderProps();draw();return}
   if(hit&&!e.altKey&&tool!=='land'&&tool!=='breach'){pickMap(hit);dragPiece(hit,p,e);renderProps();draw();return}
   place(p)});
 addEventListener('mousemove',e=>{const p=toWorld(e.clientX,e.clientY);const r=cv.getBoundingClientRect();hover=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom?p:null;
-  if(!drag){cv.style.cursor=hover&&e.target===cv&&!space?(fixAt(p)?'move':'')||edgeCursor(mapEdgeAt(p)||edgeAt(p))||(typeof tool!=='number'&&!gatePaint&&tool!=='land'&&tool!=='breach'&&!e.altKey&&pieceAt(p)?'move':''):'';draw();return}
+  if(!drag){cv.style.cursor=hover&&e.target===cv&&!space?(fixAt(p)?'move':'')||edgeCursor(mapEdgeAt(p)||edgeAt(p))||(typeof tool!=='number'&&!gatePaint&&tool!=='land'&&tool!=='breach'&&!e.altKey?(h=>canDrag(h)?'move':h?'pointer':'')(pieceAt(p)):''):'';draw();return}
   if(drag.medge){mapEdgeDrag(p);draw();return}
   if(drag.size){sizeDrag(p,e.altKey);draw();return}
   if(drag.fix){if(!drag.moved&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<3)return;dragMoved();fixDrag(p);draw();return}
@@ -1628,7 +1635,7 @@ function graphLoad(){graphInit();if(!lgraph||!M)return;gLoading=true;lgraph.clea
   const newL=ensureLids();gLoading=false;M.graph=graphRead();lcanvas.visible_nodes=null;lcanvas.setDirty(true,true);emptyGraph();if(newL)setTimeout(()=>autosave()) /* (an older map's lines get their ids now, kept from here on) */}
 let typed=null; // (the field being typed in: all of its typing is one undo step, until the keyboard leaves it)
 $('props').addEventListener('focusout',()=>{typed=null});
-function graphFlush(){if(gSyncT)graphSync()} // (now, not in a moment: before the map is saved, sent or replaced)
+function graphFlush(){nameFlush();if(gSyncT)graphSync()} // (now, not in a moment: before the map is saved, sent or replaced)
 function graphChanged(){if(gLoading||!lgraph)return;clearTimeout(gSyncT);gSyncT=setTimeout(graphSync,60)}
 function graphSync(){clearTimeout(gSyncT);gSyncT=0;if(gLoading||!lgraph)return;if(ensureLids())lcanvas.setDirty(true,true);const g=graphRead();if(JSON.stringify(g)===JSON.stringify(M.graph))return;
   if(gSel&&!lgraph._nodes.includes(gSel))gSel=null;const t=typingIn();if(!t||t!==typed)undoS.push(snap());typed=t;if(undoS.length>80)undoS.shift();redoS=[];M.graph=g;emptyGraph();runChecks();if(!t)renderProps();draw();autosave()}
@@ -1838,7 +1845,7 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
   if(t==='breach'){h+=row('Do',pick('do',[['warn','Let the ground tremble'],['open','Open it'],['stop','Stop it']]))+row('At',cs('point',mopts('point',p.point)));
     if(p.do==='open'){const F=catList('foes'),us=(k,none)=>cs(k,(none?op('','(nothing more)',p[k]||''):'')+(p[k]&&!F.some(u=>u.id===p[k])?op(p[k],p[k],p[k]):'')+F.map(u=>op(u.id,u.name,p[k])).join(''));
       h+=row('Opens after, seconds',ni('lead',p.lead),'The ground trembles that long first')+row('Out comes',us('unit'))+row('How many',ni('n',p.n))+row('And',us('unit2',1));if(p.unit2)h+=row('How many',ni('n2',p.n2));if(p.unit2||p.unit3)h+=row('And',us('unit3',1));if(p.unit3)h+=row('How many',ni('n3',p.n3));
-      h+=row('Group',cs('group',op('','(no group)',p.group||'')+M.names.groups.map(x=>op(x,x,p.group)).join('')+newOpt('groups')))+row('Strength',strSel('class="cF" data-k="str"',p.str))+(p.str==='run'?`<p class="note">In play: ${brPack(p).map(([u,n])=>`${n*(foeOf(u).tw||2)} × ${unitName('foe',u)}`).join(', ')||'nothing'}. A normal run doubles the small kinds and makes each weaker. Full keeps your number.</p>`:'')+ck('march','Come for the player from any distance',p.march!==false)+row('Again every, seconds',ni('every',p.every),'0 opens it once');if(p.every>0)h+=row('Times in all',ni('times',p.times),'0 goes on until a Breach node set to Stop it')}
+      h+=row('Group',cs('group',op('','(no group)',p.group||'')+M.names.groups.map(x=>op(x,x,p.group)).join('')+newOpt('groups')))+row('Strength',strSel('class="cF" data-k="str"',p.str))+(p.str==='run'?`<p class="note">In play: ${brPack(p).map(([u,n])=>`${n*(foeOf(u).tw||2)} × ${unitName('foe',u)}`).join(', ')||'nothing'}. A normal run doubles the small kinds and makes each weaker. Full keeps your number.</p>`:'')+ck('march','Come for the player from any distance',p.march!==false)+row('Again every, seconds',ni('every',p.every),'0 opens it once');if(p.every>0)h+=row('Times in all',ni('times',p.times),'0 goes on until a Breach node set to Stop it')+'<p class="note">"No enemies are left" waits for all its turns if you give a number here. Without one it can pass between two packs.</p>'}
     h+=`<p class="note">${p.do==='warn'?'The ground glows and trembles, with a marker at the screen\'s edge, until another Breach node at the same point opens or stops it. Passes on at once.':p.do==='stop'?'Ends the trembling at that point, and any breach there that keeps opening. Passes on at once.':'Passes on once they are out, so wire what watches them after it. One already trembling at the point is the one that opens. One that repeats skips a turn while the map is full of enemies.'}</p>`}
   if(t==='freeze'){h+=row('Do',pick('mode',[['on','Freeze'],['off','Let it run']]));if(p.mode!=='off')h+=row('Until',pick('till',[['off','A Freeze time node lets it run'],['step','The step on screen is over']]))+row('At most, seconds',ni('max',p.max),'0 for no limit');
     h+=`<p class="note">Nothing on the battlefield moves, as in a tactical pause, but the mission goes on: steps, lines, waits and checks. The player can select, give orders, place things and move the camera; it all happens when time runs again, so don't wait for a shot or an arrival. The drill's needle stands still too. Passes on at once.</p>`}
@@ -2212,7 +2219,7 @@ function paneBoot(){let d=null;try{d=JSON.parse(localStorage.getItem(PANE_KEY)||
   new ResizeObserver(()=>paneLay()).observe(c);paneLay()}
 
 // ---- the map's settings ----
-function syncForm(){document.getElementById('mName').value=M.name;nameSize();document.getElementById('mMid').textContent=M.mid;document.getElementById('mBand').value=M.band;document.getElementById('mExit').value=M.exit;
+function syncForm(){document.getElementById('mName').value=document.getElementById('mName')._was=M.name;nameSize();document.getElementById('mMid').textContent=M.mid;document.getElementById('mBand').value=M.band;document.getElementById('mExit').value=M.exit;
   document.getElementById('mBarrier').value=M.barrierType||'';document.getElementById('mNoSprout').checked=!!M.noSprout;
   {const G=M.ground,f=id=>document.getElementById(id);f('mGround').checked=!!G;f('mGrMore').style.display=G?'':'none';f('mGrV').hidden=M.band!=='rim';if(G)f('mGrV').value=String(G.v);f('mGrNote').textContent=G?'Every play paints the ground as the Art pane shows it.':'';f('aGround').value=String(G?G.v:AR.ground)}
   {const k=M.city?M.city.k:'';document.getElementById('mCity').value=k;document.getElementById('mCityMore').style.display=k?'':'none';
@@ -2221,7 +2228,8 @@ function syncForm(){document.getElementById('mName').value=M.name;nameSize();doc
   document.getElementById('mSizeNote').textContent=`${MIN_C} to ${MAX_C} cells a side, ${MAX_A} in all at most. You can also drag the map's edge.`;ancDraw()}
 function ancDraw(){const el=document.getElementById('mAnc');if(!el.children.length)for(let j=0;j<3;j++)for(let i=0;i<3;i++){const b=document.createElement('button');b.dataset.a=i/2+','+j/2;b.onclick=()=>{ANC=[i/2,j/2];ancDraw()};el.appendChild(b)}
   [...el.children].forEach(b=>{const on=b.dataset.a===ANC.join(',');b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);const[i,j]=b.dataset.a.split(',').map(v=>+v*2);b.ariaLabel=b.dataset.tip='Keep the '+(i===1&&j===1?'middle':[['top left','top','top right'],['left','middle','right'],['bottom left','bottom','bottom right']][j][i])+' where it is'})}
-document.getElementById('mName').oninput=e=>{M.name=e.target.value;autosave();nameSize()};
+{const e=document.getElementById('mName');e.oninput=e.onchange=()=>{M.name=e._was=e.value;autosave();nameSize()}}
+function nameFlush(){const e=document.getElementById('mName');if(M&&e._was!=null&&e.value!==e._was)e.onchange()} // (whatever stands in the field goes into a save or a play-test)
 document.getElementById('mBand').onchange=e=>{pushUndo();M.band=e.target.value;changed()};
 document.getElementById('mExit').onchange=e=>{pushUndo();const k=M.extract?FAB(M.extract.x,M.extract.y).b/FB():0;M.exit=e.target.value;
   if(M.extract){Object.assign(M.extract,snapExit(FXY(FA(),k*FB())));toast('The extraction point moved to the new exit edge.',true)}changed()};
