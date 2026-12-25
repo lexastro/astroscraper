@@ -7143,6 +7143,7 @@ function msSeqTo(ms,a,T,all){
 function msSubEnd(ms,v){if(v.cam&&ms.camA===v){ms.camA=null;if(v.mode==='back')ms.playerCam=null}if(v.say&&ms.say===v){ms.say=null;missionUi()}}
 function msBlkDo(ms,a,b){switch(b.kind){
   case 'flag':if(b.flag)ms.flags[b.flag]=!!b.on;break;
+  case 'cflag':if(b.cflag)ms.cflags[b.cflag]=!!b.on;break;
   case 'counter':if(b.counter)ms.counters[b.counter]=(ms.counters[b.counter]||0)+(+b.add||0);break;
   case 'objective':ms.obj=String(b.text||'');missionUi(true);break;
   case 'spawn':msSpawn(ms,b);break;
@@ -7290,7 +7291,7 @@ const MS_CD=(()=>{const CNT=(ms,n)=>Math.max(1,Math.round(+n.num||1)),PCT=n=>(+n
   needle:{t:(ms,n)=>n.how==='now'?msInRed():(ms.redS||0)>(n.how==='any'?0:0.6)},
   rigHurt:{t:ms=>!!ms.rigHit},
   cable:{t:(ms,n)=>msWho(ms,n).some(t=>!!t.trail&&(n.how==='end'?t.cableMaxed:t.cableLen>(+n.px||150)))},
-  cut:{t:(ms,n)=>msWho(ms,n).filter(t=>t.severed).length>=CNT(ms,n)},
+  cut:{t:(ms,n)=>{let L=msWho(ms,n).filter(t=>t.severed);if(+n.far>0&&L.length){const A=anchorsList();L=L.filter(u=>Math.min(...A.map(a=>dist(a,u)))>=(MAX_CABLE_LEN+S.mods.cableLenAdd)*spoolK(u)+ +n.far)}return L.length>=CNT(ms,n)}}, // (far: a unit let off its lock right at the end of its cable is cut off where it stands, so this counts only those that walked on)
   joined:{tr:()=>true,t:(ms,n)=>{const L=msWho(ms,n);return L.length>0&&!L.some(t=>t.severed)}},
   tlock:{t:(ms,n)=>n.how==='one'?(()=>{const F=S.troops.filter(t=>t.hp>0&&t.tFree),ids=new Set(F.map(t=>t.sq)),q=S.sqs.find(q=>ids.has(q.id));return ids.size===1&&!!q&&sqMembers(q).every(t=>t.tFree)&&msSqIs(n,q)})():msSqAny(ms,n,L=>L.every(t=>n.how==='on'?!t.tFree:t.tFree))},
   turned:{t:(ms,n)=>S.enemies.filter(e=>e.turned&&e.hp>0).length>=CNT(ms,n)},
@@ -7356,7 +7357,8 @@ function msLook(ms,n,w){w.seq=ms.seq;if(!ms.started)return;w.cam={x:cam.x,y:cam.
 // once a tick, only for a mission that asks: camera moves the mission makes are not the player's, and structures that went down
 // enemies left, as a "No enemies are left" check counts them. by 'mine': only those the mission's author placed or spawned (doubles included), not
 // what the game sends or a nest hatches
-function msFoesLeft(n){const own=e=>n.by!=='mine'||e.byHand||e.cmi!=null;return S.enemies.filter(e=>e.hp>0&&e.kind!=='corrupted'&&own(e)&&(n.what==='units'?e.kind!=='nest':n.what!=='nests'||e.kind==='nest')).length+(n.what==='nests'?0:(S.burrows||[]).filter(b=>b.hp>0&&own(b)).length)}
+function msFoesLeft(n,by){const own=e=>n.by!=='mine'||e.byHand||e.cmi!=null,A=S.enemies.filter(e=>e.hp>0&&e.kind!=='corrupted'&&own(e)),N=n.what==='units'?0:A.filter(e=>e.kind==='nest').length,U=n.what==='nests'?0:A.filter(e=>e.kind!=='nest').length+(S.burrows||[]).filter(b=>b.hp>0&&own(b)).length;
+  return by?[n.what!=='nests'&&`${U} enem${U===1?'y':'ies'}`,n.what!=='units'&&`${N} nest${N===1?'':'s'}`].filter(Boolean).join(', '):U+N}
 const msInRed=()=>{const v=S.activeVein,m=v&&v.meter;return !!(m&&m.phase==='drill'&&m.inRed)};
 function msWatchTick(ms){
   if(ms.uses.has('cam')){const own=!ms.cam0||ms.camA||ms.cine||ms.aimV,o=ms.odo||(ms.odo={x:cam.x,y:cam.y,z:cam.z,p:0,s:0});if(!own){o.p+=Math.hypot(cam.x-o.x,cam.y-o.y);o.s+=Math.abs(cam.z-o.z)}o.x=cam.x;o.y=cam.y;o.z=cam.z; /* (o: how far the player has moved the view in all, there and back) */const c={x:cam.x,y:cam.y,z:cam.z,p:o.p,s:o.s};if(own)ms.cam0=c;
@@ -7396,7 +7398,7 @@ function msSpawn(ms,n){const rigD=n.side==='ally'&&n.arrive==='rig',p0=rigD?{x:S
   if(!n.group)return;const g=ms.groups[n.group]||(ms.groups[n.group]={side:ally?'ally':'foe',units:[],gen:0});g.units=msGroupUnits(ms,n.group).concat(made);g.gen++}
 // orders: walk or attack-move to a point or the Rig, or hold. Squads take the game's own move order (they shoot as they walk either
 // way) or plant where they stand; enemies are steered by msFoeStep until they arrive, then fight as they would
-function msOrder(ms,n){const L=msGroupUnits(ms,n.group).filter(u=>u.kind!=='nest');if(!L.length)return;const hold=n.mode==='hold',rig=n.to==='rig',p=rig?S.base:ms.marks[n.point];if(!hold&&!p)return;
+function msOrder(ms,n){const L=(n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):n.who==='slot'||n.who==='kind'?msWho(ms,n):msGroupUnits(ms,n.group)).filter(u=>u.kind!=='nest');if(!L.length)return;const hold=n.mode==='hold',rig=n.to==='rig',p=rig?S.base:ms.marks[n.point];if(!hold&&!p)return;
   L.forEach((u,i)=>{if(S.troops.includes(u)){u.following=false;u.guard=null;u.target=null;u.queue=null;u.pace=null;
       if(hold){u.hold=true;u.dest=null;u.state='idle';u.post={x:u.x,y:u.y};return}
       const a=i*2.4,r=(rig?(S.base.r||40)+40:0)+24*Math.sqrt(i+1),d=nearestPlain(Math.max(10,Math.min(W-10,p.x+Math.cos(a)*r)),Math.max(10,Math.min(H-10,p.y+Math.sin(a)*r)));
@@ -7465,14 +7467,15 @@ function watchUi(){let el=document.getElementById('msWatch');const on=watchOn&&w
   {const CF=Object.keys(ms.cflags);if(CF.length||RUN&&RUN.cf)h+=`<div class="k">Campaign flags</div>${CF.length?CF.map(f=>`<div class="r"><span>${E(f)}</span><b class="${ms.cflags[f]?'on':'off'}">${ms.cflags[f]?'on':'off'}</b></div>`).join(''):'<div class="e">none on</div>'}`}
   h+=`<div class="k">Counters</div>${C.length?C.map(c=>`<div class="r"><span>${E(c)}</span><b>${ms.counters[c]}</b></div>`).join(''):'<div class="e">none set</div>'}`;
   h+=`<div class="k">Groups</div>${G.length?G.map(g=>{const L=msGroupUnits(ms,g).length;return `<div class="r"><span>${E(g)} <i>${ms.groups[g].side==='ally'?'ally':'foe'}</i></span><b class="${L?'':'off'}">${L} alive</b></div>`}).join(''):'<div class="e">none yet</div>'}`;
-  h+=`<div class="k">Running now</div>${ms.run.length?ms.run.map(a=>a.seq?`<div class="r"><span>${E(nm(a.id))}</span><b>${a.t.toFixed(1)} / ${a.dur} s</b></div>`+a.sub.map(v=>`<div class="r sub"><span>${v.cam?'camera':'line: '+E(v.text)}</span><b>${v.cam?Math.max(0,v.dur+v.hold-v.t).toFixed(1):Math.max(0,v.end-a.t).toFixed(1)} s</b></div>`).join(''):`<div class="r"><span>${E(nm(a.id))}</span><b>${a.cam?Math.max(0,a.dur+a.hold-a.t).toFixed(1)+' s':a.dur>a.t?(a.dur-a.t).toFixed(1)+' s':'…'}</b></div>`+(a.ck||(a.unt?[{c:a.n,w:a.w,ok:a.ok}]:[])).map((q,i)=>{const y=q.ok||msCond(ms,q.c,q.w),t=ckT(a.id,i,q.c);return `<div class="r sub" title="${E(t)}"><span>${y?'✓':'○'} ${E(t)}</span><b class="${y?'on':'off'}">${!y&&q.c.cond==='foesGone'&&!q.c.not?msFoesLeft(q.c)+' left':y?'met':'not yet'}</b></div>`}).join('')).join(''):'<div class="e">nothing</div>'}`;
+  h+=`<div class="k">Running now</div>${ms.run.length?ms.run.map(a=>a.seq?`<div class="r"><span>${E(nm(a.id))}</span><b>${a.t.toFixed(1)} / ${a.dur} s</b></div>`+a.sub.map(v=>`<div class="r sub"><span>${v.cam?'camera':'line: '+E(v.text)}</span><b>${v.cam?Math.max(0,v.dur+v.hold-v.t).toFixed(1):Math.max(0,v.end-a.t).toFixed(1)} s</b></div>`).join(''):`<div class="r"><span>${E(nm(a.id))}</span><b>${a.cam?Math.max(0,a.dur+a.hold-a.t).toFixed(1)+' s':a.dur>a.t?(a.dur-a.t).toFixed(1)+' s':'…'}</b></div>`+(a.ck||(a.unt?[{c:a.n,w:a.w,ok:a.ok}]:[])).map((q,i)=>{const y=q.ok||msCond(ms,q.c,q.w),t=ckT(a.id,i,q.c);return `<div class="r sub" title="${E(t)}"><span>${y?'✓':'○'} ${E(t)}</span><b class="${y?'on':'off'}">${!y&&q.c.cond==='foesGone'&&!q.c.not?msFoesLeft(q.c,true)+' left':y?'met':'not yet'}</b></div>`}).join('')).join(''):'<div class="e">nothing</div>'}`;
   const A=[...ms.armed];h+=`<div class="k">Watching</div>${A.length?A.map(([id,w])=>{const n=ms.N[id];return `<div class="r"><span>${E(nm(id))}${n.type==='when'?': '+E(ckT(id,0,n)):''}</span><b>${n.type==='timer'?Math.max(0,(+n.sec||1)-w.t).toFixed(0)+' s':''}${n.repeat?' ↻':''}</b></div>`}).join(''):'<div class="e">nothing</div>'}`;
   h+=`<div class="k">Last events</div>${ms.log.length?ms.log.slice(-6).reverse().map(l=>`<div class="r"><span>${E(l.txt)}</span><b>${tm(l.t)}</b></div>`).join(''):'<div class="e">none yet</div>'}`;
   bd.innerHTML=h}
 // ---- teaching aids and scripted cases (Step, Ground marker, Hold enemies, Light up, Player rules)
 // Step: a card with a title and text, done when its check is so (the same checks as Wait until). Output 1 fires as it comes up, output 0
 // when it is over. Paced as the lessons are: done, AND no line still being said, AND it has been up long enough to read (the same times)
-function msStep(ms,n,tag){const w={};msLook(ms,n,w);const ck=msChecks(n).map((c,i)=>{const q=i?{}:w;if(i)msLook(ms,c,q);return {c,w:q,ok:false}});const cnt=n.count!==false;if(cnt)ms.seenSteps.add(n.id);if(ms.off.size)msStepOwn(ms,n.id).forEach(k=>ms.off.delete(k)); // (shown again after a skip)
+function msStep(ms,n,tag){const w={};msLook(ms,n,w);if(msChecks(n).some(c=>c.cond==='selRig'&&!c.not))S.sel.base=false; // (it is selected from the start: let go of it, as the lessons do, so that the player does it)
+  const ck=msChecks(n).map((c,i)=>{const q=i?{}:w;if(i)msLook(ms,c,q);return {c,w:q,ok:false}});const cnt=n.count!==false;if(cnt)ms.seenSteps.add(n.id);if(ms.off.size)msStepOwn(ms,n.id).forEach(k=>ms.off.delete(k)); // (shown again after a skip)
   const a={id:n.id,step:true,n,w,ck,p1:false,t:0,dur:0,tag,ok:false,okT:0,talkT:0,over:false,title:String(n.title||''),text:String(n.text||''),no:cnt?ms.seenSteps.size:0,of:cnt?msStepsAll(ms,n.id):0};
   a.readT=+n.read>0?+n.read:tutReadT({text:()=>msRich(ms,a.text)});ms.card=a;ms.run.push(a);msLog(ms,n);msHudText(ms,a.text);msStepUi(true);const say=String(n.say||'');if(say.trim())msSay(ms,n,say,tag,true);msNext(ms,n,1,tag)}
 // how many steps the player will have had in all: those shown, the longest way on from this one, and the longest from each event still
