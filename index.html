@@ -754,7 +754,7 @@ body.mission #guide{display:none!important}
 .msLock::after{content:'';position:absolute;right:2px;top:2px;width:7px;height:5px;background:#cfd6dd;border-radius:1px;box-shadow:0 -3px 0 -1px transparent;pointer-events:none}
 .msLock::before{content:'';position:absolute;right:3px;top:-1px;width:3px;height:3px;border:1.5px solid #cfd6dd;border-bottom:0;border-radius:3px 3px 0 0;pointer-events:none;z-index:1}
 #msWatch .rs{flex:none;white-space:nowrap;pointer-events:auto;font:inherit;font-size:10px;color:#d7dde5;background:#1c242e;border:1px solid #2a3440;border-radius:3px;padding:1px 6px;cursor:pointer}#msWatch .rs:hover{border-color:#7f8b98}
-#msWatch .r.sub span{color:#9aa6b2;padding-left:10px}#msWatch .r.ck{flex-wrap:wrap;row-gap:0}#msWatch .r.ck span{white-space:normal;padding-left:22px;text-indent:-12px}#msWatch .r.ck b{white-space:normal;margin-left:auto;padding-left:22px;text-align:right}
+#msWatch .r.sub span{color:#9aa6b2;padding-left:10px}#msWatch .r.wr span{white-space:normal;padding-left:12px;text-indent:-12px}#msWatch .r.ck{flex-wrap:wrap;row-gap:0}#msWatch .r.ck span{white-space:normal;padding-left:22px;text-indent:-12px}#msWatch .r.ck b{white-space:normal;margin-left:auto;padding-left:22px;text-align:right}
 #msWatch .k{margin-top:6px;color:#7f8b98;text-transform:uppercase;letter-spacing:.08em;font-size:10px}
 #msWatch .r{display:flex;justify-content:space-between;gap:8px}#msWatch .r span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#msWatch .r i{color:#7f8b98;font-style:normal}
 #msWatch b{font-weight:500;white-space:nowrap}#msWatch b.on{color:#9ad36a}#msWatch b.off{color:#7f8b98}#msWatch .e{color:#5d6773}
@@ -7458,10 +7458,18 @@ function msSpawn(ms,n){const rigD=n.side==='ally'&&n.arrive==='rig',p0=rigD?{x:S
   if(!n.group)return;const g=ms.groups[n.group]||(ms.groups[n.group]={side:ally?'ally':'foe',units:[],gen:0});g.units=msGroupUnits(ms,n.group).concat(made);g.gen++}
 // orders: walk or attack-move to a point or the Rig, or hold. Squads take the game's own move order (they shoot as they walk either
 // way) or plant where they stand; enemies are steered by msFoeStep until they arrive, then fight as they would
-function msOrder(ms,n){const L=(n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):n.who==='slot'||n.who==='kind'?msWho(ms,n):msGroupUnits(ms,n.group)).filter(u=>u.kind!=='nest');if(!L.length)return;const stop=n.mode==='stop',hold=n.mode==='hold'||stop,rig=n.to==='rig',p=rig?S.base:ms.marks[n.point];if(!hold&&!p)return; // (stop: only the order they had is taken back)
+// The squads step off the Rig one by one after the landing and the Captain reports in last, while the mission is running already: an
+// order to the player's own units goes for those still to come as well, as each one is out (Hold once it has stepped clear)
+function msOrdLate(ms){const P=ms.ordP,now=S.troops.filter(u=>u.hp>0&&!u.hidden);now.forEach(u=>{if(!P.out.has(u))P.out.set(u,S.t)});
+  P.L.forEach((q,k)=>now.forEach(u=>{if(q.had.has(u))return;const hold=q.n.mode==='hold';if(hold&&S.t-P.out.get(u)<2.5)return;q.had.add(u);
+    if(!P.L.slice(k+1).some(z=>msOrdFor(ms,z.n).includes(u))&&(!hold||u.guard===S.base)&&msOrdFor(ms,q.n).includes(u))msOrder(ms,q.n,u,q.k++)}));
+  if(!S.landing&&(!RUN||S.capStop===RUN.stop)&&now.every(u=>S.t-P.out.get(u)>=2.5))ms.ordP=null}
+const msOrdFor=(ms,n)=>n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):msWho(ms,n);
+function msOrder(ms,n,one,k0=0){if(!one&&(n.who==='squad'||n.who==='slot'||n.who==='kind')&&(ms.ordP||S.landing||RUN&&S.sqm&&S.capStop!==RUN.stop)){const P=ms.ordP||(ms.ordP={L:[],out:new Map()}),had=new Set(S.troops.filter(u=>u.hp>0&&!u.hidden));had.forEach(u=>{if(!P.out.has(u))P.out.set(u,S.t)});P.L.push({n,had,k:had.size})}
+  const L=one?[one]:(n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):n.who==='slot'||n.who==='kind'?msWho(ms,n):msGroupUnits(ms,n.group)).filter(u=>u.kind!=='nest');if(!L.length)return;const stop=n.mode==='stop',hold=n.mode==='hold'||stop,rig=n.to==='rig',p=rig?S.base:ms.marks[n.point];if(!hold&&!p)return; // (stop: only the order they had is taken back)
   L.forEach((u,i)=>{if(S.troops.includes(u)){u.following=false;u.guard=null;u.target=null;u.queue=null;u.pace=null;
       if(hold){u.hold=!stop;if(stop){u.focus=null;u.formAng=null}u.dest=null;u.state='idle';u.post={x:u.x,y:u.y};return}
-      const a=i*2.4,r=(rig?(S.base.r||40)+40:0)+24*Math.sqrt(i+1),d=nearestPlain(Math.max(10,Math.min(W-10,p.x+Math.cos(a)*r)),Math.max(10,Math.min(H-10,p.y+Math.sin(a)*r)));
+      i+=k0;const a=i*2.4,r=(rig?(S.base.r||40)+40:0)+24*Math.sqrt(i+1),d=nearestPlain(Math.max(10,Math.min(W-10,p.x+Math.cos(a)*r)),Math.max(10,Math.min(H-10,p.y+Math.sin(a)*r)));
       u.hold=false;u.post=null;u.state='move';u.dest={x:d.x,y:d.y}}
     else{if(hold){u.msGo=null;u.msStay=stop?null:{x:u.x,y:u.y}}else{u.msStay=null;u.msGo={rig,x:p.x,y:p.y,mode:n.mode==='walk'?'walk':'attack'}}}})}
 const msFoeNear=e=>S.troops.some(t=>t.hp>0&&!t.hidden&&dist(t,e)<MS_FOE_R)||dist(e,S.base)<MS_FOE_R+(S.base.r||0)||S.turrets.some(u=>u.built&&u.hp>0&&dist(u,e)<MS_FOE_R);
@@ -7528,7 +7536,7 @@ function watchUi(){let el=document.getElementById('msWatch');const on=watchOn&&w
   h+=`<div class="k">Counters</div>${C.length?C.map(c=>`<div class="r"><span>${E(c)}</span><b>${ms.counters[c]}</b></div>`).join(''):'<div class="e">none set</div>'}`;
   h+=`<div class="k">Groups</div>${G.length?G.map(g=>{const L=msGroupUnits(ms,g).length;return `<div class="r"><span>${E(g)} <i>${ms.groups[g].side==='ally'?'ally':'foe'}</i></span><b class="${L?'':'off'}">${L} alive</b></div>`}).join(''):'<div class="e">none yet</div>'}`;
   h+=`<div class="k">Running now</div>${ms.run.length?ms.run.map(a=>a.seq?`<div class="r"><span>${E(nm(a.id))}</span><b>${a.t.toFixed(1)} / ${a.dur} s</b></div>`+a.sub.map(v=>`<div class="r sub"><span>${v.cam?'camera':'line: '+E(v.text)}</span><b>${v.cam?Math.max(0,v.dur+v.hold-v.t).toFixed(1):Math.max(0,v.end-a.t).toFixed(1)} s</b></div>`).join(''):`<div class="r"><span>${E(nm(a.id))}</span><b>${a.cam?Math.max(0,a.dur+a.hold-a.t).toFixed(1)+' s':a.dur>a.t?(a.dur-a.t).toFixed(1)+' s':'…'}</b></div>`+(a.ck||(a.unt?[{c:a.n,w:a.w,ok:a.ok}]:[])).map((q,i)=>{const y=q.ok||msCond(ms,q.c,q.w),t=ckT(a.id,i,q.c);return `<div class="r sub ck" title="${E(t)}"><span>${y?'✓':'○'} ${E(t)}</span><b class="${y?'on':'off'}">${!y&&q.c.cond==='foesGone'&&!q.c.not?msFoesLeft(q.c,true)+' left'+(k=>k?`, ${k} breach pack${k===1?'':'s'} to come`:'')(msBrLeft(ms,q.c)):y?'met':'not yet'}</b></div>`}).join('')).join(''):'<div class="e">nothing</div>'}`;
-  const A=[...ms.armed];h+=`<div class="k">Watching</div>${A.length?A.map(([id,w])=>{const n=ms.N[id];return `<div class="r"><span>${E(nm(id))}${n.type==='when'?': '+E(ckT(id,0,n)):''}</span><b>${n.type==='timer'?Math.max(0,(+n.sec||1)-w.t).toFixed(0)+' s':''}${n.repeat?' ↻':''}</b></div>`}).join(''):'<div class="e">nothing</div>'}`;
+  const A=[...ms.armed];h+=`<div class="k">Watching</div>${A.length?A.map(([id,w])=>{const n=ms.N[id];return `<div class="r wr"><span>${E(nm(id))}${n.type==='when'?': '+E(ckT(id,0,n)):''}</span><b>${n.type==='timer'?Math.max(0,(+n.sec||1)-w.t).toFixed(0)+' s':''}${n.repeat?' ↻':''}</b></div>`}).join(''):'<div class="e">nothing</div>'}`;
   h+=`<div class="k">Last events</div>${ms.log.length?ms.log.slice(-6).reverse().map(l=>`<div class="r"><span>${E(l.txt)}</span><b>${tm(l.t)}</b></div>`).join(''):'<div class="e">none yet</div>'}`;
   bd.innerHTML=h}
 // ---- teaching aids and scripted cases (Step, Ground marker, Hold enemies, Light up, Player rules)
@@ -7666,7 +7674,7 @@ function msLight(ms,n){const k=msLightKey(n),old=ms.lits.get(k);if(old){old.g.t=
   ms.lits.set(k,l);S.pings.push(g)}
 function msLitAt(ms,l){const L=msGroupUnits(ms,l.n.group),g=l.g;if(!L.length)return false;g.x=L.reduce((a,e)=>a+e.x,0)/L.length;g.y=L.reduce((a,e)=>a+e.y,0)/L.length;g.r=Math.max(...L.map(e=>Math.hypot(e.x-g.x,e.y-g.y)+(e.r||10)))+90;L.forEach(e=>{e.seen=true});return true}
 // once a frame, after everything has moved
-function msTeachTick(){const ms=S.mission;if(ms.ended)return;const R=ms.rule;if(ms.brs.size||ms.brR.length||ms.brW)msBrTick(ms);if(ms.aim)msAimTick(ms);if(ms.dh.size||ms.dhW)msDhTick(ms);
+function msTeachTick(){const ms=S.mission;if(ms.ended)return;const R=ms.rule;if(ms.brs.size||ms.brR.length||ms.brW)msBrTick(ms);if(ms.ordP)msOrdLate(ms);if(ms.aim)msAimTick(ms);if(ms.dh.size||ms.dhW)msDhTick(ms);
   if(R.rig){S.base.dest=null;S.base.queue=null}if(R.sel&&S.sel.troops.size)S.sel.troops.clear();
   if(ms.keeps.length){ms.keeps=ms.keeps.filter(k=>{const n=k.n,L=tutKin(k.es);if(+n.max>0&&ms.time-k.t0>=+n.max){msFree(k.es);return false}if(!L.length)return !!S.burrows&&k.es.some(e=>S.burrows.includes(e));
       if(+n.near>0)L.forEach(e=>{if(e.tutKeep&&tutNearU(e,+n.near))e.tutKeep=0});
