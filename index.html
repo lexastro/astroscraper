@@ -439,6 +439,9 @@ body.tutDock #depotOverlay{justify-content:flex-start}
 .tutMR.won .st{color:var(--accent)}
 #tutEndOverlay .k{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
 #tutEndOverlay p{max-width:52ch}
+/* behind the closing screen the world is a blur (its name tags and labels don't read through the words) and the HUD's own notices are gone */
+body:has(#tutEndOverlay:not([hidden])) #game{filter:blur(7px)}
+body:has(#tutEndOverlay:not([hidden])) :is(#alerts,#banners,#toasts,#curNote,#msSub,.tutOffA,.tutOffL,.tutUiMark){visibility:hidden!important}
 .tutEndMedals{display:flex;flex-direction:column;gap:6px;width:min(460px,100%)}
 .tutEndMedals:empty{display:none}
 .tutMedalRow{display:grid;grid-template-columns:18px auto 1fr;gap:8px;align-items:baseline;text-align:left;font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:6px 10px}
@@ -6913,7 +6916,7 @@ function missionInit(M){const g=M&&M.graph;if(!(M&&((M.startLocked||[]).length||
 // a node's checks: its own, and a Step's further ones (all of them have to be so)
 const msChecks=n=>n.type==='step'&&Array.isArray(n.more)?[n,...n.more.filter(c=>c&&c.cond)]:[n];
 const MS_EVENTS=new Set(['start','enter','wiped','timer','dies','when']);
-const MS_TITLE={drill:'Drill',dhint:'Dial hint',aim:'Aim help',put:'Place structure',smash:'Break walls',breach:'Breach',freeze:'Freeze time',eco:'Supplies',world:'Run events',hud:'HUD parts',hudp:'HUD pointer',step:'Step',steptext:'Change step text',mark:'Ground marker',keep:'Hold enemies',light:'Light up',rules:'Player rules',start:'Mission starts',enter:'Unit enters zone',wiped:'Group wiped out',timer:'Timer',dies:'Unit dies',say:'Say',wait:'Wait',objective:'Objective',spawn:'Spawn',order:'Order group',flag:'Set flag',cflag:'Set campaign flag',counter:'Add to counter',branch:'Branch',all:'All of',first:'First of',camera:'Camera',cineOn:'Cinematic on',cineOff:'Cinematic off',end:'Mission ends',seq:'Sequence',fog:'Reveal fog',gate:'Gate',nest:'Nest',vein:'Vein',remove:'Remove group',lock:'Lock / unlock',give:'Give',banner:'Banner',when:'When',until:'Wait until',abready:'Ability ready'};
+const MS_TITLE={drill:'Drill',dhint:'Dial hint',aim:'Aim help',put:'Place structure',smash:'Break walls',breach:'Breach',freeze:'Freeze time',eco:'Supplies',world:'Run events',hud:'HUD parts',hudp:'HUD pointer',step:'Step',steptext:'Change step text',mark:'Ground marker',keep:'Hold enemies',light:'Light up',rules:'Player rules',start:'Mission starts',enter:'Unit enters zone',wiped:'Group wiped out',timer:'Timer',dies:'Unit dies',say:'Say',wait:'Wait',objective:'Objective',spawn:'Spawn',order:'Order units',flag:'Set flag',cflag:'Set campaign flag',counter:'Add to counter',branch:'Branch',all:'All of',first:'First of',camera:'Camera',cineOn:'Cinematic on',cineOff:'Cinematic off',end:'Mission ends',seq:'Sequence',fog:'Reveal fog',gate:'Gate',nest:'Nest',vein:'Vein',remove:'Remove group',lock:'Lock / unlock',give:'Give',banner:'Banner',when:'When',until:'Wait until',abready:'Ability ready'};
 // the play-test's record: events fired (the watch read-out) and every node that ran (the editor's live view)
 function msLog(ms,n,txt){ms.log.push({t:ms.time,id:n.id,txt:txt||`${MS_TITLE[n.type]||n.type} (${n.id})`});if(ms.log.length>40)ms.log.shift()}
 // an event node watching: in (enter: who was inside last look), gen (wiped: the group's spawn count when it last fired)
@@ -6953,7 +6956,7 @@ function missionTick(dt){const ms=S.mission;if(ms.ended)return;if(ms.locks.size)
       const dead=[...w.seen.units].filter(t=>!now.has(t)&&!(t.hp>0&&S.troops.includes(t))).length,gone=Object.keys(w.seen.by).filter(k=>w.seen.by[k]>0&&!by[k]).length;
       const cnt=n.whole?gone:dead;fire=cnt>0;times=n.repeat?cnt:1; // (a repeating one fires once for every unit or squad lost)
       w.seen.units=now;w.seen.by=by}
-    else{const g=ms.groups[n.group];fire=!!g&&g.gen>w.gen&&!msGroupUnits(ms,n.group).length;if(fire)w.gen=g.gen}
+    else{const g=ms.groups[n.group];fire=!!g&&g.gen>w.gen&&!msGroupUnits(ms,n.group).length&&!msBrLeft(ms,n,n.group);if(fire)w.gen=g.gen}
     if(!fire)return;for(let i=0;i<times;i++)msFire(ms,n,w)});
   ms.run.filter(a=>a.seq).forEach(a=>msSeqTick(ms,a,dt)); // (outside the filter below: a strip may start or stop other steps)
   const done=[];ms.run=ms.run.filter(a=>{if(a.unt&&!a.ok)a.ok=msCond(ms,a.n,a.w);if(a.step)msStepTick(ms,a);if(!a.seq){a.t+=dt;if(a.cam)msCamApply(ms,a)}if(!msDone(a))return true;done.push(a);return false});
@@ -7416,7 +7419,8 @@ function msLook(ms,n,w){w.seq=ms.seq;if(!ms.started)return;w.cam={x:cam.x,y:cam.
 // enemies left, as a "No enemies are left" check counts them. by 'mine': only those the mission's author placed or spawned (doubles included), not
 // what the game sends or a nest hatches
 // packs still to come out of Breaches: one trembling or opening now, and the turns left of one that repeats (one without an end doesn't count between its packs)
-function msBrLeft(ms,n){if(n.what==='nests')return 0;let k=0;ms.brR.forEach(r=>{if(isFinite(r.left))k+=r.left});ms.brs.forEach(g=>{if(g.openT==null)k++;else g.ns.forEach(q=>{k+=isFinite(q.left)&&+q.n.every>0?q.left:1})});return k}
+// (grp: only those that fill that group, for "the group is dead" and Group wiped out)
+function msBrLeft(ms,n,grp){if(!grp&&n.what==='nests')return 0;const own=q=>!grp||q.n.group===grp;let k=0;ms.brR.forEach(r=>{if(own(r)&&isFinite(r.left))k+=r.left});ms.brs.forEach(g=>{if(g.openT==null){if(!grp)k++}else g.ns.forEach(q=>{if(own(q))k+=isFinite(q.left)&&+q.n.every>0?q.left:1})});return k}
 function msFoesLeft(n,by){const own=e=>n.by!=='mine'||e.byHand||e.cmi!=null,A=S.enemies.filter(e=>e.hp>0&&e.kind!=='corrupted'&&own(e)),N=n.what==='units'?0:A.filter(e=>e.kind==='nest').length,U=n.what==='nests'?0:A.filter(e=>e.kind!=='nest').length+(S.burrows||[]).filter(b=>b.hp>0&&own(b)).length;
   return by?[n.what!=='nests'&&`${U} enem${U===1?'y':'ies'}`,n.what!=='units'&&`${N} nest${N===1?'':'s'}`].filter(Boolean).join(', '):U+N}
 const msInRed=()=>{const v=S.activeVein,m=v&&v.meter;return !!(m&&m.phase==='drill'&&m.inRed)};
@@ -7431,7 +7435,7 @@ function msWatchTick(ms){
 // is a node's condition met? (w: its watcher; null for a Branch). n.not turns a state round
 function msCond(ms,n,w){const D=MS_CD[n.cond];if(D&&D.ev){const from=w?w.seq||0:0,t0=!w&&+n.sec>0?ms.time-n.sec:-1,need=Math.max(1,Math.round(+n.num||1));let k=0;
     for(let i=ms.evs.length-1;i>=0&&k<need;i--){const e=ms.evs[i];if(e.i<=from||e.t<t0)break;if(e.k===D.ev&&D.m(ms,n,e))k+=e.n||1}return k>=need}
-  if(n.not&&n.cond==='alive'&&!ms.groups[n.group])return false; // (nobody has ever been in it: not dead yet)
+  if(n.not&&n.cond==='alive'&&(!ms.groups[n.group]||msBrLeft(ms,n,n.group)))return false; // (nobody has ever been in it, or a Breach still brings more: not dead yet)
   const y=D?!!D.t(ms,n,w):msTest(ms,n);return n.not?!y:y}
 function msTest(ms,n){switch(n.cond){
   case 'flag':return !!ms.flags[n.flag];
@@ -7535,7 +7539,7 @@ function watchUi(){let el=document.getElementById('msWatch');const on=watchOn&&w
   {const CF=Object.keys(ms.cflags);if(CF.length||RUN&&RUN.cf)h+=`<div class="k">Campaign flags</div>${CF.length?CF.map(f=>`<div class="r"><span>${E(f)}</span><b class="${ms.cflags[f]?'on':'off'}">${ms.cflags[f]?'on':'off'}</b></div>`).join(''):'<div class="e">none on</div>'}`}
   h+=`<div class="k">Counters</div>${C.length?C.map(c=>`<div class="r"><span>${E(c)}</span><b>${ms.counters[c]}</b></div>`).join(''):'<div class="e">none set</div>'}`;
   h+=`<div class="k">Groups</div>${G.length?G.map(g=>{const L=msGroupUnits(ms,g).length;return `<div class="r"><span>${E(g)} <i>${ms.groups[g].side==='ally'?'ally':'foe'}</i></span><b class="${L?'':'off'}">${L} alive</b></div>`}).join(''):'<div class="e">none yet</div>'}`;
-  h+=`<div class="k">Running now</div>${ms.run.length?ms.run.map(a=>a.seq?`<div class="r"><span>${E(nm(a.id))}</span><b>${a.t.toFixed(1)} / ${a.dur} s</b></div>`+a.sub.map(v=>`<div class="r sub"><span>${v.cam?'camera':'line: '+E(v.text)}</span><b>${v.cam?Math.max(0,v.dur+v.hold-v.t).toFixed(1):Math.max(0,v.end-a.t).toFixed(1)} s</b></div>`).join(''):`<div class="r"><span>${E(nm(a.id))}</span><b>${a.cam?Math.max(0,a.dur+a.hold-a.t).toFixed(1)+' s':a.dur>a.t?(a.dur-a.t).toFixed(1)+' s':'…'}</b></div>`+(a.ck||(a.unt?[{c:a.n,w:a.w,ok:a.ok}]:[])).map((q,i)=>{const y=q.ok||msCond(ms,q.c,q.w),t=ckT(a.id,i,q.c);return `<div class="r sub ck" title="${E(t)}"><span>${y?'✓':'○'} ${E(t)}</span><b class="${y?'on':'off'}">${!y&&q.c.cond==='foesGone'&&!q.c.not?msFoesLeft(q.c,true)+' left'+(k=>k?`, ${k} breach pack${k===1?'':'s'} to come`:'')(msBrLeft(ms,q.c)):y?'met':'not yet'}</b></div>`}).join('')).join(''):'<div class="e">nothing</div>'}`;
+  h+=`<div class="k">Running now</div>${ms.run.length?ms.run.map(a=>a.seq?`<div class="r"><span>${E(nm(a.id))}</span><b>${a.t.toFixed(1)} / ${a.dur} s</b></div>`+a.sub.map(v=>`<div class="r sub"><span>${v.cam?'camera':'line: '+E(v.text)}</span><b>${v.cam?Math.max(0,v.dur+v.hold-v.t).toFixed(1):Math.max(0,v.end-a.t).toFixed(1)} s</b></div>`).join(''):`<div class="r"><span>${E(nm(a.id))}</span><b>${a.cam?Math.max(0,a.dur+a.hold-a.t).toFixed(1)+' s':a.dur>a.t?(a.dur-a.t).toFixed(1)+' s':'…'}</b></div>`+(a.ck||(a.unt?[{c:a.n,w:a.w,ok:a.ok}]:[])).map((q,i)=>{const y=q.ok||msCond(ms,q.c,q.w),t=ckT(a.id,i,q.c);return `<div class="r sub ck" title="${E(t)}"><span>${y?'✓':'○'} ${E(t)}</span><b class="${y?'on':'off'}">${!y&&q.c.cond==='foesGone'&&!q.c.not?msFoesLeft(q.c,true)+' left'+(k=>k?`, ${k} breach pack${k===1?'':'s'} to come`:'')(msBrLeft(ms,q.c)):!y&&q.c.cond==='alive'&&q.c.not&&msBrLeft(ms,q.c,q.c.group)?(k=>`${msGroupUnits(ms,q.c.group).length} alive, ${k} breach pack${k===1?'':'s'} to come`)(msBrLeft(ms,q.c,q.c.group)):y?'met':'not yet'}</b></div>`}).join('')).join(''):'<div class="e">nothing</div>'}`;
   const A=[...ms.armed];h+=`<div class="k">Watching</div>${A.length?A.map(([id,w])=>{const n=ms.N[id];return `<div class="r wr"><span>${E(nm(id))}${n.type==='when'?': '+E(ckT(id,0,n)):''}</span><b>${n.type==='timer'?Math.max(0,(+n.sec||1)-w.t).toFixed(0)+' s':''}${n.repeat?' ↻':''}</b></div>`}).join(''):'<div class="e">nothing</div>'}`;
   h+=`<div class="k">Last events</div>${ms.log.length?ms.log.slice(-6).reverse().map(l=>`<div class="r"><span>${E(l.txt)}</span><b>${tm(l.t)}</b></div>`).join(''):'<div class="e">none yet</div>'}`;
   bd.innerHTML=h}
@@ -7576,7 +7580,9 @@ function msStepEnd(ms,a){if(ms.frz&&ms.frz.till==='step'&&(ms.frz.st==null||ms.f
   [ms.tm,ms.ptr,ms.dh].forEach(T=>T.forEach((m,k)=>{if((m.till==='step'||m.till==='ok'||m.till==='p1')&&(m.st==null||m.st===a.id))T.delete(k)}));if(ms.card===a)ms.card=null;msNext(ms,a.n,0,a.tag);msStepUi(true)}
 // a step's text: plain, with **bold**, *italic*, [[X]] for a key and {Name} for a counter's number
 // live numbers of the vein being mined (or surveyed) for a card: {pocket 1} how much of it is drained, in percent, without the sign, {pockets}, {pockets read}, {pockets taken}, {pockets in reach}, {pockets out of reach}
-function msVeinNum(k){const M=/^(?:pocket ([1-6])|pockets(?: (read|taken|in reach|out of reach))?)$/.exec(k);if(!M||!S)return null;const v=S.activeVein||S.veins.find(v=>v.mine.found&&!v.done&&v._zdPre),D=v&&(v.meter&&v.meter.zd||v._zdPre&&v._zdPre.zd);if(!D)return '0';const L=D.zs.filter(z=>!z.q.red);
+// {probe seconds}: how long a Probe takes to come back; {probe next}: seconds until the next one is back, 0 with all of them aboard
+function msVeinNum(k){if(S&&k==='probe seconds')return String(PROBE_RECHARGE_T);if(S&&k==='probe next')return String(S.probeCharges<PROBE_CHARGES?Math.max(0,Math.ceil(S.probeRechargeT)):0);
+  const M=/^(?:pocket ([1-6])|pockets(?: (read|taken|in reach|out of reach))?)$/.exec(k);if(!M||!S)return null;const v=S.activeVein||S.veins.find(v=>v.mine.found&&!v.done&&v._zdPre),D=v&&(v.meter&&v.meter.zd||v._zdPre&&v._zdPre.zd);if(!D)return '0';const L=D.zs.filter(z=>!z.q.red);
   if(M[1]){const z=L.find(z=>z.q.slot===M[1]-1);return String(Math.floor((z&&z.d||0)*100))}
   return String(M[2]==='read'?L.filter(z=>z._fs&&z._fs.read>=1).length:M[2]==='taken'?L.filter(z=>z.got).length:M[2]?L.filter(z=>zdReach(v,z)===(M[2]==='in reach')).length:L.length)}
 function msRich(ms,t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]).replace(/\{([^{}]+)\}/g,(m,k)=>ms.names&&ms.names.has(k)||k in ms.counters?String(ms.counters[k]||0):msVeinNum(k)??m)
@@ -10548,6 +10554,8 @@ function hubVeinsOpen(v){if(!hubS.veins){hubS.veins=true;try{localStorage.setIte
 function hubVeinsAuto(){const pins=new Map();S.veins.forEach(v=>{const n=v.hot?v.hot.filter(h=>h.stab).length:0;if(n)pins.set(v,n)});const a=S.activeVein,busy=!!(a&&a.meter&&S.base.locked&&!a.done);
   if(hubS.pinS===S){pins.forEach((n,v)=>{if(n>(hubS.pins.get(v)||0)&&bandsOn(v)&&!v.done)hubVeinsOpen(v)});if(busy&&!hubS.busy&&bandsOn(a))hubVeinsOpen(a)}
   hubS.pinS=S;hubS.pins=pins;hubS.busy=busy}
+// the tops of the labels pointing at hub buttons: the vein list stands above them, not under them
+const hubMarkTops=()=>[...document.querySelectorAll('.tutUiMark')].filter(m=>m._hub&&!m.hidden).map(m=>m.firstElementChild.getBoundingClientRect().top);
 function hubVeinsSync(folded){hubVeinsAuto();const btn=document.getElementById('hubVeinBtn'),pan=document.getElementById('hubVeins'),open=!!hubS.veins&&!folded&&!menuOpen&&!S.over;
   const L=hubVeinList();L.forEach(v=>{if(v._hvSeen)return;v._hvSeen=true;if(hubS.veins)v._hvOpen=true;else v._hvNew=true});const fresh=L.filter(v=>v._hvNew).length;
   {const [x,y]=hubSpot(-47);if(btn._x!==x){btn._x=x;btn.style.left=x+'px';btn.style.top=y+'px'}}
@@ -10568,7 +10576,7 @@ function hubVeinsSync(folded){hubVeinsAuto();const btn=document.getElementById('
       el.classList.toggle('dim',!lit);el.classList.toggle('mine',on);const q=el.querySelector('.hvQ');if(q)q.style.setProperty('--p',d.toFixed(2))})}
   const sh=pan.querySelector('.hvP');if(sh&&a){const pg=Math.max(0,Math.min(1,a.drillProg/a.richness)),l=(pg*100).toFixed(1)+'%';if(sh._l!==l){sh._l=l;sh.style.left=l}}
   // above the button, right edges in line (the hub grows while it drills, so this follows the button itself)
-  const r=btn.getBoundingClientRect(),z=uiZ(),rt=Math.max(4,(innerWidth-r.right)/z).toFixed(1)+'px',tp=Math.min(r.top,...[...document.querySelectorAll('#hubBtns .hbB')].map(q=>q.getBoundingClientRect().top).filter(t=>t<r.top)),bt=((innerHeight-tp)/z+5).toFixed(1)+'px';if(pan._r!==rt+bt){pan._r=rt+bt;pan.style.right=rt;pan.style.bottom=bt}}
+  const r=btn.getBoundingClientRect(),z=uiZ(),rt=Math.max(4,(innerWidth-r.right)/z).toFixed(1)+'px',tp=Math.min(r.top,...[...document.querySelectorAll('#hubBtns .hbB')].map(q=>q.getBoundingClientRect().top).filter(t=>t<r.top),...hubMarkTops()),bt=((innerHeight-tp)/z+5).toFixed(1)+'px';if(pan._r!==rt+bt){pan._r=rt+bt;pan.style.right=rt;pan.style.bottom=bt}}
 document.getElementById('hubVeinBtn').addEventListener('click',e=>{e.stopPropagation();if(hubS.veins){hubS.veins=false;try{localStorage.setItem('hubVeins','0')}catch(_){}}else hubVeinsOpen(null);sfx.click()});
 // the fold arrow sits at the row's right end (a click on the row folds it too); double-click the vein's name to look at it
 document.getElementById('hubVeins').addEventListener('dblclick',e=>{const pan=document.getElementById('hubVeins'),lk=e.target.closest('[data-look]');if(!lk)return;const v=pan._v&&pan._v[+lk.dataset.look];if(v){e.preventDefault();cam.x=v.mine.x;cam.y=v.mine.y;sfx.click()}});
@@ -12826,7 +12834,7 @@ function tutVis(e){const el=typeof e==='string'?document.getElementById(e):e;if(
 // a pointer at a HUD element: the label o.h px above its top edge (fx: how far along it), a stem down to it
 function tutUiEl(e,label,o){o=o||{};const el=tutVis(e);if(!el)return null;if(tutorial){(tutorial.lit||=new Set).add(el);if(el.dataset&&el.dataset.k&&el.closest('#hubBtns'))tutHubLit(el.dataset.k)} // (a HUD piece a step points at stays lit for the rest of the lesson: tutDimTick)
   const r=el.getBoundingClientRect(),x=r.left+r.width*(o.fx??0.5),ov=o.over&&tutVis(o.over),h=ov?r.top-ov.getBoundingClientRect().top+6+(o.h||0):o.h??24; // (over: the label clears that whole panel, o.h px higher still)
-  return r.top-h>40?{x,y:r.top-1,top:r.top-h,label,col:o.col}:{x,y:r.bottom+1,top:r.bottom+h,label,col:o.col,up:true}} // (no room above: from below, pointing up)
+  const hub=!!el.closest('#hubBtns');return r.top-h>40?{x,y:r.top-1,top:r.top-h,label,col:o.col,hub}:{x,y:r.bottom+1,top:r.bottom+h,label,col:o.col,up:true}} // (no room above: from below, pointing up)
 // the drill panel's parts, each label clear of the others: the meter's from the left, the Stabilizers' higher up, the gear's on the right
 function tutPanelMarks(){return [tutUiEl('dmCanvas','DRILL METER',{fx:0.08,over:'drillMeter'}),tutUiEl('dmStabs','STABILIZERS',{fx:0.5,over:'drillMeter',h:30}),tutUiEl('dmBands','GEAR REWARDS',{fx:0.6,over:'drillMeter'})]}
 // the three gear rewards (lead: just the one the needle is on course for)
@@ -12836,7 +12844,7 @@ function tutUiTick(st){uiMarks(st&&st.ui&&tutorial&&!tutorial.over?st.ui():null)
 function uiMarks(q){const tpl=document.getElementById('tutUiMark');if(!tpl)return;q=(Array.isArray(q)?q:[q]).filter(Boolean);
   const all=[tpl,...document.querySelectorAll('.tutUiMark.extra')];
   while(all.length<q.length){const c=tpl.cloneNode(true);c.removeAttribute('id');c.classList.add('extra');tpl.after(c);all.push(c)}
-  all.forEach((el,i)=>{const p=q[i];el._hd=!p;if(!p)return;const top=p.top??p.y;el.classList.toggle('up',!!p.up);el.style.setProperty('--mk',p.col||'#f2b63c');
+  all.forEach((el,i)=>{const p=q[i];el._hd=!p;el._hub=!!(p&&p.hub);if(!p)return;const top=p.top??p.y;el.classList.toggle('up',!!p.up);el.style.setProperty('--mk',p.col||'#f2b63c');
     const z=uiZ();el.style.left=p.x/z+'px';el.style.top=(p.up?p.y:top)/z+'px';el.children[1].style.height=Math.max(0,Math.abs(p.y-top))/z+'px';el.firstChild._tc=p.label||''})} // (the label sits at top, a stem runs down to the point)
 const tutPct=v=>v&&v.richness?Math.min(100,Math.floor(100*v.drillProg/v.richness)):0;
 // Builds a lesson's map over the one reset() just rolled: everything is rock but what the level opens up (disks
