@@ -6784,7 +6784,7 @@ function resumeRun(){const d=loadRunSave();if(!d)return;campAlign(d.run.camp??nu
   menuOpen=false;['mainMenuOverlay','prepOverlay','settleOverlay','unlocksOverlay','pressureOverlay','loadoutOverlay','settingsOverlay','stopOverlay','sectorOverlay','depotOverlay','tutMenuOverlay','tutEndOverlay'].forEach(id=>document.getElementById(id)._hd=true);
   buildStop(d.carry);msg(`Run resumed — back at the start of stop ${RUN.stop+1} of ${RUN_STOPS.length}.`)}
 // Restart (pause menu): a fresh run with the same Pressure (already paid for, so not charged again)
-function restartRun(){const p=RUN&&RUN.pressure,mu=RUN&&RUN.muster||null;document.getElementById('pauseOverlay')._hd=true;
+function restartRun(){pauseDisarm();const p=RUN&&RUN.pressure,mu=RUN&&RUN.muster||null;document.getElementById('pauseOverlay')._hd=true;
   if(tutorial||tutorialMap){startTutorial();return}
   if(!RUN)return;
   if(RUN.rf){rfBegin(RUN.rf.F);return}
@@ -9201,8 +9201,8 @@ function secGround(sc){const key=String(secHash(sc));if(key===secGroundOf)return
     for(const [P,m] of [[[-1,0.2,0,0.5,0,-0.6,-1,-0.9],0.95],[[0,0.5,1,0.1,1,-1,0,-0.6],0.5],[[-1,-0.9,0,-0.6,1,-1,0.1,-1.35],1.35]]){g.fillStyle=`rgb(${c.map(b=>Math.min(255,b*m|0))})`;g.beginPath();for(let k=0;k<8;k+=2)g.lineTo(x+P[k]*sz,y+P[k+1]*sz);g.closePath();g.fill();g.strokeStyle='rgba(8,10,14,.6)';g.lineWidth=0.7;g.stroke()}}
   const sh=g.createLinearGradient(0,0,0,56);sh.addColorStop(0,'rgba(11,14,18,.85)');sh.addColorStop(1,'rgba(11,14,18,0)');g.fillStyle=sh;g.fillRect(0,0,760,56)}
 // (only: hand back the drawing of the stops and routes, and change nothing on the screen)
-function renderSector(only){const sc=RUN.sector,svg=document.getElementById('secMap'),reach=new Set(secReach()),SF=secFullOn()&&secTab==='map'?` scale(${secK().toFixed(3)})`:'',K=SF?secK():1;if(!only)svg.setAttribute('viewBox',SF?'0 0 1280 720':'0 0 760 420'); // (SF: full screen, the stops drawn a little smaller)secGround(sc);
-  if(sc.rf)secGround(sc);else if(secGroundOf){secGroundOf='';const c=document.getElementById('secGround');c.width=c.width} // (a run file's map has its ground painted, and leaves none behind)
+function renderSector(only){const sc=RUN.sector,svg=document.getElementById('secMap'),reach=new Set(secReach()),SF=secFullOn()&&secTab==='map'?` scale(${secK().toFixed(3)})`:'',K=SF?secK():1;if(!only)svg.setAttribute('viewBox',SF?'0 0 1280 720':'0 0 760 420'); // (SF: full screen, the stops drawn a little smaller)
+  secGround(sc);
   const FM=SF?p=>{const q=secStage(p);return {x:q[0],y:q[1]}}:p=>p,P=(ci,i)=>FM(secSpot(sc,ci,i)),onPath=(ci,i)=>ci<secCol&&RUN.path[ci]===i;
   let h='';
   if(SF||!only)(SF&&sc.zs?secZoneLabels(sc):sc.rf?rfLabels(sc):RUN_STOPS.map((st,ci)=>({B:SECTOR_BAND[sectorBandKey(st)],x:[88,312,520,686][ci]}))).forEach(({B,x,sx})=>{
@@ -12294,7 +12294,8 @@ function cfPay(C,i){const m=C.missions[i],r=cfReward(m.map),ms=S&&S.mission,G=ms
   const all=cfRecs(),by=all[C.id]&&typeof all[C.id]==='object'?all[C.id]:(all[C.id]={}),k=cfMKey(m,i),q=by[k]||(by[k]={done:false,medals:[]}),lines=[];let pay=0;if(!Array.isArray(q.medals))q.medals=[];
   if(!q.done){q.done=true;if(r.cc){pay+=r.cc;lines.push(`Mission won: <b>+${r.cc} ⬢</b>`)}}
   // (a medal goes by its name alone, never its place: medals of one name, or without any, count as one, so moving them round pays nothing twice)
-  const mid=g=>g.g.name||'Medal';G.forEach(g=>{const id=mid(g);if(!g.won||q.medals.includes(id)||!g.g.name&&q.medals.some(x=>/^Medal \d$/.test(x)))return;q.medals.push(id);if(r.medal){pay+=r.medal;lines.push(`${cfEsc(id)}: <b>+${r.medal} ⬢</b>`)}});q.of=new Set(G.map(mid)).size;
+  const mid=g=>g.g.name||'Medal',old=id=>q.medals.some(x=>x.startsWith(id+' ')&&/^\d$/.test(x.slice(id.length+1))&&!G.some(g=>g.g.name===x)&&(id==='Medal'||G.filter(g=>mid(g)===id).length>1)); // (records from before kept a second one as "Name 2")
+  G.forEach(g=>{const id=mid(g);if(!g.won||q.medals.includes(id)||old(id))return;q.medals.push(id);if(r.medal){pay+=r.medal;lines.push(`${cfEsc(id)}: <b>+${r.medal} ⬢</b>`)}});q.of=new Set(G.map(mid)).size;
   try{localStorage.setItem(CF_REC_KEY,JSON.stringify(all))}catch(e){return {pay:0,lines:[]}} // (not remembered, so not paid either)
   if(pay){meta.condensedBank+=pay;saveMeta()}return {pay,lines,some:!!(r.cc||r.medal)}}
 function cfEnd(res){cfPaid=null;const C=cfFile(),i=RUN.cf.i,fl={...RUN.cf.flags},one=RUN.cf.one;RUN.cf=null;S.paused=true;S.over=S.over||res;if(!C||!C.missions[i]){openMainMenu();return}const m=C.missions[i],P=cfProg(C);
@@ -12329,23 +12330,24 @@ function rfForget(){try{localStorage.removeItem(RF_PROG_KEY)}catch(e){}}
 // one run file, or several map files picked together (in the order of their names)
 async function rfOpen(files){const L=[...files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})),D=[];
   for(const f of L){try{D.push(JSON.parse(await f.text()))}catch(e){alert(`${f.name} could not be read.`);return}}
+  if(D.length>1&&D.some(M=>M&&(M.kind==='astroscraper-run'||M.kind==='astroscraper-campaign'))){alert('Open one run file at a time, on its own. To make a run, pick map files only.');return}
   let F=D[0];if(D.length===1&&F&&F.kind==='astroscraper-campaign'){alert('That is a campaign file: open it with Play campaign file…');return}
   if(!(F&&F.kind==='astroscraper-run')){if(D.length<2){alert('Pick a run file, or two to six map files at once.');return}
     const bad=D.findIndex(M=>!M||!Array.isArray(M.rows));if(bad>=0){alert(`${L[bad].name} is not a map from the editor.`);return}
+    if(D.length>RF_MAX){alert(`You picked ${D.length} maps. A run has 2 to ${RF_MAX} stops.`);return}
     F={kind:'astroscraper-run',v:1,name:`Run of ${D.length} maps`,onLose:'over',start:{mode:'usual'},cols:D.map(M=>[{map:M}])}}
-  else if(D.length>1){alert('Open one run file at a time.');return}
   const why=rfCheck(F);if(why){alert(why);return}rfScreen(F)}
 document.getElementById('rfBtn').onclick=()=>{sfx.click();document.getElementById('rfFile').click()};
 document.getElementById('rfFile').onchange=e=>{const L=[...e.target.files];e.target.value='';if(L.length)rfOpen(L)};
 // the screen before a run and after it. res: 'win', 'lose' or 'retreat', with at the stop it ended on
 function rfScreen(F,res,at){const P=res&&res!=='lose'?null:rfProg(F),N=F.cols.length,again=res==='lose'&&F.onLose==='again',i=again?at:P&&!res?P.i:0;menuOpen=true;
   ['mainMenuOverlay','overlay','stopOverlay','sectorOverlay','prepOverlay','settleOverlay'].forEach(id=>{const el=document.getElementById(id);if(el)el._hd=true});
-  const dn=res==='win'?N:res?at:i,bar=`<div class="cfBar">${F.cols.map((c,k)=>`<i class="${k<dn?'dn':k===dn?'cur':''}" title="${cfEsc(rfTitle(F,k))}"></i>`).join('')}</div>`,nm=cfEsc(F.name||'Run');
+  const btw=res==='retreat'&&RUN&&RUN.rf&&RUN.rf.btw,dn=res==='win'?N:res?at+(btw?1:0):i,bar=`<div class="cfBar">${F.cols.map((c,k)=>`<i class="${k<dn?'dn':k===dn?'cur':''}" title="${cfEsc(rfTitle(F,k))}"></i>`).join('')}</div>`,nm=cfEsc(F.name||'Run');
   let h=`<p class="cfName">${nm}</p>`;
   if(res==='win')h+=`<h1>${cfEsc(F.endTitle||'Run complete')}</h1>${bar}<p>${cfEsc(F.endText||`All ${N} stops cleared.`)}</p>`;
-  else if(res)h+=`<h1>${again?'Stop lost':res==='lose'?'Run over':'Retreated'}</h1>${bar}<p>${cfEsc(rfTitle(F,at))}, stop ${at+1} of ${N}: ${again?'the stop was lost. Try it again with what you brought to it.':res==='lose'?'the stop was lost, and the run with it.':'the Rig pulled out, and the run ends here.'}</p>`;
+  else if(res)h+=`<h1>${again?'Stop lost':res==='lose'?'Run over':'Retreated'}</h1>${bar}<p>${btw?`${at+1} of ${N} stops cleared. The Rig went home before stop ${at+2}, ${cfEsc(rfTitle(F,at+1))}, and the run ends here.`:`${cfEsc(rfTitle(F,at))}, stop ${at+1} of ${N}: ${again?'the stop was lost. Try it again with what you brought to it.':res==='lose'?'the stop was lost, and the run with it.':'the Rig pulled out, and the run ends here.'}`}</p>`;
   else h+=`<h1>${i?`Continue at stop ${i+1}`:'A run of '+N+' stops'}</h1>${bar}<div class="cfF"><b>Stops</b><ol class="cfForce">${F.cols.map((c,k)=>`<li>${cfEsc(rfTitle(F,k))} <small>(${SECTOR_BAND[c[0].map.band==='dense'?'dense':'rim'].name})</small></li>`).join('')}</ol></div>`
-    +(i?'':`<div class="cfF"><b>Your force</b>${cfForceHtml({sqs:cfStSqs(F.start),none:cfNoSq(F.start),stash:[],rig:{},rigStash:[],dat:F.start.dat})}</div>`)+`<p class="cfNote">If the Rig is lost, ${F.onLose==='again'?'you try that stop again':'the run is over'}.</p>`;
+    +(i?'':`<div class="cfF"><b>Your force</b>${cfForceHtml({sqs:cfStSqs(F.start),none:cfNoSq(F.start),stash:[],rig:{},rigStash:[],dat:F.start.dat})}</div>`)+`<p class="cfNote">If you lose a stop (the Rig is destroyed, or its mission is lost), ${F.onLose==='again'?'you try that stop again':'the run is over'}.</p>`;
   h+=`<p class="cfNote">Nothing is banked from a run file.</p><div class="cfBtns"><button id="rfGo">${again?'Try again':i?'Continue':res?'Start again':'Start'}</button></div><div class="cfBtns cfSmall">${i?'<button id="rfNew" class="secondary">Start from stop 1</button>':''}${res?'':'<button id="rfDl" class="secondary">Save as a run file</button>'}<button id="cfMenu" class="secondary">Back to the menu</button></div>`;
   cfEl.innerHTML=h;cfEl._hd=false;const on=(id,f)=>{const b=document.getElementById(id);if(b)b.onclick=()=>{sfx.click();f()}};
   on('rfGo',()=>rfBegin(F,i?rfProg(F):null));on('rfNew',()=>rfBegin(F));on('cfMenu',()=>{cfHide();openMainMenu()});
@@ -12609,7 +12611,7 @@ function musterRecover(){musterLost=0;musterRec={n:0,br:0,reach:true};const p=RU
 // Recall: leave the run early from the sector map, between stops. It costs one Living Crystal (one the run is carrying,
 // else one from the bank), brings everyone and everything out, and banks RECALL_PAY of the run's Condensed Crystal.
 const RECALL_COST=1, RECALL_PAY=0.75; // (a recall banks this share of the run's Condensed Crystal: a destroyed Rig banks half, a win all of it)
-const recallCan=()=>!!(RUN&&RUN.carry&&S&&!S.over&&secCol>0&&!tutorial&&!tutorialMap&&!(campCfg()&&!campCfg().recall));
+const recallCan=()=>!!(RUN&&RUN.carry&&S&&(!S.over||RUN.rf&&RUN.custom.stop<0)&&secCol>0&&!tutorial&&!tutorialMap&&!(campCfg()&&!campCfg().recall));
 const recallPays=()=>{const C=RUN.carry;if(RUN.custom)return 'free';return (C.living|0)>=RECALL_COST?'run':meta.livingBank>=RECALL_COST?'bank':null};
 function recallBtn(armed){const b=document.getElementById('secRecallBtn');if(!b)return;if(!recallCan()){b._hd=true;return}const pay=recallPays();
   b._hd=false;b.disabled=!pay;b.dataset.armed=armed&&pay?'1':'';
@@ -12619,6 +12621,7 @@ function recallBtn(armed){const b=document.getElementById('secRecallBtn');if(!b)
   b.title=`Go home now with your gear and ${Math.round(RECALL_PAY*100)}% of your Condensed Crystal. Costs ${RECALL_COST} Living Crystal.`}
 function recallRun(){if(!recallCan())return;const C=RUN.carry,pay=recallPays();if(!pay)return;
   if(pay==='run')C.living=(C.living|0)-RECALL_COST;else if(pay==='bank')meta.livingBank-=RECALL_COST;
+  if(RUN.rf)RUN.rf.btw=true; // (called home between stops: the last one was cleared)
   S.condensed=C.condensed|0;S.living=C.living|0;S.over='recall';document.getElementById('sectorOverlay')._hd=true;sfx.win();
   showOverlay('Recalled',`The Rig lifts off after stop ${RUN.stop+1} of ${RUN_STOPS.length} and everyone comes home.${pay==='free'?'':` The recall cost ${RECALL_COST} Living Crystal${pay==='bank'?' from the bank':''}, and leaving early banks ${Math.round(RECALL_PAY*100)}% of the Condensed Crystal.`}`,RECALL_PAY)}
 document.getElementById('secRecallBtn').onclick=()=>{const b=document.getElementById('secRecallBtn');if(b.dataset.armed){recallRun();return}sfx.click();recallBtn(true)};
@@ -13246,8 +13249,12 @@ addEventListener('keydown',e=>{if(!howtoOpen())return;e.stopImmediatePropagation
   else if(e.key==='ArrowLeft'){e.preventDefault();document.getElementById('htPrev').click()}
   else if(e.key==='Escape'){e.preventDefault();if(htSub!=null){htSub=null;htRender()}else closeHowTo()}},true); // (Esc on an enemy's page goes back to its zone)
 // two clicks to restart, so a stray one can't throw a run away
-document.getElementById('pauseRestartBtn').onclick=()=>{const b=document.getElementById('pauseRestartBtn');if(b.dataset.arm){b.dataset.arm='';restartRun();return}
-  b.dataset.arm='1';b._tc=tutorial?'Click again to restart the tutorial':'Click again — this run will be lost';setTimeout(()=>{if(b.dataset.arm){b.dataset.arm='';b._tc=tutorial?'Restart tutorial':'Restart run'}},3000)};
+// (it asks again after 3 seconds, and whenever the pause menu goes or comes back, however that happens)
+let pauseArmT=0;
+function pauseDisarm(){const b=document.getElementById('pauseRestartBtn');clearTimeout(pauseArmT);b.dataset.arm='';b._tc=tutorial?'Restart tutorial':'Restart run';b._hd=!RUN&&!tutorial}
+new MutationObserver(pauseDisarm).observe(document.getElementById('pauseOverlay'),{attributes:true,attributeFilter:['hidden']});
+document.getElementById('pauseRestartBtn').onclick=()=>{const b=document.getElementById('pauseRestartBtn');if(b.dataset.arm){restartRun();return}
+  b.dataset.arm='1';b._tc=tutorial?'Click again to restart the tutorial':'Click again — this run will be lost';clearTimeout(pauseArmT);pauseArmT=setTimeout(pauseDisarm,3000)};
 let settingsFrom=null; // 'pause' when Settings was opened from the pause menu in a run
 document.getElementById('settingsBtn').onclick=()=>{settingsFrom=null;document.getElementById('settingsOverlay').classList.remove('inGame');
   document.getElementById('mainMenuOverlay')._hd=true;
@@ -18365,7 +18372,11 @@ function ensureConnectivity(points){
 // Same flood-fill as bfsReachable, but Rig-aware: rift tiles block it too, same as rock.
 // v4: where a Rig move order actually goes: the spot itself if it can walk there, else the nearest
 // ground it can reach (instead of silently standing still)
-function bastionDest(w){const B=S.base;if(lineClear(B.x,B.y,w.x,w.y,true)||astar(B.x,B.y,w.x,w.y,true))return {x:w.x,y:w.y,ok:true};
+// (a spot on the exit strip that is not in the way out itself, like a click just short of the line: the Rig's own route keeps off the strip
+// (waypointFor), so it took such an order and never moved. It goes to the nearest spot beside the strip instead)
+function bastionDest(w){const d=bastionDestIn(w);if(!d||!exitOpen()||inExit(d.x,d.y)||!exitCell(Math.floor(d.x/TCELL),Math.floor(d.y/TCELL)))return d;
+  rigNoExit=true;try{const q=bastionDestIn(d);return q?{x:q.x,y:q.y,ok:d.ok}:d}finally{rigNoExit=false}}
+function bastionDestIn(w){const B=S.base;if(lineClear(B.x,B.y,w.x,w.y,true)||astar(B.x,B.y,w.x,w.y,true))return {x:w.x,y:w.y,ok:true};
   const seen=bfsReachableBastion(B.x,B.y);let best=null,bd=Infinity;
   for(let id=0;id<seen.length;id++){if(!seen[id])continue;const gx=id%TGX,gy=(id-gx)/TGX;if(tcost(gx,gy,true)===Infinity)continue;const x=gx*TCELL+TCELL/2,y=gy*TCELL+TCELL/2,d=Math.hypot(x-w.x,y-w.y);if(d<bd){bd=d;best={x,y}}}
   return best?{x:best.x,y:best.y,ok:false}:null}
@@ -21862,7 +21873,7 @@ function togglePause(){
   if(S.over||S.rewardChoice||(tutorial&&tutorial.over))return;
   S.paused=!S.paused;
   document.getElementById('pauseOverlay')._hd=!S.paused;
-  if(S.paused){renderOwnedCards(document.getElementById('pauseCards'),'Your cards this run');const rb=document.getElementById('pauseRestartBtn');rb._tc=tutorial?'Restart tutorial':'Restart run';rb._hd=!RUN&&!tutorial;rb.dataset.arm=''}
+  if(S.paused){renderOwnedCards(document.getElementById('pauseCards'),'Your cards this run');pauseDisarm()}
   sfx.click();
 }
 // Ping, step one: arm targeting (see PING_* above). Pressing it again, right-clicking or Esc
@@ -32417,9 +32428,10 @@ function chRoll(){const C=S.ch,used=new Set(C.list.map(c=>c.type));
   const [,type,n]=pick,T=CH_TYPES[type];C.rolled++;
   return {type,n,got:0,text:T.text(n),rw:chRollReward(T.val(n)),doneT:null}}
 function chFill(){const C=S.ch;while(C.list.length<CH_SHOWN&&C.rolled<CH_PER_STOP){const c=chRoll();if(!c)break;C.list.push(c)}}
+const chNone=()=>wrOff('chal')||!!(RUN&&RUN.rf); // (switched off on this map; a run file never has any)
 function chInit(){S.ch={list:[],rolled:0};chFill()}
 // progress: stat() feeds every counted event in; nests, drains and big nests are told directly
-function chEv(k,n,tier){chrEv(k,n,tier);const C=S&&S.ch;if(!C||S.over||wrOff('chal'))return;
+function chEv(k,n,tier){chrEv(k,n,tier);const C=S&&S.ch;if(!C||S.over||chNone())return;
   C.list.forEach(c=>{if(c.doneT!=null||CH_TYPES[c.type].ev!==k)return;
     if(c.type==='grade'&&tierRank(tier)<tierRank(chGradeTier()))return;
     c.got=Math.min(c.n,c.got+(n||1));if(c.got>=c.n)chDone(c)})}
@@ -32443,7 +32455,7 @@ function chSetOpen(on){chOpen=!!on;const el=document.getElementById('chSheet');e
 document.getElementById('chHead').onclick=()=>{chSetOpen(false);sfx.click()};
 function updateChallenges(){const el=document.getElementById('chSheet');if(!el)return;
   if(tutorial&&S&&!tutorial.over&&!menuOpen){tutChallenges(el);return}
-  const live=RUN&&S&&!tutorial&&!tutorialMap&&!S.over&&!wrOff('chal')&&!(S.landing&&!S.landing.touch);
+  const live=RUN&&S&&!tutorial&&!tutorialMap&&!S.over&&!chNone()&&!(S.landing&&!S.landing.touch);
   if(RUN&&RUN.ch){chrSheet(el,live);return}
   if(live&&!S.ch)chInit();
   const show=live&&!menuOpen&&!S.rewardChoice;
@@ -32509,6 +32521,7 @@ function guidePush(t,sub){if(!S)return;
 function guideSwitch(on){if(on){meta.guideOff=false;meta.guideForce=true}else{meta.guideOff=true;meta.guideForce=false}saveMeta();
   if(S){S._guideT=-9;S._guideA=null}updateGuide();if(alertOpen&&alertFilter==='guide')renderAlerts()}
 function updateGuide(){const g=document.getElementById('guide');if(g)g._hd=true;
+  if(RUN&&RUN.rf&&RUN.custom.stop<0)return; // (a run file's sector map, before its first stop is built)
   if(!(guideOn()&&!S.over&&!S.rewardChoice&&!(S.landing&&!S.landing.touch)))return;
   if(S._guideT>S.t-0.25&&S._guideT<=S.t)return;S._guideT=S.t;
   const [t,sub]=guideStep(),a=S._guideA;
