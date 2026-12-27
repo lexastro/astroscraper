@@ -16637,8 +16637,9 @@ function drawOrbHb(e){const T=(S.t+(e.seed||0))%8;e._fx=e.x;e._fy=e.y;e.ang=Math
 // ---- Slim (kind 'slim', new: comes in waves in place of SLIM_P of the Echoes): long-armed and quick. It walks in like an
 // Echo; once its target is within SLIM_REACH it draws its claw back (SLIM_WIND), lunges and swipes (SLIM_DMG, the unit is
 // shoved back), and overreaches: off balance for SLIM_OFF it takes RAM_SPENT_TAKE times the damage. SLIM_CD later it can
-// lunge again. Sliders: [Debug] Balance > New enemies (slHp, slDmg, slOff) and the Slims count.
-const SLIM_P=0.12, SLIM_HP=60, SLIM_R=8.5, SLIM_SPEED=82, SLIM_REACH=26, SLIM_DMG=11, SLIM_WIND=0.62, SLIM_HIT=0.72, SLIM_SWIPE=1.05, SLIM_OFF=0.75, SLIM_CD=0.8;
+// lunge again. A wall in the way gets the same lunge (SLIM_WALL a swipe, about what an Echo does to a wall over the same time).
+// Sliders: [Debug] Balance > New enemies (slHp, slDmg, slOff) and the Slims count.
+const SLIM_P=0.12, SLIM_HP=60, SLIM_R=8.5, SLIM_SPEED=82, SLIM_REACH=26, SLIM_DMG=11, SLIM_WIND=0.62, SLIM_HIT=0.72, SLIM_SWIPE=1.05, SLIM_OFF=0.75, SLIM_CD=0.8, SLIM_WALL=24;
 const SLIM_POSE=[[0,[.62,.5,.14,.1,.22,.1,0,0,0,-4,5]],[.45,[-.95,1.5,.55,.5,.5,.2,-.16,-.62,3,-8,6]],[.62,[-1.05,1.6,.6,.5,.5,.2,-.18,-.66,3.4,-8,6]],[.74,[1.75,.15,-.12,-.5,.4,.3,.34,.62,4,17,-11]],[1.05,[1.35,.1,-.35,-.5,.4,.3,.4,.74,4.6,17,-11]],[1.6,[.62,.5,.14,.1,.22,.1,0,0,0,-4,5]]];
 function spawnSlim(x,y,core){const hp=Math.round(SLIM_HP*(core?CORE_ENEMY_HP_MULT:1)*(RUN?stopHpMult():1));
   S.enemies.push({x,y,r:SLIM_R,hp,maxHp:hp,speed:SLIM_SPEED*(RUN&&pressureOn('frenzy')?1.15:1),dmg:0,cd:0,kind:'slim',core,target:null,aggro:1e9,home:{x,y},ang:rnd(0,Math.PI*2),faceT:rnd(1,3),stunT:0,
@@ -16647,16 +16648,18 @@ function spawnSlim(x,y,core){const hp=Math.round(SLIM_HP*(core?CORE_ENEMY_HP_MUL
 const slimOff=e=>e.kind==='slim'&&e.ls==='lunge'&&e.lT>=SLIM_HIT+0.02;
 const slimEnd=()=>SLIM_SWIPE+SLIM_OFF*Math.max(0.1,BALV.slOff);
 // true while it is lunging (it does its own moving then); walking it behaves like an Echo, but never hits on its own
+function slimLunge(e,g,wall){e.ls='lunge';e.lT=0;e.la=e.ang=Math.atan2(g.y-e.y,g.x-e.x);e.lg=g;e.lw=!!wall;e.hitDone=false}
 function slimStep(e,dt){e.lcd-=dt;const tg=e.target;
-  if(e.ls==='walk'){if(e.lcd<=0&&tg&&tg.hp>0&&tg.built!==false){const reach=e.r+(tg===S.base?BASE_R:(tg.r||8))+SLIM_REACH;if(dist(e,tg)<=reach){e.ls='lunge';e.lT=0;e.la=e.ang=Math.atan2(tg.y-e.y,tg.x-e.x);e.lg=tg;e.hitDone=false}}return false}
-  e.lT+=dt;const t=e.lT;e.ang=e.la;
+  if(e.ls==='walk'){if(e.lcd<=0&&tg&&tg.hp>0&&tg.built!==false){const reach=e.r+(tg===S.base?BASE_R:(tg.r||8))+SLIM_REACH;if(dist(e,tg)<=reach&&!wallBetween(e,tg,true))slimLunge(e,tg)}return false} // (behind a wall it is out of reach: the wall comes first)
+  e.lT+=dt;const t=e.lT;e.ang=e.la;if(e.lw){e.jamT=e.wjT=S.t;probeMark(e)} // (the ones behind queue up while it is at a wall)
   if(t<SLIM_WIND){const g=e.lg;if(g&&g.hp>0)e.la=e.ang=Math.atan2(g.y-e.y,g.x-e.x);return true} // (it keeps turning to its target while it draws back)
   if(t<SLIM_HIT+0.02){const st=Math.min(dt,SLIM_HIT+0.02-Math.max(SLIM_WIND,t-dt))*90,nx=e.x+Math.cos(e.la)*st,ny=e.y+Math.sin(e.la)*st;if(!wallAt(nx,ny,true)&&terrainAt(nx,ny)!==2){e.x=nx;e.y=ny}}
   if(!e.hitDone&&t>=SLIM_HIT){e.hitDone=true;const g=e.lg,ox=e.x+Math.cos(e.la)*e.r,oy=e.y+Math.sin(e.la)*e.r;
-    if(g&&g.hp>0&&Math.hypot(g.x-ox,g.y-oy)<=(g===S.base?BASE_R:(g.r||8))+SLIM_REACH){const d=SLIM_DMG*BALV.slDmg*(e.sw?SWT_DMG:1);
-      if(g.sanity!=null||S.troops.includes(g)||S.harvesters.includes(g)||S.builders.includes(g)){g.hp-=allyHit(g,d,e);const px=g.x+Math.cos(e.la)*7,py=g.y+Math.sin(e.la)*7;if(!wallAt(px,py)&&terrainAt(px,py)!==2){g.x=px;g.y=py}}
+    if(g&&g.hp>0&&Math.hypot(g.x-ox,g.y-oy)<=(g===S.base?BASE_R:(g.r||8))+SLIM_REACH){const d=(e.lw?SLIM_WALL:SLIM_DMG)*BALV.slDmg*(e.sw?SWT_DMG:1);
+      if(e.lw){if(!g.dead){damageWall(g,d,true);wallTouch(g,e)}}
+      else if(g.sanity!=null||S.troops.includes(g)||S.harvesters.includes(g)||S.builders.includes(g)){g.hp-=allyHit(g,d,e);const px=g.x+Math.cos(e.la)*7,py=g.y+Math.sin(e.la)*7;if(!wallAt(px,py)&&terrainAt(px,py)!==2){g.x=px;g.y=py}}
       else g.hp-=structHit(g,d,'melee',e);
-      g.lastHitBy='enemy';hitFlash(g);spark(g.x,g.y,'#ffb59a',4);if(g===S.base)sndAt(g.x,g.y,()=>sfx.damage())}
+      if(!e.lw){g.lastHitBy='enemy';hitFlash(g)}spark(g.x,g.y,'#ffb59a',4);if(g===S.base)sndAt(g.x,g.y,()=>sfx.damage())}
     sndAt(e.x,e.y,()=>tone(1500,0.07,'sawtooth',0.03,0,500))}
   if(t>=slimEnd()){e.ls='walk';e.lT=0;e.lcd=SLIM_CD}
   return true}
@@ -29796,7 +29799,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
     const dx=aim.x-e.x,dy=aim.y-e.y,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,look=e.r+6,perp=e.r*0.6;
     const probes=[{x:e.x+ux*look,y:e.y+uy*look},{x:e.x+ux*look-uy*perp,y:e.y+uy*look+ux*perp},{x:e.x+ux*look+uy*perp,y:e.y+uy*look-ux*perp}];
     let w=null; for(const pt of probes){w=wallAt(pt.x,pt.y,true); if(w)break}
-    if(w){e.jamT=e.wjT=S.t;probeMark(e);if(e.kind==='fracture'){e.hp=0;return}if(e.cd<=0){damageWall(w,e.dmg*1.5,true);spark(w.x,w.y,C.enemy,2);e.cd=0.8;wallTouch(w,e)}return}
+    if(w){e.jamT=e.wjT=S.t;probeMark(e);if(e.kind==='fracture'){e.hp=0;return}if(e.kind==='slim'){if(e.lcd<=0)slimLunge(e,w,true);return}if(e.cd<=0){damageWall(w,e.dmg*1.5,true);spark(w.x,w.y,C.enemy,2);e.cd=0.8;wallTouch(w,e)}return}
     const factor=enemyPace(e);
     moveToward(e,aim,e.speed*factor*(e.linkT>S.t?CHOIR_HASTE:1)*jamSlow(e),dt);
   });
