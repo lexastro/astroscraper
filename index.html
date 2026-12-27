@@ -3142,6 +3142,7 @@ function nrlPlaceCheck(w,t){const kt=nrlKindT(t);
   if(terrainAt(w.x,w.y)===2)return {ok:false,why:'Not on rock',tone:'bad'};
   if(glassHit(w.x,w.y,12))return {ok:false,why:'Not on crystal',tone:'bad'};
   if(dist(w,S.base)<BASE_R+14)return {ok:false,why:'Too close to the Rig',tone:'bad'};
+  if(t!=='conduit'&&sgOnBase(w))return {ok:false,why:SG_BASE_WHY,tone:'bad'};
   // the link: to the nearest mast on the network (or the Rig) in reach, with a free link and a clear line
   let best=null,bd=Infinity,fail=null,fs=Infinity,fwhy='';
   [S.base,...S.relays.filter(r=>nrlLive(r)&&r.tetherOk)].forEach(m=>{const d=dist(m,w),reach=nrlReach(kt,nrlKind(m)),cap=NRL_LINKS[nrlKind(m)];
@@ -9586,6 +9587,8 @@ const sgHit=g=>1+(g.w-1)*BALV.sgFar,sgSpeed=g=>1+SG_COND*BALV.sgCond*(g.cond||0)
 // how long gun g takes to charge with n guns live
 const sgTime=(g,n)=>Math.max(0.5,SG_T[Math.min(3,n)-1]*BALV['sgT'+Math.min(3,n)]*n/sgSpeed(g));
 const sgBest=()=>Math.max(0,...(S.sgGuns||[]).map(g=>g.on||!S.sgN?g.q:0));
+// a gun's base, feet and all: no Relay goes on it, since the gun would hide it
+const SG_BASE_R=90,SG_BASE_WHY='Not on a gun: put the Relay beside it',sgOnBase=w=>!!(S.siege&&S.sgGuns&&S.sgGuns.some(g=>dist(w,g)<SG_BASE_R*(sgBig(g)?SG_BIG:1)));
 const sgLinkAt=(w,g)=>dist(w,g)<=sgR()&&lineClear(w.x,w.y,g.x,g.y);
 // what g fires at next: the standing slope nest nearest to it that no shell is on its way to, or the Mega Nest itself
 function sgNext(g,m){const T=(S.megaSlots||[]).filter(slotLive).map(sl=>sl.nest);if(!T.length)return m;const F=(S.sgShells||[]).map(q=>q.to),A=T.filter(n=>!F.includes(n));return (A.length?A:T).reduce((a,b)=>dist(b,g)<dist(a,g)?b:a)}
@@ -9697,7 +9700,7 @@ function sgCables(){if(!sgOn())return;S.sgGuns.forEach(g=>{const r=g.relay;if(!r
 // how close a Relay has to stand to a gun (and a Conduit, to speed it up): shown while placing one, and round a gun that has no line
 function sgRing(){if(!sgOn()||!(buildMode==='relay'||nrl()&&nrlMastMode(buildMode)))return;const z=cam.z,R=sgR(),w={x:mouse.wx,y:mouse.wy},cd=buildMode==='conduit',f=12/z;
   ctx.save();S.sgGuns.forEach(g=>{ctx.strokeStyle=ctx.fillStyle=SG_COL;ctx.globalAlpha=0.06;ctx.beginPath();ctx.arc(g.x,g.y,R,0,Math.PI*2);ctx.fill();ctx.globalAlpha=0.6;ctx.lineWidth=1.6/z;ctx.setLineDash([10/z,8/z]);ctx.stroke();ctx.setLineDash([]);
-    if(dist(w,g)>R||(nrl()?!nrlPlaceCheck(w,nrlModeType(buildMode)||'relay').ok:!sgRelayClear(w)))return;const ok=sgLinkAt(w,g),txt=!ok?'Rock in the way':cd?`${sgName(g)} charges ${Math.round(SG_COND*BALV.sgCond*100)}% faster`:g.linked?`${sgName(g)} is linked already`:`Links ${sgName(g)}`;
+    if(dist(w,g)>R||(nrl()?!nrlPlaceCheck(w,nrlModeType(buildMode)||'relay').ok:!sgRelayClear(w)||sgOnBase(w)))return;const ok=sgLinkAt(w,g),txt=!ok?'Rock in the way':cd?`${sgName(g)} charges ${Math.round(SG_COND*BALV.sgCond*100)}% faster`:g.linked?`${sgName(g)} is linked already`:`Links ${sgName(g)}`;
     ctx.font=`700 ${f}px ${css('--mono')}`;ctx.textAlign='center';ctx.textBaseline='bottom';const tw=ctx.measureText(txt).width,ty=w.y-22/z;ctx.globalAlpha=0.85;ctx.fillStyle='rgba(11,14,18,0.85)';ctx.fillRect(w.x-tw/2-4/z,ty-f-2/z,tw+8/z,f+4/z);ctx.globalAlpha=1;ctx.fillStyle=ok?SG_COL:C.enemy;ctx.fillText(txt,w.x,ty)});
   ctx.restore()}
 // over each gun: its name, its charge and what it is doing (over the fog: you know where they stand)
@@ -23874,6 +23877,7 @@ function tryBuild(w){
   if(!inBuildRange(w)){note('Inside the ring only');return}
   if(terrainAt(w.x,w.y)===2){note('Not on rock');return}
   if(glassHit(w.x,w.y,12)){note('Not on crystal');return}
+  if(buildMode==='relay'&&sgOnBase(w)){note(SG_BASE_WHY);return}
   if(buildMode==='relay'&&S.sgMap&&!sgRelayClear(w)){note('Rock in the way: a Relay line has to go round it');return}
   const gap=buildMode==='relay'?40:26;
   if(dist(w,S.base)<BASE_R+14||S.turrets.some(t=>dist(t,w)<26)||S.relays.some(r=>dist(r,w)<gap)||S.fabShots.some(sh=>dist({x:sh.tx,y:sh.ty},w)<26))return;
@@ -32228,7 +32232,7 @@ function draw(){FOE3D.frame();if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wai
     ctx.restore()}
   else if(nrl()&&nrlMastMode(buildMode)){nrlPreview();sgRing()}
   else if(buildMode==='stabilizer'){if(!drillView)stabAimDraw()} // (the mining view draws it over its dark instead, see drawDrillView)
-  else if(buildMode){drawNoBuild();sgRing();const ok=inBuildRange({x:mouse.wx,y:mouse.wy})&&terrainAt(mouse.wx,mouse.wy)!==2&&S.fab[buildMode]&&S.fab[buildMode].n>0;ctx.globalAlpha=0.6;
+  else if(buildMode){drawNoBuild();sgRing();const ok=inBuildRange({x:mouse.wx,y:mouse.wy})&&terrainAt(mouse.wx,mouse.wy)!==2&&S.fab[buildMode]&&S.fab[buildMode].n>0&&!(buildMode==='relay'&&sgOnBase({x:mouse.wx,y:mouse.wy}));ctx.globalAlpha=0.6;
     if(buildMode==='wall'){}
     else{const tur=isTurKind(buildMode),rng=tur?(buildMode==='shieldturret'?SHT_R:turRange(buildMode)):wirelessTol('dense'),sp=tur||buildMode==='relay'?wallSnap({x:mouse.wx,y:mouse.wy},true):{x:mouse.wx,y:mouse.wy};ctx.fillStyle=ok?C.accent:C.enemy;ctx.beginPath();ctx.arc(sp.x,sp.y,11,0,Math.PI*2);ctx.fill();if(sp.snapped){ctx.strokeStyle=C.accent;ctx.lineWidth=1.5/cam.z;ctx.beginPath();ctx.arc(sp.x,sp.y,16,0,Math.PI*2);ctx.stroke()}if(rng>0){ctx.strokeStyle=ok?C.accent:C.enemy;ctx.lineWidth=1;ctx.setLineDash([4,6]);ctx.beginPath();ctx.arc(sp.x,sp.y,rng,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])}
       const mn=buildMode==='mortarturret'?MORT_MIN:buildMode==='lanceturret'?LNCT_MIN:0;if(mn){ctx.strokeStyle=C.enemy;ctx.globalAlpha=0.4;ctx.lineWidth=1;ctx.setLineDash([2,5]);ctx.beginPath();ctx.arc(sp.x,sp.y,mn,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=0.6}}
