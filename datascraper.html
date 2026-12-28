@@ -4298,7 +4298,14 @@ const RIG_SLOTS_ALL=[['hull0','Rig slot','hull'],['hull1','Rig slot','hull'],['w
 // with its own place on the Relay button, and the plain Relay is always there. With New Relay off, in lessons and in the campaign there
 // is one Relay slot, as before. rigIdle: a Relay piece the current rules don't use; it can't be fitted and is never rolled.
 const RIG_SLOTS_OLD=RIG_SLOTS_ALL.filter(x=>x[0]!=='relay2');
-const nrlGear=()=>NEW_RELAY&&!CAMP_ON&&!tutorial&&!tutorialMap&&!(RUN&&(RUN.tut||RUN.camp)),rigSlots=()=>nrlGear()?RIG_SLOTS_ALL:RIG_SLOTS_OLD,
+// An editor map brings the New Relay rules with it, whatever the debug switch says, when it uses anything that only they have: a special Relay
+// or a Conduit standing or placed by a step, a Relay slot filled, or such a piece given. A run file does for all its stops when any of them does
+const nrlUses=new WeakMap(), nrlRigId=id=>!!(RIG_GEAR[id]&&RIG_GEAR[id].nrlOnly), nrlSlotsUse=Q=>!!Q&&['relay','relay2'].some(k=>RIG_GEAR[Q[k]]&&RIG_GEAR[Q[k]].nrl);
+function nrlMapUses(M){if(!M||typeof M!=='object')return false;if(!nrlUses.has(M)){const k=b=>!!b&&(b.k==='conduit'||!!NRL_SPEC[b.k]),N=((M.graph&&M.graph.nodes)||[]).flatMap(n=>n.type==='seq'?(n.blocks||[]).map(b=>({...b,type:b.kind})):[n]);
+    nrlUses.set(M,(M.builds||[]).some(k)||nrlSlotsUse(M.slots)||N.some(n=>n.type==='put'&&k(n)||n.type==='give'&&n.what==='rig'&&nrlRigId(n.item)))}return nrlUses.get(M)}
+function nrlRunUses(){if(!RUN)return false;const F=RUN.rf&&RUN.rf.F;if(F)return nrlSlotsUse(F.start&&F.start.slots)||F.cols.some(c=>c.some(q=>nrlMapUses(q.map)));
+  return !!RUN.custom&&(nrlMapUses(RUN.custom.map)||!!(RUN.cfPlay&&RUN.muster&&Object.values(RUN.muster.rig||{}).some(nrlRigId)))}
+const nrlGear=()=>nrlRunUses()||NEW_RELAY&&!CAMP_ON&&!tutorial&&!tutorialMap&&!(RUN&&(RUN.tut||RUN.camp)),rigSlots=()=>nrlGear()?RIG_SLOTS_ALL:RIG_SLOTS_OLD,
   rigIdle=P=>P.slot==='relay'&&(nrlGear()?!P.nrl:!!P.nrlOnly),rigGoes=(P,slot)=>P.slot===slot&&!rigIdle(P),rigInPool=id=>!RIG_NO_POOL.has(id)&&!rigIdle(RIG_GEAR[id]),
   relTxt=(old,neu)=>nrlGear()?neu||'Not used with New Relay on.':old||neu+' Works only with [Debug] New Relay on.',
   nrlTxt=(t,x)=>`A special Relay, built from the Relay button beside the plain one. ${x} It draws ${NRL_SPEC[t].draw} power.`;
@@ -6441,7 +6448,7 @@ function reset(landing){
       energySurgeLevel:0,armedRelays:false,relayOff:null,relayDef:null,teslaLevel:0,martyrs:false,fabRateMult:1},
     rewardChoice:null,pingRing:null,pings:[],reanim:[],stabs:[],stabShots:[],pods:[],stabCharges:3,stabRechargeT:0,probes:[],probeCharges:3,probeRechargeT:0,paused:false,
     sel:{base:false,troops:new Set(),harv:new Set(),bu:new Set(),stab:null,tur:new Set()},
-    nrl:NEW_RELAY&&!tutorialMap&&!tutorial&&!CAMP_ON&&!(RUN&&(RUN.tut||RUN.camp)), // ([Debug] New Relay: lessons and the campaign keep the old Relays)
+    nrl:nrlGear(), // ([Debug] New Relay: lessons and the campaign keep the old Relays; an editor map that uses the new ones turns them on)
     // v2: harvesters, builders, depots and walls are gone — their arrays stay (always empty) so
     // the shared unit/structure code paths keep working untouched.
     fab:{},fabShots:[],drones:[],droneNoDatMsgT:-99,runUnlock:{},nestSproutT:NEST_SPROUT_T};
@@ -7143,9 +7150,9 @@ const msAllyKinds=()=>Object.keys(MUSTER_COST).filter(k=>FABS[k]&&!FABS[k].disab
 function msWriteCat(){try{const bn=b=>(b.querySelector('.nm,.lbl,b')||b).textContent.trim().split('\n')[0]||b.title,BN={wall:'Wall',relay:'Relay',conduit:'Conduit',sp1:'Special Relay 1',sp2:'Special Relay 2',stabilizer:'Stabilizer'};
   const builds=[...new Set([...document.querySelectorAll('#fold_build button[data-mode],#buildBar button[data-mode]')].map(b=>b.dataset.mode).concat('stabilizer'))].map(id=>({id,name:(FABS[id]&&FABS[id].name)||BN[id]||id})); // (the stabilizer has no bar button of its own: the Rig hub has it)
   const units=[...document.querySelectorAll('#buildBar button[data-unit]')].map(b=>({id:b.dataset.unit,name:(FABS[b.dataset.unit]&&FABS[b.dataset.unit].name)||b.dataset.unit}));
-  const c=JSON.stringify({v:15,sites:Object.keys(SETTLE_SITES).filter(k=>!SETTLE_SITES[k].locked).map(k=>({id:k,name:SETTLE_SITES[k].name,levels:Array.from({length:settleTop(k)-SETTLE_SITES[k].start+1},(_,i)=>SETTLE_SITES[k].start+i).map(l=>{const c=SETTLE_SITES[k].steps[l-SETTLE_SITES[k].start-1];return {l,name:sdLvName(k,l),cost:c?c.far?'far':Object.fromEntries(Object.keys(SETTLE_RES).filter(r=>c[r]).map(r=>[r,c[r]])):undefined}})})),places:msPlaces().map(([id,name])=>({id,name})),stocks:msStocks().map(([id,name])=>({id,name})),hud:msHudParts().map(p=>({id:p.id,name:p.name,base:p.base})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
+  const c=JSON.stringify({v:16,sites:Object.keys(SETTLE_SITES).filter(k=>!SETTLE_SITES[k].locked).map(k=>({id:k,name:SETTLE_SITES[k].name,levels:Array.from({length:settleTop(k)-SETTLE_SITES[k].start+1},(_,i)=>SETTLE_SITES[k].start+i).map(l=>{const c=SETTLE_SITES[k].steps[l-SETTLE_SITES[k].start-1];return {l,name:sdLvName(k,l),cost:c?c.far?'far':Object.fromEntries(Object.keys(SETTLE_RES).filter(r=>c[r]).map(r=>[r,c[r]])):undefined}})})),places:msPlaces().map(([id,name])=>({id,name,r:{fire:BUILD_R,collector:NRL_COLLECT_R}[id]})),stocks:msStocks().map(([id,name])=>({id,name})),hud:msHudParts().map(p=>({id:p.id,name:p.name,base:p.base})),foes:msFoes().map(f=>{const k={echo:'wave',big:'wave',sab:'saboteur','splinter-post':'splinter'}[f.id]||(/^shard-/.test(f.id)?'wave':f.id);return {id:f.id,name:f.name,tw:SWT_TWIN.has(k)?2:1,cut:!SWT_OWN.has(k)}}),allies:msAllyKinds().map(k=>({id:k,name:sqKindName(k),size:sqSizeOf(k)})),builds,units,
     abilities:[...Object.entries(SQ_AB).map(([id,a])=>({id,name:a.name})),...Object.entries(SQ_GAB).map(([id,a])=>({id,name:a.name}))],
-    gear:Object.entries(KITS).filter(([,g])=>!g.shelved).map(([id,g])=>({id,name:g.name,slot:g.kind?'gear':'uni',kind:g.kind||''})),rig:Object.entries(RIG_GEAR).map(([id,g])=>({id,name:g.name,slot:g.slot})),mats:Object.entries(SETTLE_RES).map(([id,m])=>({id,name:m.name})),
+    gear:Object.entries(KITS).filter(([,g])=>!g.shelved).map(([id,g])=>({id,name:g.name,slot:g.kind?'gear':'uni',kind:g.kind||''})),rig:Object.entries(RIG_GEAR).map(([id,g])=>({id,name:g.name,slot:g.slot,nrl:g.nrl})),mats:Object.entries(SETTLE_RES).map(([id,m])=>({id,name:m.name})),
     structs:[['tur','Any turret'],['tur:turret','Turret'],...Object.keys(GTUR).map(k=>['tur:'+k,(FABS[k]&&FABS[k].name)||GTUR[k].n+' Turret']),['tur:podturret',(FABS.podturret&&FABS.podturret.name)||'Pod Turret'],['mast','Any Relay or Conduit'],['mast:relay','Relay'],['mast:conduit','Conduit'],...Object.entries(NRL_SPEC).map(([k,q])=>['mast:'+k,q.n+' (special Relay)']),['stab','Stabilizer']].map(([id,name])=>({id,name})),
     walls:Object.entries(WALL_TYPES).map(([id,t])=>({id,name:t.name})),panels:MS_PANELS.map(([id,name])=>({id,name})),buttons:MS_BTNS.map(([id,name])=>({id,name})),decks:Object.entries(HT_DECKS).map(([id,d])=>({id,name:d.name,n:d.steps.length}))});
   if(localStorage.getItem('astroscraper_unit_catalogue')!==c)localStorage.setItem('astroscraper_unit_catalogue',c)}catch(e){}}
@@ -7277,9 +7284,9 @@ function msPut(b){const q=Math.max(1,Math.min(100,+b.h||100))/100,near=p=>terrai
   landFabShot({k:b.k==='conduit'&&nrl()?'conduit':'relay',mt:sp?b.k:null,tx:p.x,ty:p.y});const o=S.relays[S.relays.length-1];o.hp=Math.max(1,Math.round(o.maxHp*q))}
 // how far along a vein is: found, surveyed, its Stabilizers pinned, the Rig locked on, drilling, mined out. Each takes in those before it
 const MS_VST=['found','survey','pin','lock','drill','bank'];
-// the map's own start for the Rig's turret and wall slots: '' as the Rig comes, 'none' empty, or a piece of Rig gear. What was in the slot goes to storage
-const MS_SLOTS=['tur0','tur1','wall','wall2'];
-function msSlots(M){const Q=M&&M.slots;if(!Q)return;const R=rigOf(S.mods),st=rigStashOf(S.mods);MS_SLOTS.forEach(k=>{const id=Q[k];if(!id||id!=='none'&&(!RIG_GEAR[id]||!rigGoes(RIG_GEAR[id],/^tur/.test(k)?'turret':'wall')))return;
+// the map's own start for the Rig's turret, wall and Relay slots: '' as the Rig comes, 'none' empty, or a piece of Rig gear. What was in the slot goes to storage
+const MS_SLOTS=['tur0','tur1','wall','wall2','relay','relay2'];
+function msSlots(M){const Q=M&&M.slots;if(!Q)return;const R=rigOf(S.mods),st=rigStashOf(S.mods);MS_SLOTS.forEach(k=>{const id=Q[k];if(!id||id!=='none'&&(!RIG_GEAR[id]||!rigGoes(RIG_GEAR[id],/^tur/.test(k)?'turret':/^relay/.test(k)?'relay':'wall')))return;
     if(id!=='none'){if(R[k]===id)return;RIG_SLOTS_ALL.forEach(sl=>{if(R[sl[0]]===id)R[sl[0]]=null})}if(R[k])st.push(R[k]);R[k]=id==='none'?null:id});rigApply()}
 const msDown=M=>!!(M&&(M.noLanding||(M.veins||[]).some(v=>v.live!==false&&(v.st==='lock'||v.st==='drill')))); // (such a map starts with the Rig already down)
 function msRigTo(p,all){const B=S.base;B.x=p.x;B.y=p.y;B.dest=null;B.queue=null;if(!all)return;cam={x:B.x,y:B.y,z:cam.z};
