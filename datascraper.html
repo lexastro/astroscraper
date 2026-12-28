@@ -4108,7 +4108,7 @@ function bandArt(b,z=40){if(b.shown&&b.k==='mat')return `<span class="gT" style=
   return `<span class="gT" style="--z:${z}px;--tc:${CARD_TIER_COLOR[b.tier]||'#7f8b98'}"><i class="gG">${!b.shown?'?':b.k==='card'?'✦':'◆'}</i></span>`}
 function bandTip(b){if(b.k==='mat')return 'For the settlement. It goes into the Rig’s hold; drain part of the pocket and you get part of it.';if(b.k==='pat')return `One of ${PAT_SPOTS} pieces of this blueprint. Drain ${Math.round(PAT_NEED*100)}% of all the pieces together to keep the blueprint${patRig(b.id)?'.':`; ${Math.round(PAT_FINE*100)}% makes it Fine, and all of it Pristine. A depot prints at the blueprint's grade${patFree()?'':`, and a better blueprint has more prints in it: ${PAT_PRINTS.join(', ')}`}.`}`;if(b.k==='rig')return RIG_GEAR[b.id].solo;if(b.k==='gear')return KITS[b.id].solo;if(b.k==='card'){const u=bandCard(b);try{return u?plainDesc(u):''}catch(e){return ''}}return 'Dat Crystal, paid at once.'}
 // each Stabilizer standing on a vein reveals one more band (it stays revealed if the Stabilizer is lost)
-function bandReveal(v){if(!bandsOn(v)||!veinAlive(v))return;const n=Math.min(3,veinStabs(v).length);if(!n)return;const o=veinOffer(v);if(o.length>3)return; // (FIELD DRAIN: a piece is known once a Stabilizer's pulse has read its zone)
+function bandReveal(v){if(!bandsOn(v)||!veinAlive(v)||v.anch&&!v.mine.found)return;const n=Math.min(3,veinStabs(v).length);if(!n)return;const o=veinOffer(v);if(o.length>3)return; // (FIELD DRAIN: a piece is known once a Stabilizer's pulse has read its zone)
   for(let i=0;i<n;i++)if(!o[i].shown){o[i].shown=true;if(v.seen)msg(`Stabilizer set: the vein's ${tierName(o[i].tier)} band holds ${bandName(o[i])} (${bandKind(o[i])}).`)}}
 function seedBand(v,i){if(!bandsOn(v)||!veinAlive(v)||v.meter||S.activeVein===v){note('The offer is locked once the drill starts');return}
   const o=veinOffer(v),b=o[i];if(!b||!b.shown)return;
@@ -4967,7 +4967,13 @@ function updateHotspots(v){
     h.x=v.x+Math.cos(a)*rr; h.y=v.y+Math.sin(a)*rr;
   });
 }
-function veinStabs(v){return S.stabs.filter(st=>st.vein===v&&st.built&&st.hp>0)}
+// A mission's vein can need no Stabilizers (site.noStab, a tick on the vein in the map editor). It holds itself: three anchors nobody sees
+// stand in for them (v.anch, never in S.stabs, so nothing aims at them, draws them or packs them up), its hotspots count as pinned, and
+// the drill reaches the whole vein: a ring (v.anchR) in place of the triangle.
+const ANCH_R=0.95, ANCH_N=16;
+function veinAnchors(v){const mk=(a,k)=>({x:v.x+Math.cos(a)*v.r*k,y:v.y+Math.sin(a)*v.r*k,hp:1,maxHp:1,built:true,kind:'anchor',r:0,vein:v,strain:0}),TAU=Math.PI*2;
+  v.anch=v.hot.map((h,i)=>{const o=mk(-Math.PI/2+i/v.hot.length*TAU,0.6);h.x=o.x;h.y=o.y;h.stab=o;return o});v.anchR=Array.from({length:ANCH_N},(q,i)=>mk(i/ANCH_N*TAU,ANCH_R))}
+function veinStabs(v){if(v&&v.anch)return v.anch;return S.stabs.filter(st=>st.vein===v&&st.built&&st.hp>0)}
 function stabHold(v){return veinStabs(v).reduce((a,st)=>a+st.hp/st.maxHp,0)}
 // ---------- drill steering ----------
 // A vein's three Stabilizers make a triangle, and its AREA is how much say you have over the drill
@@ -4988,7 +4994,7 @@ const STEER_BIG=1.2, STEER_FULL_R=1.0;
 const STAB_CALM=0.5, NEEDLE_SWAY_T=0.6, DRIFT_GRACE=0.8;
 const RED_GRACE=4, ZD_RED_BURN=0.025, RED_RECOVER=1, STEER_LAG=2.5, STEER_MAX=0.85, STEER_REF_R=0.55, STEER_WOBBLE=0.4, STRAIN_AGGRO_R=520, STRAIN_KICK=0.6;
 function steerShape(v){
-  const cs=veinStabs(v).map(st=>{const k=0.3+0.7*st.hp/st.maxHp;return {st,x:(st.x-v.x)*k,y:(st.y-v.y)*k}});
+  const cs=(v.anchR||veinStabs(v)).map(st=>{const k=0.3+0.7*st.hp/st.maxHp;return {st,x:(st.x-v.x)*k,y:(st.y-v.y)*k}});
   if(cs.length<3)return {cs,area:0,auth:0,reach:0,cx:0,cy:0};
   let cx=0,cy=0;cs.forEach(c=>{cx+=c.x;cy+=c.y});cx/=cs.length;cy/=cs.length;
   cs.sort((a,b)=>Math.atan2(a.y-cy,a.x-cx)-Math.atan2(b.y-cy,b.x-cx));
@@ -5922,7 +5928,7 @@ function emergeVein(site,o){
     haze:o.haze||rollHaze(),opening:!!o.opening};
   if(bandsOn(v))v.ripeT=ripePeakT(v); // (bands: a vein's grade is fixed from the start)
   else if(S.exped&&!o.contract&&!o.hive&&!o.breach&&!o.rig&&!o.opening)v.ripeT=expedTierT(v);
-  v.hot=mkHotspots(v);
+  v.hot=mkHotspots(v);if(site.noStab)veinAnchors(v);
   site.vein=v; S.veins.push(v);
   // index the network around it: its zone (what lights up as the vein) and, for ordinary veins,
   // out to how far its pulses carry
@@ -5957,7 +5963,7 @@ function collapseVein(v,quiet){
 }
 function updateVeinLife(dt){
   S.veins.forEach(v=>{
-    updateHotspots(v);if(S.stabs.length)bandReveal(v);if(BOARD_FIELD)zdPreStep(v,dt);
+    updateHotspots(v);if(v.anch&&v.mine.found&&!v.surveyed){v.surveyed=true;v.surveyT=S.t}if(S.stabs.length||v.anch)bandReveal(v);if(BOARD_FIELD)zdPreStep(v,dt);
     // (a vein's reward panel shows once a Stabilizer is pinned on it: see landStabilizer)
     if(v.crackedT>0)v.crackedT=Math.max(0,v.crackedT-dt);
     // the pulse clock counts waves, so changing the rate (tier up, going unstable) never jumps
@@ -6977,7 +6983,7 @@ function customBuild(M){S.wr=wrInit(M);
   Object.assign(S,{clusters:[],hiveSites:[],subSites:[],rigSite:null,rig:null,megaSite:null,nestRoutes:null,wrecks:[],beacons:[],breachSite:null,breachVein:null,barrier:null});
   const site=(v,rich)=>({x:Math.max(60,Math.min(W-60,v.x)),y:Math.max(60,Math.min(H-60,v.y)),band:STOP_BAND,richness:Math.max(1,Math.round(rich)),vein:null});
   const R=STOP_RICH[STOP_BAND]||[20,30];
-  S.sites=(M.veins||[]).map(v=>site(v,v.rich||(R[0]+R[1])/2));(M.veins||[]).forEach((v,i)=>{if(v.fix&&(v.fix.spots||[]).length===6&&(v.fix.pins||[]).length===3)S.sites[i].fix=v.fix});
+  S.sites=(M.veins||[]).map(v=>site(v,v.rich||(R[0]+R[1])/2));(M.veins||[]).forEach((v,i)=>{if(v.fix&&(v.fix.spots||[]).length===6&&(v.fix.pins||[]).length===3)S.sites[i].fix=v.fix;if(v.noStab)S.sites[i].noStab=true});
   S.contractSite={x:S.base.x,y:S.base.y,band:STOP_BAND,richness:1,vein:null};
   if(M.breach)S.breachSite=site(M.breach,M.breach.rich||R[1]*1.3);
   // the vein hearts and the landing stand on open ground (the barrier stays whole)
@@ -9382,12 +9388,12 @@ const carryRefillCost=(C,q)=>Math.round((q.size-carryN(C,q))*unitPrice(q.kind)*S
 const carryRecruitKeys=()=>unitFoldKeys().filter(k=>k==='troop'||isSquadLike(k));
 function carryAdd(C,q,n){const hp=Math.round(mkTroop(0,q.kind).maxHp*(1+SQ_HP*(q.rank|0))),g=(C.troops.find(t=>t.sq===q.id&&t.grp!=null)||{}).grp;for(let i=0;i<n;i++)C.troops.push({kind:q.kind,hp,maxHp:hp,grp:g,fr:false,sq:q.id})}
 // ---- a mission's Loadout step (msStart 'loadout'): the Army screen on the army as it stands, in the middle of a stop. MLO: what it lets the player
-// do (gear, rig, refill, recruit), the mission step that waits for it (a), or none when the button on screen (ms.lo) opened it. The game is
+// do (gear, rig, geo: open geodes, as many as the storage has room for, refill, recruit), the mission step that waits for it (a), or none when the button on screen (ms.lo) opened it. The game is
 // paused under it; new units come out of the Rig. mlo(C): it, when C is the army it is on
 let MLO=null;
 const mlo=C=>MLO&&MLO.S===S&&(!C||C===S)?MLO:null,mloMay=P=>{const L=mlo();return !L||(P.rig?L.rig:L.gear)};
 function mloOpen(ms,n,a){if(MLO&&MLO.S===S||S.over||S.paused||menuOpen||S.rewardChoice||S.landing&&!S.landing.touch)return false;
-  MLO={S,a:a||null,gear:n.gear!==false,rig:n.rig!==false,refill:!!n.refill,recruit:!!n.recruit,title:String(n.text||'').trim()};setBuild(null);closeProdMenu();S.paused=true;
+  MLO={S,a:a||null,gear:n.gear!==false,rig:n.rig!==false,geo:n.geo!==false,refill:!!n.refill,recruit:!!n.recruit,title:String(n.text||'').trim()};setBuild(null);closeProdMenu();S.paused=true;
   secTab='army';secGearSel=secRigSel=secSlot=null;secArmyMsg='';armyReset(1);fitReset('sectorOverlay');const o=document.getElementById('sectorOverlay'),nx=document.getElementById('secNextBtn');o.classList.remove('secFull');
   document.getElementById('secTitle')._tc=MLO.title||'Loadout';document.getElementById('secRecallBtn')._hd=true;nx.dataset.was=nx.textContent;nx.textContent='Continue';o._hd=false;renderSecArmy(null,S);nx.title='Back to the battle';mloBtn(ms);sfx.click();return true}
 function mloClose(){const L=mlo();if(!L)return;MLO=null;if(L.a)L.a.over=true;const o=document.getElementById('sectorOverlay'),nx=document.getElementById('secNextBtn');o._hd=true;o.classList.remove('sanOn');nx.textContent=nx.dataset.was||'Next ›';
@@ -9463,9 +9469,9 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
     +`<div class="saH"><b>The Rig</b></div><div class="ldSlots">`
     +rigSlots().map(([key,lab,slot])=>{if(rigSlotShut(key)&&!RG[key])return rigShutHtml(lab);const P=RG[key]&&RIG_GEAR[RG[key]]||null,can=!!(rsel&&rigGoes(rsel,slot));
       return `<span class="ldSl"><button type="button" class="saS gS${P?' full':''}${can?' can':''}${SL&&SL.rig===key?' pick':''}" data-rs="${key}" aria-label="${P?esc(P.name):lab}"${P?gearTipAttr(RG[key],0,1,can?'Click to swap it for '+rsel.name+'.':'Click to send it back to the storage.'):` data-sl="${lab}" data-st="${can?'Click to fit '+esc(rsel.name)+' here.':SL&&SL.rig===key?'Picked: click a lit piece in the storage to fit it, or anywhere else to let go.':'Empty. Click it to see what fits, or click a piece of Rig gear in the storage, then this slot.'}"`}>${gearTile(P?RG[key]:null,{z:56,rig:1,sl:slot})}</button>${P?`<b>${esc(P.name)}</b>`:''}<small>${lab}</small></span>`}).join('')+`</div>`;
-  {const GL=(C.geodes||(C.geodes=[])),cr=C.cracks==null?GEODE_CRACKS:C.cracks,can=!live&&cr>0;
-    h+=`<div class="saGB"><div class="saGeoW"><div class="saGeoHd"><span class="saL">Geodes${!GL.some(geoP)?'':live?' · unpacked between stops':cr>0?' · '+cr+' to unpack':' · no unpacking left'}</span></div><div class="saStash saGeo">`+(GL.some(geoP)?GL.map((g,i)=>{const P=geoP(g);if(!P)return '';const rig=g.k==='rig';
-      return `<span class="saGw${sellOn?' sl':''}">${sellB(`data-sd="${i}"`,depotSell(g.id,g.ql|0,rig),geoName(g)+' geode')}${live?'':`<button type="button" class="saGx" data-gx="${i}" title="Leave it behind: lost for good when you travel" aria-label="Leave the ${geoName(g)} geode behind">✕</button>`}<button type="button" class="saGd gB${can?'':' off'}" data-gd="${i}" style="--tc:${gearTc(g.id,rig?1:0)}"${gearTipAttr(g.id,g.ql|0,rig,live?'Sealed in its geode. The Rig unpacks geodes between stops.':can?'Sealed in its geode. Click to unpack it: the piece goes to the storage, and the Rig can unpack one fewer at this stop.':'Sealed in its geode. The Rig can unpack no more at this stop, so it comes along sealed.')}>${geoTile(g,56)}<span class="gN">${geoName(g)}<small>${can?'Unpack':'Sealed'}</small></span></button></span>`}).join('')
+  {const GL=(C.geodes||(C.geodes=[])),cr=C.cracks==null?GEODE_CRACKS:C.cracks,lg=!!(LO&&LO.geo),can=lg||!live&&cr>0; // (lg: a mission's Loadout screen that lets them be opened)
+    h+=`<div class="saGB"><div class="saGeoW"><div class="saGeoHd"><span class="saL">Geodes${!GL.some(geoP)?'':lg?' · click to unpack':live?' · unpacked between stops':cr>0?' · '+cr+' to unpack':' · no unpacking left'}</span></div><div class="saStash saGeo">`+(GL.some(geoP)?GL.map((g,i)=>{const P=geoP(g);if(!P)return '';const rig=g.k==='rig';
+      return `<span class="saGw${sellOn?' sl':''}">${sellB(`data-sd="${i}"`,depotSell(g.id,g.ql|0,rig),geoName(g)+' geode')}${live?'':`<button type="button" class="saGx" data-gx="${i}" title="Leave it behind: lost for good when you travel" aria-label="Leave the ${geoName(g)} geode behind">✕</button>`}<button type="button" class="saGd gB${can?'':' off'}" data-gd="${i}" style="--tc:${gearTc(g.id,rig?1:0)}"${gearTipAttr(g.id,g.ql|0,rig,lg?'Sealed in its geode. Click to unpack it: the piece goes to the storage.':live?'Sealed in its geode. The Rig unpacks geodes between stops.':can?'Sealed in its geode. Click to unpack it: the piece goes to the storage, and the Rig can unpack one fewer at this stop.':'Sealed in its geode. The Rig can unpack no more at this stop, so it comes along sealed.')}>${geoTile(g,56)}<span class="gN">${geoName(g)}<small>${can?'Unpack':'Sealed'}</small></span></button></span>`}).join('')
       :`<i class="saNone">None. Veins pay them.</i>`)
       +`</div></div>`} // (the heading and the note sit above the box, the geodes alone inside it)
   if(!dp&&C.patterns&&C.patterns.length)h+=`<div class="saGeoW"><div class="saGeoHd"><span class="saL" style="color:var(--muted)">Blueprints · for depots</span></div><div class="saStash">${C.patterns.map(p=>patP(p)?`<span class="saBp"${gearTipAttr(patId(p),patQl(p),patRig(p),patTipNote(p))}>${patTile(p,{z:44})}${patFree()?'':`<b class="saBpN">×${patN(p)}</b>`}</span>`:'').join('')}</div></div>`; // (docked at a depot, they are in its Print section)
@@ -9519,11 +9525,11 @@ function renderSecArmy(el,live){el=el||document.getElementById('secArmy');const 
     if(storeFull(C)){secArmyMsg=`Storage is full (${storeCap()}): leave a piece behind first.`;again();return}
     TR.splice(i,1);if(x.t==='rig')rigStashOf(M).push(x.id);else st.push({id:x.id,ql:x.ql|0});again()});
   el.querySelectorAll('.saGx').forEach(b=>b.onclick=e=>{e.stopPropagation();if(live||!TR)return;const i=+b.dataset.gx,g=C.geodes&&C.geodes[i];if(!g)return;C.geodes.splice(i,1);TR.push({t:'geode',k:g.k,id:g.id,ql:g.ql|0});secGearSel=null;secRigSel=null;again()});
-  el.querySelectorAll('.saGd').forEach(b=>b.onclick=()=>{if(live)return;const i=+b.dataset.gd,g=C.geodes&&C.geodes[i],cr=C.cracks==null?GEODE_CRACKS:C.cracks;if(!g||!geoP(g))return;
+  el.querySelectorAll('.saGd').forEach(b=>b.onclick=()=>{const lg=!!(LO&&LO.geo);if(live&&!lg)return;const i=+b.dataset.gd,g=C.geodes&&C.geodes[i],cr=lg?1:C.cracks==null?GEODE_CRACKS:C.cracks;if(!g||!geoP(g))return;
     if(cr<1){secArmyMsg='No unpacking left at this stop. The geode comes along sealed.';again();return}
-    if(storeFull(C)){secArmyMsg=`Storage is full (${storeCap()}): leave a piece behind first.`;again();return}
+    if(storeFull(C)){secArmyMsg=lg?`Storage is full (${storeCap()}): fit a piece first.`:`Storage is full (${storeCap()}): leave a piece behind first.`;again();return}
     const rc=(b.querySelector('.geoC')||b).getBoundingClientRect(),br=b.getBoundingClientRect(),pid=el.id;
-    C.geodes.splice(i,1);C.cracks=cr-1;if(g.k==='rig')rigStashOf(M).push(g.id);else st.push({id:g.id,ql:g.ql|0});secGearSel=null;secRigSel=null;again();
+    C.geodes.splice(i,1);if(!lg)C.cracks=cr-1;if(g.k==='rig')rigStashOf(M).push(g.id);else st.push({id:g.id,ql:g.ql|0});secGearSel=null;secRigSel=null;again();
     // the unpack plays in place (geoUnpackFx): the piece's new tile waits hidden, and a gap holds the geode's place in its row meanwhile
     const RS=rigStashOf(M),find=()=>{const P=document.getElementById(pid);return P&&(g.k==='rig'?P.querySelector(`[data-rg="${RS.length-1}"]`):P.querySelector(`.saG[data-g="${st.length-1}"]`))},P=document.getElementById(pid),to=find();
     if(to)to.style.visibility='hidden';let gap=null;const row=P&&P.querySelector('.saGeo');if(row){gap=document.createElement('span');gap.className='gB';gap.style.cssText=`visibility:hidden;width:${br.width}px;height:${br.height}px;padding:0;flex:none`;const nx=row.querySelector(`[data-gd="${i}"]`),ref=nx?nx.closest('.saGw')||nx:row.querySelector('.saNone');if(ref&&ref.parentNode===row)row.insertBefore(gap,ref);else row.appendChild(gap)}
@@ -10728,7 +10734,7 @@ function zdDrawWorld(v,m){const sh=steerShape(v),tri=sh.cs.length>=3,Rw=v.r/ZD_R
   ctx.save();ctx.translate(cx-Rw,cy-Rw);zdPaint(ctx,Rw*2,v,m,true);ctx.restore();
   ctx.save();ctx.strokeStyle='#5d7f9c';ctx.lineWidth=1.5/z;if(m.phase!=='drill'){ctx.beginPath();ctx.arc(cx,cy,Rw,0,Math.PI*2);ctx.stroke()}
   ctx.textAlign='center';ctx.textBaseline='top';ctx.font=`700 ${15/z}px ui-monospace,Consolas,monospace`;ctx.fillStyle=pc;ctx.fillText(pt,cx,cy+Rw+8/z);
-  const hint=m.phase==='strike'?'hold F or the mouse, let go on a spot':tri?'drag the white weight between your Stabilizers':'pin 3 Stabilizers to steer';
+  const hint=m.phase==='strike'?'hold F or the mouse, let go on a spot':tri?(v.anch?'drag the white weight over the vein':'drag the white weight between your Stabilizers'):'pin 3 Stabilizers to steer';
   ctx.font=`${12/z}px ui-monospace,Consolas,monospace`;ctx.fillStyle='#9fb3c6';ctx.fillText(hint,cx,cy+Rw+28/z);ctx.restore()}
 let zdGI=null;function zdGearImg(){if(!zdGI){zdGI=new Image();zdGI.src='icons/gear-tiles.webp?v=6'}return zdGI.complete&&zdGI.naturalWidth?zdGI:null}
 let zdBI=null;function zdPatImg(){if(!zdBI){zdBI=new Image();zdBI.src='icons/gear-blueprints.webp?v=1'}return zdBI.complete&&zdBI.naturalWidth?zdBI:null} // (the same sheet as line drawings, for blueprint pieces)
@@ -10775,7 +10781,7 @@ function zdFieldStep(v,m,dt){const D=m.zd;if(!D.fld)return;const F=zdFieldOf(v,m
   // through the grades (Drain's reading) for ZD_READ seconds when the pulse gets to it, then takes its colour: its grade's, or
   // Dat's green once that band's reward is known. A spot no Stabilizer reaches stays white. What is read stays read.
   // The needle reads too: a spot it sits on while drilling is read where it stands (the same flicker), and its band's reward is known.
-  veinStabs(v).forEach(q=>{if(F.stSeen.has(q))return;F.stSeen.add(q);if(m.phase==='pre')S._preV=v;const last=F.pulses[F.pulses.length-1];F.pulses.push({x:q.x,y:q.y,t0:Math.max(S.t,last?last.t0+0.35:0)})});
+  (v.anch?[v]:veinStabs(v)).forEach(q=>{if(F.stSeen.has(q))return;F.stSeen.add(q);if(m.phase==='pre')S._preV=v;const last=F.pulses[F.pulses.length-1];F.pulses.push({x:q.x,y:q.y,t0:Math.max(S.t,last?last.t0+0.35:0)})});
   F.zs.forEach(s=>{if(!s.z||s.z.q.red)return;const b=s.z.q.slot!=null&&v.offer?v.offer[s.z.q.slot]:null;s.fc=s.z.q.liv?LIVC:b&&b.shown?bandFc(b):null;if(s.read>=1)return;
     if(s.arr==null&&m.phase==='drill'&&D.on===s.z){s.arr=S.t;s.byN=true}
     if(s.arr==null){const sx=v.x+s.z.x*v.r,sy=v.y+s.z.y*v.r;let at=1e9;F.pulses.forEach(p=>{const d=Math.hypot(sx-p.x,sy-p.y);if(d<=ZD_RANGE*v.r)at=Math.min(at,p.t0+d/ZD_PULSE)});if(at>1e8)return;s.arr=Math.max(at,S.t)}
@@ -10917,7 +10923,7 @@ function zdPaint(x,W,v,m,wd){const D=m.zd,R=W/2,TAU=Math.PI*2,V=wd?{z:1,x:0,y:0}
   const sh=steerShape(v),tri=sh.cs.length>=3,ox=tri&&!flat?sh.cx:0,oy=tri&&!flat?sh.cy:0,hx=q=>px((q-ox)/v.r*ZD_R),hy=q=>py((q-oy)/v.r*ZD_R);
   if(tri){x.beginPath();sh.cs.forEach((q,i)=>i?x.lineTo(hx(q.x),hy(q.y)):x.moveTo(hx(q.x),hy(q.y)));x.closePath();x.fillStyle='rgba(94,200,255,.08)';x.fill();x.strokeStyle='#5d7f9c';x.lineWidth=W/200;x.stroke()}
   if(!wd)(v.hot||[]).forEach(h=>{if(h.stab)return;x.beginPath();x.arc(hx(h.x-v.x),hy(h.y-v.y),sc(0.05),0,TAU);x.fillStyle='#141a21';x.fill();x.strokeStyle=HUB_GOLD;x.lineWidth=W/240;x.stroke()});
-  if(!wd)sh.cs.forEach(q=>{const f=q.st.hp/q.st.maxHp;x.beginPath();x.arc(hx(q.x),hy(q.y),sc(0.058),0,TAU);x.fillStyle=f>0.6?'#7fd88a':f>0.3?'#e8c46a':'#ff5c4d';x.fill();x.strokeStyle='#e9f7ea';x.lineWidth=W/220;x.stroke()});
+  if(!wd&&!v.anch)sh.cs.forEach(q=>{const f=q.st.hp/q.st.maxHp;x.beginPath();x.arc(hx(q.x),hy(q.y),sc(0.058),0,TAU);x.fillStyle=f>0.6?'#7fd88a':f>0.3?'#e8c46a':'#ff5c4d';x.fill();x.strokeStyle='#e9f7ea';x.lineWidth=W/220;x.stroke()});
   // the needle: a crosshair. A small dot on the exact point with four gold darts pointing in at it, the same size at any zoom; the dot takes the colour of the band it is on
   const pr=W/32,puck=(cx,cy,glow)=>{const g=W/50,h=W/32,hw=W/85;x.lineJoin='round';x.strokeStyle='rgba(7,9,12,.9)';x.lineWidth=W/300;x.fillStyle=HUB_GOLD;
     for(let i=0;i<4;i++){const a=i*TAU/4,c=Math.cos(a),n=Math.sin(a);x.beginPath();x.moveTo(cx+c*g,cy+n*g);x.lineTo(cx+c*(g+h)-n*hw,cy+n*(g+h)+c*hw);x.lineTo(cx+c*(g+h)+n*hw,cy+n*(g+h)-c*hw);x.closePath();x.fill();x.stroke()}
@@ -11084,7 +11090,7 @@ function hubVeinTile(b,cls,p){const col=CARD_TIER_COLOR[b.tier]||'#7f8b98',q=t=>
 function hubVeinsOpen(v){if(!hubS.veins){hubS.veins=true;try{localStorage.setItem('hubVeins','1')}catch(_){}const L=hubVeinList();if(L.some(q=>q._hvNew))L.forEach(q=>{q._hvOpen=!!q._hvNew;q._hvNew=false})} /* (opened on news: the new veins unfolded, the rest folded) */
   if(v){v._hvSeen=true;v._hvNew=false;v._hvOpen=true;hubS.vShow=v}}
 // it opens by itself when a Stabilizer lands on a hotspot (that vein unfolded) and when the Rig locks on to mine
-function hubVeinsAuto(){const pins=new Map();S.veins.forEach(v=>{const n=v.hot?v.hot.filter(h=>h.stab).length:0;if(n)pins.set(v,n)});const a=S.activeVein,busy=!!(a&&a.meter&&S.base.locked&&!a.done);
+function hubVeinsAuto(){const pins=new Map();S.veins.forEach(v=>{const n=v.hot&&(!v.anch||v.mine.found)?v.hot.filter(h=>h.stab).length:0;if(n)pins.set(v,n)});const a=S.activeVein,busy=!!(a&&a.meter&&S.base.locked&&!a.done);
   if(hubS.pinS===S){pins.forEach((n,v)=>{if(n>(hubS.pins.get(v)||0)&&bandsOn(v)&&!v.done)hubVeinsOpen(v)});if(busy&&!hubS.busy&&bandsOn(a))hubVeinsOpen(a)}
   hubS.pinS=S;hubS.pins=pins;hubS.busy=busy}
 // the tops of the labels pointing at hub buttons: the vein list stands above them, not under them
@@ -13229,7 +13235,7 @@ let armyDraw,armyReset,armyBusy;
   function card(x,a,v,txt){const P=x.t==='rig'?RIG_GEAR[x.id]:KITS[x.id],c=TIER_COLOR[P.tier]||P.col||'#a9b4c0';return B(a,v,'ch'+(txt?' in':''),tipG(x,txt?'Click to send it back to the storage.':'Click to fit it.'),`${gt(x,60)}<span><b>${gtEsc(nm(x))}</b><span class="tn" style="color:color-mix(in srgb,${c} 72%,#fff)">${P.tier?tierName(P.tier):''}</span><p>${txt||ldnFx(x.id,x.t==='rig')}</p></span>`)}
   // the places of geodes whose unpack is still playing: before the geode at i, or (99) after the last one
   const gapH=(i,last)=>SAN.gaps.filter(p=>i===99?p.i>last:p.i===i).map(p=>`<span class="gap" data-gap="${p.n}"></span>`).join('');
-  function shelf(C,held){const L=store(C),P=SAN.slot,rigV=SAN.view==='rig',LO=mlo(C),TR=LO?[]:C.trash||(C.trash=[]),GL=LO?[]:(C.geodes||(C.geodes=[])).map((g,i)=>[g,i]).filter(([g])=>geoP(g)),cr=C.cracks==null?GEODE_CRACKS:C.cracks,N=n=>`${n} piece${n===1?'':'s'}`;let hd='',bd='';
+  function shelf(C,held){const L=store(C),P=SAN.slot,rigV=SAN.view==='rig',LO=mlo(C),TR=LO?[]:C.trash||(C.trash=[]),GL=LO&&!LO.geo?[]:(C.geodes||(C.geodes=[])).map((g,i)=>[g,i]).filter(([g])=>geoP(g)),cr=LO?1:C.cracks==null?GEODE_CRACKS:C.cracks,N=n=>`${n} piece${n===1?'':'s'}`;let hd='',bd='';
     const er=SAN.msg?`<span class="er" role="status">${gtEsc(SAN.msg)}</span>`:'';
     if(SAN.add){const left=(C.sqMax||SQ_MAX)-C.sqs.length;hd=`<b class="nmB">Recruit a squad</b><span class="m">${left} place${left===1?'':'s'} left, paid in Dat</span>${er}<span class="gc">${B('add','','btn','','Cancel')}</span>`;
       return `<div class="shelf"><div class="sh2">${hd}</div><div class="bd"><div class="chs kd">${carryRecruitKeys().map(k=>{const rc=unitPrice(k)*sqSizeOf(k);return B('new',k,'ch',unitTipAttr(k,0),`${ldnKindIc(k)}<span><b>${sqKindName(k)}</b><p>${sqSizeOf(k)} unit${sqSizeOf(k)>1?'s':''}, <span class="dt">\u25c6${rc}</span></p></span>`,C.dat<rc)}).join('')}</div></div></div>`}
@@ -13243,7 +13249,7 @@ let armyDraw,armyReset,armyBusy;
     // what else rides along: what is being left behind, sealed geodes, blueprints
     let xs='';
     if(held||TR.length)xs+=`<div><div class="xl">${LO?'Put down':'Leave behind'}${TR.length?' <span class="wn">lost when you travel</span>':''}</div><div class="xr">${TR.map((x,i)=>{const geo=x.t==='geode',rig=geo?x.k==='rig':x.t==='rig',Pz=rig?RIG_GEAR[x.id]:KITS[x.id];if(!Pz)return '';return B('back',i,'sl',gearTipAttr(x.id,x.ql|0,rig,geo?'Click to take the geode back into the rack.':'Click to take it back into storage.')+` aria-label="${gtEsc(Pz.name)}"`,geo?geoTile(x,44):gearTile(x.id,{z:44,ql:x.ql|0,rig}))}).join('')}${held?B('leave','','btn sm2','',LO?`Put ${gtEsc(nm(held))} down beside the Rig`:`Leave ${gtEsc(nm(held))} behind`):''}</div></div>`;
-    if((GL.length||SAN.gaps.length)&&!rigV)xs+=`<div><div class="xl">Geodes <span>${cr>0?cr+' to unpack':'no unpacking left'}</span></div><div class="xr">${GL.map(([g,i])=>gapH(i)+`<span class="gw">${B('gd',i,'sl',gearTipAttr(g.id,g.ql|0,g.k==='rig',cr>0?'Sealed in its geode. Click to unpack it into the storage.':'Sealed in its geode. It comes along sealed.')+` aria-label="${gtEsc(geoName(g))} geode"`,geoTile(g,44))}${B('gx',i,'xb',` title="Leave it behind" aria-label="Leave the ${gtEsc(geoName(g))} geode behind"`,LDN_IC.x)}</span>`).join('')}${gapH(99,GL.length?GL[GL.length-1][1]:-1)}</div></div>`;
+    if((GL.length||SAN.gaps.length)&&!rigV)xs+=`<div><div class="xl">Geodes <span>${LO?'click to unpack':cr>0?cr+' to unpack':'no unpacking left'}</span></div><div class="xr">${GL.map(([g,i])=>gapH(i)+`<span class="gw">${B('gd',i,'sl',gearTipAttr(g.id,g.ql|0,g.k==='rig',cr>0?'Sealed in its geode. Click to unpack it into the storage.':'Sealed in its geode. It comes along sealed.')+` aria-label="${gtEsc(geoName(g))} geode"`,geoTile(g,44))}${LO?'':B('gx',i,'xb',` title="Leave it behind" aria-label="Leave the ${gtEsc(geoName(g))} geode behind"`,LDN_IC.x)}</span>`).join('')}${gapH(99,GL.length?GL[GL.length-1][1]:-1)}</div></div>`;
     if(!rigV&&!LO&&C.patterns&&C.patterns.some(p=>patP(p)))xs+=`<div><div class="xl">Blueprints <span>for depots</span></div><div class="xr">${C.patterns.map(p=>patP(p)?`<span class="sl"${gearTipAttr(patId(p),patQl(p),patRig(p),patTipNote(p))}>${patTile(p,{z:44})}</span>`:'').join('')}</div></div>`;
     if(xs)bd+=`<div class="xs">${xs}</div>`;
     if(!bd)bd=`<span class="m">${rigV||!mloMay({})?'':'Pick a gear slot to see what fits it. '}Spare pieces wait in the Rig’s storage, bottom right: click one, then a lit slot.</span>`;
@@ -13294,9 +13300,9 @@ let armyDraw,armyReset,armyBusy;
     leave:(v,C)=>{const x=store(C).find(z=>z.k===SAN.held);if(!x)return;if(x.t==='rig')rigStashOf(C.mods).splice(x.i,1);else C.stash.splice(x.i,1);if(mlo(C)){const a=rnd(0,Math.PI*2),R=S.base.r+48;gearDrop(x.id,S.base.x+Math.cos(a)*R,S.base.y+Math.sin(a)*R*0.7+10,null,x.ql|0,x.t==='rig',false,true);SAN.held=null;return}C.trash.push({t:x.t,id:x.id,ql:x.ql|0});SAN.held=null},
     back:(v,C)=>{const TR=C.trash,x=TR[+v];if(!x)return;if(x.t==='geode'){if(C.geodes.length>=GEODE_CAP){SAN.msg=`The geode rack is full (${GEODE_CAP}): leave another geode behind first.`;return}TR.splice(+v,1);C.geodes.push({k:x.k,id:x.id,ql:x.ql|0});return}
       if(storeFull(C)){SAN.msg=`Storage is full (${storeCap()}): leave a piece behind first.`;return}TR.splice(+v,1);if(x.t==='rig')rigStashOf(C.mods).push(x.id);else C.stash.push({id:x.id,ql:x.ql|0})},
-    gd:(v,C,b)=>{const g=C.geodes[+v],cr=C.cracks==null?GEODE_CRACKS:C.cracks;if(!g||!geoP(g))return;if(cr<1){SAN.msg='No unpacking left at this stop. The geode comes along sealed.';return}if(storeFull(C)){SAN.msg=`Storage is full (${storeCap()}): leave a piece behind first.`;return}
+    gd:(v,C,b)=>{const LO=mlo(C),g=C.geodes[+v],cr=LO?1:C.cracks==null?GEODE_CRACKS:C.cracks;if(!g||!geoP(g)||LO&&!LO.geo)return;if(cr<1){SAN.msg='No unpacking left at this stop. The geode comes along sealed.';return}if(storeFull(C)){SAN.msg=`Storage is full (${storeCap()}): ${LO?'fit or put down':'leave'} a piece${LO?'':' behind'} first.`;return}
       const rc=(b.querySelector('.geoC')||b).getBoundingClientRect(),RS=rigStashOf(C.mods),rig=g.k==='rig',x=rig?g.id:{id:g.id,ql:g.ql|0},p={i:+v,n:++gapN,x,rig};
-      C.geodes.splice(+v,1);C.cracks=cr-1;(rig?RS:C.stash).push(x);SAN.gaps.push(p);sfx.click();btwSave();render(el,C);
+      C.geodes.splice(+v,1);if(!LO)C.cracks=cr-1;(rig?RS:C.stash).push(x);SAN.gaps.push(p);sfx.click();btwSave();render(el,C);
       // the unpack plays in the geode's place (geoUnpackFx); its piece in the storage stays hidden until it lands there
       const at=()=>{const q=el.querySelector(`[data-gap="${p.n}"]`),r=q&&q.getBoundingClientRect();return r&&r.width?{x:r.left+r.width/2,y:r.top+r.height/2}:null};
       geoUnpackFx(rc,g,()=>newTile(p),el.id,{remove:()=>{SAN.gaps=SAN.gaps.filter(z=>z!==p);if(!live())return;if(SAN.drag==null&&!el.querySelector('input'))render(el,SAN.C);else{const q=el.querySelector(`[data-gap="${p.n}"]`);if(q)q.remove()}}},at);return 2},
@@ -16757,7 +16763,7 @@ function spawnLancers(v,src){
   for(let i=0;i<n;i++){const p=nearestPlain(Math.max(20,Math.min(W-20,src.x+rnd(-40,40))),Math.max(20,Math.min(H-20,src.y+rnd(-40,40))));spawnLancer(p.x,p.y,v)}
   if(n>0&&!S.lanceMsg){S.lanceMsg=true;logAt(src,'A Lance Splinter came with the wave. It spins its shards up and lobs them all at once over your walls onto a Stabilizer. Kill it before it fires.')}
 }
-function lanceTarget(e){const v=e.vein,pool=v&&veinAlive(v)?veinStabs(v):[],list=pool.length?pool:S.stabs.filter(st=>st.built&&st.hp>0);let best=null,bd=Infinity;
+function lanceTarget(e){const v=e.vein,pool=v&&veinAlive(v)&&!v.anch?veinStabs(v):[],list=pool.length?pool:S.stabs.filter(st=>st.built&&st.hp>0);let best=null,bd=Infinity;
   list.forEach(st=>{const d=dist(e,st);if(d<bd){bd=d;best=st}});return best||S.base}
 function lancerStep(e,dt){
   let tg=e.lt;if(!tg||tg.hp<=0||(tg!==S.base&&!tg.built))tg=e.lt=lanceTarget(e);
@@ -17465,7 +17471,7 @@ function quakeAt(e){
   if(!v||!veinAlive(v)||S.activeVein!==v||f<=0)return;
   const m=v.meter;
   if(m&&m.phase==='drill'){if(m.board)boardKick(v,f);const sv=steerState(v), away=m.x-sv.target;m.x+=(away?Math.sign(away):(Math.random()<0.5?-1:1))*QUAKER_KICK*f}
-  veinStabs(v).forEach(st=>{st.hp-=structHit(st,QUAKER_STAB_DMG*f,'blast');st.lastHitBy='enemy';hitFlash(st)});
+  if(!v.anch)veinStabs(v).forEach(st=>{st.hp-=structHit(st,QUAKER_STAB_DMG*f,'blast');st.lastHitBy='enemy';hitFlash(st)});
   S.quakes.push({x:v.x,y:v.y,r:0,t:0,soft:true});
   if(!S.quakeMsg){S.quakeMsg=true;msg('A Quaker jolted the drill. Hit it while it\'s dazed!','danger')}
 }
@@ -24789,7 +24795,7 @@ function compassName(a){const c=Math.cos(a),s=Math.sin(a);return (s>0.38?'south'
 // (WAVE_STRAIN_SHARE, more the harder it's loaded) straight at it from out past it, the rest still
 // coming from the nests (or the vein's wave line). Returns the extra message, or ''.
 const WAVE_STRAIN_SHARE=0.3, WAVE_STRAIN_MIN=0.2;
-function strainedStab(v){let best=null;veinStabs(v).forEach(st=>{if((st.strain||0)>WAVE_STRAIN_MIN&&(!best||st.strain>best.strain))best=st});return best}
+function strainedStab(v){let best=null;if(v.anch)return null;veinStabs(v).forEach(st=>{if((st.strain||0)>WAVE_STRAIN_MIN&&(!best||st.strain>best.strain))best=st});return best}
 function spawnAtStab(v,st,k,th){
   const dx=st.x-v.x,dy=st.y-v.y,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,R=WAVE_SPAWN_DIST*0.75;
   for(let i=0;i<k;i++){const lat=rnd(-180,180);
@@ -29654,7 +29660,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
     v.saboteurT-=dt;
     if(v.saboteurT<=0){
       v.saboteurT=SABOTEUR_INTERVAL[v.band]/S.throttleMul;
-      const liveRelays=S.relays.filter(r=>r.built&&r.hp>0), stabs=veinStabs(v);
+      const liveRelays=S.relays.filter(r=>r.built&&r.hp>0), stabs=v.anch?[]:veinStabs(v);
       if(stabs.length||liveRelays.length){
         let target;
         if(stabs.length)target=strainedStab(v)||stabs[Math.floor(Math.random()*stabs.length)];
@@ -32624,7 +32630,7 @@ function drawDrillView(){if(!drillView)return;const a=S.activeVein,live=!!(a&&a.
 // and each Stabilizer a dot in the colour of its health (green, amber, red) with a pale rim, set on its corner
 function dvSteer(v){const sh=steerShape(v),z=cam.z||1,TAU=Math.PI*2,k=v.r/ZD_R;ctx.save();
   if(sh.cs.length>=3){ctx.beginPath();sh.cs.forEach((c,i)=>i?ctx.lineTo(v.x+c.x,v.y+c.y):ctx.moveTo(v.x+c.x,v.y+c.y));ctx.closePath();ctx.fillStyle='rgba(94,200,255,.08)';ctx.fill();ctx.strokeStyle='#5d7f9c';ctx.lineWidth=1.6/z;ctx.stroke()}
-  sh.cs.forEach(q=>{const f=q.st.hp/q.st.maxHp;ctx.beginPath();ctx.arc(v.x+q.x,v.y+q.y,Math.max(0.058*k,6/z),0,TAU);ctx.fillStyle=f>0.6?'#7fd88a':f>0.3?'#e8c46a':'#ff5c4d';ctx.fill();ctx.strokeStyle='#e9f7ea';ctx.lineWidth=1.5/z;ctx.stroke()});
+  if(!v.anch)sh.cs.forEach(q=>{const f=q.st.hp/q.st.maxHp;ctx.beginPath();ctx.arc(v.x+q.x,v.y+q.y,Math.max(0.058*k,6/z),0,TAU);ctx.fillStyle=f>0.6?'#7fd88a':f>0.3?'#e8c46a':'#ff5c4d';ctx.fill();ctx.strokeStyle='#e9f7ea';ctx.lineWidth=1.5/z;ctx.stroke()});
   ctx.restore()}
 // the mining view: every free hotspot as on the dial, a dark dot with a gold rim, inside a ring as wide as a Stabilizer's catch so they can be pinned from here too
 function dvHotspots(){if(BOARD_DRAIN)return;const z=cam.z||1,aim=buildMode==='stabilizer',TAU=Math.PI*2;ctx.save();
