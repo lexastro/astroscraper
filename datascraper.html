@@ -7452,10 +7452,10 @@ function msSeqTick(ms,a,dt){if(dt>0)msSeqTo(ms,a,Math.min(a.dur,a.t+dt),false)}
 // play the strip up to time T: start every block due by then (all: apply even the ones still running, as a skip does)
 function msSeqTo(ms,a,T,all){
   while(a.i<a.blocks.length&&a.blocks[a.i].t<=T+1e-9){const b=a.blocks[a.i++],el=T-b.t;
-    if(b.kind==='camera'){const s={cam:true,blk:true,mode:['shot','follow','point','back'].includes(b.mode)?b.mode:'shot',n:b,dur:Math.max(0,Math.min(+b.sec||0,+b.d||0)),hold:0,ease:b.ease==='linear'?'linear':'inout',from:{x:cam.x,y:cam.y,z:cam.z},t:0};
+    if(b.kind==='camera'){const s={cam:true,blk:true,mode:MS_CAMS.includes(b.mode)?b.mode:'shot',n:b,dur:Math.max(0,Math.min(+b.sec||0,+b.d||0)),hold:0,ease:b.ease==='linear'?'linear':'inout',from:msCamNow(),t:0};
       s.hold=Math.max(0,(+b.d||0)-s.dur);
       if(ms.camA&&!ms.camA.blk)ms.run=ms.run.filter(x=>x!==ms.camA); // (a camera node still running stops there)
-      if(!ms.playerCam&&s.mode!=='back')ms.playerCam={x:cam.x,y:cam.y,z:cam.z};
+      if(!ms.playerCam&&s.mode!=='back')ms.playerCam=msCamNow();
       a.sub=a.sub.filter(x=>{if(x.cam){msSubEnd(ms,x);return false}return true});ms.camA=s;if(!all)msCamReveal(ms,s);
       if(all||el>=s.dur+s.hold){s.t=s.dur+s.hold;msCamApply(ms,s);msSubEnd(ms,s)}else{s.t=el;a.sub.push(s);msCamApply(ms,s)}}
     else if(b.kind==='say'){if(all||el>=(+b.d||0))continue;const text=String(b.text||'');
@@ -7565,10 +7565,10 @@ function msStart(ms,n,tag,via){if(!n||ms.ended||ms.ending)return;tag=tag??null;i
   case 'first':if(!ms.firstDone.has(n.id)){ms.firstDone.add(n.id);msNext(ms,n,0,tag)}break;
   case 'spawn':msSpawn(ms,n);msNext(ms,n,0,tag);break;
   case 'order':msOrder(ms,n);msNext(ms,n,0,tag);break;
-  case 'camera':{const mode=['shot','follow','point','back'].includes(n.mode)?n.mode:'shot';
+  case 'camera':{const mode=MS_CAMS.includes(n.mode)?n.mode:'shot';
     if(ms.camA)ms.run=ms.run.filter(a=>a!==ms.camA); // (a new camera move takes over from one still running, which stops there)
-    if(!ms.playerCam&&mode!=='back')ms.playerCam={x:cam.x,y:cam.y,z:cam.z}; // (where "return to the player" goes back to)
-    const a={id:n.id,t:0,cam:true,mode,n,dur:Math.max(0,+n.sec||0),hold:Math.max(0,+n.hold||0),ease:n.ease==='linear'?'linear':'inout',from:{x:cam.x,y:cam.y,z:cam.z},tag};
+    if(!ms.playerCam&&mode!=='back')ms.playerCam=msCamNow(); // (where "return to the player" goes back to)
+    const a={id:n.id,t:0,cam:true,mode,n,dur:Math.max(0,+n.sec||0),hold:Math.max(0,+n.hold||0),ease:n.ease==='linear'?'linear':'inout',from:msCamNow(),tag};
     ms.camA=a;ms.run.push(a);msCamApply(ms,a);msCamReveal(ms,a);break}
   case 'say':msSay(ms,n,String(n.text||''),tag);break}}
 // a line comes up as a subtitle (and is spoken when voices are on). own: a Step's own line, which passes nothing on when it ends
@@ -7765,6 +7765,7 @@ function msFoeStep(e,dt){const G=e.msGo;
   if(msFoeNear(e))return false;const p=e.msStay;if(Math.hypot(e.x-p.x,e.y-p.y)>30)moveToward(e,waypointFor(e,p.x,p.y),e.speed*0.6,dt);return true}
 // the camera: where a camera node is heading (a shot's frame, a point, someone to follow, the player's own view or the Rig), eased there
 function msZoomFor(w){const r=cv.getBoundingClientRect();return Math.max(0.35,Math.min(CAM_ZMAX,Math.min(r.width/w,r.height/(w/MS_ASPECT))))}
+const MS_CAMS=['shot','follow','point','site','back'],msCamNow=()=>MSB?msbCamNow():{x:cam.x,y:cam.y,z:cam.z};
 function msCamTarget(ms,a){const n=a.n,m=ms.marks;
   if(a.mode==='back')return n.to==='rig'?{x:S.base.x,y:S.base.y,z:(ms.playerCam||a.from).z}:ms.playerCam||a.from;
   if(a.mode==='shot'){const s=m[n.shot];return s&&s.kind==='shot'?{x:s.x,y:s.y,z:msZoomFor(s.w||1600)}:a.from}
@@ -7774,7 +7775,7 @@ function msCamTarget(ms,a){const n=a.n,m=ms.marks;
   if(g.length)return {x:g.reduce((s,t)=>s+t.x,0)/g.length,y:g.reduce((s,t)=>s+t.y,0)/g.length,z};
   if(n.who&&n.who!=='rig'&&a.last)return a.last; // (whoever it followed is gone: it stays where they were)
   return {x:S.base.x,y:S.base.y,z}}
-function msCamApply(ms,a){const T=msCamTarget(ms,a),k=a.dur>0?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;if(a.mode==='follow')a.last=T;
+function msCamApply(ms,a){if(MSB){msbCam(ms,a);return}const T=msCamTarget(ms,a),k=a.dur>0?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;if(a.mode==='follow')a.last=T;
   cam.x=a.from.x+(T.x-a.from.x)*e;cam.y=a.from.y+(T.y-a.from.y)*e;if(T.z!=null)cam.z=a.from.z+(T.z-a.from.z)*e;clampCam()}
 // cinematic on (o = {freeze, tag}) or off (null): bars, HUD hidden, the player's input locked (see the capture listeners below)
 let cineQuietT=-1e9,spaceDown=false,cineSpaceHold=false; // (a Space press just as a cinematic ends, or a Space still held from the skip, is not a tactical pause)
@@ -8017,6 +8018,16 @@ function msbTick(dt){const B=MSB;msPtrTick();if(B.done)return;
   if(B.rig==='land'&&(!SKY.land||SKY.land.touch))B.rig='here';
   for(const k in SETTLE_SITES)if(SKY.mk[k]&&!SKY.jobs.some(j=>j.k===k))B.bt[k]=(B.bt[k]||0)+dt;else delete B.bt[k];
   if(S.mission&&!sdPaused()&&!howtoOpen())missionTick(dt)}
+// the camera over the settlement (a Camera node's 'site': a building or the whole base; 'back': the settlement's own view). A view here is
+// the middle of the picture on the window, and its scale. MSB.cam holds it until 'back' has got there or the player opens a menu (sdPick)
+function msbCamNow(){const v=SKY.v;return v?{x:v.sx+v.w/2/v.s,y:v.sy+v.h/2/v.s,z:v.s}:null}
+function msbCam(ms,a){const B=MSB,D=SD.on&&SD.T;if(!D||!SKY.v||!B.pic)return;const n=a.n,w=D.w,h=D.h,k0=a.dur>0&&!sdCalm()?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k0:k0<.5?2*k0*k0:1-Math.pow(-2*k0+2,2)/2;a.from=a.from||msbCamNow();let T;
+  if(a.mode==='back'){if(k0>=1){B.cam=null;return}T={x:D.sx+w/2/D.s,y:D.sy+h/2/D.s,z:D.s}}
+  else{const b=n.site&&SD_BOX[n.site]?sdBox(n.site):null,[,cy,cw,ch]=SKY_M.core,q=Math.max(30,Math.min(300,+n.zoom||100))/100,fy=a.fy??(a.fy=ms.cine||B.off.has('dock')?.5:(sdE('sdDock').offsetTop||h*.8)/h/2);
+    const s=Math.max(w/SKY_M.plate[0],Math.min(1.6,q*(b?Math.min(1.15,w*.5/(b[2]-b[0]),h*.42/(b[3]-b[1])):Math.min((w-40)/cw,h*fy*2/ch,SKY_ZMAX))));
+    T={x:b?(b[0]+b[2])/2:SKY_M.cam.org[0],y:(b?(b[1]+b[3])/2:cy+ch/2)+(.5-fy)*h/s,z:s}}
+  B.cam={x:a.from.x+(T.x-a.from.x)*e,y:a.from.y+(T.y-a.from.y)*e,z:a.from.z*Math.pow(T.z/a.from.z,e)}}
+function msbView(T){const c=MSB.cam,[W,H]=SKY_M.plate,s=Math.max(c.z,T.w/W);return {w:T.w,h:T.h,s,sx:Math.max(0,Math.min(W-T.w/s,c.x-T.w/2/s)),sy:Math.min(H-T.h/s,c.y-T.h/2/s)}}
 // is a building still going up? (one that is waiting for its picture counts for a few seconds only: some steps have nothing to show)
 const msbBusy=k=>SKY.st===2&&(SKY.jobs.some(j=>j.k===k)||!!SKY.mk[k]&&(MSB.bt[k]||0)<3);
 // the Rig arrival node: 'land' brings it down if it isn't there, 'here' has it there at once, 'away' has it gone
@@ -12432,13 +12443,13 @@ function sdFocus(id){const U=sdE('sdUi'),q=s=>{const e=U.querySelector(s);return
 // runs one of the settlement's own functions without its redraw, and gives what it said
 function sdDo(f){SD.busy=true;settleMsg='';try{f()}finally{SD.busy=false}const m=settleMsg;settleMsg='';return m}
 const SD_ACT={close(){sdPick(null)},shut(){SD.inv=false;SD.ctx=null;SD.ask=null;SD.msg='';sfx.click()},tab(t){SD.tab[SD.sel]=t;SD.msg='';SD.got=null;sfx.click()},
-  stash(){if(MSB&&MSB.off.has('stash'))return;SD.inv=!SD.inv;SD.sel=null;SD.ctx=null;SD.ask=null;SD.msg='';sfx.click()},go(){settleGo()},fl(k){SD.fl=k;SD.msg='';sfx.click()},kd(k){SD.kd=k;SD.msg='';sfx.click()},so(k){SD.so=k;SD.msg='';sfx.click()},
+  stash(){if(MSB){if(MSB.off.has('stash'))return;if(!S.mission?.camA)MSB.cam=null}SD.inv=!SD.inv;SD.sel=null;SD.ctx=null;SD.ask=null;SD.msg='';sfx.click()},go(){settleGo()},fl(k){SD.fl=k;SD.msg='';sfx.click()},kd(k){SD.kd=k;SD.msg='';sfx.click()},so(k){SD.so=k;SD.msg='';sfx.click()},
   print(p){SD.msg=sdDo(()=>settlePrint(p))},mend(i){SD.msg=sdDo(()=>settleMend(+i))},rework(i){SD.msg=sdDo(()=>settleRework(+i))},scrap(i){const h=meta.hold[+i];if(SD.ask!==h){SD.ask=SD.it=h;SD.msg='';sfx.click();return}SD.ask=null;SD.msg=sdDo(()=>settleScrap(+i))},
   train(k){sdDo(()=>settleTrain(k));SD.msg=`${sqKindName(k)} now start ${SQ_RANK[settle.yards[k]]} for free.`},prn(){sdDo(()=>settleBuy('prn'));SD.msg=`${PRINTER_NAME[settle.prn-1]} built: it reaches the ${['edge','Dense','Core'][settle.prn-1]}.`},vault(){sdDo(()=>settleBuy('vault'));SD.msg='Indestructible vault built.'},
   open(n){const was={...settle.stock},got={};sdDo(()=>yardOpen(n==='all'?SETTLE_MAX:+n));for(const r in SETTLE_RES){const d=settleHas(r)-(was[r]||0);if(d>0)got[r]=d}SD.got=got},
   up(k){sdDo(()=>settleRepair(k));sdUpMsg(k)},pin(k){sdDo(()=>settlePin(k));SD.msg=pinSite()===k?'Pinned: the sector map marks where to find what it still needs.':'Unpinned.'}};
 function sdUpMsg(k){const s=SETTLE_SITES[k],l=settle.sites[k];SD.msg=`${s.name}: ${settleState(k)[0].toLowerCase()}. ${s.gives[l]||''}`}
-function sdPick(k){if(k&&MSB&&MSB.off.has(k))return;Object.assign(SD,{sel:k,inv:false,ctx:null,ask:null,msg:'',got:null});sfx.click()}
+function sdPick(k){if(k&&MSB&&MSB.off.has(k))return;if(MSB&&!S.mission?.camA)MSB.cam=null;Object.assign(SD,{sel:k,inv:false,ctx:null,ask:null,msg:'',got:null});sfx.click()}
 // ---- the menu button: the run's pause menu. The game behind the settlement is parked and paused already ----
 const sdPaused=()=>document.body.classList.contains('sdP');
 function sdPause(on,quiet){if(!on&&!sdPaused())return;const p=sdE('pauseOverlay');document.body.classList.toggle('sdP',on);p.classList.toggle('sdPz',on);p._hd=!on;if(quiet)return;sfx.click();sdE(on?'pauseResumeBtn':'sdMenu').focus()}
@@ -12467,7 +12478,7 @@ function sdFit(w,h){const [W,H]=SKY_M.plate,[,cy,cw,ch]=SKY_M.core,dk=sdE('sdDoc
   return {w,h,s,sx:Math.max(0,Math.min(W-w/s,sx)),sy}}
 const sdCalm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
 // the camera goes to where sdFit wants it (dt in seconds; none: at once), and what stands on the picture goes with it
-function sdMove(dt){const T=SD.T;if(!T)return;let v=SKY.v;if(!v||dt==null||v.w!==T.w||v.h!==T.h||sdCalm())v=SKY.v={...T};else{const k=1-Math.exp(-dt*6.5);for(const q of ['s','sx','sy'])v[q]=Math.abs(T[q]-v[q])<(q==='s'?.0004:.2)?T[q]:v[q]+(T[q]-v[q])*k}
+function sdMove(dt){const T=SD.T;if(!T)return;let v=SKY.v;if(MSB&&MSB.cam&&v)v=SKY.v=msbView(T);else if(!v||dt==null||v.w!==T.w||v.h!==T.h||sdCalm())v=SKY.v={...T};else{const k=1-Math.exp(-dt*6.5);for(const q of ['s','sx','sy'])v[q]=Math.abs(T[q]-v[q])<(q==='s'?.0004:.2)?T[q]:v[q]+(T[q]-v[q])*k}
   const U=sdE('sdUi'),b=SD.sel&&sdBox(SD.sel),key=[v.s,v.sx,v.sy,SD.sel,b].join();if(key===SD.vk)return;SD.vk=key;const g=sdE('sdHits');g.style.transform=`translate(${-v.sx*v.s}px,${-v.sy*v.s}px) scale(${v.s})`;g.style.setProperty('--ik',1/v.s);
   if(b){const x=((b[0]+b[2])/2-v.sx)*v.s;U.style.setProperty('--sx',x+'px');U.style.setProperty('--sy',((b[1]+b[3])/2-v.sy)*v.s+'px');U.style.setProperty('--ay',Math.max(40,(b[1]-v.sy)*v.s-8)+'px')}}
 // ---------- the main menu over the live settlement ([Debug] Live main menu, on by default) ----------
