@@ -812,7 +812,10 @@ body.uiDemo #game{visibility:hidden}body.uiDemo :is(#chDock,#chSheet,#alerts,#ba
 #uiSetup .usPanel{background:rgba(11,14,18,.93);border:1px solid var(--line);border-radius:8px;padding:18px 22px;width:400px;max-width:calc(100vw - 32px);box-sizing:border-box;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;box-shadow:0 8px 30px rgba(0,0,0,.6)}
 #uiSetup h2{margin:0;font-size:18px}#uiSetup p{margin:0;font-size:12px;line-height:1.45;color:var(--muted)}#uiSetup .volRow span{width:120px}#uiSetup button{background:var(--accent);color:#1a1200;border:0;font:inherit;font-weight:600;padding:10px 28px;border-radius:4px;cursor:pointer}#uiSetup .volRows{margin:4px 0}
 /* Settings opened from the pause menu: no debug or test switches */
-#settingsOverlay.inGame :is([id^="debug"],#expedToggleBtn){display:none}
+#settingsOverlay.inGame :is([id^="debug"],#expedToggleBtn,[id^="wipeAll"]){display:none}
+/* Settings → Delete all game data, and its question */
+#wipeAllAsk{width:100%;max-width:380px;box-sizing:border-box;border:1px solid #c2503f;border-radius:4px;padding:12px 14px;text-align:left;background:var(--panel2)}#wipeAllAsk p{margin:6px 0 12px;max-width:none;font-size:12px;line-height:1.5;text-align:left}
+#wipeAllAsk>div{display:flex;flex-wrap:wrap;gap:8px}#wipeAllAsk #wipeAllYes{border-color:#c2503f;color:#ff9a8a}
 .alRow.guide{border-left-color:#f2c94c}.alCard.guide{border-left-color:#f2c94c}.alCard.guide .alRing .fg{stroke:#f2c94c}
 .alRow.guide.old{opacity:.55}.alRow .alSub{display:block;margin-top:3px;color:var(--muted);font-size:.95em}.alRow .alSub:empty{display:none}
 .alRow kbd,.alCard kbd{font-family:var(--mono);font-size:.92em;border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 4px}
@@ -2656,6 +2659,12 @@ let MA=0,MB=0,MT=0,FB=-1;
     <button id="expedToggleBtn" class="metaUnlock secondary"></button>
     <button id="hudLayoutBtn" class="metaUnlock secondary"></button>
     <button id="alertLayoutBtn" class="metaUnlock secondary"></button>
+    <button id="wipeAllBtn" class="metaUnlock secondary">Delete all game data</button>
+    <div id="wipeAllAsk" role="alertdialog" aria-labelledby="wipeAllT" aria-describedby="wipeAllD" hidden>
+      <b id="wipeAllT">Delete all game data?</b>
+      <p id="wipeAllD">Your settlement, any run in progress, crystals, unlocks, squads, gear, tutorial progress and settings are deleted from this browser, and the game starts as if for the first time. This can’t be undone. Maps made in the map editor are kept.</p>
+      <div><button id="wipeAllNo" class="metaUnlock secondary">Keep my data</button><button id="wipeAllYes" class="metaUnlock secondary">Delete everything</button></div>
+    </div>
     <button id="debugUnlockAllBtn" class="metaUnlock secondary">[Debug] Unlock everything free</button>
     <button id="debugWipeUpgradesBtn" class="metaUnlock secondary">[Debug] Wipe upgrades</button>
     <button id="balToggleBtn" class="metaUnlock secondary">[Debug] Balance</button>
@@ -13530,7 +13539,7 @@ new MutationObserver(pauseDisarm).observe(document.getElementById('pauseOverlay'
 document.getElementById('pauseRestartBtn').onclick=()=>{const b=document.getElementById('pauseRestartBtn');if(b.dataset.arm){restartRun();return}
   b.dataset.arm='1';b._tc=tutorial?'Click again to restart the tutorial':'Click again — this run will be lost';clearTimeout(pauseArmT);pauseArmT=setTimeout(pauseDisarm,3000)};
 let settingsFrom=null; // 'pause' when Settings was opened from the pause menu in a run
-document.getElementById('settingsBtn').onclick=()=>{settingsFrom=null;document.getElementById('settingsOverlay').classList.remove('inGame');
+document.getElementById('settingsBtn').onclick=()=>{settingsFrom=null;wipeAsk(false);document.getElementById('settingsOverlay').classList.remove('inGame');
   document.getElementById('mainMenuOverlay')._hd=true;
   document.getElementById('settingsOverlay')._hd=false;
   refreshMenuMeta();
@@ -13543,6 +13552,22 @@ function closeSettings(){const o=document.getElementById('settingsOverlay');o._h
   if(settingsFrom==='pause'){settingsFrom=null;o.classList.remove('inGame');if(S&&S.paused)document.getElementById('pauseOverlay')._hd=false}
   else document.getElementById('mainMenuOverlay')._hd=false}
 document.getElementById('settingsBackBtn').onclick=closeSettings;
+// Settings → Delete all game data (main menu only): everything this game keeps in the browser goes, then the page loads as on a first visit.
+// Kept: the map editor's maps and lists, and the saves of the other versions on this site (/v2/ to /v5/; the _v4 rule also keeps the
+// "unlocks came over from /v4/" mark, without which the next load would bring the old unlocks back).
+const WIPE_OURS=/^(datascraper_|astroscraper[._]|astro_|astroSec|dbg|bal[A-Z]|hub[A-Z]|defaultsV$|alertFilter$)/,
+  WIPE_KEEP=k=>/^astroscraper_editor_|_catalogue$/.test(k)||k==='datascraper_squads'||(/_v[2-5]$/.test(k)&&k!==LOWGFX_KEY);
+function wipeAsk(on){document.getElementById('wipeAllBtn')._hd=on;document.getElementById('wipeAllAsk')._hd=!on;
+  if(on){document.getElementById('wipeAllAsk').scrollIntoView({block:'nearest'});document.getElementById('wipeAllNo').focus()}}
+function wipeAllData(){
+  try{Object.keys(localStorage).filter(k=>WIPE_OURS.test(k)&&!WIPE_KEEP(k)).forEach(k=>localStorage.removeItem(k));
+    sessionStorage.removeItem('astroscraper_ms_watch')}catch(e){}
+  try{Storage.prototype.setItem=function(){}}catch(e){} // (leaving the page saves the run in progress: nothing may be written back)
+  try{if(SECB.db)SECB.db.then(d=>d&&d.close());indexedDB.deleteDatabase('astroSectorGround')}catch(e){} // (sector maps painted here)
+  location.reload()}
+document.getElementById('wipeAllBtn').onclick=()=>{sfx.click();wipeAsk(true)};
+document.getElementById('wipeAllNo').onclick=()=>{sfx.click();wipeAsk(false);document.getElementById('wipeAllBtn').focus()};
+document.getElementById('wipeAllYes').onclick=wipeAllData;
 addEventListener('keydown',e=>{if(e.key==='Escape'&&settingsFrom==='pause'&&!document.getElementById('settingsOverlay').hidden){e.preventDefault();e.stopImmediatePropagation();closeSettings()}},true);
 // Dev convenience: grants (or, toggled again, revokes) every unlock without spending anything, so
 // testing a build doesn't require actually grinding Condensed Crystal first — and testing the
