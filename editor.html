@@ -438,7 +438,7 @@ body.mouse #scv{outline:none}
   <h2>Panes</h2>
   <dl><dt>Two fingers</dt><dd>On a trackpad: move the map, art, mission or timeline, and scroll the lists</dd><dt>Pinch</dt><dd>Zoom where the pointer is</dd><dt>Mouse wheel</dt><dd>Zoom. With Shift, move sideways. If a wheel moves the view instead, hold Ctrl or Cmd to zoom</dd><dt>Several at once</dt><dd>Ctrl-click or Shift-click in the Outliner, or on the map with Select. Drag one to move them all; Del removes them</dd><dt>Ctrl+G</dt><dd>Group what is picked in the Outliner (with Shift: ungroup). Rows can also be dragged into and out of a group</dd><dt>F2</dt><dd>Rename the picked piece or group in the Outliner</dd><dt>Outliner</dt><dd>Open it from Panes: a list of everything on the map. Point at a row to see the piece, click to pick it, then drag it on the map even from under another. Double-click goes to it. Up and Down step through the list. To have it in one column with the Settings, drag its title bar onto them, or press Outliner above Settings in Panes</dd><dt>Drag a title bar</dt><dd>Move the pane: drop it on a side of another to dock it, or on the middle to swap</dd><dt>Drag a gap</dt><dd>Resize (double-click: even)</dd><dt>Ctrl+Space</dt><dd>Fill the window with the pane under the pointer, and back</dd><dt>+ beside Mission</dt><dd>Keep the panes as they are now as a workspace of your own. Click its open tab to rename, move or remove it</dd><dt>Alt+1 to 9</dt><dd>Go to that tab: Map, Split, Mission, then your workspaces</dd></dl>
   <h2>On a Sequence's timeline</h2>
-  <dl><dt>Double-click a track</dt><dd>Add a block there</dd><dt>Drag a block</dt><dd>Move it (Alt: no snapping)</dd><dt>Drag its end</dt><dd>Make it longer or shorter</dd><dt>Drag the ruler</dt><dd>Move the playhead</dd><dt>Del</dt><dd>Remove the block</dd></dl>
+  <dl><dt>Double-click a track</dt><dd>Add a block there</dd><dt>Drag a block</dt><dd>Move it (Alt: no snapping). An action can also go up or down to another action track, so several can run at once</dd><dt>Drag its end</dt><dd>Make it longer or shorter</dd><dt>Drag the ruler</dt><dd>Move the playhead</dd><dt>Del</dt><dd>Remove the block</dd></dl>
 </div>
 <dialog id="newDlg" aria-labelledby="newT"><form method="dialog">
   <h2 id="newT">New map</h2>
@@ -2178,7 +2178,7 @@ function fixPanel(f,ns){const G=catList('gear'),C=fixClash(f),O=ns?[]:fixOut(f);
 function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=null}
   const blk=n.mtype==='seq'?seqBlock():null,p=blk||n.properties,t=blk?blk.kind:n.mtype,D=NODE_DEFS[t];el.className='';
   const h0=n.mtype==='seq'?seqPanel(n):'';
-  let h=blk?`<div class="blkFields"><h3>${D.title}</h3><div class="row"><label>Starts at, seconds</label><input type="number" id="bT" min="0" max="600" step="0.1" value="${blk.t}"></div>${t==='say'?`<div class="row"><label>Length, seconds</label><input type="number" id="bLen" min="0.5" max="120" step="0.1" value="${blk.d}"></div>`:''}`
+  let h=blk?`<div class="blkFields"><h3>${D.title}</h3><div class="row"><label>Starts at, seconds</label><input type="number" id="bT" min="0" max="600" step="0.1" value="${blk.t}"></div>${t==='say'?`<div class="row"><label>Length, seconds</label><input type="number" id="bLen" min="0.5" max="120" step="0.1" value="${blk.d}"></div>`:''}${blkTrack(blk)==='act'?`<div class="row"><label for="bLane">Track</label><select id="bLane">${Array.from({length:Math.min(SEQ_LANES,seqLanes(n))},(_,i)=>`<option value="${i}" ${i===blkLane(blk)?'selected':''}>Actions${i?' '+(i+1):''}</option>`).join('')}</select></div>`:''}`
     :n.mtype==='seq'?'':`<h2>${D.title}</h2>`;
   const whoRow=(enemy)=>{const o=[['rig','The Rig'],['squad','Any squad'],['slot','Squad in a slot'],['group','A named group'],...(enemy?[['enemy','Any enemy']]:[])];
     let s=row('Who',`<select id="nWho">${o.map(([v,l])=>`<option value="${v}" ${p.who===v?'selected':''}>${l}</option>`).join('')}</select>`);
@@ -2382,7 +2382,8 @@ function renderNodeProps(el){const n=gSel;if(seqFor!==n.id){seqFor=n.id;seqSel=n
 // ---- the Sequence strip: one node holding a short timeline (camera moves, lines, instant actions) played by time ----
 // A block is {id,kind,t,d,...the settings of the node of that kind}: kind 'camera' (length = move + hold), 'say' (length = how
 // long the line shows), or an instant action (d 0, a marker). Blocks on one track never overlap: dragging one stops at its neighbours,
-// and instant actions keep at least 0.1 s apart.
+// and instant actions keep at least 0.1 s apart. Actions have as many tracks as they need (lane: which one, none for the first), so several
+// can run at one moment, the upper first; under the last one in use there is always an empty one to put something on.
 const SEQ_TRACKS=[['cam','Camera'],['line','Lines'],['act','Actions']],SEQ_ORDER={cam:0,line:1,act:2};
 const SEQ_ACTS=['drill','dhint','put','smash','breach','freeze','eco','flag','cflag','counter','objective','spawn','order','cineOn','cineOff','fog','gate','nest','vein','remove','lock','give','abready','brig','bui','banner','mark','light','keep','rules','steptext','hud','hudp','world'],SEQ_CHAIN=new Set(['camera','say','wait',...SEQ_ACTS]);
 const scv=document.getElementById('scv'),sctx=scv.getContext('2d'),strip=document.getElementById('seqStrip');
@@ -2392,47 +2393,52 @@ const blkTrack=b=>b.kind==='camera'?'cam':b.kind==='say'?'line':'act';
 const blkLen=b=>blkTrack(b)==='act'?0:Math.max(0,+b.d||0);
 const sayEst=s=>Math.round(Math.min(12,Math.max(2.5,1+String(s||'').length*0.06))*10)/10; // (the game's own subtitle time)
 const r1=v=>Math.round(v*10)/10;
-const blkSort=(a,b)=>a.t-b.t||SEQ_ORDER[blkTrack(a)]-SEQ_ORDER[blkTrack(b)]||a.id-b.id;
+const SEQ_LANES=8,blkLane=b=>blkTrack(b)==='act'?Math.max(0,Math.min(SEQ_LANES-1,b.lane|0)):0,laneSet=(b,l)=>{if(l>0)b.lane=l;else delete b.lane};
+const seqLanes=n=>sdrag&&sdrag.lanes||Math.min(SEQ_LANES,Math.max(-1,...(n.properties.blocks||[]).filter(b=>blkTrack(b)==='act').map(blkLane))+2); // (a drag keeps the tracks it began with)
+const blkSort=(a,b)=>a.t-b.t||SEQ_ORDER[blkTrack(a)]-SEQ_ORDER[blkTrack(b)]||blkLane(a)-blkLane(b)||a.id-b.id;
 function seqBlock(){const n=gSel&&gSel.mtype==='seq'?gSel:null;return n&&seqSel!=null?(n.properties.blocks||[]).find(b=>b.id===seqSel)||null:null}
 function blkText(b){if(b.kind==='camera')return b.mode==='site'?siteCam(b):inBase()&&b.mode==='back'?'Back to the usual view':b.mode==='follow'?'Follow: '+whoText(b):b.mode==='back'?(b.to==='rig'?'Back to the Rig':'Back to the player'):(b.mode==='point'?'Point: ':'Shot: ')+(mkName(nodeMark('camera',b))||'(pick one)');
   if(b.kind==='say')return (b.speaker?b.speaker+': ':'')+(b.text||'(no text)');return NODE_DEFS[b.kind].title+': '+(nodeLines({properties:b,mtype:b.kind})[0]||'')}
-const SL=94,SR=22,ST=40; // label column, ruler and track heights
+const SL=94,SR=22,ST0=40,ST1=26; // label column, ruler, and a track's height: less of it when there are many, and past that they scroll
 // what part of the strip is on screen: z times closer than the whole of it, from the time t0 on. Another Sequence opens whole
-const seqV={id:null,z:1,t0:0};
+const seqV={id:null,z:1,t0:0,y:0};
 function seqGeom(){const n=sq(),r=scv.getBoundingClientRect(),len=Math.max(0.5,+n.properties.len||0.5),span=Math.max(5,len*1.06+0.6),all=Math.max(1,(r.width-SL-14)/span);
-  if(seqV.id!==n.id){seqV.id=n.id;seqV.z=1;seqV.t0=0}seqV.z=Math.max(1,Math.min(seqV.z,Math.max(1,400/all)));const pps=all*seqV.z,t0=seqV.t0=Math.max(0,Math.min(seqV.t0,span-span/seqV.z));
-  return {r,len,pps,t0,x:t=>SL+(t-t0)*pps,t:x=>t0+(x-SL)/pps}}
+  if(seqV.id!==n.id){seqV.id=n.id;seqV.z=1;seqV.t0=0;seqV.y=0}seqV.z=Math.max(1,Math.min(seqV.z,Math.max(1,400/all)));const pps=all*seqV.z,t0=seqV.t0=Math.max(0,Math.min(seqV.t0,span-span/seqV.z));
+  const rows=2+seqLanes(n),room=r.height-SR-2,st=Math.max(ST1,Math.min(ST0,Math.floor(room/rows))),over=Math.max(0,rows*st-room);seqV.y=Math.max(0,Math.min(seqV.y,over));
+  return {r,len,pps,t0,rows,st,over,y:i=>SR+i*st-seqV.y,row:y=>Math.floor((y-SR+seqV.y)/st),x:t=>SL+(t-t0)*pps,t:x=>t0+(x-SL)/pps}}
 function seqShow(){const n=sq();if(!n&&strip.hidden)return;if(strip.hidden===!!n){strip.hidden=!n;paneLay()}if(!n)return; // (its pane comes and goes with it)
   const dpr=devicePixelRatio||1,r=scv.getBoundingClientRect();if(!r.width)return;if(scv.width!==Math.round(r.width*dpr)||scv.height!==Math.round(r.height*dpr)){scv.width=Math.round(r.width*dpr);scv.height=Math.round(r.height*dpr)}
   document.getElementById('sLook').classList.toggle('on',seqLook);seqDraw()}
-function seqDraw(){const n=sq();if(!n||strip.hidden)return;const dpr=devicePixelRatio||1,g=seqGeom(),W=g.r.width,H=g.r.height,c=sctx;c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle='#1B1E1F';c.fillRect(0,0,W,H);
+function seqDraw(){const n=sq();if(!n||strip.hidden)return;const dpr=devicePixelRatio||1,g=seqGeom(),ST=g.st,W=g.r.width,H=g.r.height,c=sctx,below=()=>{c.save();c.beginPath();c.rect(0,SR,W,H-SR);c.clip()};c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle='#1B1E1F';c.fillRect(0,0,W,H);
   c.fillStyle='#1B1E1F';c.fillRect(0,0,W,SR);c.textBaseline='middle';c.font='500 12px Figtree,sans-serif';c.textAlign='left';
   const step=g.pps>220?0.1:g.pps>70?0.5:g.pps>28?1:g.pps>12?2:5;
   for(let t=r1(Math.ceil(g.t0/step-1e-6)*step);g.x(t)<W;t=r1(t+step)){const x=Math.round(g.x(t))+0.5,major=Math.abs(t-Math.round(t))<1e-6;c.fillStyle='#3B4243';c.fillRect(x,SR-(major?7:4),1,major?7:4);if(major){c.fillStyle='#AAB3AF';c.fillText(t+'s',x+3,SR/2-1)}c.fillStyle='rgba(255,255,255,0.035)';c.fillRect(x,SR,1,H-SR)}
-  SEQ_TRACKS.forEach(([k,l],i)=>{const y=SR+i*ST;c.fillStyle=i%2?'#1F2324':'#1B1E1F';c.fillRect(0,y,SL,ST);c.fillStyle='rgba(255,255,255,0.02)';if(i%2)c.fillRect(SL,y,W-SL,ST);c.fillStyle='#AAB3AF';c.font='500 13px Figtree,sans-serif';c.fillText(l,20,y+ST/2)});
+  below();Array.from({length:g.rows},(_,i)=>i<3?SEQ_TRACKS[i][1]:'Actions '+(i-1)).forEach((l,i)=>{const y=g.y(i),spare=i>2&&i===g.rows-1&&!(n.properties.blocks||[]).some(b=>blkLane(b)===i-2);c.fillStyle=i%2?'#1F2324':'#1B1E1F';c.fillRect(0,y,SL,ST);c.fillStyle='rgba(255,255,255,0.02)';if(i%2)c.fillRect(SL,y,W-SL,ST);c.fillStyle=spare?'#6C7673':'#AAB3AF';c.font='500 13px Figtree,sans-serif';c.fillText(l,20,y+ST/2)});c.restore();
   c.fillStyle='#3B4243';c.fillRect(SL-1,0,1,H);c.save();c.beginPath();c.rect(g.t0?SL:0,0,W,H);c.clip(); // (moved along: nothing runs over the track names)
   const xe=g.x(g.len);c.fillStyle='rgba(0,0,0,0.5)';c.fillRect(xe,SR,W-xe,H-SR);c.strokeStyle='#E3C566';c.setLineDash([4,3]);c.beginPath();c.moveTo(Math.round(xe)+0.5,0);c.lineTo(Math.round(xe)+0.5,H);c.stroke();c.setLineDash([]);
   c.fillStyle='#E3C566';c.font='500 12px Figtree,sans-serif';c.fillText('End',xe+6,SR+15);
-  let labR=-1e9,labLow=false;
-  (n.properties.blocks||[]).slice().sort(blkSort).forEach(b=>{const tr=blkTrack(b),i=SEQ_ORDER[tr],y=SR+i*ST,x0=g.x(b.t),on=b.id===seqSel,past=b.t+blkLen(b)>g.len+1e-6;
+  below();const lab2=Array.from({length:SEQ_LANES},()=>({R:-1e9,low:false})),acts=(n.properties.blocks||[]).filter(b=>blkTrack(b)==='act');
+  (n.properties.blocks||[]).slice().sort(blkSort).forEach(b=>{const tr=blkTrack(b),i=SEQ_ORDER[tr]+blkLane(b),y=g.y(i),x0=g.x(b.t),on=b.id===seqSel,past=b.t+blkLen(b)>g.len+1e-6;
     if(tr!=='act'){const x1=g.x(b.t+blkLen(b)),w=Math.max(4,x1-x0);c.fillStyle=tr==='cam'?'#5D4C88':'#2F5C82';c.beginPath();c.roundRect(x0,y+5,w,ST-10,6);c.fill();
       if(tr==='cam'&&(+b.sec||0)<blkLen(b)){const xm=g.x(b.t+(+b.sec||0));c.fillStyle='rgba(255,255,255,0.12)';c.fillRect(xm,y+6,x1-xm,ST-12)} // (the hold, lighter than the move)
       c.save();c.beginPath();c.rect(x0+3,y+6,Math.max(0,w-8),ST-12);c.clip();c.fillStyle='#FFFFFF';c.font='500 13px Figtree,sans-serif';c.fillText(blkText(b),x0+5,y+ST/2);c.restore();
       c.fillStyle='rgba(255,255,255,0.4)';c.fillRect(x1-3,y+11,2,ST-22);
       if(on||past){c.strokeStyle=on?'#ffffff':'#F2958A';c.lineWidth=on?2:1.5;c.beginPath();c.roundRect(x0+1,y+6,w-2,ST-12,5);c.stroke()}}
     else{const yc=y+ST/2;c.fillStyle=on?'#ffffff':past?'#F2958A':'#6CCB9F';c.beginPath();c.moveTo(x0,yc-9);c.lineTo(x0+6,yc);c.lineTo(x0,yc+9);c.lineTo(x0-6,yc);c.closePath();c.fill();
-      c.font='500 12px Figtree,sans-serif';const lab=NODE_DEFS[b.kind].title,lw=c.measureText(lab).width;labLow=x0+8<labR+4?!labLow:false;if(!labLow)labR=x0+8+lw;else labR=Math.max(labR,x0+8+lw);
-      c.fillStyle=on?'#ffffff':'#ECEFED';c.fillText(lab,x0+8,labLow?yc+9:yc-8)}});
+      c.font='500 12px Figtree,sans-serif';const lab=NODE_DEFS[b.kind].title,lw=c.measureText(lab).width;Q=lab2[blkLane(b)];Q.low=x0+8<Q.R+4?!Q.low:false;Q.R=Q.low?Math.max(Q.R,x0+8+lw):x0+8+lw;
+      c.fillStyle=on?'#ffffff':'#ECEFED';if(ST>=34)c.fillText(lab,x0+8,Q.low?yc+9:yc-8);
+      else{const nx=Math.min(W,...acts.filter(o=>o!==b&&blkLane(o)===blkLane(b)&&o.t>b.t).map(o=>g.x(o.t)-8));c.save();c.beginPath();c.rect(x0+7,y,Math.max(0,nx-x0-7),ST);c.clip();c.fillText(lab,x0+8,yc);c.restore()}}}); // (a low track has one line: a name stops at the next action)
+  if(g.over){const h=H-SR,k=h/(h+g.over);c.fillStyle='rgba(255,255,255,.25)';c.beginPath();c.roundRect(W-6,SR+seqV.y*k,4,h*k,2);c.fill()}c.restore();
   const h=Math.min(seqHead[n.id]||0,g.len),xh=g.x(h);c.fillStyle='#FFE08A';c.fillRect(Math.round(xh)-0.5,0,2,H);c.beginPath();c.moveTo(xh-6,0);c.lineTo(xh+7,0);c.lineTo(xh+0.5,9);c.closePath();c.fill();c.restore();
-  c.fillStyle='#AAB3AF';c.font='500 12px Figtree,sans-serif';c.textAlign='left';c.fillText((n.properties.blocks||[]).length?'':'Double-click a track to add something there',SL+4,SR+3*ST+11);
+  c.fillStyle='#AAB3AF';c.font='500 12px Figtree,sans-serif';c.textAlign='left';c.fillText((n.properties.blocks||[]).length?'':'Double-click a track to add something there',SL+4,g.y(3)+11);
   document.getElementById('seqT').textContent=`${h.toFixed(1)} of ${g.len} s`}
 function seqHit(ev){const n=sq(),g=seqGeom(),x=ev.clientX-g.r.left,y=ev.clientY-g.r.top;if(y<SR)return {kind:'ruler',t:g.t(x)};
-  const ti=Math.floor((y-SR)/ST);if(ti<0||ti>2||x<SL)return null;const tr=SEQ_TRACKS[ti][0];
-  const L=(n.properties.blocks||[]).filter(b=>blkTrack(b)===tr).sort(blkSort).reverse();
+  const ti=g.row(y);if(ti<0||ti>=g.rows||x<SL)return null;const tr=SEQ_TRACKS[Math.min(2,ti)][0],lane=Math.max(0,ti-2);
+  const L=(n.properties.blocks||[]).filter(b=>blkTrack(b)===tr&&blkLane(b)===lane).sort(blkSort).reverse();
   for(const b of L){const x0=g.x(b.t);if(tr==='act'){if(Math.abs(x-x0)<=7)return {kind:'move',b,tr,t:g.t(x)}}else{const x1=g.x(b.t+blkLen(b));if(x>=x1-6&&x<=x1+4)return {kind:'end',b,tr,t:g.t(x)};if(x>=x0&&x<x1)return {kind:'move',b,tr,t:g.t(x)}}}
-  return {kind:'empty',tr,t:g.t(x)}}
+  return {kind:'empty',tr,lane,t:g.t(x)}}
 const snapT=(t,ev)=>Math.max(0,ev&&ev.altKey?Math.round(t*100)/100:r1(t));
-const seqMates=(n,b)=>(n.properties.blocks||[]).filter(o=>o!==b&&blkTrack(o)===blkTrack(b));
+const seqMates=(n,b)=>(n.properties.blocks||[]).filter(o=>o!==b&&blkTrack(o)===blkTrack(b)&&blkLane(o)===blkLane(b));
 // how far a block may move: between its neighbours on its track, never past one
 function seqBounds(n,b){const act=blkTrack(b)==='act',d=blkLen(b);let lo=0,hi=Infinity,end=Infinity;
   seqMates(n,b).forEach(o=>{if(o.t<b.t||o.t===b.t&&o.id<b.id)lo=Math.max(lo,act?r1(o.t+0.1):o.t+blkLen(o));else{hi=Math.min(hi,act?r1(o.t-0.1):o.t-d);end=Math.min(end,o.t)}});return {lo,hi,end}}
@@ -2440,8 +2446,10 @@ function seqFits(n,b,t,d){const act=blkTrack(b)==='act';return t>=0&&!seqMates(n
 function seqFree(n,b,t){const L=seqMates(n,b).sort(blkSort),act=blkTrack(b)==='act',d=blkLen(b);let x=r1(Math.max(0,t));
   for(let k=0;k<300;k++){const hit=L.find(o=>act?Math.abs(o.t-x)<0.1-1e-6:x<o.t+blkLen(o)-1e-6&&o.t<x+d-1e-6);if(!hit)return x;x=act?r1(hit.t+0.1):r1(hit.t+blkLen(hit))}return x}
 function seqChanged(re){if(lcanvas)lcanvas.setDirty(true,true);graphChanged();seqDraw();if(re)renderProps()}
-function seqAdd(n,kind,t){const p=n.properties,B=p.blocks||(p.blocks=[]),id=1+Math.max(0,...B.map(b=>b.id));const b={id,kind,t:0,d:0,...JSON.parse(JSON.stringify(NODE_DEFS[kind].props))};fillDefaults(kind,b);
+// lane: the action track asked for; with none, the first with room at that moment
+function seqAdd(n,kind,t,lane){const p=n.properties,B=p.blocks||(p.blocks=[]),id=1+Math.max(0,...B.map(b=>b.id));const b={id,kind,t:0,d:0,...JSON.parse(JSON.stringify(NODE_DEFS[kind].props))};fillDefaults(kind,b);
   if(kind==='camera'){b.sec=2;b.hold=0;b.d=2}else if(kind==='say')b.d=sayEst('');
+  if(blkTrack(b)==='act'){let l=lane;if(l==null)for(l=0;l<SEQ_LANES-1;l++){laneSet(b,l);if(seqFits(n,b,r1(Math.max(0,t)),0))break}laneSet(b,l)}
   b.t=seqFree(n,b,t);B.push(b);seqSel=id;seqChanged(true);scv.focus()}
 function seqDel(){const n=sq(),b=seqBlock();if(!n||!b)return;n.properties.blocks=n.properties.blocks.filter(x=>x!==b);seqSel=null;seqChanged(true)}
 function setHead(n,t){seqHead[n.id]=t;seqDraw();if(seqLook)seqLookNow(n)}
@@ -2459,18 +2467,21 @@ function seqLookNow(n){if(!n)return;paneNeed('map');lookThrough(seqCamAt(n,seqHe
 scv.addEventListener('pointerdown',ev=>{const n=sq();if(!n||ev.button!==0)return;scv.focus();const h=seqHit(ev);if(!h)return;ev.preventDefault();
   if(h.kind==='ruler'){setHead(n,Math.min(seqGeom().len,snapT(h.t,ev)));sdrag={kind:'head'}}
   else if(h.kind==='empty'){if(seqSel!=null){seqSel=null;renderProps()}sdrag={kind:'head'};setHead(n,Math.min(seqGeom().len,snapT(h.t,ev)))}
-  else{if(seqSel!==h.b.id){seqSel=h.b.id;renderProps()}const B=seqBounds(n,h.b);sdrag={kind:h.kind,b:h.b,t0:h.b.t,m0:h.t,...B,moved:false}}
+  else{if(seqSel!==h.b.id){seqSel=h.b.id;renderProps()}const B=seqBounds(n,h.b);sdrag={kind:h.kind,b:h.b,t0:h.b.t,m0:h.t,...B,lanes:seqLanes(n),moved:false}}
   scv.setPointerCapture(ev.pointerId);seqDraw()});
 scv.addEventListener('pointermove',ev=>{const n=sq();if(!sdrag||!n)return;const g=seqGeom(),t=g.t(ev.clientX-g.r.left);
   if(sdrag.kind==='head'){setHead(n,Math.min(g.len,snapT(t,ev)));return}
-  const b=sdrag.b;if(sdrag.kind==='move')b.t=Math.min(sdrag.hi,Math.max(sdrag.lo,snapT(sdrag.t0+(t-sdrag.m0),ev)));
+  const b=sdrag.b;if(sdrag.kind==='move'&&blkTrack(b)==='act'){const y=ev.clientY-g.r.top;if(g.over)seqV.y+=y>g.r.height-10?6:y<SR+10?-6:0; // (an action also goes to the track under the pointer, where there is room for it)
+    const l=Math.max(0,Math.min(sdrag.lanes-1,g.row(y)-2)),was=blkLane(b);if(l!==was){laneSet(b,l);const at=snapT(sdrag.t0+(t-sdrag.m0),ev);if(seqFits(n,b,at,0)){b.t=at;Object.assign(sdrag,seqBounds(n,b))}else laneSet(b,was)}}
+  if(sdrag.kind==='move')b.t=Math.min(sdrag.hi,Math.max(sdrag.lo,snapT(sdrag.t0+(t-sdrag.m0),ev)));
   else{const d=Math.max(b.kind==='camera'?0.1:0.5,Math.min(sdrag.end-b.t,snapT(t-b.t,ev)));b.d=r1(d);if(b.kind==='camera'){if((+b.sec||0)>b.d)b.sec=b.d;b.hold=r1(b.d-b.sec)}}
   sdrag.moved=true;seqDraw()});
-padWire(scv,(x,y)=>{if(!sq()||sdrag)return;const g=seqGeom();seqV.t0=g.t0+(Math.abs(x)>=Math.abs(y)?x:y)/g.pps;seqDraw()},
-  (k,x)=>{if(!sq()||sdrag)return;const g=seqGeom(),px=Math.max(SL,x-g.r.left),t=g.t(px);seqV.z*=k;const p=seqGeom().pps;seqV.t0=t-(px-SL)/p;seqDraw()});
+padWire(scv,(x,y)=>{if(!sq()||sdrag)return;const g=seqGeom();if(g.over&&Math.abs(y)>Math.abs(x)){seqV.y+=y;seqDraw();return}seqV.t0=g.t0+(Math.abs(x)>=Math.abs(y)?x:y)/g.pps;seqDraw()},
+  (k,x)=>{if(!sq()||sdrag)return;const g=seqGeom();if(g.over&&x-g.r.left<SL){seqV.y-=Math.log(k)/0.0015;seqDraw();return}const px=Math.max(SL,x-g.r.left),t=g.t(px); // (a wheel over the track names scrolls them)
+    seqV.z*=k;const p=seqGeom().pps;seqV.t0=t-(px-SL)/p;seqDraw()});
 scv.addEventListener('pointerup',()=>{const d=sdrag;sdrag=null;if(d&&d.moved&&d.kind!=='head')seqChanged(true)});
 scv.addEventListener('dblclick',ev=>{const n=sq();if(!n)return;const h=seqHit(ev);if(!h||h.kind==='ruler')return;
-  if(h.kind==='empty')seqAdd(n,h.tr==='cam'?'camera':h.tr==='line'?'say':document.getElementById('seqAct').value,snapT(h.t,ev));
+  if(h.kind==='empty')seqAdd(n,h.tr==='cam'?'camera':h.tr==='line'?'say':document.getElementById('seqAct').value,snapT(h.t,ev),h.lane);
   else{const i=document.querySelector('#props .blkFields select, #props .blkFields textarea, #props .blkFields input');if(i)i.focus()}});
 scv.addEventListener('keydown',ev=>{if((ev.key==='Delete'||ev.key==='Backspace')&&seqBlock()){ev.preventDefault();seqDel()}
   else if((ev.ctrlKey||ev.metaKey)&&'zy'.includes(ev.key.toLowerCase())){ev.preventDefault();ev.key.toLowerCase()==='z'&&!ev.shiftKey?undo():redo()}});
@@ -2496,6 +2507,7 @@ function seqWire(n){const p=n.properties,g=id=>document.getElementById(id);
   if(g('bDel'))g('bDel').onclick=seqDel;
   const b=seqBlock();
   if(b&&g('bT'))g('bT').onchange=e=>{const t=Math.max(0,r1(+e.target.value||0));if(seqFits(n,b,t,blkLen(b))){b.t=t;seqChanged(true)}else{e.target.value=b.t;e.target.title='That overlaps another block on this track';flash2(e.target)}};
+  if(b&&g('bLane'))g('bLane').onchange=e=>{const was=blkLane(b);laneSet(b,+e.target.value);if(seqFits(n,b,b.t,0))seqChanged(true);else{laneSet(b,was);e.target.value=was;flash2(e.target)}};
   if(b&&g('bLen'))g('bLen').onchange=e=>{const d=Math.max(0.5,r1(+e.target.value||b.d));if(seqFits(n,b,b.t,d)){b.d=d;seqChanged(true)}else{e.target.value=b.d;flash2(e.target)}}}
 function flash2(e){e.style.outline='2px solid #F2958A';setTimeout(()=>{e.style.outline=''},900);toast('That overlaps another block on this track.',true)}
 // a straight chain of nodes into one Sequence, keeping the times the nodes would run at
@@ -2528,7 +2540,7 @@ function chainToSeq(){const g=graphRead(),ids=Object.values(lcanvas.selected_nod
 function seqToNodes(sn){const g=graphRead(),me=g.nodes.find(x=>x.id===sn.id);if(!me)return;let next=gNextId(g);
   const add=(type,q,x,y)=>{const o={id:next++,type,x:Math.round(x),y:Math.round(y),...JSON.parse(JSON.stringify(NODE_DEFS[type].props)),...q};g.nodes.push(o);return o};
   const W=[],X=me.x,Y=me.y,hub=me.wrap?add('cineOn',{freeze:!!me.freeze},X,Y):add('wait',{sec:0},X,Y),B=(me.blocks||[]).slice().sort(blkSort);
-  B.forEach((b,i)=>{const {id,kind,t,d,...q}=b,y=Y+(i+1)*110;let from=hub.id;
+  B.forEach((b,i)=>{const {id,kind,t,d,lane,...q}=b,y=Y+(i+1)*110;let from=hub.id;
     if(t>0){const w=add('wait',{sec:r1(t)},X+260,y);W.push({from,to:w.id});from=w.id}
     if(kind==='camera'){q.sec=Math.min(+q.sec||0,d);q.hold=r1(d-q.sec)}
     const o=add(kind,q,X+520,y);W.push({from,to:o.id})});
