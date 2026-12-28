@@ -7369,11 +7369,32 @@ function msWalkTick(ms){const B=S.base;ms.walks=ms.walks.filter(w=>{const v=w.v,
 // the strike made for the player: on the middle of the nearest reward spot no red covers
 function msStrike(v){const m=v.meter,D=m&&m.zd;if(!D||m.phase!=='strike')return;const z=D.zs.filter(z=>!z.q.red&&!z.gone&&!zdAt(m,z).red).sort((a,b)=>Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y))[0];if(!z)return;
   D.ang=Math.atan2(z.y,z.x);D.u=Math.min(1,Math.hypot(z.x,z.y)/HUB_RIM);D.phase='aim2';zdRelease()}
+// Where a squad placed by hand stands: n places, each with the way it faces. The line runs from (x, y) to (x2, y2) and faces as a formation
+// drawn in the game does (drawn left to right it faces up). On a wall (W, its two ends; ring: the middle of a
+// ring of walls, always manned from inside) they stand behind it, spread along the line. The map editor and the game hold the same copy of this.
+function sqLay(o,n,W){const out=[],dx=o.x2-o.x,dy=o.y2-o.y,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,fx=uy,fy=-ux,mx=(o.x+o.x2)/2,my=(o.y+o.y2)/2,face=Math.atan2(fy,fx);
+  if(W){const wl=Math.hypot(W.x1-W.x0,W.y1-W.y0)||1,wx=(W.x1-W.x0)/wl,wy=(W.y1-W.y0)/wl,cx=(W.x0+W.x1)/2,cy=(W.y0+W.y1)/2,q=W.ring||{x:mx,y:my},s=(q.x-cx)*-wy+(q.y-cy)*wx<0?-1:1,nx=-wy*s,ny=wx*s,half=Math.max(0,wl-68)/2,cl=v=>Math.max(-half,Math.min(half,v)),pr=(x,y)=>(x-cx)*wx+(y-cy)*wy;
+    let a=cl(Math.min(pr(o.x,o.y),pr(o.x2,o.y2))),b=cl(Math.max(pr(o.x,o.y),pr(o.x2,o.y2)));const need=(n-1)*27.5;if(b-a<need){a=cl((a+b-need)/2);b=cl(a+need);a=cl(b-need)}
+    const w=Math.min(n,Math.floor((b-a)/27.5+1e-6)+1),st=w>1?(b-a)/(w-1):0,f=Math.atan2(-ny,-nx);for(let i=0,r=0;i<n;r++){const c=r%2?Math.max(1,w-1):w,m=Math.min(c,n-i);for(let j=0;j<m;j++){const v=(a+b)/2+(j-(m-1)/2)*st,d=22+r*20;out.push({x:cx+wx*v+nx*d,y:cy+wy*v+ny*d,a:f})}i+=m}return out}
+  if(o.f==='ring'&&n>1){const R=Math.max(L/2,n*18/(2*Math.PI));for(let i=0;i<n;i++){const a=face+i/n*Math.PI*2;out.push({x:mx+Math.cos(a)*R,y:my+Math.sin(a)*R,a})}return out}
+  if(o.f==='wedge'&&n>1){const st=Math.max(18,L/2/Math.ceil((n-1)/2));for(let i=0;i<n;i++){const k=Math.ceil(i/2),s=i%2?1:-1;out.push({x:mx+ux*st*k*s-fx*st*0.8*k,y:my+uy*st*k*s-fy*st*0.8*k,a:face})}return out}
+  const cap=Math.max(1,Math.floor(L/18)+1),sp=Math.min(n,cap)>1?L/(Math.min(n,cap)-1):0;for(let i=0,r=0;i<n;r++){const m=Math.min(cap,n-i);for(let j=0;j<m;j++){const v=(j-(m-1)/2)*sp;out.push({x:mx+ux*v-fx*32*r,y:my+uy*v-fy*32*r,a:face})}i+=m}return out}
+// the wall a placed squad mans: the nearest to its middle, within 60 px
+function sqWallNear(o,L){const px=(o.x+o.x2)/2,py=(o.y+o.y2)/2;let best=null,bd=60;L.forEach(w=>{const dx=w.x1-w.x0,dy=w.y1-w.y0,k=Math.max(0,Math.min(1,((px-w.x0)*dx+(py-w.y0)*dy)/(dx*dx+dy*dy||1))),d=Math.hypot(w.x0+dx*k-px,w.y0+dy*k-py);if(d<bd){bd=d;best=w}});return best}
+// the player's squads placed on the map (M.squads), standing in their formation, or on a wall, from the start
+function msSquads(M){const Q=M.squads;if(!S.sqm||!Array.isArray(Q))return;const WL=(S.wallLines||[]).filter(L=>!L.trench&&!(L.relayRing&&L.relay)&&L.slats.length),num=Number.isFinite;let id=20000;
+  Q.slice(0,24).forEach(o=>{if(!o||!SQ_SIZE[o.k]||!FABS[o.k]||![o.x,o.y,o.x2,o.y2].every(num))return;const q=sqNew(o.k),n=Math.max(1,Math.min(q.size,o.n|0||q.size));if(o.nm)q.name=String(o.nm).slice(0,30);q.rank=musterR(o.r);q.xp=SQ_XP[q.rank]||0;
+    const L=o.wall?sqWallNear(o,WL.map(l=>({x0:l.x0,y0:l.y0,x1:l.x1,y1:l.y1,ring:l.ringC,l}))):null,made=[];
+    sqLay(o,n,L).forEach(p=>{const u=mkTroop(id++,o.k);let d={x:Math.max(10,Math.min(W-10,p.x)),y:Math.max(10,Math.min(H-10,p.y))};if(terrainAt(d.x,d.y)>=2)d=nearestPlain(d.x,d.y);
+      u.x=d.x;u.y=d.y;u.ang=u.formAng=p.a;if(L)u.manning=L.l;if(o.k==='brawler'){u.wall=!!L||o.f!=='ring'&&o.f!=='wedge';u.wallAng=p.a}if(o.hold)u.hold=true;if(o.hold||o.k==='brawler'||o.k==='mech')u.post={x:u.x,y:u.y};
+      S.troops.push(u);sqJoin(u,q);made.push(u)});q.last=q.size;
+    if(q.rank>=1)[o.g,o.u].forEach(g=>{if(g&&KITS[g]&&gearFits(g,q))sqWear(q,g,0)});
+    const ms=S.mission;if(o.group&&ms){const g=ms.groups[o.group]||(ms.groups[o.group]={side:'ally',units:[],gen:1});if(g.side==='ally')g.units.push(...made)}});sqUiSig=''}
 // a hand-made map as the run starts on it: the Rig down already (or on its vein), the ring, the structures, the veins
 function msSetup(M){const pv=!!RUN.preview,S0=S.sites||[],V=M.veins||[],i=V.findIndex(v=>v.live!==false&&(v.st==='lock'||v.st==='drill')),v=i>=0&&S0[i]&&S0[i].vein;
-  if(!M.ring&&!(M.builds||[]).length&&!V.some(q=>q.st)&&!(M.noLanding&&!M.mineTest))return;
+  if(!M.ring&&!(M.builds||[]).length&&!(M.squads||[]).length&&!V.some(q=>q.st)&&!(M.noLanding&&!M.mineTest))return;
   const snd=sfx.build;sfx.build=()=>{};try{if(!pv&&msDown(M))msRigTo(v?v.mine:S.base,true);if(M.ring)msPut({k:'ring',w:M.ring});(M.builds||[]).forEach(b=>{if(b)msPut(b)});
-    V.forEach((q,k)=>{if(q.st&&S0[k]&&S0[k].vein)msVeinTo(S0[k].vein,pv&&(q.st==='lock'||q.st==='drill')?'pin':q.st)})}finally{sfx.build=snd;S.shake.t=0}}
+    V.forEach((q,k)=>{if(q.st&&S0[k]&&S0[k].vein)msVeinTo(S0[k].vein,pv&&(q.st==='lock'||q.st==='drill')?'pin':q.st)});msSquads(M)}finally{sfx.build=snd;S.shake.t=0}}
 // wall sections broken at once: the nearest few to a point, or those in a zone (0: every one there), the Siege Ring's too
 function msSmash(ms,n){const z=n.at==='zone',m=ms.marks[z?n.zone:n.point];if(!m)return;const r=z?m.r||250:Math.max(20,+n.r||120),d=s=>Math.hypot(s.x-m.x,s.y-m.y),k=Math.max(0,Math.round(+n.num||0));
   const L=(S.wallLines||[]).filter(l=>!l.trench).flatMap(l=>l.slats).filter(s=>!s.dead&&!(s.downT>0)&&s.up>0.5&&d(s)<=r).sort((a,b)=>d(a)-d(b));(k?L.slice(0,k):L).forEach(s=>damageWall(s,1e6,true))}
@@ -7831,6 +7852,7 @@ function msOrder(ms,n,one,k0=0){if(!one&&(n.who==='squad'||n.who==='slot'||n.who
   const L=one?[one]:(n.who==='squad'?S.troops.filter(u=>u.hp>0&&!u.hidden):n.who==='slot'||n.who==='kind'?msWho(ms,n):msGroupUnits(ms,n.group)).filter(u=>u.kind!=='nest');if(!L.length)return;const stop=n.mode==='stop',hold=n.mode==='hold'||stop,rig=n.to==='rig',p=rig?S.base:ms.marks[n.point];if(!hold&&!p)return; // (stop: only the order they had is taken back)
   L.forEach((u,i)=>{if(S.troops.includes(u)){u.following=false;u.guard=null;u.target=null;u.queue=null;u.pace=null;
       if(hold){u.hold=!stop;if(stop){u.focus=null;u.formAng=null}u.dest=null;u.state='idle';u.post={x:u.x,y:u.y};return}
+      u.manning=null;u.wallHome=null;u.wallBack=null;u.formAng=null;u.wall=false; // (off its wall and out of its formation)
       i+=k0;const a=i*2.4,r=(rig?(S.base.r||40)+40:0)+24*Math.sqrt(i+1),d=nearestPlain(Math.max(10,Math.min(W-10,p.x+Math.cos(a)*r)),Math.max(10,Math.min(H-10,p.y+Math.sin(a)*r)));
       u.hold=false;u.post=null;u.state='move';u.dest={x:d.x,y:d.y}}
     else{if(hold){u.msGo=null;u.msStay=stop?null:{x:u.x,y:u.y}}else{u.msStay=null;u.msGo={rig,x:p.x,y:p.y,mode:n.mode==='walk'?'walk':'attack'}}}})}
