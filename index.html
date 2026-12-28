@@ -24203,13 +24203,14 @@ function damageEnemy0(e,d,src){if(S.mcd&&!e._share)d*=src&&src.sq==null&&(S.turr
 // Shared by Grenadier rounds and the Big Guns artillery shell — opts lets a shell carry its own
 // speed/damage/splash/color/"big" (bigger burst+shake) instead of a Grenadier's defaults, which
 // still apply whenever opts leaves a field out.
-function launchProjectile(from,target,opts){
-  if(from&&from.sq!=null&&S.sqm&&opts&&opts.dmg!=null)opts={...opts,dmg:opts.dmg*sqDmg(from)};
+// (by: the unit that fires, when the shot leaves from its muzzle or a pod cell instead of from the unit itself; sq: a burst's own small ones, already worth what they should be)
+function launchProjectile(from,target,opts){const by=opts&&opts.by||from;
+  if(by&&by.sq!=null&&S.sqm&&opts&&opts.dmg!=null)opts={...opts,dmg:opts.dmg*sqDmg(by)};
   opts=opts||{};
   const tx=target.x,ty=target.y,d=dist(from,{x:tx,y:ty});
   const speed=opts.speed||GREN_PROJ_SPEED;
   (S._nadeBirth||S.nades).push({x:from.x,y:from.y,x0:from.x,y0:from.y,tx,ty,t:0,dur:Math.max(opts.minDur||0.12,d/speed),
-    dmg:opts.dmg,splashR:opts.splashR,color:opts.color,big:!!opts.big,pellet:!!opts.pellet,vsBig:opts.vsBig||1,style:opts.style||null,track:opts.track||null,trackTo:opts.trackTo||0,spin:rnd(-3,3),kit:opts.kit||null,sub:!!opts.sub,own:!!opts.own,sq:from&&from.sq!=null?from.sq:null});
+    dmg:opts.dmg,splashR:opts.splashR,color:opts.color,big:!!opts.big,pellet:!!opts.pellet,vsBig:opts.vsBig||1,style:opts.style||null,track:opts.track||null,trackTo:opts.trackTo||0,spin:rnd(-3,3),kit:opts.kit||null,sub:!!opts.sub,sq:opts.sq!=null?opts.sq:by&&by.sq!=null?by.sq:null});
 }
 function launchNade(from,target){launchProjectile(from,target,{speed:GREN_PROJ_SPEED})}
 function explodeNade(n){const k=S._sqCred;S._sqCred=n.sq!=null?n.sq:null;try{explodeNade0(n)}finally{S._sqCred=k}} // (Squads: the burst is credited to the squad that fired it)
@@ -24223,7 +24224,7 @@ function explodeNade0(n){
     return;
   }
   const splashR=n.splashR!=null?n.splashR:GREN_SPLASH_R*S.mods.grenSplashMult;
-  const dmg=(n.dmg!=null?n.dmg:GREN_DMG*S.mods.troopDmgMult)*(n.own&&n.sq==null?mcdK('dmg'):1); // (own: a unit's shot that doesn't say which squad fired it. The mission cards still count for it)
+  const dmg=n.dmg!=null?n.dmg:GREN_DMG*S.mods.troopDmgMult;
   /*VOX*/const sqBig=n.style==='javelin'?S.enemies.filter(e=>e.hp>0&&isBigTarget(e)):null;
   const frA=S.mods.fracRounds?S.enemies.filter(e=>e.hp>0&&e.kind!=='nest'&&!e.megaGlass):null;
   S.enemies.forEach(e=>{if(dist(e,{x:n.tx,y:n.ty})<=splashR+(e.kind==='nest'?e.r*0.6:0)){damageEnemy(e,n.vsBig!==1&&isBigTarget(e)?dmg*n.vsBig*(e.megaGlass&&n.style==='javelin'?MEGA_GLASS_ROCKET:1):n.kit==='flak'&&!e.horde&&e.kind!=='dart'?dmg*FLAK_BIG:dmg);
@@ -24231,7 +24232,7 @@ function explodeNade0(n){
   /*VOX*/if(sqBig)squadBigKill(sqBig.filter(e=>e.hp<=0),n);
   if(frA&&frA.some(e=>e.hp<=0))fracDrop(n.tx,n.ty);
   if(n.kit==='fire')S.fires.push({x:n.tx,y:n.ty,r:splashR*0.9,t:FIRE_T});
-  if(n.kit==='cluster'&&!n.sub)for(let i=0;i<CLUSTER_N;i++){const a=i/CLUSTER_N*Math.PI*2+0.6,d=rnd(22,34);launchProjectile({x:n.tx,y:n.ty},{x:n.tx+Math.cos(a)*d,y:n.ty+Math.sin(a)*d},{speed:160,minDur:0.3,dmg:dmg*CLUSTER_DMG,splashR:splashR*0.6,color:'#ffd28a',sub:true,kit:'cluster'})}
+  if(n.kit==='cluster'&&!n.sub)for(let i=0;i<CLUSTER_N;i++){const a=i/CLUSTER_N*Math.PI*2+0.6,d=rnd(22,34);launchProjectile({x:n.tx,y:n.ty},{x:n.tx+Math.cos(a)*d,y:n.ty+Math.sin(a)*d},{speed:160,minDur:0.3,dmg:dmg*CLUSTER_DMG,splashR:splashR*0.6,color:'#ffd28a',sub:true,kit:'cluster',sq:n.sq})}
   burst(n.tx,n.ty,n.color||C.enemy,n.big?22:14,n.big?170:140,n.big?0.55:0.4);
   if(n.style==='mortar'){if(sfxReady('mortarBlast',0.06))sndAt(n.tx,n.ty,mortarBlast)}else sndAt(n.tx,n.ty,()=>sfx.explode());
   shakeScreen(n.big?4:2,n.big?0.25:0.15);
@@ -29000,7 +29001,7 @@ function ordT(t){if(t.state==='attack')return t.target;const f=t.focus;if(f&&t.h
 function mortarTarget(t,range){const ord=(t._ot=ordT(t))&&S.enemies.includes(t._ot)&&mortarReach(t,t._ot,range)?t._ot:null;if(ord)return ord;
   let best=null,bs=-1e9;S.enemies.forEach(e=>{if(!mortarReach(t,e,range))return;const d=dist(t,e),sc=(e.markT>0?2000:0)+(isBigTarget(e)?800:0)-d;if(sc>bs){bs=sc;best=e}});return best}
 function fireMortar(t,e){t.ang=Math.atan2(e.y-t.y,e.x-t.x);t.shotT=S.t;const d=dist(t,e),ca=Math.cos(t.ang),sa=Math.sin(t.ang),m={x:t.x+ca*17,y:t.y+sa*17};
-  launchProjectile(m,e,{speed:9999,minDur:1.2+Math.min(2.2,d/900),dmg:MORTAR_DMG*S.mods.troopDmgMult,splashR:MORTAR_SPLASH,color:'#ffb36b',big:true,vsBig:MORTAR_VS_BIG,style:'mortar',track:e,trackTo:0.55,kit:'mortar',own:true});
+  launchProjectile(m,e,{speed:9999,minDur:1.2+Math.min(2.2,d/900),dmg:MORTAR_DMG*S.mods.troopDmgMult,splashR:MORTAR_SPLASH,color:'#ffb36b',big:true,vsBig:MORTAR_VS_BIG,style:'mortar',track:e,trackTo:0.55,kit:'mortar',by:t});
   /*VOX*/squadSay(t,'shell');if(sfxReady('mortar',0.08))sndAt(t.x,t.y,mortarLaunch)}
 // The mortar crew (after a real 81mm team): a round slotted baseplate, a long tube slanted up toward the target,
 // ribbed at its breech, flared at the muzzle, on a bipod with a sight and a traverse wheel, the crewman kneeling
@@ -29850,7 +29851,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
       if(t.volley){t.volT-=dt;if(t.volT<=0){const c=t.volTgt&&t.volTgt.hp>0&&S.enemies.includes(t.volTgt)?t.volTgt:null;
           if(t.pods>0&&(c||t.volAt)){const at=c?{x:c.x,y:c.y}:t.volAt;t.volAt=at;t.ang=Math.atan2(at.y-t.y,at.x-t.x);
             const a=rnd(0,Math.PI*2),r=Math.sqrt(Math.random())*(t.volR||GREN_POD_SPREAD*sqSpreadK(t)),cell=GREN_PODS-t.pods,back=podCellPos(t,cell);
-            launchProjectile(back,{x:at.x+Math.cos(a)*r,y:at.y+Math.sin(a)*r},{speed:GREN_PROJ_SPEED*0.8,minDur:0.55,dmg:GREN_POD_DMG*S.mods.troopDmgMult,splashR:GREN_POD_SPLASH*S.mods.grenSplashMult,color:kit==='cryo'?'#8fe3ff':ROCKET_COLOR,style:'pod',kit,own:true});
+            launchProjectile(back,{x:at.x+Math.cos(a)*r,y:at.y+Math.sin(a)*r},{speed:GREN_PROJ_SPEED*0.8,minDur:0.55,dmg:GREN_POD_DMG*S.mods.troopDmgMult,splashR:GREN_POD_SPLASH*S.mods.grenSplashMult,color:kit==='cryo'?'#8fe3ff':ROCKET_COLOR,style:'pod',kit,by:t});
             t.pods--;t.podShotT=S.t;t.volT=GREN_POD_GAP;if(sfxReady('podShot',0.05)){noiseCrack(0.09,0.06,900);tone(320,0.12,'sawtooth',0.035,0,640)}}
           if(t.pods<=0||!(c||t.volAt)){t.volley=false;t.volTgt=null;t.volAt=null;t.volR=0;t.podT=0}}}}
     // Rocketeer: paint the target with the laser; when the paint holds for ROCKET_PAINT, fire the Javelin
@@ -29858,7 +29859,7 @@ function update(dt){if(S.noFoes&&S.enemies.length)S.enemies.length=0; // (the mi
       if(!c||c.hp<=0||!(S.enemies.includes(c)||c.megaGlass)||dist(t,c)-(c.mega?c.r:0)>range*(kit==='flak'&&S.mods.relayDef==='radar'?2.5:1.25)){t.paintT=0;t.paintTgt=null;t.cd=Math.min(t.cd,0.4)}
       else{t.ang=Math.atan2(c.y-t.y,c.x-t.x);t.paintT-=dt;
         if(t.paintT<=0){t.paintT=0;t.paintTgt=null;t.shotT=S.t;const m=muzAt(gunMuzzle(t,10));/*VOX*/squadSay(t,'launch');
-          launchProjectile(m,c,{speed:ROCKET_PROJ_SPEED,minDur:1.1,dmg:ROCKET_DMG*S.mods.troopDmgMult*wireK(t,c),splashR:ROCKET_SPLASH_R*(kit==='flak'?FLAK_R:1),color:kit==='flak'?'#c7d0da':ROCKET_COLOR,big:true,vsBig:kit==='flak'?FLAK_BIG:ROCKET_VS_BIG,style:'javelin',track:c,kit,own:true});
+          launchProjectile(m,c,{speed:ROCKET_PROJ_SPEED,minDur:1.1,dmg:ROCKET_DMG*S.mods.troopDmgMult*wireK(t,c),splashR:ROCKET_SPLASH_R*(kit==='flak'?FLAK_R:1),color:kit==='flak'?'#c7d0da':ROCKET_COLOR,big:true,vsBig:kit==='flak'?FLAK_BIG:ROCKET_VS_BIG,style:'javelin',track:c,kit,by:t});
           if(kit==='cluster'&&S.mods.relayOff==='armored')S.relays.forEach(r=>{if(r.built&&r.tetherOk&&r.hp>0&&dist(r,c)<TURRET_RANGE*1.6)launchProjectile({x:r.x,y:r.y-14},c,{speed:ROCKET_PROJ_SPEED,minDur:0.9,dmg:ROCKET_DMG*0.6,splashR:ROCKET_SPLASH_R,color:ROCKET_COLOR,big:true,style:'javelin',track:c})});
           if(sfxReady('jav',0.1)){noiseCrack(0.12,0.07,700);tone(180,0.5,'sawtooth',0.04,0.15,520)}}}}
     // a Paladin's jab: once the wind-up runs out it lands on its target if that's still in reach
