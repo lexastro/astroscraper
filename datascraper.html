@@ -11868,7 +11868,7 @@ function yardRoll(){const [a,b]=YARD_ODDS[Math.min(YARD_ODDS.length-1,settle.sit
 function yardOpen(n){n=Math.min(n,settle.salv);if(n<1)return;const got={};settle.salv-=n;for(let i=0;i<n;i++){const k=yardRoll();got[k]=(got[k]||0)+1;settleAdd(k,1)}
   settleMsg=`<p>Opened ${n}:</p><div class="stStock">${matChips(got)}</div>`;settleSave();sfx.click();renderSettle()}
 const yardHtml=()=>`<b>Salvage: ${settle.salv}</b>${settleMsg}`+(settle.salv?`<div class="stBtns"><button type="button" id="stOpen1" class="secondary">Open one</button><button type="button" id="stOpenAll">Open all</button></div>`:settleMsg?'':'<p>None here. Salvage wrecks in a run and don’t sell the pieces at a depot. They take no room in the hold.</p>');
-function settleRepair(k,free){const c=settleStep(k);if(!c||(!free&&!settleCan(k)))return;if(!free)for(const r in c)settleAdd(r,-c[r]);settle.sites[k]++;if(!pinSite())settle.pin=null;settleSave();sfx.click();renderSettle()}
+function settleRepair(k,free){const c=settleStep(k);if(!c||(!free&&!settleCan(k)))return;if(!free)for(const r in c)settleAdd(r,-c[r]);const was=skyKey(k);settle.sites[k]++;if(k in SKY_BASE&&skyKey(k)!==was)SKY.mk[k]=skyKey(k);if(!pinSite())settle.pin=null;settleSave();sfx.click();renderSettle()}
 const settleIcon=k=>{const r=SETTLE_RES[k];return `<svg viewBox="0 0 24 24" fill="${r.c}" stroke="${r.c}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${r.d}</svg>`};
 const settleState=k=>SETTLE_SITES[k].locked?['Locked','#7f8b98']:SETTLE_SITES[k].up?[SETTLE_UP[settle.sites[k]],'#9ad36a']:settle.sites[k]>2?['Level '+(settle.sites[k]-2),'#9ad36a']:SETTLE_STATE[settle.sites[k]];
 function openSettle(land){mmGone(); // (from the live menu the picture is up already)
@@ -11904,7 +11904,7 @@ const campGoLabel=()=>campCh1()?`Run ${camp.done+1}: ${CAMP_RUNS[camp.done].name
 // always shown whole and centred on the screen, between the bars and clear of the card, and the rest of the plate fills the screen
 // around it, so any shape from 4:3 to 32:9 is full with no bars. The pictures start loading early (skyLoad: at start-up when the switch is on, and
 // when it is turned on), the cut-outs for the current levels first. Each building's levels are composed once into one canvas, so
-// a frame is one picture draw plus small sprites; a repair or upgrade fades its cut-out in.
+// a frame is one picture draw plus small sprites; a repair or upgrade is built on screen behind a scaffold (SKY.jobs, below).
 // On top, drawn live: troopers (how many: the Barracks), robots and sparks at the repair stands (the Robot bay), drones (the
 // Workshop), cargo drones (the Salvage yard and the Storage), the mast's beacon (the Scanner mast) and dust (always). It runs only while the settlement is on screen.
 // The Rig is not in the plate: it is its own sprite (rig1, legs out; rig0 and rig5 with the legs folded and half out; rig-sh its shadow,
@@ -11916,7 +11916,7 @@ const SKY_BASE={gate:0,mast:0,bay:0,shop:0,store:0,yard:0,barracks:1,pad:2}; // 
 // where each site's label hangs (world x, y, z: its top edge) and what a click on the picture picks (x, y, r: half the width, h: the height)
 const SKY_TAG={gate:[0,52,70],mast:[-455,-70,0],bay:[455,-60,0],shop:[-392,250,0],store:[685,270,0],pad:[0,440,0],yard:[-709,310,0],barracks:[392,250,0]};
 const SKY_HIT={gate:[0,-120,190,330],mast:[-455,-150,90,360],bay:[455,-138,100,170],shop:[-392,184,120,110],store:[685,205,100,230],pad:[0,346,110,90],yard:[-709,200,150,110],barracks:[392,184,120,110]};
-const SKY={rig:null,land:null,st:0,ld:{},ok:{},plate:null,dep0:null,dep:null,base:null,old:null,spare:null,lv:null,want:'',fade:1,raf:0,last:0,v:null,vk:'',fc:0,t0:0,ft:0,fw:0};
+const SKY={rig:null,land:null,st:0,ld:{},ok:{},plate:null,dep0:null,dep:null,base:null,depN:null,show:{},mk:{},jobs:[],lv:null,want:null,raf:0,last:0,v:null,vk:'',fc:0,t0:0,ft:0,fw:0};
 // The same pictures at twice the size are in settlement/2x/ (sharpened, for the camera's close-ups). Everything is still placed in the plate's
 // own 4800x1350 units; only the canvas the base is composed on grows. Phones, tablets, Low graphics and PCs with little memory keep the
 // small ones, and a big one that fails to load falls back to its small one.
@@ -11933,13 +11933,88 @@ function skyLoad(){if(SKY.st)return;SKY.st=1;
   Promise.all([skyPic('plate.webp'),skyImg('plate-d.png'),Promise.all(['rig0','rig5','rig1','rig-sh'].map(n=>(n==='rig-sh'?skyImg:skyPic)(n+'.webp'))),...skyNeed().map(skyPatch)]).then(([p,d,R])=>{SKY.plate=p;SKY.dep0=skyDepth(d);SKY.rig=R;SKY.st=2;skyCompose(true);
     const L=Object.keys(SKY_M.patch),next=()=>{const n=L.shift();if(n)skyPatch(n).then(next,next)};next()}, // (then every other cut-out, one at a time)
   ()=>{SKY.st=-1})}
-// the buildings at their current levels, into one canvas (and their depth into one map); fades in from the last one unless snap
-function skyCompose(snap){const [W,H]=SKY_M.plate,K=SKY.plate.width/W,c=SKY.spare||document.createElement('canvas');if(c.width!==W*K||c.height!==H*K){c.width=W*K;c.height=H*K}
-  const g=c.getContext('2d');g.setTransform(K,0,0,K,0,0);g.imageSmoothingQuality='high';g.globalAlpha=1;g.drawImage(SKY.plate,0,0,W,H);const D0=SKY.dep0,D=D0&&{w:D0.w,h:D0.h,f:D0.f.slice()},L=[];
-  for(const k in SKY_BASE){const n=skyKey(k),P=n&&SKY.ok[n];if(!P)continue;L.push(n);const r=SKY_M.patch[n];g.drawImage(P.c,r[0],r[1],r[2],r[3]);
-    if(D&&P.d){const ox=(r[0]>>1)-SKY_M.dOff[0],oy=(r[1]>>1)-SKY_M.dOff[1],E=P.d;for(let y=0;y<E.h;y++){const Y=oy+y;if(Y<0||Y>=D.h)continue;for(let x=0;x<E.w;x++){const i=y*E.w+x,X=ox+x;if(E.m[i]&&X>=0&&X<D.w)D.f[Y*D.w+X]=E.f[i]}}}}
+// the levels on screen: a building that is still going up stays at the level being built until it is done
+const skyGoal=()=>{const G={};for(const k in SKY_BASE){const j=SKY.jobs.find(j=>j.k===k);G[k]=j?j.n:skyKey(k)}return G},skyGoalKey=G=>Object.values(G).filter(Boolean).join();
+function skyPaint(q,G){const [W,H]=SKY_M.plate;q.imageSmoothingQuality='high';q.drawImage(SKY.plate,0,0,W,H);for(const k in SKY_BASE){const P=G[k]&&SKY.ok[G[k]];if(P){const r=SKY_M.patch[G[k]];q.drawImage(P.c,r[0],r[1],r[2],r[3])}}}
+function skyDepths(G){const D0=SKY.dep0;if(!D0)return null;const D={w:D0.w,h:D0.h,f:D0.f.slice()};
+  for(const k in SKY_BASE){const n=G[k],E=n&&SKY.ok[n]&&SKY.ok[n].d;if(!E)continue;const r=SKY_M.patch[n],ox=(r[0]>>1)-SKY_M.dOff[0],oy=(r[1]>>1)-SKY_M.dOff[1];
+    for(let y=0;y<E.h;y++){const Y=oy+y;if(Y<0||Y>=D.h)continue;for(let x=0;x<E.w;x++){const i=y*E.w+x,X=ox+x;if(E.m[i]&&X>=0&&X<D.w)D.f[Y*D.w+X]=E.f[i]}}}return D}
+// the buildings at their current levels, into one canvas (and their depth into one map). What changed goes up behind a scaffold when it
+// was repaired or upgraded just now (SKY.mk, from settleRepair); any other change (a reset, another settlement) fades in; snap: neither
+function skyCompose(snap){const [W,H]=SKY_M.plate,K=SKY.plate.width/W,c=SKY.base||document.createElement('canvas'),was=SKY.show,G=skyGoal();if(c.width!==W*K||c.height!==H*K){c.width=W*K;c.height=H*K}
+  const g=c.getContext('2d');g.setTransform(K,0,0,K,0,0);g.globalAlpha=1;skyPaint(g,G);
   if(K>1){const s=c._sm||(c._sm=document.createElement('canvas'));s.width=W;s.height=H;const q=s.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(c,0,0,W,H)} // (a clean half-size copy for when the camera is far out: shrinking the big one that much every frame shimmers)
-  if(snap){SKY.spare=SKY.base&&SKY.base!==c?SKY.base:null;SKY.old=null;SKY.fade=1}else{SKY.spare=SKY.old;SKY.old=SKY.base;SKY.fade=0}SKY.base=c;SKY.dep=D;SKY.lv=L.join()}
+  SKY.base=c;SKY.depN=skyDepths(G);SKY.show=G;SKY.lv=skyGoalKey(G);
+  if(!snap){const ch=Object.keys(G).filter(k=>G[k]!==was[k]),fade=[];for(const k of ch){const mk=SKY.mk[k]===G[k];delete SKY.mk[k];if(!mk||!skyJob(k,was[k],G,K))fade.push(k)}
+    if(fade.length)SKY.jobs.push(skyOld(null,fade.flatMap(k=>[was[k],G[k]]),{...G,...Object.fromEntries(fade.map(k=>[k,was[k]]))},K))}
+  skyJobDepth()}
+// ---- a repair or an upgrade going up (SKY.jobs): a scaffold climbs the site, the new building shows from the ground up behind it with
+// welding sparks and two workers at the working line, then the scaffold comes down. The base canvas already holds the finished picture:
+// a job is a cut-out of how the place looked before, drawn over it above the line. The scaffold stands in the picture's own space: the
+// new part is read back from the depth maps into SKY_CELL blocks, and every open side of a block gets a frame, cut into short pieces that
+// are left out where the building (the old one above the line, the new one below) is in front of them. All of that is worked out once per job.
+const SKY_BUILD_T=8,SKY_FADE_T=1.4,SKY_UP=.15,SKY_B0=.15,SKY_B1=.82,SKY_DOWN=.86,SKY_CELL=36,SKY_LIFT=24;
+const skyC01=v=>v<0?0:v>1?1:v,skyEz=x=>x*x*(3-2*x),skyHash=n=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)};
+// how the place looked before (G: the levels to paint), in the box around the given cut-outs, at the base's size and half of it
+function skyOld(k,L,G,K){let x0=1e9,y0=1e9,x1=0,y1=0;for(const n of L){const r=n&&SKY_M.patch[n];if(!r)continue;x0=Math.min(x0,r[0]);y0=Math.min(y0,r[1]);x1=Math.max(x1,r[0]+r[2]);y1=Math.max(y1,r[1]+r[3])}
+  const w=x1-x0,h=y1-y0,c=document.createElement('canvas');c.width=w*K;c.height=h*K;const q=c.getContext('2d');q.setTransform(K,0,0,K,-x0*K,-y0*K);skyPaint(q,G);return {k,x:x0,y:y0,w,h,K,c,t:0}}
+const skyHalf=j=>{if(j.K>1){const s=j.sm=document.createElement('canvas');s.width=j.w;s.height=j.h;const q=s.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(j.c,0,0,j.w,j.h)}return j};
+function skyJob(k,from,G,K){const n=G[k];if(!n||!SKY.depN||!SKY.ok[n].d||sdCalm())return false;
+  try{const A={...G,[k]:from},j=skyOld(k,[from,n],A,K),{x:x0,y:y0,w,h}=j;j.n=n;j.l0=n.slice(-1)-1;
+    const px=S=>{const c=document.createElement('canvas');c.width=w;c.height=h;const q=c.getContext('2d',{willReadFrequently:true});q.translate(-x0,-y0);skyPaint(q,S);return q.getImageData(0,0,w,h).data},a=px(A),b=px(G);
+    // what changed: ch, clearly (it sets the box the line climbs through), and any change at all, a little wider (it cuts the old look out, so two sites at once don't cover each other)
+    const ch=new Uint8Array(w*h),mk=new ImageData(w,h),md=new Uint32Array(mk.data.buffer);let mx0=w,my0=h,mx1=-1,my1=-1;
+    for(let i=0;i<w*h;i++){const q=i*4,d=Math.abs(a[q]-b[q])+Math.abs(a[q+1]-b[q+1])+Math.abs(a[q+2]-b[q+2]);if(d>34)ch[i]=1;
+      if(d>6){const X=i%w,Y=(i-X)/w;for(let v=Math.max(0,Y-2);v<=Math.min(h-1,Y+2);v++)md.fill(0xffffffff,v*w+Math.max(0,X-2),v*w+Math.min(w-1,X+2)+1)}}
+    const C=new Uint8Array(w*h);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(ch[i]&&ch[i-1]+ch[i+1]+ch[i-w]+ch[i+w]>=3){C[i]=1;if(x<mx0)mx0=x;if(x>mx1)mx1=x;if(y<my0)my0=y;if(y>my1)my1=y}}
+    if(mx1<0)return false;
+    j.C=C;j.y0=y0+my0;j.bh=my1-my0+1;j.r0=new Int16Array(h).fill(-1);j.r1=new Int16Array(h);for(let y=my0;y<=my1;y++)for(let x=mx0;x<=mx1;x++)if(C[y*w+x]){if(j.r0[y]<0)j.r0[y]=x;j.r1[y]=x}
+    const m=document.createElement('canvas');m.width=w;m.height=h;m.getContext('2d').putImageData(mk,0,0);const q=j.c.getContext('2d');q.globalCompositeOperation='destination-in';q.drawImage(m,x0,y0,w,h);
+    j.dO=skyDepths(A).f;j.sc=skyScaf(k,n,j.dO,SKY.depN.f);j.ly=j.y0+j.bh;skyHalf(j);SKY.jobs.push(j);return true}catch(e){return false}} // (pictures the page may not read, opened from a file say: it fades in instead)
+function skyScaf(k,n,dO,dN){const C=SKY_M.cam,E=SKY.ok[n].d,r=SKY_M.patch[n],{w:DW,h:DH}=SKY.depN,ox=(r[0]>>1)-SKY_M.dOff[0],oy=(r[1]>>1)-SKY_M.dOff[1],pts=[],zs=[];
+  for(let y=0;y<E.h;y++)for(let x=0;x<E.w;x++){if(!E.m[y*E.w+x])continue;const X=ox+x,Y=oy+y;if(X<0||Y<0||X>=DW||Y>=DH)continue;const i=Y*DW+X; // (back from a picture point and its depth to the world point it shows)
+    const wx=((X+SKY_M.dOff[0])*2+1-C.org[0])/C.S,v=((Y+SKY_M.dOff[1])*2+1-C.org[1])/C.S,d=dN[i]*C.vl,wy=(v+C.bz*d)/(C.sq+C.bz*C.zk),wz=d-wy*C.zk;zs.push(wz);if(Math.abs(dN[i]-dO[i])>2)pts.push([wx,wy,wz])}
+  zs.sort((a,b)=>a-b);const z0=zs[Math.floor(zs.length*.03)]||0;let th=0;
+  const tg=['mast','bay','shop','barracks'].includes(k)&&SKY_TAG[k];if(tg){let sx=0,sy=0,xx=0,yy=0,xy=0;const L=pts.filter(p=>p[2]>z0+12&&Math.hypot(p[0]-tg[0],p[1]-tg[1])<230),m=L.length; // (these four stand at an angle: which one)
+    if(m>20){for(const p of L){sx+=p[0]/m;sy+=p[1]/m}for(const p of L){const a=p[0]-sx,b=p[1]-sy;xx+=a*a;yy+=b*b;xy+=a*b}th=.5*Math.atan2(2*xy,xx-yy)}}
+  const c=Math.cos(th),s=Math.sin(th),G=SKY_CELL,cells=new Map(),key=(i,j)=>(i+500)*1000+j+500;
+  for(const [x,y,z] of pts){if(z<z0+12)continue;const i=Math.floor((x*c+y*s)/G),j=Math.floor((-x*s+y*c)/G),q=key(i,j);let e=cells.get(q);if(!e)cells.set(q,e={n:0,h:0,i,j});e.n++;if(z>e.h)e.h=z}
+  for(const [q,e] of cells){if(e.n<6)cells.delete(q);else e.top=z0+Math.ceil((e.h-z0)/SKY_LIFT)*SKY_LIFT}
+  const seg=[[],[],[],[],[]],decks=[],seen=new Set(),W=(u,v,z)=>[u*c-v*s,u*s+v*c,z];let zmax=z0;
+  const vis=(f,mx,my,y,z)=>{const X=(mx>>1)-SKY_M.dOff[0],Y=(my>>1)-SKY_M.dOff[1];return X<0||Y<0||X>=DW||Y>=DH||f[Y*DW+X]<(y*C.zk+z)/C.vl+3};
+  const add=(P,Q,st)=>{const a=skyPrj(...P),b=skyPrj(...Q),id=[a[0],a[1],b[0],b[1],st].map(Math.round).join();if(seen.has(id))return;seen.add(id);
+    const m=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/8)),at=(p,q,f)=>p+(q-p)*f;let c=false;for(let q=0;q<m;q++){const f0=q/m,f1=(q+1)/m,fm=(f0+f1)/2,mx=at(a[0],b[0],fm),my=at(a[1],b[1],fm),y=at(P[1],Q[1],fm),z=at(P[2],Q[2],fm),vn=vis(dN,mx,my,y,z),vo=vis(dO,mx,my,y,z);
+      if(vn||vo)seg[st].push({c,x1:at(a[0],b[0],f0),y1:at(a[1],b[1],f0),x2:at(a[0],b[0],f1),y2:at(a[1],b[1],f1),my,z:Math.max(at(P[2],Q[2],f0),at(P[2],Q[2],f1)),vn,vo});c=vn||vo}};
+  for(const e of cells.values()){zmax=Math.max(zmax,e.top+10);for(const [du,dv] of [[1,0],[-1,0],[0,1],[0,-1]]){const nb=cells.get(key(e.i+du,e.j+dv)),zb=nb?nb.top:z0;if(zb>=e.top)continue;
+    const eu=(e.i+.5+du*.5)*G,ev=(e.j+.5+dv*.5)*G,tu=-dv*G/2,tv=du*G/2,pt=(sd,off,z)=>W(eu+sd*tu+du*off,ev+sd*tv+dv*off,z),zt=e.top;
+    for(const sd of [-1,1]){add(pt(sd,13,zb),pt(sd,13,zt+10),0);add(pt(sd,3,zb),pt(sd,3,zt+10),3)}add(pt(-1,13,zt+10),pt(1,13,zt+10),4);
+    for(let z=zb+SKY_LIFT,q=0;z<=zt+.5;z+=SKY_LIFT,q++){add(pt(-1,13,z),pt(1,13,z),1);add(pt(-1,3,z),pt(-1,13,z),3);add(pt(1,3,z),pt(1,13,z),3);const sd=(q+e.i+e.j)%2?1:-1;add(pt(sd,13,z-SKY_LIFT),pt(-sd,13,z),2);
+      const m=W(eu+du*10,ev+dv*10,z),p=skyPrj(...m);decks.push({p:[pt(-1,3,z),pt(1,3,z),pt(1,13,z),pt(-1,13,z)].map(w=>skyPrj(...w)),x:p[0],my:p[1],z,vn:vis(dN,p[0],p[1],m[1],m[2]),vo:vis(dO,p[0],p[1],m[1],m[2])})}}}
+  return {seg,decks,z0,zmax}}
+// what hides the walkers and drones: the old building above the working line, the new one below it
+function skyJobDepth(j,from){const N=SKY.depN;if(!N){SKY.dep=null;return}const L=SKY.jobs.filter(j=>j.dO);if(!L.length){SKY.dep=N;return}
+  const rows=(j,y0,y1,old)=>{const X0=Math.max(0,(j.x>>1)-SKY_M.dOff[0]),X1=Math.min(N.w,((j.x+j.w)>>1)-SKY_M.dOff[0]+1);for(let y=Math.max(0,y0);y<Math.min(N.h,y1);y++)for(let i=y*N.w+X0;i<y*N.w+X1;i++)if(j.dO[i]!==N.f[i])SKY.dep.f[i]=old?j.dO[i]:N.f[i]},Y=y=>(y>>1)-SKY_M.dOff[1];
+  if(j){rows(j,Y(j.ly),Y(from)+1,false);return}
+  SKY.dep={w:N.w,h:N.h,f:N.f.slice()};for(const j of L)rows(j,Y(j.y),Y(j.ly),true)}
+function skyJobStep(dt){if(!SKY.jobs.length)return;let done=false;
+  for(const j of SKY.jobs)if(j.k){const n=skyKey(j.k);if(n!==j.n){if(SKY.mk[j.k]===n)j.fast=true;else{SKY.jobs.length=0;skyJobDepth();return}}} // (upgraded again while it goes up: hurry this one along, the next follows. Reset: drop it)
+  for(const j of SKY.jobs){j.t+=dt*(j.fast?5:1);const T=j.k?SKY_BUILD_T:SKY_FADE_T;if(j.t>=T){j.end=done=true;continue}
+    if(j.k){const u=skyC01((j.t/T-SKY_B0)/(SKY_B1-SKY_B0)),ly=j.y0+Math.round(j.bh-u*(j.bh+2)),was=j.ly;if(ly!==was){j.ly=ly;skyJobDepth(j,was)}}}
+  if(done){SKY.jobs=SKY.jobs.filter(j=>!j.end);skyJobDepth()}}
+function skyJobDraw(g,far){for(const j of SKY.jobs){const c=far&&j.sm||j.c,q=c.width/j.w,p=j.t/(j.k?SKY_BUILD_T:SKY_FADE_T),cut=(y0,y1,a)=>{if(y1<=y0||a<=0)return;g.globalAlpha=a;g.drawImage(c,0,(y0-j.y)*q,c.width,(y1-y0)*q,j.x,y0,j.w,y1-y0);g.globalAlpha=1};
+    if(!j.k)cut(j.y,j.y+j.h,1-skyEz(p));else{cut(j.y,j.y0,1-skyC01((p-SKY_B1)/.1));cut(j.y0,Math.min(j.ly,j.y0+j.bh),1);cut(j.y0+j.bh,j.y+j.h,1-skyC01(p/SKY_B0))}} // (faint changes above and below the building, a shadow's edge say, fade)
+  for(const j of SKY.jobs)if(j.k)skyJobScaf(g,j)}
+function skyJobScaf(g,j){const {seg,decks,z0,zmax}=j.sc,p=j.t/SKY_BUILD_T,zs=z0+(zmax-z0+2)*skyEz(skyC01(p/SKY_UP))*(1-skyEz(skyC01((p-SKY_DOWN)/(1-SKY_DOWN)))),lc=j.ly&~3,on=e=>e.z<=zs&&(e.my>=lc?e.vn:e.vo);if(zs<=z0+1)return;const ck=zs.toFixed(1)+','+lc,had=j.pk===ck;if(!had){j.pk=ck;j.pp={}} // (the lines are gathered anew only when the scaffold or the working line has moved on)
+  const path=st=>{if(j.pp[st])return j.pp[st];const P=j.pp[st]=new Path2D();let r=null;for(const e of seg[st]){const v=on(e);if(r&&!(v&&e.c)){P.lineTo(r.x2,r.y2);r=null}if(v){if(!r)P.moveTo(e.x1,e.y1);r=e}}if(r)P.lineTo(r.x2,r.y2);return P},line=(P,col,lw)=>{g.strokeStyle=col;g.lineWidth=lw;g.stroke(P)};
+  g.save();g.lineCap='butt';g.lineJoin='miter';line(path(3),'rgba(16,18,23,.8)',1.2);
+  const F=j.pp.F||(j.pp.F=new Path2D()),R=j.pp.R||(j.pp.R=new Path2D());if(!had)for(const d of decks)if(on(d)){const q=d.p;F.moveTo(...q[0]);F.lineTo(...q[1]);F.lineTo(...q[2]);F.lineTo(...q[3]);F.closePath();R.moveTo(...q[3]);R.lineTo(...q[2])}g.fillStyle='#57462b';g.fill(F);line(R,'#c79a3e',1);
+  if(skyWantBig())line(path(2),'rgba(16,18,23,.7)',1);line(path(1),'#1b1d23',1.5);const up=path(0);line(up,'#15171c',2.4);g.translate(-.7,0);line(up,'rgba(175,183,196,.7)',.8);g.translate(.7,0);line(path(4),'#d8a53c',1.5); // (phones and Low graphics leave the cross braces out)
+  const y=j.ly-j.y,t=j.t;if(p>SKY_B0&&p<SKY_B1&&j.ly>=j.y0&&y<j.h){const a=j.r0[y],b=j.r1[y];if(a>=0)for(let n=0;n<3;n++){const x=a+(b-a)*skyHash(Math.floor(t*1.7+n*.37)*3.1+n*17);if(!j.C[y*j.w+(x|0)])continue;skySpark(g,j.x+x,j.ly,t,n);if(n>1)continue;
+    let d=null,bd=4900;for(const q of decks){if(!on(q))continue;const e=(q.x-j.x-x)**2+(q.my-j.ly-10)**2*4;if(e<bd){bd=e;d=q}}if(d)skyWorker(g,d.x,d.my,n?-1:1)}}
+  g.restore()}
+function skySpark(g,x,y,t,n){const f=.6+.4*Math.sin(t*61+n*9),G=g.createRadialGradient(x,y,0,x,y,15);g.globalCompositeOperation='lighter';G.addColorStop(0,`rgba(255,240,200,${.95*f})`);G.addColorStop(.25,`rgba(255,180,80,${.5*f})`);G.addColorStop(1,'rgba(255,150,60,0)');g.fillStyle=G;g.fillRect(x-16,y-16,32,32);
+  g.fillStyle='rgba(255,215,140,.9)';for(let i=0;i<7;i++){const q=t*2.6+i/7+n*.31,a=q%1,dx=(skyHash(i+n*13+Math.floor(q))-.5)*26;g.fillRect(x+dx*a,y+a*a*24-a*6,1.6,1.6)}g.globalCompositeOperation='source-over'}
+function skyWorker(g,x,y,dir){g.fillStyle='#14151a';g.fillRect(x-2,y-9,4,7);g.fillRect(x-2,y-2,1.5,3);g.fillRect(x+.5,y-2,1.5,3);g.fillStyle='#e0a43a';g.fillRect(x-2,y-7,4,2);g.fillStyle='#c9ced6';g.fillRect(x-1.5,y-12,3,3);g.fillStyle='#14151a';g.fillRect(x+dir*2,y-8,dir*3,1.5)}
 // where the picture sits: the core whole inside the room the bars and the card leave, the plate covering the rest of the screen
 function skyFit(){const $=id=>document.getElementById(id),cv=$('stCanvas'),w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return null;if(SD.on)return sdFit(w,h);
   const R=cv.getBoundingClientRect(),q=R.width/w||1,box=id=>{const e=$(id);if(!e||e.hidden||!e.offsetParent)return null;const b=e.getBoundingClientRect();return {l:(b.left-R.left)/q,r:(b.right-R.left)/q,t:(b.top-R.top)/q,b:(b.bottom-R.top)/q}};
@@ -12012,7 +12087,7 @@ const SKYL=(()=>{const C=SKY_M.cam,HG=SKY_M.hg,DEG=Math.PI/180,TAU=Math.PI*2,ZS=
   function posD(d){const a=DP[d.r[d.leg]],b=DP[d.r[1-d.leg]],k=ss(.08,.92,d.u),lift=ss(0,.2,d.u)*ss(1,.8,d.u);d.x=a[0]+(b[0]-a[0])*k;d.y=a[1]+(b[1]-a[1])*k;const g0=hgt(d.x,d.y);d.g=g0;d.z=g0+a[2]+(b[2]-a[2])*k+(d.alt-20)*lift+Math.sin(T*2.6+d.ph)*1.6;d.dir=b[0]>a[0]?1:-1;d.len=Math.hypot(b[0]-a[0],b[1]-a[1])}
   function stepD(d,dt){d.a=Math.min(1,d.a+dt*.8);if(d.hov>0){d.hov-=dt;posD(d);if(d.hov<=0&&d.retire)d.dead=1;return}d.u+=dt/(d.len/58+5);if(d.u>=1){d.u=0;d.leg=1-d.leg;d.hov=2+rnd()*3.5;d.cargo=d.type=='c'?d.leg==0:rnd()<.3}posD(d)}
   // how many of each, from the building it is tied to
-  const lv=k=>Math.min(2,settle.sites[k]|0),want=()=>({t:[2,6,12][lv('barracks')],r:[0,3,7][lv('bay')],d:[0,2,4][lv('shop')],c:[0,1,2][lv('yard')]+[0,1,2][lv('store')]});
+  const lv=k=>{const j=SKY.jobs.find(j=>j.k===k);return j?j.l0:Math.min(2,settle.sites[k]|0)},want=()=>({t:[2,6,12][lv('barracks')],r:[0,3,7][lv('bay')],d:[0,2,4][lv('shop')],c:[0,1,2][lv('yard')]+[0,1,2][lv('store')]});
   let spT=0;function census(dt){spT-=dt;if(spT>0)return;spT=.7;const W=want();
     for(const k of ['t','r']){const L=E.filter(e=>e.type==k&&!e.retire),n=W[k];if(L.length<n)spawn(k);else if(L.length>n){L[L.length-1].retire=1;L[L.length-1].wait=0}}
     for(const k of ['d','c']){const L=D.filter(e=>e.type==k&&!e.retire),n=W[k];if(L.length<n)spawnD(k);else if(L.length>n)L[L.length-1].retire=1}}
@@ -12065,15 +12140,15 @@ const SKYL=(()=>{const C=SKY_M.cam,HG=SKY_M.hg,DEG=Math.PI/180,TAU=Math.PI*2,ZS=
     if(gust>0){const G=g.createLinearGradient(0,HY,0,PH);G.addColorStop(0,'rgba(220,186,150,0)');G.addColorStop(1,'rgba(220,186,150,'+.3*gust+')');g.fillStyle=G;g.fillRect(x0,y0,x1-x0,y1-y0);g.strokeStyle='rgba(244,220,190,'+.2*gust+')';g.lineWidth=1.2;g.beginPath();for(const s of STR){g.moveTo(s.x,s.y);g.lineTo(s.x-s.l,s.y+2)}g.stroke()}}
   return {hgt,step,draw,warm:sec=>{for(let i=0;i<sec*15;i++)step(1/15)},count:()=>({troopers:E.filter(e=>e.type=='t').length,robots:E.filter(e=>e.type=='r').length,drones:D.filter(d=>d.type=='d').length,cargo:D.filter(d=>d.type=='c').length})}})();
 let skyWarm=false;
-function skyFrame(t){const t1=performance.now();SKY.raf=0;const ov=document.getElementById('settleOverlay');if(ov.hidden){skyLandStop();return}SKY.raf=requestAnimationFrame(skyFrame);
+function skyFrame(t){const t1=performance.now();SKY.raf=0;const ov=document.getElementById('settleOverlay');if(ov.hidden){skyLandStop();if(SKY.jobs.length){SKY.jobs.length=0;skyJobDepth()}SKY.mk={};return}SKY.raf=requestAnimationFrame(skyFrame);
   const cv=document.getElementById('stCanvas'),g=cv.getContext('2d'),dt=Math.min(.05,(t-SKY.last)/1000||0);SKY.last=t;
   if(SKY.st!==2){g.setTransform(1,0,0,1,0,0);g.fillStyle='#14151b';g.fillRect(0,0,cv.width,cv.height);return}
-  const want=skyNeed().join();if(want!==SKY.lv&&want!==SKY.want){SKY.want=want;Promise.all(skyNeed().map(skyPatch)).then(()=>{SKY.want='';if(skyNeed().join()!==SKY.lv)skyCompose(false)},()=>{SKY.want=''})}
+  skyJobStep(dt);const goal=skyGoal(),want=skyGoalKey(goal);if(want!==SKY.lv&&want!==SKY.want){SKY.want=want;Promise.all(Object.values(goal).filter(Boolean).map(skyPatch)).then(()=>{SKY.want=null;if(skyGoalKey(skyGoal())===want)skyCompose(false)},()=>{SKY.want=null})}
   if(!skyWarm){skyWarm=true;SKYL.warm(16)}
-  SKYL.step(dt);skyLandStep(dt);SKY.fade=Math.min(1,SKY.fade+dt/1.4);if(!SKY.v||++SKY.fc%20===0)skyLayout();if(SD.on){mmStep(dt);sdMove(dt)}const v=SKY.v;if(!v)return;const D=cv.width/v.w;
+  SKYL.step(dt);skyLandStep(dt);if(!SKY.v||++SKY.fc%20===0)skyLayout();if(SD.on){mmStep(dt);sdMove(dt)}const v=SKY.v;if(!v)return;const D=cv.width/v.w;
   const L=SKY.land,sh=L&&L.shk?8*L.shk/0.6*D:0,jx=sh?(Math.random()-.5)*2*sh:0,jy=sh?(Math.random()-.5)*2*sh:0;g.setTransform(v.s*D,0,0,v.s*D,-v.sx*v.s*D+jx,-v.sy*v.s*D+jy);g.globalAlpha=1;g.globalCompositeOperation='source-over';
   if(v.sy<0){g.fillStyle=`rgb(${SKY_M.top})`;g.fillRect(v.sx,v.sy,v.w/v.s,1-v.sy)}
-  const [PW,PH]=SKY_M.plate,pic=c=>v.s*D<.85&&c._sm||c;if(SKY.fade<1&&SKY.old){g.drawImage(pic(SKY.old),0,0,PW,PH);g.globalAlpha=SKY.fade*SKY.fade*(3-2*SKY.fade)}else if(SKY.old&&SKY.base.width>PW)SKY.old=SKY.spare=null;g.drawImage(pic(SKY.base),0,0,PW,PH);g.globalAlpha=1; // (the big canvases are about 100 MB each: the old one goes once the fade is over)
+  const [PW,PH]=SKY_M.plate,pic=c=>v.s*D<.85&&c._sm||c;g.drawImage(pic(SKY.base),0,0,PW,PH);if(SKY.jobs.length)skyJobDraw(g,v.s*D<.85);
   if(v.sy+v.h/v.s>SKY_M.plate[1]+1)g.drawImage(SKY.base,v.sx*SKY.base.width/PW,(PH-2)*SKY.base.width/PW,v.w/v.s*SKY.base.width/PW,1,v.sx,SKY_M.plate[1]-1,v.w/v.s,v.sy+v.h/v.s-SKY_M.plate[1]+2); // (past the picture's foot, behind the sheet or a phone's card: its last row drawn down)
   // the picked site: a dashed amber arc on the ground in front of it
   const h=!SD.on&&SKY_HIT[settleSel];if(h){const c=skyPrj(h[0],h[1],0),C=SKY_M.cam,rx=h[2]*C.S*1.05,ry=h[2]*C.S*C.sq*1.05;g.strokeStyle='rgba(242,182,60,.9)';g.lineWidth=2.2/v.s;g.setLineDash([9/v.s,7/v.s]);g.beginPath();g.ellipse(c[0],c[1],rx,ry,0,0.08,Math.PI-0.08);g.stroke();g.setLineDash([])}
