@@ -137,6 +137,7 @@ CSS = r"""
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font-family:var(--sans)}
 html.clear{color-scheme:normal}html.clear,html.clear body{background:transparent}
 #rigHub{right:auto;bottom:auto;left:0;top:0}
+#hubHull{display:none!important} /* the Rig's health number is left out here: the ring around the dial already shows it */
 #rigHub .rhHub{zoom:1;transform-origin:0 0;transition:none}
 #rigHub .disc{cursor:pointer}
 body:not(.user) #rigHub .disc canvas{touch-action:auto} /* (a finger scrolls the page round the frame until it has tapped the dial) */
