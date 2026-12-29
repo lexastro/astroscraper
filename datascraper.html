@@ -7549,7 +7549,7 @@ function msSeqTick(ms,a,dt){if(dt>0)msSeqTo(ms,a,Math.min(a.dur,a.t+dt),false)}
 // play the strip up to time T: start every block due by then (all: apply even the ones still running, as a skip does)
 function msSeqTo(ms,a,T,all){
   while(a.i<a.blocks.length&&a.blocks[a.i].t<=T+1e-9){const b=a.blocks[a.i++],el=T-b.t;
-    if(b.kind==='camera'){const s={cam:true,blk:true,mode:MS_CAMS.includes(b.mode)?b.mode:'shot',n:b,dur:Math.max(0,Math.min(+b.sec||0,+b.d||0)),hold:0,ease:b.ease==='linear'?'linear':'inout',from:msCamNow(),t:0};
+    if(b.kind==='camera'){const s={cam:true,blk:true,mode:MS_CAMS.includes(b.mode)?b.mode:'shot',n:b,dur:Math.max(0,Math.min(+b.sec||0,+b.d||0)),hold:0,ease:b.ease==='linear'?'linear':'inout',from:msCamNow(),t:0};if(s.mode==='keys')s.dur=Math.max(0,+b.d||0);
       s.hold=Math.max(0,(+b.d||0)-s.dur);
       if(ms.camA&&!ms.camA.blk)ms.run=ms.run.filter(x=>x!==ms.camA); // (a camera node still running stops there)
       if(!ms.playerCam&&s.mode!=='back')ms.playerCam=msCamNow();
@@ -7868,7 +7868,14 @@ function msFoeStep(e,dt){const G=e.msGo;
   if(msFoeNear(e))return false;const p=e.msStay;if(Math.hypot(e.x-p.x,e.y-p.y)>30)moveToward(e,waypointFor(e,p.x,p.y),e.speed*0.6,dt);return true}
 // the camera: where a camera node is heading (a shot's frame, a point, someone to follow, the player's own view or the Rig), eased there
 function msZoomFor(w){const r=cv.getBoundingClientRect();return Math.max(0.35,Math.min(CAM_ZMAX,Math.min(r.width/w,r.height/(w/MS_ASPECT))))}
-const MS_CAMS=['shot','follow','point','site','back'],msCamNow=()=>MSB?msbCamNow():{x:cam.x,y:cam.y,z:cam.z};
+// Camera keyframes: where the camera is at t on a path of P = [{t,x,y,s}] in time order (s: any measure of the zoom). ease: 'linear', 'inout' (it
+// eases out of and into every keyframe) or 'smooth' (one curve through them all, that starts and ends softly and rests only between two keyframes with the same frame). Editor and game hold the same copy.
+function camPath(P,t,ease){const n=P.length;if(n<2||t<=P[0].t)return P[0];if(t>=P[n-1].t)return P[n-1];let i=0;while(t>=P[i+1].t)i++;
+  const h=P[i+1].t-P[i].t,u=(t-P[i].t)/h,e=ease==='inout'?(u<0.5?2*u*u:1-Math.pow(-2*u+2,2)/2):u,u2=u*u,u3=u2*u,ax=k=>{const v=j=>k==='s'?Math.log(P[j].s):P[j][k],a=v(i),b=v(i+1);let r=a+(b-a)*e;
+    if(ease==='smooth'){const m=j=>{if(j<1||j>n-2)return 0;const p=P[j].t-P[j-1].t,q=P[j+1].t-P[j].t,c=(v(j)-v(j-1))/p,d=(v(j+1)-v(j))/q,f=2*q+p,g=q+2*p,same=(a,b)=>a.x===b.x&&a.y===b.y&&a.s===b.s;if(k!=='s')return same(P[j-1],P[j])||same(P[j],P[j+1])?0:(c*q+d*p)/(p+q);return c*d>0?(f+g)/(f/c+g/d):0}; // (the zoom never goes past a keyframe's)
+      r=(2*u3-3*u2+1)*a+(u3-2*u2+u)*h*m(i)+(3*u2-2*u3)*b+(u3-u2)*h*m(i+1)}
+    return k==='s'?Math.exp(r):r};return {x:ax('x'),y:ax('y'),s:ax('s')}}
+const MS_CAMS=['shot','follow','point','site','back','keys'],msCamNow=()=>MSB?msbCamNow():{x:cam.x,y:cam.y,z:cam.z};
 function msCamTarget(ms,a){const n=a.n,m=ms.marks;
   if(a.mode==='back')return n.to==='rig'?{x:S.base.x,y:S.base.y,z:(ms.playerCam||a.from).z}:ms.playerCam||a.from;
   if(a.mode==='shot'){const s=m[n.shot];return s&&s.kind==='shot'?{x:s.x,y:s.y,z:msZoomFor(s.w||1600)}:a.from}
@@ -7878,7 +7885,10 @@ function msCamTarget(ms,a){const n=a.n,m=ms.marks;
   if(g.length)return {x:g.reduce((s,t)=>s+t.x,0)/g.length,y:g.reduce((s,t)=>s+t.y,0)/g.length,z};
   if(n.who&&n.who!=='rig'&&a.last)return a.last; // (whoever it followed is gone: it stays where they were)
   return {x:S.base.x,y:S.base.y,z}}
-function msCamApply(ms,a){if(MSB){msbCam(ms,a);return}const T=msCamTarget(ms,a),k=a.dur>0?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;if(a.mode==='follow')a.last=T;
+function msCamApply(ms,a){if(MSB){msbCam(ms,a);return}
+  if(a.mode==='keys'){const K=(a.n.keys||[]).filter(k=>k&&isFinite(k.x)&&isFinite(k.y)).map(k=>({t:+k.t||0,x:+k.x,y:+k.y,s:msZoomFor(+k.w>0?+k.w:1600)})).sort((p,q)=>p.t-q.t);if(!K.length)return;
+    const q=camPath(K[0].t>0?[{t:0,x:a.from.x,y:a.from.y,s:a.from.z},...K]:K,a.t,a.n.ease||'smooth');cam.x=q.x;cam.y=q.y;cam.z=q.s;clampCam();return} // (a first keyframe after the start: it comes there from where the camera was)
+  const T=msCamTarget(ms,a),k=a.dur>0?Math.min(1,a.t/a.dur):1,e=a.ease==='linear'?k:k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;if(a.mode==='follow')a.last=T;
   cam.x=a.from.x+(T.x-a.from.x)*e;cam.y=a.from.y+(T.y-a.from.y)*e;if(T.z!=null)cam.z=a.from.z+(T.z-a.from.z)*e;clampCam()}
 // cinematic on (o = {freeze, tag}) or off (null): bars, HUD hidden, the player's input locked (see the capture listeners below)
 let cineQuietT=-1e9,spaceDown=false,cineSpaceHold=false; // (a Space press just as a cinematic ends, or a Space still held from the skip, is not a tactical pause)
