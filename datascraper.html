@@ -3056,6 +3056,7 @@ const BAL_UNIT={troop:1,artillery:1,grenadier:1,mech:1,rocket:1,brawler:1,marksm
 // Health: every troop, the Rig, wall, turret and relay carries the multiplier it was last scaled by (_bh); when the slider moves,
 // or a new one appears, its health and its maximum are scaled by the difference, keeping the share it had left.
 function balDat(a,k){return Math.round(a*BALV[k])}
+const killDat=(a,k)=>wrOff('killdat')?0:balDat(a,k); // (a mission can stop kills from paying Dat; nests still do)
 function balHp(o,m){if(!o||o.maxHp==null||o.maxHp>=1e8)return;const was=o._bh||1;if(was===m)return;const k=m/was;o.maxHp=Math.max(1,Math.round(o.maxHp*k));if(o.hp>0)o.hp=Math.max(1,Math.min(o.maxHp,o.hp*k));o._bh=m}
 function balSync(now){if(!S||!S.troops)return;if(!now&&S.t<balSyncT&&S.t>balSyncT-1)return;balSyncT=S.t+0.3;const h=k=>Math.max(0.05,BALV[k]);
   S.troops.forEach(u=>balHp(u,h('hpUnit')));balHp(S.base,h('hpRig'));(S.turrets||[]).forEach(t=>balHp(t,h('hpTurret')));(S.relays||[]).forEach(r=>balHp(r,h('hpRelay')));
@@ -7011,13 +7012,13 @@ function customGrid(M){const g=new Uint8Array(TGX*TGY),rows=M.rows||[],c=M.cell|
 // The run's own events: what a stop does by itself (waves, saboteurs, patrols, stranded squads, challenges...), each of which an editor
 // mission can switch off, at the start (M.world={off:[keys],drain:'off'|'half'}) or part-way (the Run events node). S.wr is only there while
 // something is off, so nothing is looked up on any other stop. The lessons keep their own rules (tutCalm and the like).
-const WR_KEYS=['waves','sabs','big','patrol','guards','nestpat','nestdef','nestgrow','sprout','newveins','strand','strays','rise','turn','strong','chal','guide','vox','rewards','bp'],
+const WR_KEYS=['waves','sabs','big','patrol','guards','nestpat','nestdef','nestgrow','sprout','newveins','strand','strays','rise','turn','strong','chal','guide','vox','rewards','bp','killdat'],
   WR_ONCE=new Set(['strand','bp']), WR_DRAIN={off:0,half:0.5,normal:1,fast:1.5}; // (WR_ONCE: decided as the map is laid out, so a node can't switch them)
 const wrOff=k=>!!(S&&S.wr&&S.wr.off.has(k));
 function wrInit(M){const q=M.world;if(!q)return null;const off=new Set((Array.isArray(q.off)?q.off:[]).filter(k=>WR_KEYS.includes(k))),drain=WR_DRAIN[q.drain]??1;return off.size||drain!==1?{off,drain}:null}
 const msSan=(ms,u)=>{for(const [k,f] of ms.san)if(k!=='cut'&&ms.groups[k.slice(2)]&&ms.groups[k.slice(2)].units.includes(u))return f;return u.severed&&ms.san.has('cut')?ms.san.get('cut'):S.wr?S.wr.drain:1}; // (Sanity loss: a group's own rate goes before that of the cut off, and that before everyone's)
 function wrDo(n){const W=S.wr||{off:new Set(),drain:1},was=new Set(W.off),L=WR_KEYS.filter(k=>!WR_ONCE.has(k));
-  if(n.do==='lesson'){L.forEach(k=>W.off.add(k));W.drain=WR_DRAIN.half}else if(n.do==='run'){L.forEach(k=>W.off.delete(k));W.drain=1}
+  if(n.do==='lesson'){L.forEach(k=>{if(k!=='killdat')W.off.add(k)}); /* (kills pay in the lessons too) */W.drain=WR_DRAIN.half}else if(n.do==='run'){L.forEach(k=>W.off.delete(k));W.drain=1}
   if(S.mission&&(n.do==='lesson'||n.do==='run'))S.mission.san=null;
   if(n.do==='drain'&&n.dw){const ms=S.mission,k=n.dw==='cut'?'cut':'g:'+n.group;if(!ms)return;const m=ms.san||(ms.san=new Map());if(n.drain==='same')m.delete(k);else m.set(k,WR_DRAIN[n.drain]??1);if(!m.size)ms.san=null;return} // (only for some: a group, or whoever is cut off)
   if(n.do==='drain')W.drain=WR_DRAIN[n.drain]??1;else if(n.do!=='lesson'&&n.do!=='run'&&L.includes(n.what)){if(n.do==='on')W.off.delete(n.what);else W.off.add(n.what)}
@@ -16382,12 +16383,12 @@ function bossStep(e,dt){e.stunT=0;e.kbx=0;e.kby=0;e.cd-=dt;
   else if(e.st==='close'){e.o=Math.max(bare?0.6:0,e.o-dt/BOSS_OPEN_T);e.vent=Math.max(0,e.vent-dt*2);e.stT-=dt;if(e.stT<=0){e.st='walk';e.breathCd=BOSS_BREATH_CD/rage/(e.enraged?1.2:1)}}
   const mv=Math.hypot(e.x-mvx,e.y-mvy);e.wk+=((mv>0.02?1:0)-e.wk)*Math.min(1,dt*6)}
 function bossDied(e){const v=e.vein;S.bossDone=true;
-  {const a=balDat(BOSS_DAT,'datBig');if(a>0)S.nodes.push({x:e.x,y:e.y,amt:a,max:a,found:true})}
+  {const a=killDat(BOSS_DAT,'datBig');if(a>0)S.nodes.push({x:e.x,y:e.y,amt:a,max:a,found:true})}
   burst(e.x,e.y,BM,40,240,1);burst(e.x,e.y,BM2,20,160,0.7);burst(e.x,e.y,BSL2,30,200,1);burst(e.x,e.y,'#1a0a0c',30,170,1);
   for(let i=0;i<7;i++){const a=rnd(0,BTAU),r=rnd(10,70);addLava(e.x+Math.cos(a)*r,e.y+Math.sin(a)*r,rnd(16,28))}
   [0,1].forEach(i=>{if(e.sh[i]>0)(S.bossDebris||(S.bossDebris=[])).push({x:e.x+Math.cos(e.da+(i?1:-1)*0.9)*55,y:e.y+Math.sin(e.da+(i?1:-1)*0.9)*55,ang:e.da,t0:S.t,seed:i?23:11,cc:{}})});
   shakeScreen(14,1);sndAt(e.x,e.y,()=>{sfx.explode();tone(60,1.4,'sawtooth',0.08,0.1,30)});stat('kills');
-  bannerAt(e,`Shieldbearer down! The contract vein is open (+${BOSS_DAT} Dat).`,'info')}
+  bannerAt(e,`Shieldbearer down! The contract vein is open${wrOff('killdat')?'':` (+${BOSS_DAT} Dat)`}.`,'info')}
 function drawBoss(e){const t=S.t+e.seed%50,dmg=Math.max(0,Math.min(1,1-e.hp/e.maxHp)),sh=[e.sh[0]/BOSS_SHIELD_HP,e.sh[1]/BOSS_SHIELD_HP],
     brk=[0,1].map(i=>{const u=(S.t-e.brkT[i])/0.6;return u>=0&&u<1?u:0});
   let al=1;if(e.st==='emerge'){const u=1-e.stT/BOSS_EMERGE_T;al=Math.min(1,Math.max(0,(u-0.25)/0.6));
@@ -30504,14 +30505,14 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
     if(S.mods.lanternHeart&&!S.base.hfire&&dist(e,S.base)<HEART_KILL_R)heartAdd(isBigTarget(e)?HEART_KILL_BIG:HEART_KILL); /* kills near the Rig feed the Lantern Heart a little */
     if(S.mods.broodPact)broodRise(e);
     if(e.kind==='fracture')fractureBurst(e);
-    if(e.shard==='colossus'){const cd=balDat(COL_DAT,'datBig');if(cd>0)S.nodes.push({x:e.x,y:e.y,amt:cd,max:cd,found:true});burst(e.x,e.y,SH_HOT,34,200,0.8);burst(e.x,e.y,'#1a0a0c',26,150,0.9);shakeScreen(6,0.4);sndAt(e.x,e.y,()=>sfx.explode());logAt(e,cd>0?`Colossus down — it dropped ${cd} Dat.`:'Colossus down.');return false}
+    if(e.shard==='colossus'){const cd=killDat(COL_DAT,'datBig');if(cd>0)S.nodes.push({x:e.x,y:e.y,amt:cd,max:cd,found:true});burst(e.x,e.y,SH_HOT,34,200,0.8);burst(e.x,e.y,'#1a0a0c',26,150,0.9);shakeScreen(6,0.4);sndAt(e.x,e.y,()=>sfx.explode());logAt(e,cd>0?`Colossus down — it dropped ${cd} Dat.`:'Colossus down.');return false}
     if(e.shard==='husk')bruteDeaths.push({x:e.x,y:e.y,husk:true,seed:e.seed});
-    if(e.kind==='quaker'){const qd=balDat(QUAKER_DAT,'datBig');if(qd>0)S.nodes.push({x:e.x,y:e.y,amt:qd,max:qd,found:true});burst(e.x,e.y,'#c9a46b',26,170,0.7);sndAt(e.x,e.y,()=>sfx.kill());logAt(e,qd>0?`Quaker down — it dropped ${qd} Dat.`:'Quaker down.');return false}
+    if(e.kind==='quaker'){const qd=killDat(QUAKER_DAT,'datBig');if(qd>0)S.nodes.push({x:e.x,y:e.y,amt:qd,max:qd,found:true});burst(e.x,e.y,'#c9a46b',26,170,0.7);sndAt(e.x,e.y,()=>sfx.kill());logAt(e,qd>0?`Quaker down — it dropped ${qd} Dat.`:'Quaker down.');return false}
     if(e.kind==='dart'){burst(e.x,e.y,'#ff8a70',4,90,0.3);if(sfxReady('dartDie',0.04))sndAt(e.x,e.y,()=>tone(1400,0.04,'triangle',0.02,0,500));return false}
     const brute=e.kind==='brute';
     burst(e.x,e.y,brute?'#ff2a2a':e.kind==='saboteur'?C.cable:C.enemy,brute?20:e.horde?3:5,brute?150:90,brute?0.6:undefined);
     sndAt(e.x,e.y,()=>sfx.kill());
-    if(Math.random()<(e.horde?HORDE_SHARD_P:0.35)*DAT_DROP_MULT){const a=Math.round(rnd(1,3)*BALV[BAL_FOE[e.kind]?'datFoe':'datElite']);if(a>0)S.shards.push({x:e.x+rnd(-8,8),y:e.y+rnd(-8,8),amt:a,rot:rnd(0,Math.PI*2)})}
+    if(!wrOff('killdat')&&Math.random()<(e.horde?HORDE_SHARD_P:0.35)*DAT_DROP_MULT){const a=Math.round(rnd(1,3)*BALV[BAL_FOE[e.kind]?'datFoe':'datElite']);if(a>0)S.shards.push({x:e.x+rnd(-8,8),y:e.y+rnd(-8,8),amt:a,rot:rnd(0,Math.PI*2)})}
     if(brute)bruteDeaths.push({x:e.x,y:e.y,ang:e.da??e.ang,seed:e.seed??1});
     return false}return true});
   // a Brute going down tears in two along its seam and a swarm of swarmlings pours out of it, instead of just dying
