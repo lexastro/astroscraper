@@ -94,8 +94,8 @@ PAGE = r"""<!doctype html>
 <style>
 /*ROOT*/
 html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--fg);font-family:var(--sans);font-size:13px}
-html{color-scheme:normal}
-html.dark{color-scheme:dark}html.dark,html.dark body{background:var(--bg)}
+:root{color-scheme:normal}
+:root.dark{color-scheme:dark}html.dark,html.dark body{background:var(--bg)}
 /* the cards are laid out at a fixed natural width and the whole block is scaled to the frame (fit(), below) */
 #wrap{position:absolute;left:0;top:0;transform-origin:0 0}
 #cards{display:grid;gap:12px}
