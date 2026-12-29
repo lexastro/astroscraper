@@ -25281,7 +25281,11 @@ function hordeLos(x0,y0,x1,y1){const d=Math.hypot(x1-x0,y1-y0),n=Math.ceil(d/HOR
 const JAM_SLOW=0.3,JAM_GAP=6,JAM_HOLD=0.3,JAM_DEPTH=2,ENEMY_FLOW_PEN=140,FLOW_ROUND=60;
 const jammed=e=>e.jamT>S.t-JAM_HOLD,wallJammed=e=>e.wjT>S.t-JAM_HOLD,queued=e=>jammed(e)||e.qJamT>S.t-JAM_HOLD,
   jamDepth=e=>jammed(e)?0:e.qJamT>S.t-JAM_HOLD?(e.qD||1):99,onUnitJam=e=>jammed(e)?!wallJammed(e):!!e.qU,flowing=e=>e.flowT>S.t-0.6;
-function jamSlow(e){return e.qJamT>S.t-JAM_HOLD&&!jammed(e)&&!flowing(e)?JAM_SLOW:1}
+// Crowd pressure (e.press, 0 to 1, set in enemySepPass): how much of an enemy's own step the crowd pushed straight back last frame.
+// One walking into the back of a clump slows to a shuffle (PRESS_SLOW of its pace off at full pressure) instead of stepping in and
+// being thrown out again every frame, which made a packed crowd jitter. One flowing round a clump keeps its pace.
+const PRESS_SLOW=0.85,PRESS_EASE=0.25;
+function jamSlow(e){const q=e.qJamT>S.t-JAM_HOLD&&!jammed(e)&&!flowing(e)?JAM_SLOW:1;return e.press>0.02&&!flowing(e)?Math.min(q,1-PRESS_SLOW*e.press):q}
 // v4 (performance): spatial grids for big fights. sepPair is one pair of the enemy separation pass (crowd
 // pressure, and the queue at a wall passing back); enemySepPass checks each enemy only against those in the
 // SEP_CELL cells round it (small ones each other, the few big ones, r > SEP_BIG_R, round themselves for
@@ -25295,7 +25299,7 @@ function sepPair(a,b){const dx=b.x-a.x,dy=b.y-a.y,m=Math.max(3,a.r+b.r+(a.kind==
   // the queue at a wall passes back: one facing into a queued neighbour queues too
   if(queued(a)&&Math.cos(b.ang)*-fx+Math.sin(b.ang)*-fy>0.3)jamPass(a,b);
   if(queued(b)&&Math.cos(a.ang)*fx+Math.sin(a.ang)*fy>0.3)jamPass(b,a);
-  if(d<m){let an=a.kind==='nest'||wallJammed(a),bn=b.kind==='nest'||wallJammed(b),k=1; // (only a wall-blocked one stands firm; ones on a unit still jostle)
+  if(d<m){let an=a.kind==='nest'||wallJammed(a),bn=b.kind==='nest'||wallJammed(b),k=1;{const pa=fx*a._hx+fy*a._hy,pb=-(fx*b._hx+fy*b._hy),q=(m-d)/2;if(pa>0)a._pb+=pa*q;if(pb>0)b._pb+=pb*q} // (the part of the push that goes straight against each one's heading) // (only a wall-blocked one stands firm; ones on a unit still jostle)
     if(an&&bn){if(!SEPP||a.kind==='nest'||b.kind==='nest')return;an=bn=false;k=SEP_FRONT} // (two at the wall ease apart along it, gently, so the front rank spreads out too; neither can be pushed across it, below)
     const p=(m-d)/2*(an||bn?2:1)*k;
     const anx=an?a.x:a.x-fx*p,any=an?a.y:a.y-fy*p,bnx=bn?b.x:b.x+fx*p,bny=bn?b.y:b.y+fy*p;
@@ -25304,12 +25308,13 @@ function sepPair(a,b){const dx=b.x-a.x,dy=b.y-a.y,m=Math.max(3,a.r+b.r+(a.kind==
     if(!bn&&!wallAt(bnx,bny,true)&&!wallAt((b.x+bnx)/2,(b.y+bny)/2,true)&&(terrainAt(bnx,bny)!==2||terrainAt(b.x,b.y)===2)&&(!glassEAt(bnx,bny)||glassEAt(b.x,b.y))){b.x=bnx;b.y=bny}}} // (nor into the crystal's cracks)
 let SEPP=0;
 function enemySepPass(){const es=S.enemies,C=SEP_CELL,g=new Map(),big=[];let rs=0;SEPP=sepPad();
-  for(let i=0;i<es.length;i++){const e=es[i];e._si=i;if(e.fly||e.noSep)continue;if(e.r>SEP_BIG_R){big.push(e);continue}if(e.r>rs)rs=e.r;
+  for(let i=0;i<es.length;i++){const e=es[i];e._si=i;e._hx=Math.cos(e.ang);e._hy=Math.sin(e.ang);e._pb=0;e._om=e._fx==null?0:Math.hypot(e.x-e._fx,e.y-e._fy);if(e.fly||e.noSep)continue;if(e.r>SEP_BIG_R){big.push(e);continue}if(e.r>rs)rs=e.r;
     const k=gKey(Math.floor(e.x/C),Math.floor(e.y/C));let c=g.get(k);if(!c)g.set(k,c=[]);c.push(e)}
   const near=(a,Rr,fn)=>{const x0=Math.floor((a.x-Rr)/C),x1=Math.floor((a.x+Rr)/C),y0=Math.floor((a.y-Rr)/C),y1=Math.floor((a.y+Rr)/C);
     for(let cx=x0;cx<=x1;cx++)for(let cy=y0;cy<=y1;cy++){const c=g.get(gKey(cx,cy));if(c)for(let k=0;k<c.length;k++)fn(c[k])}};
   for(let i=0;i<es.length;i++){const a=es[i];if(a.r>SEP_BIG_R||a.fly||a.noSep)continue;near(a,a.r+rs+JAM_GAP+SEPP,b=>{if(b._si>i)sepPair(a,b)})}
-  for(let i=0;i<big.length;i++){const a=big[i];near(a,a.r+rs+JAM_GAP+SEPP,b=>sepPair(a,b));for(let j=i+1;j<big.length;j++)sepPair(a,big[j])}}
+  for(let i=0;i<big.length;i++){const a=big[i];near(a,a.r+rs+JAM_GAP+SEPP,b=>sepPair(a,b));for(let j=i+1;j<big.length;j++)sepPair(a,big[j])}
+  for(let i=0;i<es.length;i++){const e=es[i],t=e._om>0.02?Math.min(1,e._pb/e._om):0;e.press=(e.press||0)+(t-(e.press||0))*PRESS_EASE}}
 let EG=null;
 function egBuild(){const m=new Map();for(const e of S.enemies){const k=gKey(Math.floor(e.x/EG_CELL),Math.floor(e.y/EG_CELL));let c=m.get(k);if(!c)m.set(k,c=[]);c.push(e)}EG=m}
 // every enemy whose middle might be within Rr of (x,y) (the caller still checks the distance); everything when Rr is map-wide
