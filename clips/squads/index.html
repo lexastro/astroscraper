@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Astroscraper clip</title>
+<link rel="icon" href="data:,">
+<!--
+  Plays the recorded clip that lies beside this page: data.gz and the pictures. Nothing to click; it loops for ever, and rests while it cannot be seen.
+  Options in the address: ?once   play one time and stop on the last frame
+                          ?fill   fill the whole frame when it is not square: the clip is scaled up and what overflows is cut off
+                          ?focus= with ?fill, the part that stays in view: top, bottom, left, right, a pair such as bottom-right,
+                                  or two numbers from 0 to 100 such as 100,80 (across, down). Without it: the centre
+                          ?debug  nothing runs by itself; window.replay draws any frame (for tests)
+-->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #060709; }
+  body { display: grid; place-items: center; }
+  #square { position: relative; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }
+  #square > * { position: absolute; left: 0; top: 0; border: 0; }
+  #square > canvas { width: 100%; height: 100%; display: block; }
+  #hud { width: 760px; height: 760px; transform-origin: 0 0; background: none; color-scheme: dark; }   /* (the same as inside, or browsers put a solid ground under it) */
+  #message { position: fixed; inset: 0; display: grid; place-items: center; color: #aab3c0; font: 14px system-ui, sans-serif; pointer-events: none; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="square"><canvas id="picture" role="img" aria-label="Gameplay clip"></canvas></div>
+<div id="message" hidden></div>
+<script>
+'use strict';
+const options = new URLSearchParams(location.search), ONCE = options.has('once'), DEBUG = options.has('debug'), FILL = options.has('fill');
+const FOCUS = (() => {        // where the cut picture is held, 0 to 1 across and down
+  const f = (options.get('focus') || '').toLowerCase(), n = f.split(',').map(Number);
+  if (n.length === 2 && n.every(v => v >= 0 && v <= 100)) return [n[0] / 100, n[1] / 100];
+  return [f.includes('left') ? 0 : f.includes('right') ? 1 : 0.5, f.includes('top') ? 0 : f.includes('bottom') ? 1 : 0.5];
+})();
+const SIDE = 760;             // side of the page the clip was recorded in, in CSS pixels
+const MAX_SIDE = 1800;        // of the canvas: the recording is 1140 pixels wide, and lines stay sharp above that
+const TILE = 1024, TILE_PAGES = 6, HAIR = 0.12, BRIGHTEN = 1.9;
+const OUT = 0.6, IN = 0.35;   // seconds of static at the end of a round, and at the start of the next
+
+const $ = s => document.querySelector(s);
+const square = $('#square'), canvas = $('#picture'), ctx = canvas.getContext('2d', { alpha: false });
+
+// ---------- Reading the recording ----------
+
+const NEW = 1, JUMP = 2, ID = 4, POS = 8, LOOK = 16, ALPHA = 32, PATH = 64;
+
+// The numbers after each path command: 0 an x, 1 a y, 2 a size, 3 an angle.
+// Commands: 0 move, 1 line, 2 quadratic, 3 cubic, 4 close, 5 ellipse arc, 6 rectangle, 7 ellipse arc from its own start, 8 circle, 9 ellipse
+const COMMANDS = [[0, 1], [0, 1], [0, 1, 0, 1], [0, 1, 0, 1, 0, 1], [], [0, 1, 2, 2, 3, 3, 3], [0, 1, 2, 2], [0, 1, 2, 2, 3, 3, 3], [0, 1, 2], [0, 1, 2, 2, 3]];
+
+// Decodes the frames in order. After next(), the frame is in the typed arrays of `cur`.
+// A draw is a sprite or a path (path[i] = 1). For a path, id is a shape and look is a style.
+// A draw keeps its name for as long as nothing about it changes, and age counts those frames.
+class Frames {
+  constructor(bytes) {
+    this.bytes = bytes;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (view.getUint32(0) !== 0x52504c32) throw new Error('not a version 2 replay file');   // "RPL2"
+    this.total = view.getUint32(4, true);
+    const columns = view.getUint32(12, true);
+    this.starts = new Uint32Array(columns);
+    for (let i = 0, p = 16 + 4 * columns; i < columns; i++) {
+      this.starts[i] = p;
+      p += view.getUint32(16 + 4 * i, true);
+    }
+    this.pos = new Uint32Array(columns);   // read position of each column
+    this.names = 0;
+    this.rewind();
+    this.shapes = this.readShapes(view.getUint32(8, true));
+
+    // The largest frame decides the size of the arrays, so nothing is allocated while playing
+    let most = 0;
+    for (let i = 0; i < this.total; i++) most = Math.max(most, this.varint(0));
+    const make = () => ({ n: 0, path: new Uint8Array(most), id: new Uint32Array(most), look: new Uint16Array(most),
+      x: new Int32Array(most), y: new Int32Array(most), alpha: new Uint8Array(most), from: new Int32Array(most),
+      name: new Uint32Array(most), age: new Uint16Array(most) });
+    this.cur = make();
+    this.prev = make();
+    this.rewind();
+  }
+
+  // All shapes, each a list of commands and numbers in shape units
+  readShapes(count) {
+    const shapes = new Array(count), codes = new Array(count), b = this.bytes, pos = this.pos;
+    for (let i = 0; i < count; i++) {
+      const size = this.varint(14), back = this.varint(14), ref = back ? i - back : -1;
+      let code = codes[ref];   // written as the difference from an earlier shape with the same commands
+      if (!back) { code = b.subarray(pos[15], pos[15] + size); pos[15] += size; }
+      codes[i] = code;
+      const old = shapes[ref], shape = [];
+      let px = 0, py = 0, ox = 0, oy = 0, at = 0;   // the point before, here and in the earlier shape
+      for (const c of code) {
+        shape.push(c);
+        at++;
+        for (const kind of COMMANDS[c]) {
+          let v = this.zigzag(16 + kind);
+          const o = old ? old[at++] : 0;
+          if (kind === 0) { v += px + o - ox; px = v; ox = o; }
+          else if (kind === 1) { v += py + o - oy; py = v; oy = o; }
+          else v += o;
+          shape.push(v);
+        }
+      }
+      shapes[i] = shape;
+    }
+    return shapes;
+  }
+
+  rewind() {
+    this.pos.set(this.starts);
+    this.index = -1;            // number of the frame in `cur`
+    this.fresh = 0;             // number of the next shape that has not been used yet
+    if (this.cur) this.cur.n = 0;
+  }
+
+  varint(c) {
+    const b = this.bytes;
+    let p = this.pos[c], v = 0, shift = 0, x;
+    do { x = b[p++]; v |= (x & 127) << shift; shift += 7; } while (x > 127);
+    this.pos[c] = p;
+    return v >>> 0;
+  }
+
+  zigzag(c) {
+    const u = this.varint(c);
+    return (u >>> 1) ^ -(u & 1);
+  }
+
+  next() {
+    const prev = this.cur, cur = this.prev, b = this.bytes, pos = this.pos;
+    this.cur = cur;
+    this.prev = prev;
+    const n = cur.n = this.varint(0);
+    pos[1] += 2;   // (the battle page's camera; here the camera is in the manifest)
+    let next = 0;
+    for (let i = 0; i < n; i++) {
+      const f = b[pos[2]++], path = cur.path[i] = f & PATH ? 1 : 0, c = path ? 9 : 4;   // paths have columns of their own
+      let j = -1;
+      if (!(f & NEW)) {
+        j = f & JUMP ? next + this.zigzag(3) : next;
+        next = j + 1;
+      }
+      cur.from[i] = j;
+      if (!(f & (NEW | ID))) cur.id[i] = prev.id[j];
+      else if (path) { const back = this.varint(c); cur.id[i] = back ? this.fresh - back : this.fresh++; }
+      else cur.id[i] = this.varint(c);
+      cur.x[i] = (j < 0 ? 0 : prev.x[j]) + (f & (NEW | POS) ? this.zigzag(c + 1) : 0);
+      cur.y[i] = (j < 0 ? 0 : prev.y[j]) + (f & (NEW | POS) ? this.zigzag(c + 2) : 0);
+      cur.look[i] = f & (NEW | LOOK) ? this.varint(c + 3) : prev.look[j];
+      cur.alpha[i] = f & (NEW | ALPHA) ? b[pos[c + 4]++] : prev.alpha[j];
+      const same = !(f & ~(JUMP | PATH));
+      cur.name[i] = same ? prev.name[j] : ++this.names;
+      cur.age[i] = same ? Math.min(prev.age[j] + 1, 60000) : 0;
+    }
+    this.index++;
+  }
+
+  // Goes to frame k. Frames build on each other, so the ones in between are decoded too
+  seek(k) {
+    if (k < this.index) this.rewind();
+    while (this.index < k) this.next();
+  }
+}
+
+// ---------- Drawing ----------
+
+// What is being drawn: one set of pictures and styles, with one run of frames. use() switches between them
+let man, frames, pages, sprites, looks, styles, paths, tiles;
+const use = t => { ({ man, frames, pages, sprites, looks, styles, paths, tiles } = t); };
+
+// A shape as a Path2D in scene pixels, made when it is first drawn, with the box it fills: { path, rect, x0, y0, x1, y1 }
+function pathOf(id) {
+  if (paths[id]) return paths[id];
+  const d = frames.shapes[id], u = man.shapeScale, turn = Math.PI / 2048, path = new Path2D();
+  const o = { path, rect: null, x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 };
+  const box = (x, y, rx = 0, ry = rx) => {
+    o.x0 = Math.min(o.x0, x - rx); o.x1 = Math.max(o.x1, x + rx);
+    o.y0 = Math.min(o.y0, y - ry); o.y1 = Math.max(o.y1, y + ry);
+  };
+  for (let i = 0; i < d.length;) {
+    const c = d[i++], n = COMMANDS[c].length;
+    if (c === 4) { path.closePath(); continue; }
+    const v = d.slice(i, i + n).map((q, k) => COMMANDS[c][k] === 3 ? q : q * u);   // lengths in pixels, angles as they are
+    i += n;
+    if (c < 4) {
+      for (let k = 0; k < n; k += 2) box(v[k], v[k + 1]);
+      if (c === 0) path.moveTo(v[0], v[1]);
+      else if (c === 1) path.lineTo(v[0], v[1]);
+      else if (c === 2) path.quadraticCurveTo(v[0], v[1], v[2], v[3]);
+      else path.bezierCurveTo(...v);
+    } else if (c === 6) {
+      box(v[0], v[1]); box(v[0] + v[2], v[1] + v[3]);
+      path.rect(...v);
+      if (d.length === 5) o.rect = v;   // a lone rectangle has a faster way
+    } else {
+      const [x, y, rx, ry = rx] = v, r = Math.max(rx, ry);
+      box(x, y, r);
+      const rot = c === 8 ? 0 : v[4] * (c === 9 ? 2 * Math.PI / 256 : turn);   // whole ellipses are turned in 1/256ths, arcs in 1/4096ths
+      const from = c > 7 ? 0 : v[5] * turn, sweep = c > 7 ? 2 * Math.PI : v[6] * turn;
+      if (c > 5) {
+        const a = rx * Math.cos(from), b = ry * Math.sin(from);
+        path.moveTo(x + a * Math.cos(rot) - b * Math.sin(rot), y + a * Math.sin(rot) + b * Math.cos(rot));
+      }
+      path.ellipse(x, y, rx, ry, rot, from, from + sweep, sweep < 0);
+    }
+  }
+  return paths[id] = o;
+}
+
+// Makes the styles of the manifest ready for the canvas
+function readStyles(ctx) {
+  const paints = man.paints.map(p => {
+    if (typeof p === 'string') return p;
+    const g = p[0] ? ctx.createRadialGradient(...p.slice(1, 7)) : ctx.createLinearGradient(p[1], p[2], p[4], p[5]);
+    for (let i = 7; i < p.length; i += 2) g.addColorStop(p[i], p[i + 1]);
+    return g;
+  });
+  return man.styles.map(s => {
+    if (typeof s === 'string') return { clip: s === 'end' ? 0 : s === 'clip' ? 'nonzero' : 'evenodd' };
+    const [paint, width = 0, mode = 'source-over', cap = 'butt', join = 'miter', dash = 0, matrix = 0, shadow = 0, evenodd = 0] = s;
+    return { paint: paints[paint], width, mode, cap: cap || 'butt', join: join || 'miter', dash, matrix, shadow, rule: evenodd ? 'evenodd' : 'nonzero',
+      pad: width * (matrix ? Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3])) : 1) * (join === 'miter' ? 2 : 0.5) + (shadow ? shadow[1] : 0) };
+  });
+}
+
+// Draws one path. (x, y) is where its anchor lands; `now` remembers what the canvas is set to, because setting it again costs time
+function drawPath(ctx, s, p, x, y, scale, alpha, now) {
+  if (alpha !== now.alpha) { ctx.globalAlpha = alpha / 255; now.alpha = alpha; }
+  if (s.mode !== now.mode) ctx.globalCompositeOperation = now.mode = s.mode;
+  if (s.shadow) { ctx.shadowColor = s.shadow[0]; ctx.shadowBlur = s.shadow[1] * scale; }
+  ctx.setTransform(scale, 0, 0, scale, x, y);
+  let shape = p.path;
+  if (s.matrix) {   // the pen or the gradient is squeezed: draw through its transform, and take that back out of the shape
+    const m = new DOMMatrix([...s.matrix, 0, 0]);
+    shape = new Path2D();
+    shape.addPath(p.path, m.inverse());
+    ctx.transform(m.a, m.b, m.c, m.d, 0, 0);
+  }
+  if (s.width) {
+    if (s !== now.line) {
+      ctx.strokeStyle = s.paint; ctx.lineWidth = s.width; ctx.lineCap = s.cap; ctx.lineJoin = s.join;
+      ctx.setLineDash(s.dash ? s.dash.slice(1) : []);
+      if (s.dash) ctx.lineDashOffset = s.dash[0];
+      now.line = s;
+    }
+    ctx.stroke(shape);
+  } else {
+    if (s.paint !== now.fill) ctx.fillStyle = now.fill = s.paint;
+    if (p.rect && !s.matrix) ctx.fillRect(p.rect[0], p.rect[1], p.rect[2], p.rect[3]); else ctx.fill(shape, s.rule);
+  }
+  if (s.shadow) { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; }
+}
+
+const hair = (s, scale) => s.width && s.width * scale < HAIR;
+
+// Half of the paths lie still for seconds: plates of broken ground, glass, cables. Tiles keeps small groups of them as ready pictures at the present zoom, which
+// draw many times faster. A group is a run of still paths that follow each other in the frame, so the order of drawing stays the same.
+class Tiles {
+  constructor() {
+    this.pages = [];          // { ctx, x, y, row, tiles: names of the groups on it }
+    this.found = new Map();   // name of the first path -> { page, px, py, w, h, x, y, scale, count, sum, mode }
+    this.full = false;
+  }
+
+  // Finds the groups of this frame and paints those that have no picture yet. Afterwards plan[i] is the group that begins at draw i
+  prepare(cur, scale, tx, ty, W, H) {
+    if (this.full) this.recycle();
+    const plan = this.plan = this.plan || [], unit = man.pathPosScale;
+    plan.length = 0;
+    let budget = 500, clips = 0;   // paths to paint in one frame, so that a sudden change of zoom does not make it stutter
+    const still = i => cur.path[i] && cur.age[i] >= 4 && !styles[cur.look[i]].shadow && styles[cur.look[i]].clip === undefined;
+    for (let i = 0; i < cur.n; i++) {
+      if (!cur.path[i]) continue;
+      const s = styles[cur.look[i]];
+      if (s.clip !== undefined) { clips += s.clip ? 1 : -1; continue; }
+      if (clips || !still(i)) continue;
+      if (hair(s, scale)) continue;
+      const old = this.found.get(cur.name[i]);
+      if (old) {
+        let sum = 0;
+        for (let k = i; k < i + old.count && k < cur.n; k++) sum += cur.name[k];
+        if (sum === old.sum) {
+          if (old.scale === scale || budget <= 0) { plan[i] = old; i += old.count - 1; continue; }
+          this.found.delete(cur.name[i]);
+        }
+      }
+      // The group ends where the next path is far away or mixes differently, or at a path that chance picks. So a change in one place leaves the groups around it alone
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, sum = 0, k = i;
+      do {
+        const p = pathOf(cur.id[k]), pad = styles[cur.look[k]].pad, x = cur.x[k] * unit, y = cur.y[k] * unit;
+        x0 = Math.min(x0, x + p.x0 - pad); x1 = Math.max(x1, x + p.x1 + pad);
+        y0 = Math.min(y0, y + p.y0 - pad); y1 = Math.max(y1, y + p.y1 + pad);
+        sum += cur.name[k++];
+      } while (k < cur.n && k - i < 48 && still(k) && cur.name[k] % 16 && styles[cur.look[k]].mode === s.mode &&
+        Math.abs(cur.x[k] - cur.x[k - 1]) + Math.abs(cur.y[k] - cur.y[k - 1]) < 80 / unit);
+      const count = k - i, ox = Math.floor(x0 * scale) - 1, oy = Math.floor(y0 * scale) - 1, w = Math.ceil(x1 * scale) + 1 - ox, h = Math.ceil(y1 * scale) + 1 - oy;
+      const seen = ox + tx < W && ox + w + tx > 0 && oy + ty < H && oy + h + ty > 0;
+      if (seen && budget > 0 && w * h < 40000 * count) {
+        const at = this.place(w, h);
+        if (at) {
+          const now = { alpha: null, mode: null, fill: null, line: null }, g = at.page.ctx;
+          for (let q = i; q < k; q++) if (!hair(styles[cur.look[q]], scale)) drawPath(g, styles[cur.look[q]], pathOf(cur.id[q]), cur.x[q] * unit * scale - ox + at.x, cur.y[q] * unit * scale - oy + at.y, scale, cur.alpha[q], now);
+          budget -= count;
+          this.found.set(cur.name[i], plan[i] = { page: at.page.ctx.canvas, px: at.x, py: at.y, w, h, x: ox, y: oy, scale, count, sum, mode: s.mode });
+          at.page.tiles.push(cur.name[i]);
+        }
+      }
+      i = k - 1;
+    }
+    return plan;
+  }
+
+  // A path with a blurred glow is slow to draw every time, so it is kept as a picture too, at full opacity
+  glow(id, look, scale) {
+    const key = -(id * 65536 + look), old = this.found.get(key);
+    if (old && old.scale === scale) return old;
+    const p = pathOf(id), s = styles[look], pad = s.pad + s.shadow[1], x = Math.floor((p.x0 - pad) * scale), y = Math.floor((p.y0 - pad) * scale);
+    const w = Math.ceil((p.x1 + pad) * scale) - x, h = Math.ceil((p.y1 + pad) * scale) - y, at = this.place(w, h);
+    if (!at) return null;
+    drawPath(at.page.ctx, s, p, at.x - x, at.y - y, scale, 255, { alpha: null, mode: null, fill: null, line: null });
+    const made = { page: at.page.ctx.canvas, px: at.x, py: at.y, w, h, x, y, scale };
+    this.found.set(key, made);
+    at.page.tiles.push(key);
+    return made;
+  }
+
+  place(w, h) {
+    if (w > TILE || h > TILE) return null;
+    let page = this.pages[this.pages.length - 1];
+    if (page && page.x + w > TILE) { page.x = 0; page.y += page.row; page.row = 0; }
+    if (!page || page.y + h > TILE) {
+      if (this.pages.length >= TILE_PAGES) { this.full = true; return null; }
+      const c = document.createElement('canvas');
+      c.width = c.height = TILE;
+      this.pages.push(page = { ctx: c.getContext('2d'), x: 0, y: 0, row: 0, tiles: [] });
+    }
+    const at = { page, x: page.x, y: page.y };
+    page.x += w;
+    page.row = Math.max(page.row, h);
+    return at;
+  }
+
+  // All pages are used: empties the oldest. Groups on it that are still needed are painted again
+  recycle() {
+    const page = this.pages.shift(), c = page.ctx.canvas;
+    for (const name of page.tiles) if (this.found.get(name)?.page === c) this.found.delete(name);
+    page.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    page.ctx.clearRect(0, 0, TILE, TILE);
+    this.pages.push({ ctx: page.ctx, x: 0, y: 0, row: 0, tiles: [] });
+    this.full = false;
+  }
+}
+
+// Draws the decoded frame. A scene point p lands on canvas pixel p * scale + (tx, ty).
+// With `tiles`, still paths come from ready pictures; tx and ty must then be whole numbers.
+// Returns the number of draw calls.
+function drawFrame(ctx, scale, tx, ty, tiles = null) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const { cur } = frames, unit = man.posScale * scale, pathUnit = man.pathPosScale * scale, camX = tx, camY = ty;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  if (man.background) { ctx.fillStyle = man.background; ctx.fillRect(0, 0, W, H); } else ctx.clearRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = true;
+
+  const now = { alpha: 255, mode: 'source-over', fill: null, line: null }, plan = tiles && tiles.prepare(cur, scale, tx, ty, W, H);
+  let drawn = 0;
+  const waiting = [];   // clips that nothing has been drawn in yet: most are outside the view
+  for (let i = 0, n = cur.n; i < n; i++) {
+    const path = cur.path[i];
+    if (plan && plan[i]) {
+      const t = plan[i], k = scale / t.scale, x = t.x * k + camX, y = t.y * k + camY;
+      if (x < W && x + t.w * k > 0 && y < H && y + t.h * k > 0) {
+        if (now.alpha !== 255) { ctx.globalAlpha = 1; now.alpha = 255; }
+        if (now.mode !== t.mode) ctx.globalCompositeOperation = now.mode = t.mode;
+        ctx.setTransform(k, 0, 0, k, x, y);
+        ctx.drawImage(t.page, t.px, t.py, t.w, t.h, 0, 0, t.w, t.h);
+        drawn++;
+      }
+      i += t.count - 1;
+      continue;
+    }
+    const px = cur.x[i], py = cur.y[i];
+    if (path) {
+      const s = styles[cur.look[i]], x = px * pathUnit + camX, y = py * pathUnit + camY;
+      if (s.clip !== undefined) {
+        if (s.clip) waiting.push(pathOf(cur.id[i]).path, x, y, s.clip);
+        else if (waiting.length) waiting.length -= 4;
+        else { ctx.restore(); now.alpha = now.mode = now.fill = now.line = null; }
+        continue;
+      }
+      if (hair(s, scale)) continue;
+      const p = pathOf(cur.id[i]), pad = s.pad * scale + 1;
+      if (p.x1 * scale + x + pad < 0 || p.x0 * scale + x - pad > W || p.y1 * scale + y + pad < 0 || p.y0 * scale + y - pad > H) continue;
+      for (let k = 0; k < waiting.length; k += 4) {
+        ctx.save();
+        ctx.setTransform(scale, 0, 0, scale, waiting[k + 1], waiting[k + 2]);
+        ctx.clip(waiting[k], waiting[k + 3]);
+      }
+      waiting.length = 0;
+      const glow = s.shadow && tiles && tiles.glow(cur.id[i], cur.look[i], scale);
+      if (glow) {
+        if (cur.alpha[i] !== now.alpha) { ctx.globalAlpha = cur.alpha[i] / 255; now.alpha = cur.alpha[i]; }
+        if (s.mode !== now.mode) ctx.globalCompositeOperation = now.mode = s.mode;
+        ctx.setTransform(1, 0, 0, 1, x, y);
+        ctx.drawImage(glow.page, glow.px, glow.py, glow.w, glow.h, glow.x, glow.y, glow.w, glow.h);
+      } else drawPath(ctx, s, p, x, y, scale, cur.alpha[i], now);
+      drawn++;
+      continue;
+    }
+
+    const s = cur.id[i] * 7, l = cur.look[i] * 6, x = px * unit + camX, y = py * unit + camY;
+    const a = looks[l] * scale, b = looks[l + 1] * scale, c = looks[l + 2] * scale, d = looks[l + 3] * scale;
+    const w = sprites[s + 3], h = sprites[s + 4], ox = sprites[s + 5], oy = sprites[s + 6];
+
+    // Skip sprites outside the view: middle of the sprite and half its size on the canvas
+    const mx = ox + w / 2, my = oy + h / 2;
+    const midX = a * mx + c * my + x, midY = b * mx + d * my + y;
+    const halfW = (Math.abs(a) * w + Math.abs(c) * h) / 2 + 1, halfH = (Math.abs(b) * w + Math.abs(d) * h) / 2 + 1;
+    if (midX + halfW < 0 || midX - halfW > W || midY + halfH < 0 || midY - halfH > H) continue;
+
+    const alpha = cur.alpha[i], mode = man.composites[looks[l + 4]], page = pages[sprites[s]];
+    if (alpha !== now.alpha) { ctx.globalAlpha = alpha / 255; now.alpha = alpha; }
+    if (mode !== now.mode) ctx.globalCompositeOperation = now.mode = mode;
+    ctx.setTransform(a, b, c, d, x, y);
+    ctx.drawImage(page, sprites[s + 1], sprites[s + 2], w, h, ox, oy, w, h);
+    drawn++;
+
+    // A unit that was just hit flashes: draw it again on top, adding light (ctx.filter is slow, and missing in Safari)
+    if (looks[l + 5]) {
+      ctx.globalAlpha = alpha / 255 * (BRIGHTEN - 1);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(page, sprites[s + 1], sprites[s + 2], w, h, ox, oy, w, h);
+      now.alpha = now.mode = null;
+    }
+  }
+  return drawn;
+}
+
+// ---------- The static between two rounds, as the game's clip page draws it ----------
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h || w; return c }, GL = {};
+const rnd = n => { let q = n | 0; return () => { q = q + 0x6d2b79f5 | 0; let t = Math.imul(q ^ q >>> 15, 1 | q); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 } };
+const ramp = (k, a, b) => { k = Math.max(0, Math.min(1, (k - a) / (b - a))); return k * k * (3 - 2 * k) };
+function glitch(g, src, px, k, n) { const R = rnd(n * 7919 + 13);
+  if (!GL.noise) { const q = rnd(77); GL.noise = mk(256); const c = GL.noise.getContext('2d'), d = c.createImageData(256, 256); for (let i = 0; i < d.data.length; i += 4) { const v = q() ** 1.7; d.data.set([14 + v * 140, 18 + v * 152, 25 + v * 165, 255], i) } c.putImageData(d, 0, 0) }
+  if (GL.px !== px) { GL.px = px; GL.red = mk(px); GL.cyan = mk(px); GL.lines = mk(4, 4); const c = GL.lines.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 2, 4, 2) }
+  const cell = Math.max(2, Math.round(px / 330)), noise = (x, y, w, h, a) => { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.globalAlpha = a; g.imageSmoothingEnabled = false; const t = 256 * cell, ox = -Math.floor(R() * 256) * cell, oy = -Math.floor(R() * 256) * cell; for (let i = ox; i < px; i += t) for (let j = oy; j < px; j += t) if (j < y + h && j + t > y) g.drawImage(GL.noise, i, j, t, t); g.restore() };
+  if (k < .99) { for (const [c, col] of [[GL.red, '#f00'], [GL.cyan, '#0ff']]) { const q = c.getContext('2d'); q.globalCompositeOperation = 'copy'; q.drawImage(src, 0, 0); q.globalCompositeOperation = 'multiply'; q.fillStyle = col; q.fillRect(0, 0, px, px) }
+    const cover = k * 3.2, roll = px * .55 * ramp(k, .3, 1) ** 2, split = px * (.003 + .012 * k);
+    for (let y = 0; y < px;) { const h = Math.min(px - y, Math.ceil(px * (.008 + .075 * R() ** 2))), on = R() < cover, torn = R() < .15 + .5 * k, by = R(), fuzz = R(); // (more and more bands of the picture tear, until all of them do)
+      if (on) { const dx = torn ? (by - .5) * px * (.1 + .8 * k) * Math.min(1, k * 6) : Math.sin(y / px * 9 + n * .9) * px * .06 * k; let sy = (y + roll) % px; if (sy + h > px) sy = px - h;
+        g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, y, px, h); g.globalCompositeOperation = 'lighter';
+        for (const [c, o] of [[GL.red, dx - split], [GL.cyan, dx + split]]) { g.drawImage(c, 0, sy, px, h, o, y, px, h); g.drawImage(c, 0, sy, px, h, o > 0 ? o - px : o + px, y, px, h) }
+        g.globalCompositeOperation = 'source-over'; if (fuzz < .3 * ramp(k, .05, .3)) noise(0, y, px, h, .55) }
+      y += h } }
+  g.globalCompositeOperation = 'source-over'; noise(0, 0, px, px, ramp(k, .5, 1));
+  { const h = px * .16, y = (n * .137 % 1) * (px + h) - h, q = g.createLinearGradient(0, y, 0, y + h); q.addColorStop(0, 'rgba(150,185,205,0)'); q.addColorStop(.7, `rgba(150,185,205,${.16 * ramp(k, .1, .5)})`); q.addColorStop(1, 'rgba(150,185,205,0)'); g.globalAlpha = 1; g.fillStyle = q; g.fillRect(0, y, px, h) }
+  g.globalAlpha = .3 * ramp(k, 0, .3); g.fillStyle = g.createPattern(GL.lines, 'repeat'); g.fillRect(0, 0, px, px);
+  g.globalAlpha = .15 * ramp(k, .72, 1); g.fillStyle = '#05080c'; g.fillRect(0, 0, px, px); g.globalAlpha = 1 }
+
+// ---------- The cursor: an arrow with a ring for each click, or the aiming mark. c: x, y, opacity, aiming, button, rings ----------
+
+const AIM = 'M14 0A14 14 0 1 1 -14 0A14 14 0 1 1 14 0M-20 0H20M0 -20V20';
+function drawCursor(g, px, c) {
+  const [x, y, a, aim, btn, rings = []] = c, k = px / SIDE, u = SIDE / 600 * k;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  g.setLineDash([]);
+  g.lineCap = 'butt';
+  for (const r of rings) { const q = r[2] / .45, d = (10 + 34 * (1 - (1 - q) ** 2)) * u; g.globalAlpha = 1 - q; g.strokeStyle = r[3] ? '#9dffe6' : '#fff'; g.lineWidth = 2 * k; g.beginPath(); g.arc(r[0] * k, r[1] * k, d / 2, 0, 7); g.stroke() }
+  if (aim) { g.save(); g.translate(x * k, y * k); g.scale(k, k); const p = new Path2D(AIM); g.globalAlpha = .75; g.lineWidth = 4.5; g.strokeStyle = '#10151b'; g.stroke(p); g.globalAlpha = 1; g.lineWidth = 2; g.strokeStyle = '#ff8f98'; g.stroke(p); g.restore() }
+  else if (a > 0) { const z = 25 / 24 * u * (btn ? .88 : 1); g.save(); g.globalAlpha = a; g.translate(x * k - 3 * z, y * k - 2 * z); g.scale(z, z); const p = new Path2D('M3 2 L3 19.5 L7.6 15.4 L10.6 22 L13.8 20.6 L10.9 14.2 L17 13.8 Z');
+    g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 2 * k; g.shadowOffsetY = k; g.fillStyle = '#fff'; g.fill(p); g.shadowColor = 'transparent'; g.strokeStyle = '#10151b'; g.lineWidth = 1.5; g.lineJoin = 'round'; g.stroke(p); g.restore() }
+  g.globalAlpha = 1;
+}
+
+// ---------- The page elements over the picture (the Rig's dial and buttons): the recorded nodes and style rules, in a page of the recorded size ----------
+
+class Page {
+  constructor(p, dial) {
+    this.p = p; this.dial = dial; this.at = 0;
+    this.frame = document.createElement('iframe');
+    this.frame.id = 'hud'; this.frame.tabIndex = -1; this.frame.setAttribute('aria-hidden', 'true');
+    this.frame.srcdoc = '<!DOCTYPE html><html><head></head><body></body></html>';
+  }
+  async load() {
+    await new Promise(r => { this.frame.onload = r; square.append(this.frame); });
+    const d = this.doc = this.frame.contentDocument, css = d.createElement('style');
+    css.textContent = this.p.css + '\n:root { color-scheme: dark !important; } html, body { background: none !important; }';
+    d.head.append(css);
+    d.documentElement.className = this.p.html;
+    d.body.className = this.p.body;
+  }
+  // Goes to frame f: each entry of p.frames holds the changes of one frame, the first one everything
+  seek(f) {
+    const { frames, roots, dial } = this.p, d = this.doc;
+    if (!this.nodes || f < this.now) { this.nodes = []; this.at = 0; }
+    this.now = f;
+    const N = this.nodes, first = !this.at;
+    for (; this.at < frames.length && frames[this.at][0] <= f; this.at++) for (const [i, what, a, svg, at, kids] of frames[this.at][1]) {
+      if (what === 't') { if (N[i]) N[i].nodeValue = a; else N[i] = d.createTextNode(a); }
+      else if (what === 'k') N[i].replaceChildren(...a.map(k => N[k]));
+      else {
+        const e = what === 'n' ? N[i] = svg ? d.createElementNS('http://www.w3.org/2000/svg', a) : d.createElement(a) : N[i], attrs = what === 'n' ? at : a;
+        if (what === 'a') for (const { name } of [...e.attributes]) if (!(name in attrs) && !(i === dial && /width|height/.test(name))) e.removeAttribute(name);
+        for (const k in attrs) if (e.getAttribute(k) !== attrs[k] && !(i === dial && /^(width|height)$/.test(k))) e.setAttribute(k, attrs[k]);
+        if (what === 'n') e.append(...kids.map(k => N[k]));
+      }
+    }
+    if (first) d.body.replaceChildren(...roots.map(i => N[i]));
+    const c = N[dial];
+    if (!c || !this.dial) return;
+    use(this.dial);
+    const side = Math.max(1, Math.min(man.width, Math.round(c.getBoundingClientRect().width * canvas.width / SIDE)));
+    if (c.width !== side) c.width = c.height = side;
+    frames_seek(f);
+    if (side > 1) drawFrame(c.getContext('2d'), side / man.width, 0, 0);
+  }
+}
+
+// ---------- The clip ----------
+
+let clip, game, runs, dialRun, hud = null, over = null, spare = null, total, ended = false;
+const frames_seek = f => frames.seek(Math.min(f, frames.total - 1));
+
+// One run of frames at frame i. first: the number of its first frame in the camera list
+function drawRun(g, run, i) {
+  use(run);
+  frames_seek(i);
+  const [k, x, y] = game.camera[run.first + i], s = canvas.width / man.width;
+  // Only where the camera never moves do still lines come from ready pictures; those need whole pixels
+  return clip.still ? drawFrame(g, k * s, Math.round(x * s), Math.round(y * s), run.tiles) : drawFrame(g, k * s, x * s, y * s);
+}
+
+// Draws frame n of the clip. round: how many times it has started again
+function show(n, round) {
+  const px = canvas.width;
+  if (clip.overlap) {   // scenes that fade into each other: the start of each lies over the end of the one before
+    const len = total / runs.length, k = Math.floor(n / len), i = n % len;
+    if (i < clip.overlap && (round || k)) {
+      drawRun(ctx, runs[(k + runs.length - 1) % runs.length], len + i);
+      if (!spare) spare = document.createElement('canvas').getContext('2d', { alpha: false });
+      if (spare.canvas.width !== px) spare.canvas.width = spare.canvas.height = px;
+      drawRun(spare, runs[k], i);
+      const u = (i + 1) / clip.overlap;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = u * u * (3 - 2 * u);
+      ctx.drawImage(spare.canvas, 0, 0);
+    } else drawRun(ctx, runs[k], i);
+    return;
+  }
+  drawRun(ctx, runs[0], n);
+  const t = (n + 1) / clip.fps, T = total / clip.fps, fade = ONCE ? 0 : Math.max(0, Math.min(1, (t - T + OUT) / OUT), round ? 1 - t / IN : 0);
+  if (hud) {
+    hud.seek(n);
+    hud.frame.style.visibility = over.canvas.style.visibility = fade ? 'hidden' : 'visible';   // (the static covers the buttons too)
+    if (over.canvas.width !== px) over.canvas.width = over.canvas.height = px;
+    over.setTransform(1, 0, 0, 1, 0, 0);
+    over.clearRect(0, 0, px, px);
+  }
+  drawCursor(hud && !fade ? over : ctx, px, clip.cursor[n]);
+  if (!fade) return;
+  if (!spare) spare = document.createElement('canvas').getContext('2d', { alpha: false });
+  if (spare.canvas.width !== px) spare.canvas.width = spare.canvas.height = px;
+  spare.drawImage(canvas, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  glitch(ctx, spare.canvas, px, fade, n + round * total);
+}
+
+// ---------- Playing: by the clock, not by the screen, so a slow device skips frames. Nothing runs while the clip cannot be seen ----------
+
+let time = 0, last = 0, drawn = -1, asked = 0, seen = true;
+
+function resize() {
+  const W = document.documentElement.clientWidth, H = document.documentElement.clientHeight;
+  const side = FILL ? Math.max(W, H) : Math.min(W, H), px = Math.max(1, Math.min(MAX_SIDE, Math.round(side * (window.devicePixelRatio || 1))));
+  square.style.width = square.style.height = side + 'px';
+  if (FILL) {
+    square.style.position = 'absolute';
+    square.style.left = (W - side) * FOCUS[0] + 'px';
+    square.style.top = (H - side) * FOCUS[1] + 'px';
+  }
+  if (hud) hud.frame.style.transform = `scale(${side / SIDE})`;
+  if (px === canvas.width) return;
+  canvas.width = canvas.height = px;
+  if (drawn >= 0) show(drawn % total, Math.floor(drawn / total));   // at once, because a resized canvas is empty
+}
+
+function tick(now) {
+  asked = 0;
+  if (!seen || document.hidden || ended) return;
+  asked = requestAnimationFrame(tick);
+  time += Math.min(Math.max(0, now - last) / 1000, 0.25);
+  last = now;
+  let n = Math.floor(time * clip.fps);
+  const end = clip.overlap ? total - 1 : total - 1 - Math.round(OUT * clip.fps);
+  if (ONCE && n >= end) { n = end; ended = true; }
+  if (n === drawn) return;
+  drawn = n;
+  show(n % total, Math.floor(n / total));
+}
+
+function wake() {
+  if (DEBUG || asked || !seen || document.hidden || ended || !clip) return;
+  last = performance.now();
+  asked = requestAnimationFrame(tick);
+}
+
+// ---------- Loading ----------
+
+async function get(name) {
+  const r = await fetch(name);
+  if (!r.ok) throw new Error(`${name}: ${r.status}`);
+  return r;
+}
+
+// Moves the sprites from the large atlas pages to pages of TILE x TILE, and updates the sprite table.
+// Chrome takes 5 to 10 times as long to draw a small piece of a 4096-pixel picture as of a 1024-pixel one.
+async function cutPages(blobs) {
+  const done = [];
+  for (let p = 0; p < blobs.length; p++) {
+    const page = await createImageBitmap(blobs[p]);
+    const tiles = [];
+    let x = 0, y = 0, row = 0, tile = null;
+    const add = (w, h) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const t = c.getContext('2d');
+      t.imageSmoothingEnabled = false;
+      tiles.push(t);
+      return t;
+    };
+    const own = [];
+    for (let s = 0; s < sprites.length; s += 7) if (man.sprites[s / 7][0] === p) own.push(s);   // `sprites` itself changes below
+    own.sort((s, t) => sprites[t + 4] - sprites[s + 4]);   // tallest first, so the rows pack tightly
+    for (const s of own) {
+      const w = sprites[s + 3], h = sprites[s + 4];
+      let to, toX = 0, toY = 0;
+      if (w > TILE || h > TILE) {
+        to = add(w, h);   // too large to share a page
+      } else {
+        if (x + w > TILE) { x = 0; y += row; row = 0; }
+        if (!tile || y + h > TILE) { tile = add(TILE, TILE); x = y = row = 0; }
+        to = tile;
+        toX = x;
+        toY = y;
+        x += w + 2;       // the same 2 clear pixels between sprites as in the atlas
+        row = Math.max(row, h + 2);
+      }
+      to.drawImage(page, sprites[s + 1], sprites[s + 2], w, h, toX, toY, w, h);
+      sprites[s] = done.length + tiles.indexOf(to);
+      sprites[s + 1] = toX;
+      sprites[s + 2] = toY;
+    }
+    page.close();
+    for (const t of tiles) {
+      done.push(await createImageBitmap(t.canvas));
+      t.canvas.width = t.canvas.height = 0;   // frees its memory now
+    }
+  }
+  return done;
+}
+
+// One set of pictures and styles, with the runs of frames that use it
+async function table(m, parts) {
+  const t = { man: m, sprites: new Float32Array(m.sprites.flat()), looks: new Float32Array(m.looks.flat()) };
+  const blobs = await Promise.all(m.pages.map(async p => (await get(p.file)).blob()));
+  use(t);
+  t.pages = await cutPages(blobs);
+  use(t);
+  t.styles = readStyles(ctx);
+  let first = 0;
+  return parts.map(b => {
+    const frames = new Frames(b), run = { ...t, frames, paths: new Array(frames.shapes.length), tiles: new Tiles(), first };
+    first += frames.total;
+    return run;
+  });
+}
+
+async function start() {
+  let bytes = new Uint8Array(await (await get('data.gz')).arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b)   // (else the server already unpacked it)
+    bytes = new Uint8Array(await new Response(new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const size = new DataView(bytes.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + size)));
+  let at = 4 + size;
+  const parts = head.parts.map(n => bytes.subarray(at, at += n));
+  game = head.game;
+  runs = await table(game, parts.slice(0, head.segments));
+  dialRun = head.dial ? (await table(head.dial, parts.slice(head.segments)))[0] : null;
+  head.still = game.camera.every(c => c.join() === game.camera[0].join());
+  total = head.overlap ? game.camera.length - runs.length * head.overlap : game.camera.length;
+  if (head.page) {
+    hud = new Page(head.page, dialRun);
+    await hud.load();
+    over = square.appendChild(document.createElement('canvas')).getContext('2d');
+  }
+  clip = head;
+  resize();
+  addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', wake);
+  new IntersectionObserver(e => { seen = e[e.length - 1].isIntersecting; wake(); }).observe(square);
+  if (DEBUG) window.replay = { clip, canvas, show, total, runs, hud, get over() { return over; } };
+  else { show(drawn = 0, 0); wake(); }
+}
+
+start().catch(e => {
+  console.error(e);
+  $('#message').hidden = false;
+  $('#message').textContent = 'The clip could not be loaded.';
+});
+</script>
+</body>
+</html>
