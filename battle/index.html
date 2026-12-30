@@ -9,6 +9,7 @@
   Plays the recorded battle in out/ (data format: FORMAT.md).
   Options in the address: ?once  play one time and stop on the last frame
                           ?nozoom  no zoom, pan or pause
+                          ?nohint  no "scroll to zoom, drag to pan" note at the start
                           ?smooth  glide between recorded frames on fast screens
                           ?debug  show timings, and put the player in window.replay
 -->
@@ -22,6 +23,13 @@
   #pause { position: fixed; right: 8px; bottom: 8px; width: 44px; height: 44px; padding: 12px; border: 0;
            border-radius: 8px; background: rgba(6, 7, 9, .6); color: #dfe5ee; cursor: pointer; touch-action: manipulation; }
   #pause svg { display: block; fill: currentColor; }
+  /* The note beside the pause button: comes once, a moment after the frame is first seen, and leaves by itself or at the first zoom or drag */
+  #hint { position: fixed; right: 60px; bottom: 8px; height: 44px; box-sizing: border-box; padding: 0 14px 0 12px; display: flex; align-items: center; gap: 8px;
+          border-radius: 8px; background: rgba(6, 7, 9, .6); color: #dfe5ee; font: 13px system-ui, sans-serif; white-space: nowrap;
+          pointer-events: none; opacity: 0; transform: translateX(12px); transition: opacity .5s ease, transform .5s ease; }
+  #hint.on { opacity: .92; transform: none; }
+  #hint svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  @media (prefers-reduced-motion: reduce) { #hint { transform: none; transition: opacity .2s linear; } }
   #debug { position: fixed; left: 8px; top: 8px; padding: 4px 8px; background: rgba(6, 7, 9, .75); color: #dfe5ee;
            font: 12px ui-monospace, monospace; white-space: pre; pointer-events: none; }
   .nozoom canvas { cursor: default; pointer-events: none; }
@@ -32,6 +40,7 @@
 <canvas></canvas>
 <div id="message">Loading…</div>
 <button id="pause" aria-label="Pause" hidden><svg viewBox="0 0 20 20"><path d="M4 2h4v16H4zM12 2h4v16h-4z"/></svg></button>
+<div id="hint" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v16M2 10h16M10 2L7.5 4.5M10 2l2.5 2.5M10 18l-2.5-2.5M10 18l2.5-2.5M2 10l2.5-2.5M2 10l2.5 2.5M18 10l-2.5-2.5M18 10l-2.5 2.5"/></svg><span></span></div>
 <div id="debug" hidden></div>
 <script>
 'use strict';
@@ -44,7 +53,7 @@ const HAIR = 0.25;           // lines thinner than this on screen (the edges of 
 const FADE = 0.4;            // seconds of fade on each side of the loop point
 
 const options = new URLSearchParams(location.search);
-const ONCE = options.has('once'), NOZOOM = options.has('nozoom'), SMOOTH = options.has('smooth'), DEBUG = options.has('debug');
+const ONCE = options.has('once'), NOZOOM = options.has('nozoom'), SMOOTH = options.has('smooth'), DEBUG = options.has('debug'), NOHINT = options.has('nohint');
 
 const $ = s => document.querySelector(s);
 const canvas = $('canvas'), message = $('#message'), pauseButton = $('#pause'), debugBox = $('#debug');
@@ -571,6 +580,34 @@ function showButton() {
   pauseButton.querySelector('path').setAttribute('d', on ? 'M4 2l13 8-13 8z' : 'M4 2h4v16H4zM12 2h4v16h-4z');
 }
 
+// ---------- The note that the picture can be zoomed and dragged ----------
+
+const hint = $('#hint');
+let hintTimer = 0, hintDone = false;
+
+function hideHint() {
+  if (hintDone) return;
+  hintDone = true;
+  clearTimeout(hintTimer);
+  hint.classList.remove('on');
+  setTimeout(() => { hint.hidden = true; }, 600);
+}
+
+function startHint() {
+  if (NOHINT) return;
+  hint.querySelector('span').textContent = matchMedia('(pointer: coarse)').matches ? 'Pinch to zoom \u00b7 drag to pan' : 'Scroll to zoom \u00b7 drag to pan';
+  // Waits until the frame is really in view, so that it is not spent below the fold
+  new IntersectionObserver((entries, watch) => {
+    if (hintDone || !entries[entries.length - 1].isIntersecting) return;
+    watch.disconnect();
+    hint.hidden = false;
+    hintTimer = setTimeout(() => {
+      hint.classList.add('on');
+      hintTimer = setTimeout(hideHint, 6000);
+    }, 1200);
+  }, { threshold: 0.5 }).observe(canvas);
+}
+
 // ---------- Mouse, touch and keys ----------
 
 function listen() {
@@ -588,6 +625,7 @@ function listen() {
     // Zooming out at the widest view does nothing here, so let the page around the frame scroll
     if (e.deltaY > 0 && view.zoom <= 1 && !e.ctrlKey) return;
     e.preventDefault();
+    hideHint();
     const pixels = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
     const speed = e.ctrlKey ? 0.01 : 0.002;   // a trackpad pinch arrives as small ctrl + wheel steps
     zoomAt(Math.exp(-Math.min(Math.max(pixels, -200), 200) * speed), e.clientX, e.clientY);
@@ -608,6 +646,7 @@ function listen() {
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     moved += Math.abs(dx) + Math.abs(dy);
+    if (moved > 10) hideHint();
     if (pointers.size === 1) {
       panBy(dx, dy);
     } else if (pointers.size === 2) {
@@ -732,7 +771,7 @@ async function start() {
   resize();
   addEventListener('resize', resize);
   if (NOZOOM) document.body.classList.add('nozoom');
-  else { pauseButton.hidden = false; listen(); }
+  else { pauseButton.hidden = false; listen(); startHint(); }
   if (DEBUG) window.replay = { man, frames, view, drawFrame, Tiles, setPaused, resetView, zoomAt, seek(t) { time = t; }, get time() { return time; } };
   last = performance.now();
   requestAnimationFrame(tick);
