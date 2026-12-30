@@ -9,7 +9,7 @@
   Plays the recorded battle in out/ (data format: FORMAT.md).
   Options in the address: ?once  play one time and stop on the last frame
                           ?nozoom  no zoom, pan or pause
-                          ?nohint  no "scroll to zoom, drag to pan" note at the start
+                          ?nohint  no "scroll to zoom, drag to pan" note beside the pause button
                           ?smooth  glide between recorded frames on fast screens
                           ?debug  show timings, and put the player in window.replay
 -->
@@ -23,13 +23,16 @@
   #pause { position: fixed; right: 8px; bottom: 8px; width: 44px; height: 44px; padding: 12px; border: 0;
            border-radius: 8px; background: rgba(6, 7, 9, .6); color: #dfe5ee; cursor: pointer; touch-action: manipulation; }
   #pause svg { display: block; fill: currentColor; }
-  /* The note beside the pause button: comes once, a moment after the frame is first seen, and leaves by itself or at the first zoom or drag */
+  /* The note beside the pause button: comes a moment after the frame is first seen and stays. On a phone it shrinks to its icon after a few seconds */
   #hint { position: fixed; right: 60px; bottom: 8px; height: 44px; box-sizing: border-box; padding: 0 14px 0 12px; display: flex; align-items: center; gap: 8px;
           border-radius: 8px; background: rgba(6, 7, 9, .6); color: #dfe5ee; font: 13px system-ui, sans-serif; white-space: nowrap;
           pointer-events: none; opacity: 0; transform: translateX(12px); transition: opacity .5s ease, transform .5s ease; }
   #hint.on { opacity: .92; transform: none; }
+  #hint span { max-width: 240px; overflow: hidden; transition: max-width .5s ease, opacity .4s ease; }
+  #hint.small { padding: 0 13px; gap: 0; transition: opacity .5s ease, transform .5s ease, padding .5s ease, gap .5s ease; }
+  #hint.small span { max-width: 0; opacity: 0; }
   #hint svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  @media (prefers-reduced-motion: reduce) { #hint { transform: none; transition: opacity .2s linear; } }
+  @media (prefers-reduced-motion: reduce) { #hint { transform: none; transition: opacity .2s linear; } #hint span { transition: none; } }
   #debug { position: fixed; left: 8px; top: 8px; padding: 4px 8px; background: rgba(6, 7, 9, .75); color: #dfe5ee;
            font: 12px ui-monospace, monospace; white-space: pre; pointer-events: none; }
   .nozoom canvas { cursor: default; pointer-events: none; }
@@ -583,27 +586,20 @@ function showButton() {
 // ---------- The note that the picture can be zoomed and dragged ----------
 
 const hint = $('#hint');
-let hintTimer = 0, hintDone = false;
-
-function hideHint() {
-  if (hintDone) return;
-  hintDone = true;
-  clearTimeout(hintTimer);
-  hint.classList.remove('on');
-  setTimeout(() => { hint.hidden = true; }, 600);
-}
 
 function startHint() {
   if (NOHINT) return;
-  hint.querySelector('span').textContent = matchMedia('(pointer: coarse)').matches ? 'Pinch to zoom \u00b7 drag to pan' : 'Scroll to zoom \u00b7 drag to pan';
-  // Waits until the frame is really in view, so that it is not spent below the fold
+  const touch = matchMedia('(pointer: coarse)').matches;
+  hint.querySelector('span').textContent = touch ? 'Pinch to zoom \u00b7 drag to pan' : 'Scroll to zoom \u00b7 drag to pan';
+  // Waits until the frame is really in view, so that the words are not spent below the fold
   new IntersectionObserver((entries, watch) => {
-    if (hintDone || !entries[entries.length - 1].isIntersecting) return;
+    if (!entries[entries.length - 1].isIntersecting) return;
     watch.disconnect();
     hint.hidden = false;
-    hintTimer = setTimeout(() => {
+    setTimeout(() => {
       hint.classList.add('on');
-      hintTimer = setTimeout(hideHint, 6000);
+      // On a phone, or in a narrow frame, the words would cover too much of the picture for long
+      if (touch || innerWidth < 480) setTimeout(() => hint.classList.add('small'), 4000);
     }, 1200);
   }, { threshold: 0.5 }).observe(canvas);
 }
@@ -625,7 +621,6 @@ function listen() {
     // Zooming out at the widest view does nothing here, so let the page around the frame scroll
     if (e.deltaY > 0 && view.zoom <= 1 && !e.ctrlKey) return;
     e.preventDefault();
-    hideHint();
     const pixels = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
     const speed = e.ctrlKey ? 0.01 : 0.002;   // a trackpad pinch arrives as small ctrl + wheel steps
     zoomAt(Math.exp(-Math.min(Math.max(pixels, -200), 200) * speed), e.clientX, e.clientY);
@@ -646,7 +641,6 @@ function listen() {
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     moved += Math.abs(dx) + Math.abs(dy);
-    if (moved > 10) hideHint();
     if (pointers.size === 1) {
       panBy(dx, dy);
     } else if (pointers.size === 2) {
