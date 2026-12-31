@@ -6464,7 +6464,7 @@ function turnShootStep(e,tgt,dt){const G=TURN_GUN[e.unit];if(!G||e.meek)return f
   face(tgt);if(e.cd<=0){e.wT=G.wind;e.wMk=G.blast?{x:tgt.x,y:tgt.y}:null;if(e.unit!=='troop')ensGunner(e)}return true}
 function turnFire(e,G,to){const a=e.ang+rnd(-G.spread,G.spread),m=turnMuzzle(e),k=G.lob?0:12,gx=e.x+Math.cos(e.ang)*k,gy=e.y+Math.sin(e.ang)*k,d=Math.max(20,Math.hypot(to.x-gx,to.y-gy)),T=d/G.speed;
   S.shardShots.push({src:e,ox:e.x,oy:e.y,x:gx,y:gy,vx:Math.cos(a)*G.speed,vy:Math.sin(a)*G.speed,life:G.blast?T:G.range*BALV.cuRange*1.4/G.speed,dmg:G.dmg*BALV.cuDmg,ang:a,spin:0,glass:1,size:G.size,z0:gy-m.y,zT:T,age:0,blast:G.blast||0,lob:G.lob||0,mk:G.blast?{x:to.x,y:to.y}:null});
-  e.fireT=S.t;sndAt(e.x,e.y,()=>{if(G.blast){noiseCrack(0.09,0.06,800);tone(260,0.14,'sawtooth',0.04,0,520)}else{tone(e.unit==='marksman'?900:460+Math.random()*80,0.08,'sawtooth',0.04,0,160);tone(1300,0.04,'triangle',0.02)}})}
+  if(NEW_FX&&!G.lob)fxFlash({troop:'rifle',marksman:'mark',rocket:'rocket'}[e.unit],m.x,m.y,e.ang,FX_FOE,e.y);e.fireT=S.t;sndAt(e.x,e.y,()=>{if(G.blast){noiseCrack(0.09,0.06,800);tone(260,0.14,'sawtooth',0.04,0,520)}else{tone(e.unit==='marksman'?900:460+Math.random()*80,0.08,'sawtooth',0.04,0,160);tone(1300,0.04,'triangle',0.02)}})}
 // a rocket or grenade going off
 function turnBlast(sh){const B=S.base,x=sh.x,y=sh.y;burst(x,y,'#ff5c4d',14,130,0.4);burst(x,y,'#ffb49a',6,70,0.3);sndAt(x,y,()=>sfx.explode());
   foeShotHits().forEach(u=>{if(!(u.hp>0))return;const r=u===B?BASE_R:(u.r||10),d=Math.max(0,Math.hypot(u.x-x,u.y-y)-r);if(d>sh.blast||wallBetween({x,y},u))return;const dm=sh.dmg*(1-(1-TURN_EDGE)*d/sh.blast);
@@ -6479,7 +6479,7 @@ function drawTurnGun(e){const G=TURN_GUN[e.unit],w=e.wT>0,s=S.t-(e.fireT??-9);if
   if(w){const ch=Math.min(1,1-e.wT/G.wind),R=(3+ch*(e.unit==='troop'?6:10))*(1+0.12*Math.sin(S.t*50)),tg=e.target;
     ctx.save();ctx.globalCompositeOperation='lighter';const g=ctx.createRadialGradient(m.x,m.y,0,m.x,m.y,R);g.addColorStop(0,`rgba(255,215,190,${ch})`);g.addColorStop(0.35,`rgba(255,90,60,${ch*0.75})`);g.addColorStop(1,'rgba(255,60,40,0)');ctx.fillStyle=g;ctx.fillRect(m.x-R,m.y-R,R*2,R*2);ctx.restore();
     if(!G.blast&&tg&&tg.hp>0){ctx.save();ctx.globalAlpha=ch*(e.unit==='marksman'?0.8:0.45);ctx.strokeStyle='#ff6a52';ctx.lineWidth=e.unit==='marksman'?1.5:1;ctx.setLineDash([4,6]);ctx.beginPath();ctx.moveTo(m.x,m.y);ctx.lineTo(tg.x,tg.y-8);ctx.stroke();ctx.restore()}}
-  else{ctx.fillStyle='rgba(255,225,200,.9)';ctx.beginPath();ctx.ellipse(m.x,m.y,6,3.6,0,0,Math.PI*2);ctx.fill()}}
+  else if(!fxHide||G.lob){ctx.fillStyle='rgba(255,225,200,.9)';ctx.beginPath();ctx.ellipse(m.x,m.y,6,3.6,0,0,Math.PI*2);ctx.fill()}}
 const TUT_COR_HP=0.3, TUT_COR_DMG=0.15;
 function corruptUnit(u,type,label,reason){
   const fallen=reason==='death';
@@ -10412,6 +10412,110 @@ let DIE_SPEED=1.3;try{const v=+localStorage.getItem('dbgSlimDieSp');if(v>=0.5&&v
 {const l=document.createElement('label'),s=document.createElement('span'),i=document.createElement('input'),show=()=>{s.textContent='Death speed '+DIE_SPEED.toFixed(2)+'x'};l.style.cssText=dbgBtnCss+';display:inline-flex;align-items:center;gap:6px';l.title='How fast robots fall apart and glass enemies break, from the next one killed on. 1.30x unless you change it';
   Object.assign(i,{type:'range',min:0.5,max:2,step:0.05,value:DIE_SPEED,id:'dbgDieSp'});i.setAttribute('aria-label','Death speed');i.style.width='90px';show();l.append(s,i);dbgBar.appendChild(l);
   i.addEventListener('input',()=>{DIE_SPEED=+i.value;show();try{localStorage.setItem('dbgSlimDieSp',i.value)}catch(e){}});i.addEventListener('change',()=>i.blur());['click','mousedown','pointerdown'].forEach(k=>l.addEventListener(k,e=>e.stopPropagation()))}
+// ---- [Debug] New weapon effects: how shots, muzzle flashes, hits and explosions are drawn ----
+// Off, everything is drawn as it always was; on, this block draws it. Nothing here changes what a shot does. The bits
+// that fly about live in FXP (not in S, so a saved run knows nothing of them), at most fxCap() of them: past that the
+// oldest smoke goes first. They move with the game's clock and stand still while it is paused.
+let NEW_FX=false;try{NEW_FX=localStorage.getItem('dbgNewFx')==='1'}catch(e){}
+const dbgFxBtn=dbgButton('New weapon effects: '+(NEW_FX?'on':'off'),b=>{NEW_FX=!NEW_FX;try{localStorage.setItem('dbgNewFx',NEW_FX?'1':'0')}catch(e){}b.textContent='New weapon effects: '+(NEW_FX?'on':'off');b.style.background=NEW_FX?'#5a2a12':'';if(!NEW_FX)fxClear();
+  msg(NEW_FX?'Debug: New weapon effects on: new shots, muzzle flashes, hits and explosions.':'Debug: New weapon effects off.')});if(NEW_FX)dbgFxBtn.style.background='#5a2a12';
+// each weapon: s its size, ss the size of the shot itself when that is not the same, sp how fast one that hits at once is shown flying, and which shot, flash and hit it has
+const FXW={rifle:{s:1,sp:1000,shot:'D',fl:'A',hit:'A'},lmg:{s:0.85,sp:1000,shot:'D',fl:'D',hit:'D'},mark:{s:2.1,sp:2400,shot:'D',fl:'C',hit:'A'},
+  turret:{s:1.35,ss:0.95,sp:1000,shot:'A',fl:'D',hit:'A'},rocket:{s:1,shot:'D',fl:'D',rk:1},gun:{s:1.2,shot:'C',fl:'C',hit:'B'}};
+const FX_FOE='#ff5a3c',FX_TAU=Math.PI*2,FX_DUR={A:0.07,C:0.16,D:0.06},FX_CAP=1200,FX_CAP_LOW=350;
+const FXP=[],FXFREE=[],FXFL=[],FXV=[],fxR=(a,b)=>a+Math.random()*(b-a),fxCap=()=>lowGfx||DIE_PHONE?FX_CAP_LOW:FX_CAP;
+let fxOf=null,fxHide=false,fxMute=false,fxTrT=0,fxGlare=0; // (fxHide: the old flashes are left out while the battle is drawn; fxMute: the old sparks are left out while a new hit is drawn for them)
+function fxClear(){while(FXP.length)FXFREE.push(FXP.pop());FXFL.length=0;FXV.length=0;fxGlare=0}
+const FX_DEF={t:0,vx:0,vy:0,z:0,vz:0,g:0,rot:0,vr:0,drag:0,under:0,lit:0,sq:1,shape:null,trail:null,tr:0,a:1,col:'#fff',size:1,x2:0,y2:0,n:6,fat:0,len:0,r0:0,r1:0,ang:0,life:1};
+function fxAdd(o){if(FXP.length>=fxCap()){let i=FXP.findIndex(p=>p.type==='smoke');if(i<0)i=0;FXFREE.push(FXP[i]);FXP.splice(i,1)}FXP.push(Object.assign(FXFREE.pop()||{},FX_DEF,o))}
+// which weapon a bullet or an enemy's shot came from (a Splinter's thrown glass and a lobbed grenade are not guns)
+const fxWk=u=>!u||u.sanity==null?'turret':u.kind==='marksman'?'mark':hasKit(u,'lmg')?'lmg':'rifle';
+const fxFoeWk=sh=>!sh.glass||sh.lob||!sh.src?null:sh.src.kind==='gunner'?'gun':{troop:'rifle',marksman:'mark',rocket:'rocket'}[sh.src.unit]||null;
+// how far above its feet a shot strikes an enemy
+const FX_TOP={wave:8,roam:8,saboteur:8,splinter:9,lancer:14,choir:12,fracture:10,burrower:9,ram:12,quaker:18,caller:18,corrupted:15,brute:16,nest:10,huskcore:5,phalanx:12};
+function fxTop(e){if(!NEWART)return 0;if(e.horde)return 3;if(e.shard)return (SHARD_TALL[e.shard]||30)*0.42;const k=DIE_KIND[e.kind];if(k)return foeH(k)*0.3+(e.kind==='hover'?hovLift(e):e.kind==='orb'?orbLift(e):0);if(e.kind==='dart')return e.z||0;return (FX_TOP[e.kind]||e.r||8)*((e.kind==='wave'||e.kind==='roam')&&e.r>10?1.6:1)}
+// A bullet moves over the ground; it is drawn from the end of the gun, rising to the height it will strike at, and one that misses comes down to the ground.
+// Where it is drawn, g px from where it was fired:
+function fxAt(b,g){const sp=Math.hypot(b.vx,b.vy)||1,ux=b.vx/sp,uy=b.vy/sp,M=Math.max(0,1-g/BULLET_MZ),T=b.tg,go=Math.hypot(b.x-b.ox,b.y-b.oy),end=go+Math.max(0,b.life)*sp;let h=0;
+  if(T){const D=Math.max(40,Math.hypot(T.x-b.ox,T.y-b.oy));h=fxTop(T)*(g<=D?g/D:Math.max(0,1-(g-D)/Math.max(30,end-D)))}
+  return [b.ox+ux*g+(b.mx||0)*M,b.oy+uy*g+(b.my||0)*M-h]}
+// ---- muzzle flashes, drawn with +x along the barrel ----
+const fxSpike=(c,L,w)=>{c.beginPath();c.moveTo(0,-w);c.lineTo(L,0);c.lineTo(0,w);c.lineTo(-w*0.6,0);c.closePath();c.fill()};
+const FX_GLOW=new Map();
+// a soft round glow of colour col, white in the middle: one small picture for each colour, stretched to size
+function fxGlow(c,x,y,r,col,sq){let g=FX_GLOW.get(col);if(!g){g=document.createElement('canvas');g.width=g.height=64;const q=g.getContext('2d'),G=q.createRadialGradient(32,32,0,32,32,32);G.addColorStop(0,'#ffffff');G.addColorStop(0.3,col);G.addColorStop(1,col+'00');q.fillStyle=G;q.fillRect(0,0,64,64);FX_GLOW.set(col,g)}
+  c.drawImage(g,x-r,y-r*(sq||1),r*2,r*2*(sq||1))}
+const FX_FLASH={
+  A(c,f,k){c.globalCompositeOperation='lighter';const L=(10+8*(1-k))*f.s,w=2.6*f.s*(1-k*0.5);c.globalAlpha=1-k*k;c.fillStyle=f.col;fxSpike(c,L,w);
+    for(const sd of [-1,1]){c.save();c.rotate(sd*1.15);fxSpike(c,L*0.45,w*0.7);c.restore()}
+    c.fillStyle='#fff';fxSpike(c,L*0.55,w*0.5);c.beginPath();c.arc(0,0,1.8*f.s*(1-k),0,FX_TAU);c.fill()},
+  C(c,f,k){c.globalCompositeOperation='lighter';c.strokeStyle=f.col;c.lineWidth=1.6*(1-k)+0.3;c.globalAlpha=1-k;c.beginPath();c.ellipse((2+6*k)*f.s,0,(1.5+2*k)*f.s,(3+6*k)*f.s,0,0,FX_TAU);c.stroke();c.globalAlpha=(1-k)*(1-k);fxGlow(c,0,0,8*f.s,f.col)},
+  D(c,f,k){c.globalCompositeOperation='lighter';c.globalAlpha=1-k*0.6;c.fillStyle='#ffd9a0';for(let i=0;i<5;i++){c.save();c.rotate((i-2)*0.42+f.seed[i]*0.3);fxSpike(c,(7+f.seed[i]*9)*f.s*(i===2?1.5:1),1.9*f.s);c.restore()}
+    c.fillStyle='#fff';c.beginPath();c.arc(1,0,2.3*f.s,0,FX_TAU);c.fill()}};
+// a gun of kind wk goes off at x,y, gy being the ground under it
+function fxFlash(wk,x,y,ang,col,gy){if(!inView(x,y,60))return;const w=FXW[wk],st=w.fl,s=w.rk?1.25:0.6+0.4*w.s,ca=Math.cos(ang),sa=Math.sin(ang);
+  FXFL.push({x,y,ang,t:0,dur:FX_DUR[st],s,col,st,seed:[0,0,0,0,0].map(Math.random)});
+  fxAdd({type:'glow',under:1,x:x+ca*4,y:gy,size:(st==='D'?15:st==='C'?13:11)*s,sq:0.5,col,life:st==='C'?0.16:0.09});
+  if(st==='D'){for(let i=0;i<2;i++)fxAdd({type:'smoke',x:x+ca*(3+i*4),y:y+sa*(3+i*4),vx:ca*fxR(14,34),vy:sa*fxR(14,34)-5,drag:2.5,r0:1.2*s,r1:fxR(4,6.5)*s,a:0.42,col:'#b9b4aa',life:fxR(0.4,0.7)});
+    fxAdd({type:'case',x:x-ca*6,y:gy,z:Math.max(0,gy-y),vx:-sa*fxR(22,40)-ca*12,vy:ca*fxR(8,20),vz:fxR(40,70),g:380,vr:fxR(-20,20),life:0.7})}}
+// a bullet has just been fired
+function fxFire(b){const tu=b.src,wk=fxWk(tu);if(wk==='turret'&&NEWART&&tu&&S.turrets.includes(tu)){ // (the model's barrel ends further out than the bullet starts)
+    const tw=turretWalls(tu),z=(tw?NART_KIT.walls.top(tw.T)-5:0)+12.4,lx=tu.side?4.6:-4.6,ca=Math.cos(tu.ang),sa=Math.sin(tu.ang);b.mx=tu.x+ca*24-sa*lx-b.x;b.my=tu.y+sa*24+ca*lx-z*0.5-b.y}
+  const p=fxAt(b,0),q=fxAt(b,30);fxFlash(wk,p[0],p[1],Math.atan2(q[1]-p[1],q[0]-p[0]),b.col,tu?tu.y:p[1])}
+// a shot that hits the moment it is fired, shown as one that flies: from a to b (e: the enemy it hit)
+function fxTrace(wk,a,b,col,src,e){let x=b.x,y=b.y,rock=false;const L=Math.hypot(x-a.x,y-a.y)||1;if(e)y-=fxTop(e);else for(let k=24;k<L;k+=14){const px=a.x+(b.x-a.x)*k/L,py=a.y+(b.y-a.y)*k/L;if(shotBlockAt(px,py)){x=px;y=py;rock=true;break}}
+  fxFlash(wk,a.x,a.y,Math.atan2(y-a.y,x-a.x),col,src.y);if(inView(a.x,a.y,60)||inView(x,y,60))FXV.push({wk,x:a.x,y:a.y,tx:x,ty:y,D:Math.max(1,Math.hypot(x-a.x,y-a.y)),g:0,col,e,rock})}
+// ---- shots in flight, drawn with +x along the flight and the head at 0 ----
+const fxSeg=(c,a,b)=>{c.beginPath();c.moveTo(a,0);c.lineTo(b,0);c.stroke()};
+const FX_SHOT={
+  A(c,s,col,go){c.globalCompositeOperation='lighter';const L=Math.min(38*s,go),w=1.5*s;c.fillStyle=col;c.globalAlpha=0.85;c.beginPath();c.moveTo(-L,0);c.lineTo(0,-w);c.lineTo(1.5*w,0);c.lineTo(0,w);c.closePath();c.fill();
+    c.fillStyle='#fff';c.globalAlpha=1;c.beginPath();c.moveTo(-L*0.4,0);c.lineTo(0,-w*0.5);c.lineTo(w,0);c.lineTo(0,w*0.5);c.closePath();c.fill()},
+  C(c,s,col,go){c.globalCompositeOperation='lighter';const L=Math.min(46*s,go);if(L>1){const g=c.createLinearGradient(-L,0,0,0);g.addColorStop(0,col+'00');g.addColorStop(1,col);c.strokeStyle=g;c.lineWidth=2.2*s;c.lineCap='round';fxSeg(c,-L,0)}fxGlow(c,0,0,5.5*s,col)},
+  D(c,s,col,go){c.strokeStyle=FX_TINT[col]||(col===C.accent||col==='#f2b84b'||col==='#bfefff'?'#fff3d6':col);c.lineWidth=1.1*s;c.lineCap='round';fxSeg(c,-Math.min(9,go),0)}};
+const FX_TINT={[FX_FOE]:'#ffb39c'}; // (an enemy's plain round is tinted red, so it can be told from yours)
+// the shot of weapon wk with its head at x,y, having come from ox,oy; go: how far it has flown
+function fxShot(wk,x,y,ang,col,go,ox,oy){const w=FXW[wk],s=w.ss||w.s;
+  if(w.shot==='D'){ctx.globalCompositeOperation='source-over';ctx.globalAlpha=0.2;ctx.strokeStyle='#d8dde2';ctx.lineWidth=0.7*w.s;ctx.beginPath();ctx.moveTo(ox,oy);ctx.lineTo(x,y);ctx.stroke();ctx.globalAlpha=1}
+  ctx.save();ctx.translate(x,y);ctx.rotate(ang);FX_SHOT[w.shot](ctx,s,col,go);ctx.restore()}
+function fxShots(){const L=S.bullets;ctx.save();if(L)for(const b of L){const go=Math.hypot(b.x-b.ox,b.y-b.oy);if(go<1||!inView(b.x,b.y,80))continue;const p=fxAt(b,go),q=fxAt(b,Math.max(0,go-6)),o=fxAt(b,0);fxShot(fxWk(b.src),p[0],p[1],Math.atan2(p[1]-q[1],p[0]-q[0]),b.col,go,o[0],o[1])}
+  for(const v of FXV){const k=v.g/v.D;if(v.g>0)fxShot(v.wk,v.x+(v.tx-v.x)*k,v.y+(v.ty-v.y)*k,Math.atan2(v.ty-v.y,v.tx-v.x),v.col,v.g,v.x,v.y)}ctx.restore()}
+// a rocket: its body and the flame behind it. The smoke it leaves is laid down in fxStep
+function fxRocket(x,y,ang,sc){ctx.save();ctx.translate(x,y);ctx.rotate(ang);ctx.scale(sc,sc);ctx.globalAlpha=1;ctx.fillStyle='#cfd6dd';ctx.beginPath();ctx.moveTo(-3.5,-1.1);ctx.lineTo(2,-1.1);ctx.lineTo(4,0);ctx.lineTo(2,1.1);ctx.lineTo(-3.5,1.1);ctx.closePath();ctx.fill();ctx.fillStyle='#ffd9a0';ctx.beginPath();ctx.arc(-4.5,0,fxR(1,1.7),0,FX_TAU);ctx.fill();ctx.restore()}
+const fxIsRocket=n=>n.style==='javelin'||!!n.mp; // (a Rocketeer's, and the Missile Pod's)
+function fxNadeAt(n,f){f=Math.max(0,Math.min(1,f));const A=arcFlight(n,f);return [n.x0+(n.tx-n.x0)*A.e,n.y0+(n.ty-n.y0)*A.e-A.lift,A.sc]}
+function fxDrawNade(n){const f=Math.min(1,n.t/n.dur),p=fxNadeAt(n,f),a=fxNadeAt(n,f-0.02),b=fxNadeAt(n,f+0.02),A=arcFlight(n,f),hi=Math.min(1,A.lift/60);
+  ctx.globalAlpha=0.35*(1-0.5*hi);ctx.fillStyle='#000';ctx.beginPath();ctx.ellipse(p[0],p[1]+A.lift,4*(1-0.3*hi),2*(1-0.3*hi),0,0,FX_TAU);ctx.fill();ctx.globalAlpha=1;fxRocket(p[0],p[1],Math.atan2(b[1]-a[1],b[0]-a[0]),p[2])}
+function fxLaunch(n,gy){const a=fxNadeAt(n,0),b=fxNadeAt(n,0.03);fxFlash('rocket',a[0],a[1],Math.atan2(b[1]-a[1],b[0]-a[0]),'#ffb070',gy)} // (it points the way the rocket leaves)
+// an enemy's shot: how high over the ground it is drawn, and drawing it
+const fxFoeZ=sh=>{const h=NEWART?13:6;return h+(Math.max(6,sh.z0)-h)*(1-Math.min(1,sh.age/sh.zT))};
+function fxFoeShot(sh,wk){const z=fxFoeZ(sh);if(FXW[wk].rk){fxRocket(sh.x,sh.y-z,sh.ang,1.3);return}const go=Math.hypot(sh.x-sh.ox,sh.y-sh.oy);ctx.save();fxShot(wk,sh.x,sh.y-z,sh.ang,FX_FOE,Math.max(0,go-10),sh.ox+Math.cos(sh.ang)*12,sh.oy+Math.sin(sh.ang)*12-sh.z0);ctx.restore()}
+// a shot has ended at x,y (as drawn): one that leaves a line of vapour leaves it hanging for a moment
+function fxVapour(wk,ox,oy,x,y){const w=FXW[wk];if(w.shot==='D'&&!w.rk)fxAdd({type:'line',x:ox,y:oy,x2:x,y2:y,a:0.3,size:0.7*w.s,col:'#d8dde2',life:0.32})}
+function fxLand(b,how,x,y,e){const go=Math.hypot(x-b.ox,y-b.oy),p=fxAt(b,go),o=fxAt(b,0);if(b.pierce<=0||!e)fxVapour(fxWk(b.src),o[0],o[1],p[0],p[1])}
+function fxArrive(v){fxVapour(v.wk,v.x,v.y,v.tx,v.ty)}
+// ---- one step of all of it, and drawing it: what lies on the ground under the units, and the rest over them ----
+function fxStep(dt){fxMute=false;if(fxOf!==S){fxClear();fxOf=S}if(!NEW_FX)return;
+  for(let i=FXFL.length-1;i>=0;i--)if((FXFL[i].t+=dt)>=FXFL[i].dur)FXFL.splice(i,1);
+  for(let i=FXV.length-1;i>=0;i--){const v=FXV[i];v.g+=FXW[v.wk].sp*dt;if(v.g>=v.D){FXV.splice(i,1);fxArrive(v)}}
+  fxGlare=Math.max(0,fxGlare-dt);
+  if((fxTrT-=dt)<=0){fxTrT=0.022;const puff=(x,y,s)=>{if(inView(x,y,40))fxAdd({type:'smoke',x,y,vy:-4,r0:1.2*s,r1:fxR(3.5,5.5)*s,a:0.4,col:'#c4c0b8',life:fxR(0.5,0.9)})};
+    for(const n of S.nades)if(fxIsRocket(n)&&n.t>0){const p=fxNadeAt(n,n.t/n.dur-0.015);puff(p[0],p[1],Math.sqrt(p[2]))}
+    for(const sh of S.shardShots||[])if(fxFoeWk(sh)==='rocket')puff(sh.x-Math.cos(sh.ang)*6,sh.y-fxFoeZ(sh)-Math.sin(sh.ang)*6,1)}
+  let n=0;const L=FXP.length,born=[];for(let i=0;i<L;i++){const p=FXP[i];p.t+=dt;if(p.t>=p.life){FXFREE.push(p);continue}FXP[n++]=p;if(p.t<0)continue;
+    if(p.trail&&p.z>0&&(p.tr-=dt)<=0){p.tr=0.03;born.push({type:'smoke',x:p.x,y:p.y-p.z,vy:-3,r0:0.8,r1:fxR(2,3.2),a:0.4,col:p.trail,life:fxR(0.35,0.6)})}
+    p.x+=p.vx*dt;p.y+=p.vy*dt;if(p.drag){const k=Math.max(0,1-p.drag*dt);p.vx*=k;p.vy*=k}
+    if(p.g){p.vz-=p.g*dt;p.z+=p.vz*dt;if(p.z<0){p.z=0;p.vz=-p.vz*0.35;p.vx*=0.5;p.vy*=0.5;p.vr*=0.4}}p.rot+=p.vr*dt}
+  FXP.length=n;born.forEach(fxAdd)}
+function fxPart(c,p){const k=p.t/p.life,a=1-k;c.globalCompositeOperation='source-over';
+  switch(p.type){
+    case 'smoke':{const e=1-a*a,r=p.r0+(p.r1-p.r0)*e;c.globalAlpha=p.a*a;c.fillStyle=p.col;c.beginPath();c.arc(p.x,p.y,r,0,FX_TAU);c.fill()}break;
+    case 'glow':c.globalCompositeOperation='lighter';c.globalAlpha=a*a;fxGlow(c,p.x,p.y,p.size*(1+0.3*k),p.col,p.sq);break;
+    case 'case':c.save();c.globalAlpha=Math.min(1,a*3);c.translate(p.x,p.y-p.z);c.rotate(p.rot);c.fillStyle='#d9a441';c.fillRect(-1.2,-0.5,2.4,1);c.restore();break;
+    case 'line':c.globalAlpha=p.a*a;c.strokeStyle=p.col;c.lineWidth=p.size*(1+k*1.5);c.beginPath();c.moveTo(p.x,p.y);c.lineTo(p.x2,p.y2);c.stroke();break;
+  }}
+function fxDraw(under){if(!NEW_FX||fxOf!==S||!(FXP.length||FXFL.length))return;ctx.save();ctx.lineCap='round';for(const p of FXP)if(p.t>=0&&!!p.under===under&&inView(p.x,p.y-p.z,p.type==='line'||p.type==='beam'?600:80))fxPart(ctx,p);
+  if(!under)for(const f of FXFL){ctx.save();ctx.translate(f.x,f.y);ctx.rotate(f.ang);FX_FLASH[f.st](ctx,f,Math.min(1,f.t/f.dur));ctx.restore()}
+  ctx.restore()}
 const dbgCarryBtn=dbgButton('Carry turrets: '+(CARRY_TUR?'on':'off'),b=>{CARRY_TUR=!CARRY_TUR;try{localStorage.setItem('dbgCarryTur',CARRY_TUR?'1':'0')}catch(e){}b.textContent='Carry turrets: '+(CARRY_TUR?'on':'off');b.style.background=CARRY_TUR?'#5a2a12':'';if(S&&S.fab)updateBuildBar();
   msg(CARRY_TUR?'Debug: Carry turrets on. Turrets are yours for good: select one and press Backspace to pick it up, or L to pack up everything cabled to the Rig. A hurt one costs its repair when you place it again, a destroyed one its full price.':'Debug: Carry turrets off.')});if(CARRY_TUR)dbgCarryBtn.style.background='#5a2a12';
 [0,1].forEach(i=>{const ids=[null,...Object.keys(NRL_SPEC)],lab=()=>`Relay special ${i+1}: ${NRL_SPEC[nrlSp[i]]?NRL_SPEC[nrlSp[i]].n:'from gear'}`;
@@ -16008,7 +16112,7 @@ function spawnGunner(x,y,core){
 }
 function gunnerFire(e,tgt){const a=e.ang+rnd(-0.04,0.04),m=foePt(e,'gun',GN_MUZ(),e.ang),gx=e.x+Math.cos(e.ang)*14,gy=e.y+Math.sin(e.ang)*14,d=Math.max(20,dist({x:gx,y:gy},tgt));
   S.shardShots.push({src:e,ox:e.x,oy:e.y,x:gx,y:gy,vx:Math.cos(a)*GN_SHOT_SPEED,vy:Math.sin(a)*GN_SHOT_SPEED,life:GN_RANGE*1.4/GN_SHOT_SPEED,dmg:e.dmg*BALV.gnDmg,ang:a,spin:0,glass:1,z0:gy-m.y,zT:d/GN_SHOT_SPEED,age:0});
-  e.fireT=S.t;sndAt(e.x,e.y,()=>{tone(520+Math.random()*80,0.07,'sawtooth',0.04,0,180);tone(1500,0.04,'triangle',0.025)})}
+  if(NEW_FX)fxFlash('gun',m.x,m.y,e.ang,FX_FOE,e.y);e.fireT=S.t;sndAt(e.x,e.y,()=>{tone(520+Math.random()*80,0.07,'sawtooth',0.04,0,180);tone(1500,0.04,'triangle',0.025)})}
 // A Gunner's turn (only while it has a target; without one it marches like the rest)
 function gunnerStep(e,tgt,dt){
   const d=dist(e,tgt),inRange=d<=GN_RANGE+(tgt.r||12),face=()=>{e.ang=Math.atan2(tgt.y-e.y,tgt.x-e.x)};e.gT+=dt;
@@ -16037,7 +16141,7 @@ function drawGunner(e){const moving=e._fx!=null&&Math.hypot(e.x-e._fx,e.y-e._fy)
   if(e.gs==='charge'){const ch=Math.min(1,e.gT/GN_CHARGE),R=(4+ch*9)*(1+0.12*Math.sin(S.t*50));
     ctx.save();ctx.globalCompositeOperation='lighter';const G=ctx.createRadialGradient(m.x,m.y,0,m.x,m.y,R);G.addColorStop(0,`rgba(255,215,190,${ch})`);G.addColorStop(0.35,`rgba(255,90,60,${ch*0.75})`);G.addColorStop(1,'rgba(255,60,40,0)');ctx.fillStyle=G;ctx.fillRect(m.x-R,m.y-R,R*2,R*2);ctx.restore();
     if(tg&&tg.hp>0){ctx.save();ctx.globalAlpha=ch*0.6;ctx.strokeStyle='#ff6a52';ctx.lineWidth=1.2;ctx.setLineDash([4,6]);ctx.beginPath();ctx.moveTo(m.x,m.y);ctx.lineTo(tg.x,tg.y-8);ctx.stroke();ctx.restore()}}
-  if(e.fireT&&S.t-e.fireT<0.1){ctx.fillStyle='rgba(255,225,200,.9)';ctx.beginPath();ctx.ellipse(m.x,m.y,7,4,0,0,Math.PI*2);ctx.fill()}
+  if(e.fireT&&S.t-e.fireT<0.1&&!fxHide){ctx.fillStyle='rgba(255,225,200,.9)';ctx.beginPath();ctx.ellipse(m.x,m.y,7,4,0,0,Math.PI*2);ctx.fill()}
   if(e.hp<e.maxHp)hpbar(e.x,e.y-foeH('gun')*0.62,22,e.hp/e.maxHp)}
 // a Gunner's tip charging: a rising whine
 function ensGunner(e){const s=ensSlot(e.x,e.y,{dur:0.7});if(!s)return;ensOsc(s,'sine',300,1400,s.t,0.55,0.1);ensNoise(s,s.t,0.55,0.08,'bandpass',800,3200,6)}
@@ -16075,7 +16179,7 @@ function updateShardShots(dt){
 const STAB_TOWER_TOP=76; // 152 tall × the 0.5 height tilt
 function stabTowerHit(st,x,y){const dx=Math.abs(x-st.x);if(Math.hypot(x-st.x,(y-st.y)*1.2)<20)return true;return dx<STAB_TOWER_R+1&&y<st.y+4&&y>st.y-STAB_TOWER_TOP}
 function drawShardShots(){
-  S.shardShots.forEach(sh=>{if(sh.glass){const f=Math.min(1,sh.age/sh.zT),z=6+Math.max(0,sh.z0-6)*(1-f)+(sh.lob?TURN_LOB_H*4*f*(1-f):0);
+  S.shardShots.forEach(sh=>{const wk=NEW_FX&&fxFoeWk(sh);if(wk){fxFoeShot(sh,wk);return}if(sh.glass){const f=Math.min(1,sh.age/sh.zT),z=6+Math.max(0,sh.z0-6)*(1-f)+(sh.lob?TURN_LOB_H*4*f*(1-f):0);
       if(sh.lob){ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(sh.x,sh.y,4,2,0,0,Math.PI*2);ctx.fill()}
       drawGlassShot(sh.x,sh.y-z,sh.lob?sh.age*11:sh.ang,sh.size||15);return}ctx.save();ctx.translate(sh.x,sh.y);ctx.rotate(sh.ang);ctx.fillStyle='#55626f';ctx.strokeStyle=C.enemy;ctx.lineWidth=0.8;
     ctx.beginPath();ctx.moveTo(4,0);ctx.lineTo(-2.5,-2);ctx.lineTo(-1.5,2.2);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
@@ -17174,12 +17278,12 @@ function turretStep(tu,dt){const dA=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b
     tu.cd+=1/(TUR_RATE[0]+(TUR_RATE[1]-TUR_RATE[0])*tu.spin);tu.shotT=S.t;tu.side=!tu.side}
   if(tu.heat>=1){tu.heat=1;tu.vent=TUR_VENT_T}} // (its spin, rattle and vent hiss are voiced together: see "rotary turret sound")
 // a bullet fired along an angle (fireBullet aims at a target and leads it)
-function fireBulletAng(from,a,o){const sp=o.speed||BULLET_SPEED,rng=o.range||300;(S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg:o.tg||null,phase:!!o.phase})}
+function fireBulletAng(from,a,o){const sp=o.speed||BULLET_SPEED,rng=o.range||300;(S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg:o.tg||null,phase:!!o.phase});if(NEW_FX)fxFire(S.bullets[S.bullets.length-1])}
 function fireBullet(from,tg,o){const sp=o.speed||BULLET_SPEED;let vx=0,vy=0;
   if(tg._fx!=null&&S._dtL>0){vx=(tg.x-tg._fx)/S._dtL;vy=(tg.y-tg._fy)/S._dtL;if(Math.hypot(vx,vy)>400){vx=0;vy=0}} // (a blink or a leap is not a speed to lead)
   let ax=tg.x,ay=tg.y;for(let i=0;i<2;i++){const tt=Math.hypot(ax-from.x,ay-from.y)/sp;ax=tg.x+vx*tt;ay=tg.y+vy*tt}
   const a=Math.atan2(ay-from.y,ax-from.x)+(o.spread?rnd(-o.spread,o.spread):0),rng=o.range||Math.hypot(ax-from.x,ay-from.y)*1.3+60;
-  (S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,mx:from.mx||0,my:from.my||0,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg,phase:!!o.phase||!!(o.src&&o.src.perch)})}
+  (S.bullets||(S.bullets=[])).push({x:from.x,y:from.y,ox:from.x,oy:from.y,mx:from.mx||0,my:from.my||0,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rng/sp,dmg:o.dmg,src:o.src,pierce:o.pierce||1,col:o.col||C.accent,w:o.w||1.8,onHit:o.onHit||null,hit:null,tg,phase:!!o.phase||!!(o.src&&o.src.perch)});if(NEW_FX)fxFire(S.bullets[S.bullets.length-1])}
 function updateBullets(dt){const L=S.bullets;if(!L||!L.length)return;
   S.bullets=L.filter(b=>{const st=Math.min(b.life,dt);let x1=b.x+b.vx*st,y1=b.y+b.vy*st,dx=x1-b.x,dy=y1-b.y,len=Math.hypot(dx,dy)||1,stop=false;const ux=dx/len,uy=dy/len,hits=[];
     // rock: the bullet goes no further than the first rock on this step (not by its own muzzle, not at a flyer, not inside the body of what it was aimed at)
@@ -17187,11 +17291,11 @@ function updateBullets(dt){const L=S.bullets;if(!L||!L.length)return;
     enemiesNear((b.x+x1)/2,(b.y+y1)/2,len/2+120,e=>{if(e.hp<=0||(b.hit&&b.hit.has(e)))return;if(e.kind==='nest'&&e!==b.tg)return;
       const rx=e.x-b.x,ry=e.y-b.y,al=rx*ux+ry*uy,R=(e.kind==='nest'?e.r*0.6:hitR(e))+2;if(al<-R||al>len+R)return;if(Math.abs(rx*uy-ry*ux)<R)hits.push([al,e])});
     if(hits.length){hits.sort((p,q)=>p[0]-q[0]);for(const [al,e] of hits){damageEnemy(e,b.dmg,b.src);if(b.onHit)b.onHit(e);(b.hit||(b.hit=new Set())).add(e);
-      if(--b.pierce<=0)return false}}
-    if(stop){spark(x1,y1,'#8d9aa8',3);return false}
-    b.x=x1;b.y=y1;b.life-=st;return b.life>0})}
+      --b.pierce;if(NEW_FX)fxLand(b,'foe',b.x+ux*Math.max(0,al),b.y+uy*Math.max(0,al),e);if(b.pierce<=0)return false}}
+    if(stop){if(NEW_FX)fxLand(b,'rock',x1,y1);spark(x1,y1,'#8d9aa8',3);return false}
+    b.x=x1;b.y=y1;b.life-=st;if(b.life>0)return true;if(NEW_FX)fxLand(b,'miss',x1,y1);return false})}
 const BULLET_MZ=90;
-function drawBullets(){const L=S.bullets;if(!L||!L.length)return;ctx.save();ctx.lineCap='round';
+function drawBullets(){if(NEW_FX)return fxShots();const L=S.bullets;if(!L||!L.length)return;ctx.save();ctx.lineCap='round';
   L.forEach(b=>{const sp=Math.hypot(b.vx,b.vy)||1,gone=Math.hypot(b.x-b.ox,b.y-b.oy),tail=Math.min(18*sp/BULLET_SPEED,gone),k=tail/sp;if(tail<0.5)return; // (the streak never reaches back behind the muzzle it left)
     ctx.strokeStyle=b.col;ctx.globalAlpha=0.9;ctx.lineWidth=b.w||1.8;const mo=g=>b.mx||b.my?Math.max(0,1-g/BULLET_MZ):0,m0=mo(gone-tail),m1=mo(gone); // (drawn from the end of the gun, easing onto its real path)
     ctx.beginPath();ctx.moveTo(b.x-b.vx*k+(b.mx||0)*m0,b.y-b.vy*k+(b.my||0)*m0);ctx.lineTo(b.x+(b.mx||0)*m1,b.y+(b.my||0)*m1);ctx.stroke()});ctx.restore()}
@@ -21419,7 +21523,7 @@ function sqSupTick(q,dt){const L=q.abLane,m=sqMembers(q).filter(t=>sqSupD(L,t.x,
     e.sqSupT=SQ_SUP_HOLD;damageEnemy(e,SQ_SUP_DPS*dt*S.mods.troopDmgMult);if(Math.random()<dt*4)spark(e.x,e.y,'#5ec8ff',1)})}finally{S._sqCred=k0}
   m.forEach(t=>{t.cd=Math.max(t.cd||0,0.25);t.supCd=(t.supCd||0)-dt;if(t.supCd>0)return;t.supCd=SQ_SUP_GAP*rnd(0.8,1.3);
     const f=Math.random(),x=L.a.x+(L.b.x-L.a.x)*f+rnd(-SQ_SUP_W,SQ_SUP_W)*0.8,y=L.a.y+(L.b.y-L.a.y)*f+rnd(-SQ_SUP_W,SQ_SUP_W)*0.8;
-    t.ang=Math.atan2(y-t.y,x-t.x);t.shotT=S.t;tracer(muzAt(gunMuzzle(t,16)),{x,y},'#9fdcff',1);if(Math.random()<0.5)spark(x,y,'#cfeeff',1);
+    t.ang=Math.atan2(y-t.y,x-t.x);t.shotT=S.t;if(NEW_FX)fxTrace(fxWk(t),muzAt(gunMuzzle(t,16)),{x,y},'#9fdcff',t);else{tracer(muzAt(gunMuzzle(t,16)),{x,y},'#9fdcff',1)}if(Math.random()<0.5)spark(x,y,'#cfeeff',1);
     if(sfxReady('sqSup',0.07))sndAt(t.x,t.y,()=>sfx.rifle())})}
 const SQ_AB={
   shock:{name:'Shockwave',tag:'SHOCK',icon:'✹',cd:30,desc:'The Paladins slam the ground: everything near them is thrown far back and stunned.',
@@ -21437,7 +21541,7 @@ const SQ_AB={
         sqPowerLine(t,ux,uy)
           .forEach(e=>{const nest=e.kind==='nest';damageEnemy(e,MARK_DMG*SQ_POWER_K*S.mods.troopDmgMult,t);if(nest)return;if(e.hp<=0)e.hp=1; // (the bolt never kills outright: what it went through carries the charge, and can't be killed, until it goes off)
             const al=(e.x-t.x)*ux+(e.y-t.y)*uy;e.sqPrimeT=S.t+9;e._pwX=t.x;e._pwY=t.y;if(!got.has(e)||al<got.get(e))got.set(e,al)});
-        tracer(muzAt(gunMuzzle(t,16)),{x:t.x+ux*SQ_POWER_RANGE,y:t.y+uy*SQ_POWER_RANGE},'#ffe6ad',7);t.shotT=S.t;t.cd=Math.max(t.cd,0.8)});
+        if(NEW_FX){const mz=muzAt(gunMuzzle(t,16));fxFlash('mark',mz.x,mz.y,a,'#bfefff',t.y)}tracer(muzAt(gunMuzzle(t,16)),{x:t.x+ux*SQ_POWER_RANGE,y:t.y+uy*SQ_POWER_RANGE},'#ffe6ad',7);t.shotT=S.t;t.cd=Math.max(t.cd,0.8)});
       let a0=1e9;got.forEach(al=>{if(al<a0)a0=al}); // (the nearest one goes off first; the rest follow in order of distance, so the blasts roll through the crowd)
       got.forEach((al,e)=>{const f=SQ_POWER_FUSE+Math.min(SQ_POWER_ROLL_MAX,(al-a0)/SQ_POWER_ROLL);e.sqPrimeT=S.t+f;sqBombs().push({e,x:e.x,y:e.y,t:f,T:f,ph:0,sq:q.id})});
       sndAt(m[0].x,m[0].y,()=>{sfx.rail();tone(110,0.4,'sawtooth',0.07,0,40)})}},
@@ -24928,7 +25032,7 @@ function drawTurretNew(t){const W2=NART_KIT.walls,pix=Math.min(4,Math.ceil(cam.z
   const o={kind:pod?'pod':'gun',ai,kick,side,pods:pod?(t.pods??PODT_CELLS):8,elev:pod?Math.round((t._elev??0.6)*4)/4:0.6,T:tw&&tw.T,dirs:tw?tw.dirs:[]},top=W2.top(tw&&tw.T);
   nwStamp(W2.turret(o,pix,'shadow'),t.x,t.y);
   wqPush(t.y,()=>{const b=W2.turret(o,pix,'body');nwStamp(b,t.x,t.y,null,t.powered===false?0.7:1);if(t.flashT>0){ctx.globalAlpha=0.6;ctx.drawImage(W2.white(b),t.x+b.ox,t.y+b.oy,b.w,b.h);ctx.globalAlpha=1}
-    if(!pod&&since<0.07){const a=t.ang,lx=side?-4.6:4.6,z=(tw?top-5:0)+12.4,mx=t.x+Math.cos(a)*24-Math.sin(a)*lx,my=t.y+Math.sin(a)*24+Math.cos(a)*lx-z*0.5,k=1-since/0.07;
+    if(!pod&&since<0.07&&!fxHide){const a=t.ang,lx=side?-4.6:4.6,z=(tw?top-5:0)+12.4,mx=t.x+Math.cos(a)*24-Math.sin(a)*lx,my=t.y+Math.sin(a)*24+Math.cos(a)*lx-z*0.5,k=1-since/0.07;
       ctx.save();ctx.translate(mx,my);ctx.rotate(a);ctx.globalCompositeOperation='lighter';ctx.globalAlpha=k;ctx.fillStyle=C.accent;ctx.beginPath();ctx.moveTo(8,0);ctx.lineTo(0,-2.6);ctx.lineTo(-1,0);ctx.lineTo(0,2.6);ctx.closePath();ctx.fill();ctx.restore()}
     const hy=t.y-(tw?top*0.5:0)-30;if(!t.powered)drawCutGlyph(t.x,hy+8);hpbar(t.x,hy,22,t.hp/t.maxHp);
     if(!pod&&(t.heat>0.02||t.vent>0)&&!uiOff()){const vn=t.vent>0;ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(t.x-11,hy+4,22,2.5);ctx.globalAlpha=vn?0.6+0.4*Math.sin(S.t*14):1;ctx.fillStyle=vn?'#ff5c4d':t.heat>0.75?'#ff8a4a':'#ffb36b';ctx.fillRect(t.x-11,hy+4,22*Math.min(1,t.heat||0),2.5);ctx.globalAlpha=1}})} // (the heat bar: red and blinking while it vents)
@@ -25093,7 +25197,8 @@ function launchProjectile(from,target,opts){const by=opts&&opts.by||from;
   const tx=target.x,ty=target.y,d=dist(from,{x:tx,y:ty});
   const speed=opts.speed||GREN_PROJ_SPEED;
   (S._nadeBirth||S.nades).push({x:from.x,y:from.y,x0:from.x,y0:from.y,tx,ty,t:0,dur:Math.max(opts.minDur||0.12,d/speed),
-    dmg:opts.dmg,splashR:opts.splashR,color:opts.color,big:!!opts.big,pellet:!!opts.pellet,vsBig:opts.vsBig||1,style:opts.style||null,track:opts.track||null,trackTo:opts.trackTo||0,spin:rnd(-3,3),kit:opts.kit||null,sub:!!opts.sub,sq:opts.sq!=null?opts.sq:by&&by.sq!=null?by.sq:null});
+    dmg:opts.dmg,splashR:opts.splashR,color:opts.color,big:!!opts.big,pellet:!!opts.pellet,vsBig:opts.vsBig||1,style:opts.style||null,track:opts.track||null,trackTo:opts.trackTo||0,spin:rnd(-3,3),mp:opts.mp?1:0,kit:opts.kit||null,sub:!!opts.sub,sq:opts.sq!=null?opts.sq:by&&by.sq!=null?by.sq:null});
+  if(NEW_FX&&(opts.style==='javelin'||opts.mp))fxLaunch((S._nadeBirth||S.nades).at(-1),by&&by.y>from.y?by.y:from.y+10);
 }
 function launchNade(from,target){launchProjectile(from,target,{speed:GREN_PROJ_SPEED})}
 function explodeNade(n){const k=S._sqCred;S._sqCred=n.sq!=null?n.sq:null;try{if(n.pellet)hitBy('shot',n.x0,n.y0,0,()=>explodeNade0(n));else hitBy('blast',n.tx,n.ty,n.splashR!=null?n.splashR:GREN_SPLASH_R*S.mods.grenSplashMult,()=>explodeNade0(n))}finally{S._sqCred=k}} // (Squads: the burst is credited to the squad that fired it)
@@ -29745,7 +29850,7 @@ function podTurretStep(tu,dt){
   const c=tu.volTgt&&tu.volTgt.hp>0&&S.enemies.includes(tu.volTgt)?tu.volTgt:null;
   if(tu.pods>0&&(c||tu.volAt)){const at=c?{x:c.x,y:c.y}:tu.volAt;tu.volAt=at;tu._aimD=Math.hypot(at.x-tu.x,at.y-tu.y);tu.ang=Math.atan2(at.y-tu.y,at.x-tu.x);
     const a=rnd(0,Math.PI*2),r=Math.sqrt(Math.random())*PODT_SPREAD,back=podCellT(tu,PODT_CELLS-tu.pods);
-    launchProjectile(back,{x:at.x+Math.cos(a)*r,y:at.y+Math.sin(a)*r},{speed:GREN_PROJ_SPEED*0.8,minDur:0.7,dmg:PODT_DMG*mcdK('tur'),splashR:PODT_SPLASH,color:ROCKET_COLOR,style:'pod'});
+    launchProjectile(back,{x:at.x+Math.cos(a)*r,y:at.y+Math.sin(a)*r},{speed:GREN_PROJ_SPEED*0.8,minDur:0.7,dmg:PODT_DMG*mcdK('tur'),mp:1,splashR:PODT_SPLASH,color:ROCKET_COLOR,style:'pod'});
     tu.pods--;tu.podShotT=S.t;tu.volT=PODT_GAP;if(sfxReady('podShot',0.05)){noiseCrack(0.09,0.07,800);tone(280,0.12,'sawtooth',0.04,0,600)}}
   if(tu.pods<=0||!(c||tu.volAt)){tu.volley=false;tu.volTgt=null;tu.volAt=null;tu.podT=0}
 }
@@ -29997,7 +30102,7 @@ function arcFlight(n,f){
   if(n.style==='mortar'){const arc=Math.sin(Math.PI*f),H=Math.min(170,50+D*0.16);return {lift:arc*H,sc:1+1.6*arc,e:f,D,K:3}}
   const arc=Math.sin(Math.PI*f);return {lift:arc*30,sc:1+1.2*arc,e:f,D,K:3};
 }
-function drawArcRound(n){
+function drawArcRound(n){if(NEW_FX&&fxIsRocket(n))return fxDrawNade(n);
   const f=Math.min(1,n.t/n.dur),A=arcFlight(n,f),dir=Math.atan2(n.ty-n.y0,n.tx-n.x0);
   const gx=n.x0+(n.tx-n.x0)*A.e,gy=n.y0+(n.ty-n.y0)*A.e; // where it is over the ground
   // pitch from how fast it's climbing against how fast it's covering ground
@@ -30067,7 +30172,7 @@ function rLimb(pts,w,c){const [lx,ly]=uSun();ctx.lineCap='round';ctx.lineJoin='r
   for(let i=0;i<pts.length-1;i++){const p=pts[i],q=pts[i+1],dx=q[0]-p[0],dy=q[1]-p[1],l=Math.hypot(dx,dy)||1,nx=-dy/l,ny=dx/l,sd=(nx*lx+ny*ly)>0?1:-1,o=w*0.28;
     ctx.strokeStyle='rgba(255,255,255,0.4)';ctx.lineWidth=w*0.28;ctx.beginPath();ctx.moveTo(p[0]+nx*sd*o,p[1]+ny*sd*o);ctx.lineTo(q[0]+nx*sd*o,q[1]+ny*sd*o);ctx.stroke();
     ctx.strokeStyle='rgba(0,0,0,0.3)';ctx.lineWidth=w*0.3;ctx.beginPath();ctx.moveTo(p[0]-nx*sd*o,p[1]-ny*sd*o);ctx.lineTo(q[0]-nx*sd*o,q[1]-ny*sd*o);ctx.stroke()}}
-function rifleFlash(X,Y,s){ctx.fillStyle=C.accent;ctx.globalAlpha=0.9;ctx.beginPath();ctx.moveTo(X,Y-5*s);ctx.lineTo(X+2*s,Y);ctx.lineTo(X,Y+s);ctx.lineTo(X-2*s,Y);ctx.closePath();ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(X,Y-1,1.1*s,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1}
+function rifleFlash(X,Y,s){if(fxHide)return;ctx.fillStyle=C.accent;ctx.globalAlpha=0.9;ctx.beginPath();ctx.moveTo(X,Y-5*s);ctx.lineTo(X+2*s,Y);ctx.lineTo(X,Y+s);ctx.lineTo(X-2*s,Y);ctx.closePath();ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(X,Y-1,1.1*s,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1}
 function riflePose(o){
   const lerp=(a,b,k)=>a+(b-a)*k,a=o.a,blade=lerp(0.15,0.42,a),fl=o.flash;ctx.save();ctx.rotate(-blade*0.6);
   const sw=4.4,Ls=[-sw,0.6],Rs=[sw,-0.2],butt=[lerp(1.2,Rs[0]-1.2,a),lerp(1.5,-0.6,a)],rang=lerp(-0.75,blade*0.6-0.05,a);
@@ -30113,7 +30218,7 @@ function amrFire(t,c,onWall){const arm=amrArmoured(c),m=amrMuzzle(t);
   damageEnemy(c,AMR_DMG*S.mods.troopDmgMult*(arm?AMR_VS_ARMOUR:1),t);
   if(arm&&c.kind!=='nest')c.stunT=Math.max(c.stunT||0,c.boss?AMR_STAGGER*0.5:AMR_STAGGER);
   if(nearWall(t,'heavy'))c.crackT=AMR_CRACK_T;
-  t.shotT=S.t;(S.amFx||(S.amFx=[])).push({m,x:c.x,y:c.y,ang:t.ang,t:0});shakeScreen(1.5,0.12);
+  t.shotT=S.t;if(NEW_FX)fxTrace('mark',squad3D(t)?muzAt(gunMuzzle(t,16)):m,c,'#bfefff',t,c);else (S.amFx||(S.amFx=[])).push({m,x:c.x,y:c.y,ang:t.ang,t:0});shakeScreen(1.5,0.12);
   sndAt(t.x,t.y,amrShot);sndAt(c.x,c.y,()=>amrHit(0.14));sndAt(t.x,t.y,()=>amrBolt(0.7))}
 // the rifle, drawn from the butt at (0,0) along -y; fold 0..1 swings the barrel back along the stock
 function amRifle(fold){
@@ -30891,8 +30996,8 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
           // the rotary cannon: spins up while it has something to shoot; every hit slows what it hits
           t.spin=Math.min(1,(t.spin||0)+(S.t-(t.gatShotT??-9)<0.6?Math.min(0.6,S.t-t.gatShotT):0.05)/GAT_SPINUP);t.gatShotT=S.t;
           const bA=t._fa??t.ang,gA=bA+Math.max(-MECH_GUN_ARC,Math.min(MECH_GUN_ARC,Math.atan2(Math.sin(Math.atan2(best.y-t.y,best.x-t.x)-bA),Math.cos(Math.atan2(best.y-t.y,best.x-t.x)-bA)))),px=t.x+(Math.cos(bA)*0.6-Math.sin(bA)*8.6)*MECH_SC,py=t.y+(Math.sin(bA)*0.6+Math.cos(bA)*8.6)*MECH_SC,m={x:px+Math.cos(gA)*15*MECH_SC,y:py+Math.sin(gA)*15*MECH_SC},mz=squad3D(t)?muzAt(gunMuzzle(t,15)):m,j=12*(1-t.spin*0.5);
-          const fk=furnaceK(t);if(Math.random()<sqAcc(t)){damageEnemy(best,GAT_DMG*S.mods.troopDmgMult*fk,t);if(best.kind!=='nest')best.supT=GAT_SLOW_T;tracer(mz,{x:best.x+rnd(-j,j)*0.3,y:best.y+rnd(-j,j)*0.3},'#f2b84b',1.1)}
-          else{const a=gA+rnd(-0.22,0.22);tracer(mz,{x:m.x+Math.cos(a)*range,y:m.y+Math.sin(a)*range},'#f2b84b',1.1)} // (a miss: see sqAcc)
+          const fk=furnaceK(t);if(Math.random()<sqAcc(t)){damageEnemy(best,GAT_DMG*S.mods.troopDmgMult*fk,t);if(best.kind!=='nest')best.supT=GAT_SLOW_T;const to={x:best.x+rnd(-j,j)*0.3,y:best.y+rnd(-j,j)*0.3};if(NEW_FX)fxTrace('lmg',mz,to,'#f2b84b',t,best);else tracer(mz,to,'#f2b84b',1.1)}
+          else{const a=gA+rnd(-0.22,0.22),to={x:m.x+Math.cos(a)*range,y:m.y+Math.sin(a)*range};if(NEW_FX)fxTrace('lmg',mz,to,'#f2b84b',t);else tracer(mz,to,'#f2b84b',1.1)} // (a miss: see sqAcc)
           if(sfxReady('gat',0.045))tone(180+t.spin*120,0.04,'square',0.025,0,90);
           t.cd=GAT_CD_SLOW+(GAT_CD_FAST-GAT_CD_SLOW)*t.spin;if(t.heat>=FURN_T)furnaceBurst(t,best);
         }
@@ -31394,7 +31499,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
   // flashes fade out on everything that can take damage.
   dieStep();
   S.particles=S.particles.filter(p=>{p.t+=dt;if(p.t>=p.life)return false;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=0.9;p.vy*=0.9;return true});
-  slatFxStep(dt);
+  slatFxStep(dt);fxStep(dt);
   S.floaters=S.floaters.filter(f=>{f.t+=dt;if(f.t>=f.life)return false;f.y+=f.vy*dt;return true});
   if(S.shake.t>0)S.shake.t=Math.max(0,S.shake.t-dt);
   [B,...S.enemies,...S.troops,...S.harvesters,...S.builders,...S.turrets,...S.relays,...S.stabs].forEach(o=>{if(o.flashT>0)o.flashT=Math.max(0,o.flashT-dt)});
@@ -33116,7 +33221,7 @@ function drawRiftSmoke(x0,y0,x1,y1){
   }
   ctx.restore();
 }
-function draw(){FOE3D.frame();DIE_PIC.frame();hulkMs=HULK_BAKE_MS;if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wait.size)port3Frame()}
+function draw(){fxHide=NEW_FX;FOE3D.frame();DIE_PIC.frame();hulkMs=HULK_BAKE_MS;if(SQUAD3D){unitsAhead();UNITS.frame();if(port3Wait.size)port3Frame()}
   const UI=!uiOff(); // (off: a mission hides the whole HUD, so no selection rings, order lines, bars or labels on the ground either)
   const B=S.base,dpr=gDpr(),vw=cv.width/dpr,vh=cv.height/dpr;
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=edgeOn()?EDGE_DARK:'#0b0e12';ctx.fillRect(0,0,vw,vh);
@@ -33264,7 +33369,7 @@ function draw(){FOE3D.frame();DIE_PIC.frame();hulkMs=HULK_BAKE_MS;if(SQUAD3D){un
   S.enemies.forEach(e=>{if(e.kind==='nest'&&e.mega&&(debugNoFog||e.seen))drawNest(e)});
   // the Rig: the Needle tower
   drawLava();drawDenseGround(x0,y0,x1,y1);drawBreaches(x0,y0,x1,y1); // Burrower cracks, caltrops; magma the Shieldbearer breathed, on the ground under everything
-  drawDrainGround();drawZdGround();drawPOIs();drawPlacesGround();drawTurnMarks(); // wrecks and beacons lie on the ground, under the Rig and units
+  drawDrainGround();drawZdGround();drawPOIs();drawPlacesGround();drawTurnMarks();fxDraw(true); // wrecks and beacons lie on the ground, under the Rig and units
   // cables run under the Rig's turret, hanging from beneath it
   const ldg=S.landing&&!S.landing.touch;sgDrawGuns();if(!ldg){sgCables();drawTethers();if(nrl())nrlMdlOver()}drawDrones(true);
   // the Rig itself goes in among the units, back to front at its feet (B.y): units behind it are hidden by it, units in front of it cover it; its health bar goes over them all (below)
@@ -33408,7 +33513,7 @@ function draw(){FOE3D.frame();DIE_PIC.frame();hulkMs=HULK_BAKE_MS;if(SQUAD3D){un
   drawRiftSmoke(x0,y0,x1,y1);drawRiftGlitch(x0,y0,x1,y1);
   // particles (impact sparks, kill/vein/destruction bursts)
   S.particles.forEach(p=>{ctx.globalAlpha=Math.max(0,1-p.t/p.life);ctx.fillStyle=p.col;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill()});ctx.globalAlpha=1;
-  drawSlatFx();drawGlassPops();
+  drawSlatFx();drawGlassPops();fxDraw(false);fxHide=false;
   // fog
   if(!debugNoFog){blurFogged(vw,vh,shkx,shky);ctx.imageSmoothingEnabled=true;const E=edgeOn()&&edgeDimC.width?EDGE_PAD:0;ctx.drawImage(E?edgeDimC:dimSoftC,-E,-E,W+2*E,H+2*E)}
   if(edgeOn()&&(x0<0||y0<0||x1>W||y1>H)){ctx.imageSmoothingEnabled=true;ctx.drawImage(edgeRimC,-EDGE_PAD,-EDGE_PAD,W+2*EDGE_PAD,H+2*EDGE_PAD);
