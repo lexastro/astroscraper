@@ -4353,7 +4353,7 @@ function linkBuild(dt){const out=[];S.sqs.forEach(q=>{if(q.gear!=='link')return;
 const palLevel=(a,b)=>{let da=a.ang-b.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)>0.45)return false;
   return Math.abs((b.x-a.x)*Math.cos(a.ang)+(b.y-a.y)*Math.sin(a.ang))<Math.max(PALW_LEVEL,dist(a,b)*0.2)};
 const palSide=(a,b)=>Math.sign((b.x-a.x)*-Math.sin(a.ang)+(b.y-a.y)*Math.cos(a.ang));
-function linkBlock(sh){for(const L of S._links){if(pointSegDist(sh,L.a,L.b)>7)continue;const q=L.q;q.linkHp-=(sh.dmg||5)*(1+q.linkLen/LINK_THIN);sqBlock(L.a,sh.dmg||5);spark(sh.x,sh.y,KITS.link.col,4);if(sfxReady('block',0.08))tone(1500,0.04,'square',0.03);
+function linkBlock(sh){for(const L of S._links){if(pointSegDist(sh,L.a,L.b)>7)continue;const q=L.q;q.linkHp-=(sh.dmg||5)*(1+q.linkLen/LINK_THIN);sqBlock(L.a,sh.dmg||5);if(!fxFoeLand(sh,'pane'))spark(sh.x,sh.y,KITS.link.col,4);if(sfxReady('block',0.08))tone(1500,0.04,'square',0.03);
     if(q.linkHp<=0){q.linkHp=LINK_HP*0.5;q.linkDownT=S.t+LINK_DOWN;note(`${sqTitle(q)}: the Shield Link is down for ${LINK_DOWN} seconds`)}return true}return false}
 // Ship Painter: strikes on their way (S.paints): a beam traces the line, then PAINT_N shells walk down it
 function paintTick(dt){S.paints=S.paints.filter(P=>{P.t-=dt;if(P.t>0)return true;const k0=S._sqCred;S._sqCred=P.sq;
@@ -10491,8 +10491,48 @@ const fxFoeZ=sh=>{const h=NEWART?13:6;return h+(Math.max(6,sh.z0)-h)*(1-Math.min
 function fxFoeShot(sh,wk){const z=fxFoeZ(sh);if(FXW[wk].rk){fxRocket(sh.x,sh.y-z,sh.ang,1.3);return}const go=Math.hypot(sh.x-sh.ox,sh.y-sh.oy);ctx.save();fxShot(wk,sh.x,sh.y-z,sh.ang,FX_FOE,Math.max(0,go-10),sh.ox+Math.cos(sh.ang)*12,sh.oy+Math.sin(sh.ang)*12-sh.z0);ctx.restore()}
 // a shot has ended at x,y (as drawn): one that leaves a line of vapour leaves it hanging for a moment
 function fxVapour(wk,ox,oy,x,y){const w=FXW[wk];if(w.shot==='D'&&!w.rk)fxAdd({type:'line',x:ox,y:oy,x2:x,y2:y,a:0.3,size:0.7*w.s,col:'#d8dde2',life:0.32})}
-function fxLand(b,how,x,y,e){const go=Math.hypot(x-b.ox,y-b.oy),p=fxAt(b,go),o=fxAt(b,0);if(b.pierce<=0||!e)fxVapour(fxWk(b.src),o[0],o[1],p[0],p[1])}
-function fxArrive(v){fxVapour(v.wk,v.x,v.y,v.tx,v.ty)}
+// ---- hits: the look (A, B, C or D) says how one is drawn, and what was struck says its colours, how much flies off and one extra ----
+const FX_KIND={robot:{chip:'#6a737f',dust:'#8a8f96',dn:0,spark:'#ffd98a',extra:'oil'},glass:{chip:'#d9c8ff',dust:'#b9a8e6',dn:0,spark:'#e9dcff',extra:'split',shape:'shard',cn:1.5},
+  core:{chip:'#1b1b20',dust:'#3a3532',dn:0.5,spark:'#ff5a3c',extra:'embers',shape:'slab'},ally:{chip:'#8fb0cc',dust:'#8a8f96',dn:0,spark:'#ffd98a'},
+  slate:{surf:1,chip:'#8d9aa8',dust:'#9a9ea6',dn:1},crystal:{surf:1,chip:'#b48cff',dust:'#b9a8e6',dn:0.5,spark:'#e9dcff',extra:'glint',shape:'shard',cn:1.3},burnt:{surf:1,chip:'#2a2623',dust:'#3a3532',dn:1.5,extra:'embers'},
+  ground:{surf:1,low:1,chip:'#7d7667',dust:'#a39a86',dn:2,cn:0.6,sn:0.3,extra:'splash'},ruin:{surf:1,chip:'#a9a59c',dust:'#b5b0a5',dn:2,shape:'slab',cn:1.2},pane:{surf:1,extra:'ripple',chip:'#8fe3ff',dust:'#8fe3ff',dn:0}};
+// what an enemy is made of, and what the rock at a spot is
+const fxFam=e=>e.shard||e.boss||e.kind==='huskcore'||e.kind==='brute'||e.unit?'core':DIE_KIND[e.kind]||e.bot?'robot':e.kind==='nest'&&e.band==='core'?'core':'glass';
+const fxRock=(x,y)=>cityAt(x,y)?'ruin':{rim:'slate',dense:'crystal',core:'burnt'}[bandAt(x,y)]||'slate';
+function fxHit(st,x,y,ang,s,kind,col,gy){if(!inView(x,y,60))return;const K=FX_KIND[kind],back=ang+Math.PI,dir=sp=>K.low?-Math.PI/2+fxR(-1.2,1.2):back+fxR(-sp,sp),dn=K.dn,sk=K.spark||col,sn=K.sn??1,rs=Math.sqrt(s),R=fxR,z=Math.max(0,gy-y);
+  if(K.extra==='ripple'){for(let i=0;i<2;i++)fxAdd({type:'ring',lit:1,x,y,sq:1.7,r0:1+i*2,r1:(7+i*5)*rs,size:1.4,col:i?'#ffffff':K.chip,life:0.22+i*0.12});fxAdd({type:'glow',x,y,size:7*s,col:K.chip,life:0.14});return}
+  const chips=(n,cs,white)=>{n=Math.round(n*(K.cn??1));for(let i=0;i<n;i++){const a=dir(1.1),v=R(40,110);fxAdd({type:'chip',shape:K.shape,x,y:gy,z,vx:Math.cos(a)*v,vy:Math.sin(a)*v*0.5,vz:R(50,120),g:420,rot:R(0,6),vr:R(-14,14),size:R(1.3,2.2)*Math.sqrt(cs),col:white&&i%4===0?'#ffffff':K.chip,life:R(0.45,0.7)})}};
+  if(st==='A'){fxAdd({type:'glow',x,y,size:9*s*(K.low?0.6:1),col:sk,life:0.1});
+    for(let i=0;i<7*sn;i++){const a=dir(0.95),v=R(110,330);fxAdd({type:'spark',x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,drag:4,len:0.035,size:(i%3?1:1.4)*rs,col:i%3?sk:'#ffffff',life:R(0.1,0.24)})}
+    for(let i=0;i<3*sn;i++){const a=dir(1.3),v=R(15,45);fxAdd({type:'dot',x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,drag:2,size:R(0.6,1.1),col:sk,life:R(0.3,0.6)})}
+    for(let i=0;i<2*dn;i++)fxAdd({type:'smoke',x:x+R(-3,3),y:y+R(-2,2),vy:-5,r0:1.5,r1:R(4,6)*0.7,a:0.35,col:K.dust,life:R(0.4,0.7)});chips(2,s)}
+  else if(st==='B'){fxAdd({type:'star',x,y,rot:R(0,1),n:6,size:6*s*(K.low?0.7:1),col:sk,life:0.11});fxAdd({type:'ring',x,y,sq:K.low?0.45:1,r0:3,r1:11*s,size:1.4,col:'#ffffff',life:0.16});chips(4,s,true);
+    for(let i=0;i<2*dn;i++){const a=dir(1.2),v=R(10,30);fxAdd({type:'sq',x:x+R(-2,2),y:y+R(-2,2),vx:Math.cos(a)*v,vy:Math.sin(a)*v-6,size:R(3,4.5)*rs,col:K.dust,life:R(0.3,0.45)})}}
+  else if(st==='C'){fxAdd({type:'ring',lit:1,x,y,sq:K.low?0.45:1,r0:2,r1:13*s,size:1.5,col,life:0.22});fxAdd({type:'glow',x,y,size:12*s,col,life:0.14});
+    for(let i=0;i<3;i++)fxAdd({type:'arc',x,y,ang:R(0,FX_TAU),len:R(7,12)*rs,col:sk,life:R(0.12,0.22)});
+    for(let i=0;i<4;i++){const a=R(0,FX_TAU),v=R(12,40);fxAdd({type:'dot',x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,drag:2,size:R(0.6,1.2),col:sk,life:R(0.25,0.45)})}chips(2,s*0.7);
+    for(let i=0;i<dn;i++)fxAdd({type:'smoke',x:x+R(-3,3),y:y+R(-2,2),vy:-5,r0:1.5,r1:R(4,6),a:0.3,col:K.dust,life:R(0.4,0.7)})}
+  else{for(let i=0;i<3*sn;i++){const a=dir(0.8),v=R(90,220);fxAdd({type:'spark',x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,drag:5,len:0.03,size:1,col:K.spark||'#ffe2a8',life:R(0.07,0.15)})}
+    for(let i=0;i<Math.round(3*(0.5+dn*0.6));i++){const a=dir(1.2),v=R(6,26);fxAdd({type:'smoke',x:x+R(-2,2),y:y+R(-2,2),vx:Math.cos(a)*v,vy:Math.sin(a)*v-7,drag:1.5,r0:1.5*s,r1:R(5,8.5)*rs,a:0.5,col:K.dust,life:R(0.5,0.95)})}
+    chips(3,s);if(K.surf)fxAdd({type:'decal',x,y,size:1.6*s,life:2.2})}
+  switch(K.extra){
+    case 'oil':for(let i=0;i<3;i++){const a=dir(1),v=R(20,60);fxAdd({type:'dot',x,y:gy,z,vx:Math.cos(a)*v,vy:Math.sin(a)*v*0.5,vz:R(20,70),g:420,size:R(0.7,1.2),col:'#121417',life:R(0.5,0.8)})}break;
+    case 'split':['#57e6ff','#ff5ad1'].forEach((c,i)=>{const a=dir(0.6),v=R(50,90);fxAdd({type:'chip',shape:'shard',lit:st!=='B',x:x+(i?1.5:-1.5),y:gy,z,vx:Math.cos(a)*v,vy:Math.sin(a)*v*0.5,vz:R(60,100),g:420,rot:R(0,6),vr:R(-10,10),size:2.4*rs,col:c,life:0.5})});break;
+    case 'embers':for(let i=0;i<4;i++)fxAdd({type:st==='B'?'sq':'dot',x:x+R(-3,3),y:y+R(-2,2),vx:R(-10,10),vy:R(-30,-12),size:st==='B'?1.6:R(0.6,1.1),col:i%2?'#ff5a3c':'#ffb070',life:R(0.5,0.9)});break;
+    case 'glint':fxAdd({type:'star',x:x+R(-2,2),y:y+R(-2,2),rot:R(0,1),n:4,size:3.2*rs,col:'#e9dcff',life:0.16});break;
+    case 'splash':fxAdd({type:'ring',x,y:gy,sq:0.45,r0:1.5,r1:9*rs,size:1.6,col:K.dust,life:0.3});break}}
+// the hit of weapon wk: on open ground always the smoke and grit one, or the energy one for a gun that fires energy
+const fxHitOf=(wk,kind,x,y,ang,col,gy)=>{const w=FXW[wk];fxHit(kind==='ground'?(w.shot==='C'?'C':'D'):w.hit||'D',x,y,ang,w.s,kind,col,gy)};
+// a bullet has struck enemy e, or rock, or run out over open ground, at x,y on the ground
+function fxLand(b,how,x,y,e){const wk=fxWk(b.src),go=Math.hypot(x-b.ox,y-b.oy),p=fxAt(b,go),q=fxAt(b,Math.max(0,go-10)),o=fxAt(b,0),ang=Math.atan2(p[1]-q[1],p[0]-q[0]);
+  if(e){const r=e.kind==='nest'?e.r*0.5:hitR(e)*0.5,sp=Math.hypot(b.vx,b.vy)||1;p[0]=e.x-b.vx/sp*r+fxR(-2,2);p[1]=e.y-fxTop(e)-b.vy/sp*r*0.5+fxR(-3,3)}
+  if(b.pierce<=0||!e)fxVapour(wk,o[0],o[1],p[0],p[1]);
+  if(e)fxHitOf(wk,fxFam(e),p[0],p[1],ang,b.col,e.y);else fxHitOf(wk,how==='rock'?fxRock(x+b.vx*0.008,y+b.vy*0.008):'ground',p[0],p[1],ang,b.col,how==='rock'?y+2:p[1])}
+// the same for a gun that hits at once, when its shot is seen to arrive
+function fxArrive(v){fxVapour(v.wk,v.x,v.y,v.tx,v.ty);const e=v.e,k=e?fxFam(e):v.rock?fxRock(v.tx+(v.tx-v.x)/v.D*8,v.ty+(v.ty-v.y)/v.D*8):'ground';fxHitOf(v.wk,k,v.tx+(e?fxR(-3,3):0),v.ty+(e?fxR(-3,3):0),Math.atan2(v.ty-v.y,v.tx-v.x),v.col,e?e.y:v.ty+(v.rock?2:0))}
+// an enemy's shot has struck something (kind), or the ground when it runs out. False: not one of the guns drawn here (the old spark is drawn)
+function fxFoeLand(sh,kind,gy){const wk=NEW_FX&&fxFoeWk(sh);if(!wk||FXW[wk].rk)return false;const y=sh.y-(kind==='ground'?0:fxFoeZ(sh));fxVapour(wk,sh.ox+Math.cos(sh.ang)*12,sh.oy+Math.sin(sh.ang)*12-sh.z0,sh.x,y);fxHitOf(wk,kind,sh.x,y,sh.ang,FX_FOE,kind==='ground'?y:gy??sh.y);return true}
+const fxWallKind=w=>w.line&&w.line.type==='shield'?'pane':w.line&&w.line.type==='glass'?'crystal':'ally';
 // ---- one step of all of it, and drawing it: what lies on the ground under the units, and the rest over them ----
 function fxStep(dt){fxMute=false;if(fxOf!==S){fxClear();fxOf=S}if(!NEW_FX)return;
   for(let i=FXFL.length-1;i>=0;i--)if((FXFL[i].t+=dt)>=FXFL[i].dur)FXFL.splice(i,1);
@@ -10511,6 +10551,15 @@ function fxPart(c,p){const k=p.t/p.life,a=1-k;c.globalCompositeOperation='source
     case 'smoke':{const e=1-a*a,r=p.r0+(p.r1-p.r0)*e;c.globalAlpha=p.a*a;c.fillStyle=p.col;c.beginPath();c.arc(p.x,p.y,r,0,FX_TAU);c.fill()}break;
     case 'glow':c.globalCompositeOperation='lighter';c.globalAlpha=a*a;fxGlow(c,p.x,p.y,p.size*(1+0.3*k),p.col,p.sq);break;
     case 'case':c.save();c.globalAlpha=Math.min(1,a*3);c.translate(p.x,p.y-p.z);c.rotate(p.rot);c.fillStyle='#d9a441';c.fillRect(-1.2,-0.5,2.4,1);c.restore();break;
+    case 'spark':c.globalCompositeOperation='lighter';c.globalAlpha=a;c.strokeStyle=p.col;c.lineWidth=p.size;c.beginPath();c.moveTo(p.x,p.y-p.z);c.lineTo(p.x-p.vx*p.len,p.y-p.z-p.vy*p.len);c.stroke();break;
+    case 'dot':c.globalAlpha=a;c.fillStyle=p.col;c.beginPath();c.arc(p.x,p.y-p.z,p.size,0,FX_TAU);c.fill();break;
+    case 'sq':if(k<0.7){const s=p.size*(1-k*0.7);c.globalAlpha=1;c.fillStyle=p.col;c.fillRect(p.x-s/2,p.y-s/2,s,s)}break;
+    case 'chip':{const x=p.x,y=p.y-p.z,s=p.size,u=Math.cos(p.rot),w=Math.sin(p.rot),pt=(m,X,Y)=>c[m](x+X*u-Y*w,y+X*w+Y*u);c.globalAlpha=Math.min(1,a*2.5);c.fillStyle=p.col;if(p.lit)c.globalCompositeOperation='lighter';c.beginPath();
+      if(p.shape==='slab'){pt('moveTo',-s,-s*0.6);pt('lineTo',s,-s*0.6);pt('lineTo',s,s*0.6);pt('lineTo',-s,s*0.6)}else if(p.shape==='shard'){pt('moveTo',-s*1.6,0);pt('lineTo',s*0.3,-s*0.45);pt('lineTo',s*1.6,0);pt('lineTo',s*0.3,s*0.45)}else{pt('moveTo',-s,-s*0.6);pt('lineTo',s,0);pt('lineTo',-s*0.5,s*0.8)}c.closePath();c.fill()}break;
+    case 'ring':{const e=1-a*a,r=p.r0+(p.r1-p.r0)*e;if(p.lit)c.globalCompositeOperation='lighter';c.globalAlpha=a;c.strokeStyle=p.col;c.lineWidth=p.size*a+0.3;c.beginPath();c.ellipse(p.x,p.y,r,r*p.sq,0,0,FX_TAU);c.stroke()}break;
+    case 'star':{const n=p.n,ro=p.size*(0.65+0.6*k),ri=ro*0.4;c.globalAlpha=1;c.beginPath();for(let i=0;i<n*2;i++){const r=i%2?ri:ro,q=p.rot+i/(n*2)*FX_TAU;c[i?'lineTo':'moveTo'](p.x+Math.cos(q)*r,p.y+Math.sin(q)*r)}c.closePath();if(k<0.45){c.fillStyle='#fff';c.fill()}else{c.strokeStyle=p.col;c.lineWidth=1;c.stroke()}}break;
+    case 'decal':c.globalAlpha=0.4*Math.min(1,a*3);c.fillStyle='#0a0a0a';c.beginPath();c.ellipse(p.x,p.y,p.size,p.size*0.55,0,0,FX_TAU);c.fill();break;
+    case 'arc':{c.globalCompositeOperation='lighter';c.globalAlpha=a;c.strokeStyle=p.col;c.lineWidth=0.8;c.beginPath();c.moveTo(p.x,p.y);const ca=Math.cos(p.ang),sa=Math.sin(p.ang);for(let i=1;i<=4;i++){const d=p.len*i/4,j=fxR(-2,2);c.lineTo(p.x+ca*d-sa*j,p.y+sa*d+ca*j)}c.stroke()}break;
     case 'line':c.globalAlpha=p.a*a;c.strokeStyle=p.col;c.lineWidth=p.size*(1+k*1.5);c.beginPath();c.moveTo(p.x,p.y);c.lineTo(p.x2,p.y2);c.stroke();break;
   }}
 function fxDraw(under){if(!NEW_FX||fxOf!==S||!(FXP.length||FXFL.length))return;ctx.save();ctx.lineCap='round';for(const p of FXP)if(p.t>=0&&!!p.under===under&&inView(p.x,p.y-p.z,p.type==='line'||p.type==='beam'?600:80))fxPart(ctx,p);
@@ -16162,16 +16211,16 @@ function updateShardShots(dt){
     const steps=2;for(let k=0;k<steps;k++){
       sh.x+=sh.vx*dt/steps;sh.y+=sh.vy*dt/steps;
       if(sh.lob){const w=paneAt(sh.x,sh.y);if(w){damageWall(w,sh.dmg);spark(sh.x,sh.y,'#8fe3ff',4);return false}continue} // (a turned Grenadier's: over everything but a Shield Pane)
-      if(S._links&&linkBlock(sh))return false;const w=wallAt(sh.x,sh.y);if(w){if(w.line&&w.line.type==='glass'&&S.troops.some(u=>u.kind==='brawler'&&u.hp>0&&hasKit(u,'warden')&&dist(u,w)<60))wardenReflect(sh,{x:sh.x,y:sh.y});else damageWall(w,sh.dmg);spark(sh.x,sh.y,'#8d9aa8',3);return false}
-      if(terrainAt(sh.x,sh.y)===2||sh.x<0||sh.y<0||sh.x>W||sh.y>H)return false;
+      if(S._links&&linkBlock(sh))return false;const w=wallAt(sh.x,sh.y);if(w){if(w.line&&w.line.type==='glass'&&S.troops.some(u=>u.kind==='brawler'&&u.hp>0&&hasKit(u,'warden')&&dist(u,w)<60))wardenReflect(sh,{x:sh.x,y:sh.y});else damageWall(w,sh.dmg);if(!fxFoeLand(sh,fxWallKind(w)))spark(sh.x,sh.y,'#8d9aa8',3);return false}
+      if(NEW_FX&&terrainAt(sh.x,sh.y)===2)fxFoeLand(sh,fxRock(sh.x,sh.y));if(terrainAt(sh.x,sh.y)===2||sh.x<0||sh.y<0||sh.x>W||sh.y>H)return false;
       for(const u of hitList){const r=u===B?BASE_R:(u.r||10);if(u.kind==='stabilizer'?!stabTowerHit(u,sh.x,sh.y):Math.hypot(u.x-sh.x,u.y-sh.y)>r+3)continue;
         // a Paladin holding a shield wall turns shards that come at its face
-        if(gatShielded(u,{x:sh.x-sh.vx,y:sh.y-sh.vy})){spark(sh.x,sh.y,'#9fb6d0',4);if(sfxReady('block',0.08))tone(1300,0.04,'square',0.03);return false}
-        if(u.kind==='brawler'&&u.wall&&!u.dest&&!(u.haulT>S.t)){let da=Math.atan2(sh.y-u.y,sh.x-u.x)-u.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)<1.1){spark(sh.x,sh.y,BRAWL_COLOR,4);if(sfxReady('block',0.08))tone(1400,0.04,'square',0.03);if(S.sqm&&u.sq!=null)sqBlock(u,sh.dmg);if(hasKit(u,'warden'))wardenReflect(sh,u);return false}}
+        if(gatShielded(u,{x:sh.x-sh.vx,y:sh.y-sh.vy})){if(!fxFoeLand(sh,'ally'))spark(sh.x,sh.y,'#9fb6d0',4);if(sfxReady('block',0.08))tone(1300,0.04,'square',0.03);return false}
+        if(u.kind==='brawler'&&u.wall&&!u.dest&&!(u.haulT>S.t)){let da=Math.atan2(sh.y-u.y,sh.x-u.x)-u.ang;da=Math.atan2(Math.sin(da),Math.cos(da));if(Math.abs(da)<1.1){if(!fxFoeLand(sh,'ally'))spark(sh.x,sh.y,BRAWL_COLOR,4);if(sfxReady('block',0.08))tone(1400,0.04,'square',0.03);if(S.sqm&&u.sq!=null)sqBlock(u,sh.dmg);if(hasKit(u,'warden'))wardenReflect(sh,u);return false}}
         if(sh.blast){turnBlast(sh);return false}
-        u.hp-=structHit(u,u.kind?allyHit(u,sh.dmg,u.kind==='brawler'?{x:sh.x-sh.vx,y:sh.y-sh.vy}:undefined,sh.ox!=null?{x:sh.ox,y:sh.oy}:sh.src):sh.dmg,'shot',sh.src);u.lastHitBy='enemy';hitFlash(u);spark(sh.x,sh.y,C.enemy,2);if(u===B&&sfxReady('damage',0.3))sndAt(sh.x,sh.y,()=>sfx.damage());return false}
+        u.hp-=structHit(u,u.kind?allyHit(u,sh.dmg,u.kind==='brawler'?{x:sh.x-sh.vx,y:sh.y-sh.vy}:undefined,sh.ox!=null?{x:sh.ox,y:sh.oy}:sh.src):sh.dmg,'shot',sh.src);u.lastHitBy='enemy';hitFlash(u);if(!fxFoeLand(sh,'ally',u.y+2))spark(sh.x,sh.y,C.enemy,2);if(u===B&&sfxReady('damage',0.3))sndAt(sh.x,sh.y,()=>sfx.damage());return false}
     }
-    sh.ang+=sh.spin*dt;if(sh.age!=null)sh.age+=dt;if((sh.life-=dt)>0)return true;if(sh.blast)turnBlast(sh);return false;
+    sh.ang+=sh.spin*dt;if(sh.age!=null)sh.age+=dt;if((sh.life-=dt)>0)return true;if(sh.blast)turnBlast(sh);else if(NEW_FX)fxFoeLand(sh,'ground');return false;
   });
 }
 // The Stabilizer's tower as it stands on screen: the splayed legs round its foot, then the column
@@ -17290,9 +17339,9 @@ function updateBullets(dt){const L=S.bullets;if(!L||!L.length)return;
     if(!b.phase&&!(b.tg&&b.tg.fly)){const tg=b.tg,tr=tg?(tg.r||0)+26:0;for(let k=0;k<=len;k+=14){const px=b.x+ux*k,py=b.y+uy*k;if(!shotBlockAt(px,py))continue;if(Math.hypot(px-b.ox,py-b.oy)<24||(tg&&Math.hypot(px-tg.x,py-tg.y)<tr))continue;len=k;x1=px;y1=py;stop=true;break}}
     enemiesNear((b.x+x1)/2,(b.y+y1)/2,len/2+120,e=>{if(e.hp<=0||(b.hit&&b.hit.has(e)))return;if(e.kind==='nest'&&e!==b.tg)return;
       const rx=e.x-b.x,ry=e.y-b.y,al=rx*ux+ry*uy,R=(e.kind==='nest'?e.r*0.6:hitR(e))+2;if(al<-R||al>len+R)return;if(Math.abs(rx*uy-ry*ux)<R)hits.push([al,e])});
-    if(hits.length){hits.sort((p,q)=>p[0]-q[0]);for(const [al,e] of hits){damageEnemy(e,b.dmg,b.src);if(b.onHit)b.onHit(e);(b.hit||(b.hit=new Set())).add(e);
-      --b.pierce;if(NEW_FX)fxLand(b,'foe',b.x+ux*Math.max(0,al),b.y+uy*Math.max(0,al),e);if(b.pierce<=0)return false}}
-    if(stop){if(NEW_FX)fxLand(b,'rock',x1,y1);spark(x1,y1,'#8d9aa8',3);return false}
+    if(hits.length){hits.sort((p,q)=>p[0]-q[0]);for(const [al,e] of hits){const h0=e.hp;fxMute=NEW_FX;damageEnemy(e,b.dmg,b.src);fxMute=false;if(b.onHit)b.onHit(e);(b.hit||(b.hit=new Set())).add(e);
+      --b.pierce;if(NEW_FX&&(e.hp!==h0||e.shard!=='static'))fxLand(b,'foe',b.x+ux*Math.max(0,al),b.y+uy*Math.max(0,al),e);if(b.pierce<=0)return false}}
+    if(stop){if(NEW_FX)fxLand(b,'rock',x1,y1);else spark(x1,y1,'#8d9aa8',3);return false}
     b.x=x1;b.y=y1;b.life-=st;if(b.life>0)return true;if(NEW_FX)fxLand(b,'miss',x1,y1);return false})}
 const BULLET_MZ=90;
 function drawBullets(){if(NEW_FX)return fxShots();const L=S.bullets;if(!L||!L.length)return;ctx.save();ctx.lineCap='round';
@@ -21523,7 +21572,7 @@ function sqSupTick(q,dt){const L=q.abLane,m=sqMembers(q).filter(t=>sqSupD(L,t.x,
     e.sqSupT=SQ_SUP_HOLD;damageEnemy(e,SQ_SUP_DPS*dt*S.mods.troopDmgMult);if(Math.random()<dt*4)spark(e.x,e.y,'#5ec8ff',1)})}finally{S._sqCred=k0}
   m.forEach(t=>{t.cd=Math.max(t.cd||0,0.25);t.supCd=(t.supCd||0)-dt;if(t.supCd>0)return;t.supCd=SQ_SUP_GAP*rnd(0.8,1.3);
     const f=Math.random(),x=L.a.x+(L.b.x-L.a.x)*f+rnd(-SQ_SUP_W,SQ_SUP_W)*0.8,y=L.a.y+(L.b.y-L.a.y)*f+rnd(-SQ_SUP_W,SQ_SUP_W)*0.8;
-    t.ang=Math.atan2(y-t.y,x-t.x);t.shotT=S.t;if(NEW_FX)fxTrace(fxWk(t),muzAt(gunMuzzle(t,16)),{x,y},'#9fdcff',t);else{tracer(muzAt(gunMuzzle(t,16)),{x,y},'#9fdcff',1)}if(Math.random()<0.5)spark(x,y,'#cfeeff',1);
+    t.ang=Math.atan2(y-t.y,x-t.x);t.shotT=S.t;if(NEW_FX)fxTrace(fxWk(t),muzAt(gunMuzzle(t,16)),{x,y},'#9fdcff',t);else{tracer(muzAt(gunMuzzle(t,16)),{x,y},'#9fdcff',1)}if(Math.random()<0.5&&!NEW_FX)spark(x,y,'#cfeeff',1);
     if(sfxReady('sqSup',0.07))sndAt(t.x,t.y,()=>sfx.rifle())})}
 const SQ_AB={
   shock:{name:'Shockwave',tag:'SHOCK',icon:'✹',cd:30,desc:'The Paladins slam the ground: everything near them is thrown far back and stunned.',
@@ -25184,7 +25233,7 @@ function damageEnemy0(e,d,src){if(S.mcd&&!e._share)d*=src&&src.sq==null&&(S.turr
   if(e.kind==='infused'&&infStuck(e))d*=RAM_SPENT_TAKE; // (its blades stuck in the ground)
   if(e.kind==='gunner'&&e.gs==='regrow')d*=GN_WEAK; // (its tip growing back: the moment to hit it)
   if(e.shard==='static'){if(staticDodge(e,src))return;if(e.stp==='charge'&&src&&src.kind==='marksman')d*=STATIC_SNIPE} // (a Static dodges fire in the swarm; charging, it's a sitting duck)
-  if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;if(quakerDazed(e))d*=QUAKER_DAZE_TAKE;e.hp-=d;if(e.sqPrimeT>S.t&&e.hp<1)e.hp=1;if(e.hp<=0&&(DIE_KIND[e.kind]||glDieKind(e)||coDieKind(e)))dieNote(e,src);/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);spark(e.x,e.y,C.accent,2)}
+  if(src&&src.sq!=null&&S.sqm)d*=sqDmg(src);if(e.boss){if(src){if(bossBlock(e,src,d))return}else d*=BOSS_SPLASH_TAKE}if(e.mega&&megaShelled()){shellPing(e);return}if(!e._share&&e.choir&&choirShare(e,d))return;if(e.markT>0)d*=SPOT_MULT;if(e.crackT>0)d*=AMR_CRACK;if(quakerDazed(e))d*=QUAKER_DAZE_TAKE;e.hp-=d;if(e.sqPrimeT>S.t&&e.hp<1)e.hp=1;if(e.hp<=0&&(DIE_KIND[e.kind]||glDieKind(e)||coDieKind(e)))dieNote(e,src);/*VOX*/if(src&&src.kind==='marksman'&&e.hp<=0&&e.hp+d>0)squadSay(src,'kill');hitFlash(e);if(!fxMute)spark(e.x,e.y,C.accent,2)}
 // Grenadier round: travels to where the target is right now (not a lead/intercept shot) and
 // explodes there, splashing every enemy within GREN_SPLASH_R of the landing point.
 // Shared by Grenadier rounds and the Big Guns artillery shell — opts lets a shell carry its own
@@ -30215,7 +30264,7 @@ function amrTarget(t,range){
   if((t._ot=ordT(t))&&t._ot.hp>0&&S.enemies.includes(t._ot)&&dist(t,t._ot)-(t._ot.mega?t._ot.r:0)<=range)return t._ot;
   let best=null,bs=-1e9;enemiesNear(t.x,t.y,range,e=>{if(e.hp<=0||!visible(e))return;const d=dist(e,t);if(d>range+(e.r||0))return;const sc=(amrArmoured(e)?2000:0)-d;if(sc>bs&&(e.fly||shotLos(t,e,e.r))){bs=sc;best=e}});return best}
 function amrFire(t,c,onWall){const arm=amrArmoured(c),m=amrMuzzle(t);
-  damageEnemy(c,AMR_DMG*S.mods.troopDmgMult*(arm?AMR_VS_ARMOUR:1),t);
+  fxMute=NEW_FX;damageEnemy(c,AMR_DMG*S.mods.troopDmgMult*(arm?AMR_VS_ARMOUR:1),t);fxMute=false;
   if(arm&&c.kind!=='nest')c.stunT=Math.max(c.stunT||0,c.boss?AMR_STAGGER*0.5:AMR_STAGGER);
   if(nearWall(t,'heavy'))c.crackT=AMR_CRACK_T;
   t.shotT=S.t;if(NEW_FX)fxTrace('mark',squad3D(t)?muzAt(gunMuzzle(t,16)):m,c,'#bfefff',t,c);else (S.amFx||(S.amFx=[])).push({m,x:c.x,y:c.y,ang:t.ang,t:0});shakeScreen(1.5,0.12);
@@ -30996,7 +31045,7 @@ enemiesNear(t.x,t.y,range+(brawl?60:0),e=>{if(t.planted&&!outArc(t,e))return;if(
           // the rotary cannon: spins up while it has something to shoot; every hit slows what it hits
           t.spin=Math.min(1,(t.spin||0)+(S.t-(t.gatShotT??-9)<0.6?Math.min(0.6,S.t-t.gatShotT):0.05)/GAT_SPINUP);t.gatShotT=S.t;
           const bA=t._fa??t.ang,gA=bA+Math.max(-MECH_GUN_ARC,Math.min(MECH_GUN_ARC,Math.atan2(Math.sin(Math.atan2(best.y-t.y,best.x-t.x)-bA),Math.cos(Math.atan2(best.y-t.y,best.x-t.x)-bA)))),px=t.x+(Math.cos(bA)*0.6-Math.sin(bA)*8.6)*MECH_SC,py=t.y+(Math.sin(bA)*0.6+Math.cos(bA)*8.6)*MECH_SC,m={x:px+Math.cos(gA)*15*MECH_SC,y:py+Math.sin(gA)*15*MECH_SC},mz=squad3D(t)?muzAt(gunMuzzle(t,15)):m,j=12*(1-t.spin*0.5);
-          const fk=furnaceK(t);if(Math.random()<sqAcc(t)){damageEnemy(best,GAT_DMG*S.mods.troopDmgMult*fk,t);if(best.kind!=='nest')best.supT=GAT_SLOW_T;const to={x:best.x+rnd(-j,j)*0.3,y:best.y+rnd(-j,j)*0.3};if(NEW_FX)fxTrace('lmg',mz,to,'#f2b84b',t,best);else tracer(mz,to,'#f2b84b',1.1)}
+          const fk=furnaceK(t);if(Math.random()<sqAcc(t)){fxMute=NEW_FX;damageEnemy(best,GAT_DMG*S.mods.troopDmgMult*fk,t);fxMute=false;if(best.kind!=='nest')best.supT=GAT_SLOW_T;const to={x:best.x+rnd(-j,j)*0.3,y:best.y+rnd(-j,j)*0.3};if(NEW_FX)fxTrace('lmg',mz,to,'#f2b84b',t,best);else tracer(mz,to,'#f2b84b',1.1)}
           else{const a=gA+rnd(-0.22,0.22),to={x:m.x+Math.cos(a)*range,y:m.y+Math.sin(a)*range};if(NEW_FX)fxTrace('lmg',mz,to,'#f2b84b',t);else tracer(mz,to,'#f2b84b',1.1)} // (a miss: see sqAcc)
           if(sfxReady('gat',0.045))tone(180+t.spin*120,0.04,'square',0.025,0,90);
           t.cd=GAT_CD_SLOW+(GAT_CD_FAST-GAT_CD_SLOW)*t.spin;if(t.heat>=FURN_T)furnaceBurst(t,best);
